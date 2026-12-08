@@ -1364,17 +1364,9 @@ pub(crate) struct Rounds {
     program: Option<super::crate_source::interpreted::Program>,
     project: std::path::PathBuf,
     records: Records,
-    /// The native callees of included from-source bodies (D1137.2).
-    natives: Vec<(usize, Vec<super::crate_source::Native>)>,
-    /// The from-source items no seed included (D1137.2).
-    unincluded: super::crate_source::Unincluded,
     /// What each from-source item includes with it, by its seed, whose
     /// callees a round follows (`closed`).
     included: std::collections::BTreeMap<String, super::crate_source::Inclusion>,
-    /// The names a seed includes of each crate module run from source
-    /// (`Package::crate_source_reached`): a failure at another of its
-    /// items is that item's (`unreached_at`).
-    reached: std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1388,22 +1380,8 @@ impl Rounds {
                 items: graph.crate_source_items(),
                 origins: graph.entry_package().crate_source_origins(graph.sources()),
             },
-            natives: graph.entry_package().crate_source_natives(graph.sources()),
-            unincluded: graph.entry_package().crate_source_unincluded(),
             included: graph.entry_package().crate_source_included().clone(),
-            reached: graph.entry_package().crate_source_reached().clone(),
         }
-    }
-
-    /// Whether `error`, at `source` of `sources`, fails at an item of a
-    /// crate module run from source that no seed includes ([`unreached_item`]).
-    pub(crate) fn unreached_at(
-        &self,
-        sources: &[diagnostic::Source],
-        source: usize,
-        error: &rawr_resolve::Error,
-    ) -> bool {
-        unreached_item(&self.records.origins, &self.reached, sources, source, error).is_some()
     }
 
     /// `seeds`, each with its module, and in turn each callee of theirs
@@ -1479,78 +1457,19 @@ impl Rounds {
         count
     }
 
-    /// How many instances `error`, a failure at `source` of `sources` in a
-    /// from-source body the check settles (`settled_by_check`), grew what
-    /// runs from source by, as the check's round grows it (D1137.2): the item it misses
-    /// that no seed included, else the body's native callees, each kept by
-    /// its place's program item or crate module (D1140). The runner
-    /// compiles again with them rather than preparing, so what a round
-    /// finds is found once (D1140.2). `None` when it grew nothing.
-    pub(crate) fn grew_at(
-        &self,
-        sources: &[diagnostic::Source],
-        source: usize,
-        error: &rawr_resolve::Error,
-        registry: &rawr_runtime::host::Registry,
-    ) -> Option<usize> {
-        // An item no seed includes that fails to resolve is a failure of
-        // its own: its module's next text leaves it out, and a use that
-        // reaches it reports it (D1152.4). Its body's callees grow nothing.
-        if let Some((module, name)) =
-            unreached_item(&self.records.origins, &self.reached, sources, source, error)
-        {
-            return failed_item(&self.project, &self.records, module, name).map(|_| 1);
-        }
-        // An import the running build's registry doesn't hold, as a
-        // module's glob of its forwarders, is the build's miss to prepare,
-        // never a body's to grow; one of a crate function that runs from
-        // source grows it (`function_from_source`).
-        match error {
-            rawr_resolve::Error::UnknownImport { .. } => {
-                return self.function_from_source(sources, source, error, registry);
-            }
-            // Each member of one `use` that names such a function grows
-            // it in the same round, as `use parts::shapes::{thrice,
-            // twice};` a fresh runner compiles with no records.
-            rawr_resolve::Error::UnknownImports { imports } => {
-                let mut grew = None;
-                for import in imports {
-                    if let Some(count) =
-                        self.function_from_source(sources, source, import, registry)
-                    {
-                        *grew.get_or_insert(0) += count;
-                    }
-                }
-                return grew;
-            }
-            _ => {}
-        }
-        if at_resident_type(error) {
-            return None;
-        }
-        // A resident type's generic method the build holds at no instance
-        // the body's call fixes, as `Tree::diff_children` at a from-source
-        // `Container`'s content, runs from source at that instance: an
-        // interpreted instance cell, with the type and its module staying
-        // native (D1152.4, D1156.1). A method with no source form stays the
-        // save's refusal (D1157.3).
-        if let Some(grew) = self.member_from_source(sources, source, error, registry) {
-            return Some(grew);
-        }
-        let failed = unincluded_miss(&self.unincluded, error)
-            .or_else(|| failed_natives(&self.natives, sources, source, error))?;
-        let failed = self.closed(failed, registry);
-        let cause = self.records.cause(sources, source, error.primary_span())?;
-        grown(&self.project, &self.records, &cause, &failed).map(|_| failed.len())
-    }
-
-    /// How many instances `error`, a call of a method a crate type
-    /// declares that the build holds no native code for, grew what runs
-    /// from source by: the method, when it runs from source, kept by the
-    /// call's place, as the check's round runs a refused item from source
-    /// (`refused_instances`). `None` when the error is no such call, or the
-    /// method has no source form.
-    fn member_from_source(
+    /// How many instances `error`, a failure at `source` of `sources` in
+    /// a from-source body the check settles (`settled_by_check`), grew what
+    /// runs from source by, as the check's round grows it (D1140.2): a call
+    /// of a method a crate type declares that the build holds no native
+    /// code for, kept by the call's place, as the check's round runs a
+    /// refused item from source (`refused_instances`). `None` when the
+    /// error is no such call, or the method has no source form.
+    ///
+    /// Only the body of a type a round opened (`opened`) reaches it, as a
+    /// from-source `Framer::diff` calls `Tree::diff_children`: a type the
+    /// reveal appends joins with its members' pieces. A D1186.5 defect
+    /// while that round remains (#2698).
+    pub(crate) fn member_from_source(
         &self,
         sources: &[diagnostic::Source],
         source: usize,
@@ -1567,37 +1486,6 @@ impl Rounds {
             &format!("{owner}::{member}"),
             super::crate_source::index::package::Namespace::Value,
             "the running build holds no native code for the method",
-            Box::default(),
-            rawr_runtime::program::source::Id::from_index(source),
-            error.primary_span(),
-        )?;
-        self.next_round_closed(sources, &[instance], registry)
-    }
-
-    /// How many instances `error`, a program's use of a crate function
-    /// that no seed included and the build binds no native code for,
-    /// grew what runs from source by: the function, kept by the use's
-    /// place, as a save's first `text(..)` beside iced's module `text`
-    /// names iced_widget's generic `helpers::text` (D1152.5). `None` when
-    /// the error is no such use, or the function has no source form, so
-    /// the import stays the save's refusal.
-    fn function_from_source(
-        &self,
-        sources: &[diagnostic::Source],
-        source: usize,
-        error: &rawr_resolve::Error,
-        registry: &rawr_runtime::host::Registry,
-    ) -> Option<usize> {
-        let rawr_resolve::Error::UnknownImport { path, .. } = error else {
-            return None;
-        };
-        let program = self.program.as_ref()?;
-        let instance = super::crate_source::interpreted::refused(
-            program,
-            || std::env::var_os("RAWR_CRATE_INDEXES").map(std::path::PathBuf::from),
-            path.as_str(),
-            super::crate_source::index::package::Namespace::Value,
-            "the running build holds no native code for the function",
             Box::default(),
             rawr_runtime::program::source::Id::from_index(source),
             error.primary_span(),
@@ -1788,9 +1676,8 @@ fn unreached_item(
             )
         })
         .find(|item| item.bytes.contains(&at))?;
-    // Only a type the `use` names that resolves to nothing nameable: an
-    // unknown import a save may still grow from source
-    // (`Rounds::function_from_source`).
+    // Only a type the `use` names that resolves to nothing nameable; an
+    // unknown import is the use's own failure.
     if item.keyword == "use" {
         if !matches!(error, rawr_resolve::Error::UnknownType { .. }) {
             return None;
@@ -2300,18 +2187,6 @@ pub(crate) fn refusable(
         !bindings.unbound.contains(&source)
             && bound_items(bindings, sources, source, error).is_some()
     })
-}
-
-/// Whether `error`, in any source of the program, is an import a save's
-/// round may grow from source: a crate function the program first names
-/// there, or several members of one `use` that each name one, which a
-/// check never settles (`Rounds::grew_at`).
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn grows_import(error: &rawr_resolve::Error) -> bool {
-    matches!(
-        error,
-        rawr_resolve::Error::UnknownImport { .. } | rawr_resolve::Error::UnknownImports { .. }
-    )
 }
 
 /// Whether `error`, in the source at `source`, fails at a crate item in a

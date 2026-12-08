@@ -118,7 +118,8 @@ impl Output {
             if settling == Settling::ByCheck {
                 return None;
             }
-            let count = rounds.grew_at(sources, source, error, engine.host_registry())?;
+            let count =
+                rounds.member_from_source(sources, source, error, engine.host_registry())?;
             let (path, records) = rounds.kept();
             Some((path, records, count))
         };
@@ -130,20 +131,6 @@ impl Output {
             let _ = settling;
             None
         };
-        // A failure at an item of a module run from source that no seed
-        // includes, which the round leaves out of the module (D1152.4).
-        #[cfg(not(target_arch = "wasm32"))]
-        let unreached = |(_, rounds): &(reload::source::Graph, crate::import::Rounds),
-                         sources: &[diagnostic::Source],
-                         source: usize,
-                         error: &rawr_resolve::Error| {
-            settling == Settling::InRound && rounds.unreached_at(sources, source, error)
-        };
-        #[cfg(target_arch = "wasm32")]
-        let unreached = |_: &(reload::source::Graph,),
-                         _: &[diagnostic::Source],
-                         _: usize,
-                         _: &rawr_resolve::Error| false;
         let lowered = lower(
             compiler,
             snapshot,
@@ -156,7 +143,7 @@ impl Output {
                     crate::import::Rounds::of(graph),
                 )
             },
-            (settle, unreached),
+            settle,
             settling == Settling::InRound,
         )?;
         #[cfg(not(target_arch = "wasm32"))]
@@ -274,20 +261,6 @@ fn unheld_import(
     }
 }
 
-/// Whether `error`, at `source`, is a failure a runner's round may grow
-/// what runs from source by: one in a program module of a crate module
-/// run from source, which the check settles (`settled_by_check`), or an
-/// import of a crate function the build holds no native code for
-/// (`grows_import`).
-#[cfg(not(target_arch = "wasm32"))]
-fn growable(
-    bindings: Option<&crate::crate_source::Bindings>,
-    source: usize,
-    error: &rawr_resolve::Error,
-) -> bool {
-    crate::import::settled_by_check(bindings, source, error) || crate::import::grows_import(error)
-}
-
 /// What growing what runs from source by each of `failures` kept, as
 /// `settle` grows each one: the records file and its records after the
 /// last that grew, and how many instances they all grew by. `None` when
@@ -341,24 +314,19 @@ struct Lowered<T> {
 /// `reuse` lends, with the native uses its lowering inferred. A lookup
 /// with native provenance that misses is [`Error::NativeMiss`]. A compile
 /// that `gathers` goes on past each failure in a from-source body that
-/// `settle` may grow, and grows every one it meets at once. A resolution
-/// failure `unreached` takes, at an item no seed includes, `settle` keeps
-/// as the item's own.
+/// `settle` may grow, and grows every one it meets at once.
 fn lower<A: host::ImportAllocation, T>(
     compiler: crate::Compiler<'_>,
     snapshot: &crate::snapshot::Snapshot,
     allocation: &mut A,
     reuse: Reuse<'_>,
     read: impl FnOnce(&crate::Graph) -> T,
-    (settle, unreached): (
-        impl Fn(
-            &T,
-            &[diagnostic::Source],
-            usize,
-            &rawr_resolve::Error,
-        ) -> Option<(std::path::PathBuf, String, usize)>,
-        impl Fn(&T, &[diagnostic::Source], usize, &rawr_resolve::Error) -> bool,
-    ),
+    settle: impl Fn(
+        &T,
+        &[diagnostic::Source],
+        usize,
+        &rawr_resolve::Error,
+    ) -> Option<(std::path::PathBuf, String, usize)>,
     gathers: bool,
 ) -> Result<Lowered<T>, Error> {
     let engine = compiler.engine();
@@ -410,7 +378,7 @@ fn lower<A: host::ImportAllocation, T>(
     #[cfg(not(target_arch = "wasm32"))]
     let goes_past =
         |source: crate::source::Id, error: &rawr_resolve::Error, _: crate::resolution::Passing| {
-            gathers && growable(bindings.as_ref(), source.index(), error)
+            gathers && crate::import::settled_by_check(bindings.as_ref(), source.index(), error)
         };
     #[cfg(target_arch = "wasm32")]
     let goes_past =
@@ -501,10 +469,9 @@ fn lower<A: host::ImportAllocation, T>(
             std::iter::once(&failure).chain(others.borrow().iter()),
             |failure| {
                 let source = failure.primary.index();
-                (growable(bindings.as_ref(), source, &failure.error)
-                    || unreached(&read, &sources, source, &failure.error))
-                .then(|| settle(&read, &sources, source, &failure.error))
-                .flatten()
+                crate::import::settled_by_check(bindings.as_ref(), source, &failure.error)
+                    .then(|| settle(&read, &sources, source, &failure.error))
+                    .flatten()
             },
         ) {
             return Error::Grew {
@@ -614,9 +581,7 @@ fn lower<A: host::ImportAllocation, T>(
                     rawr_resolve::compile::Kind::Resolution(error),
                 ) => {
                     #[cfg(not(target_arch = "wasm32"))]
-                    if (settled(source.index(), error)
-                        || crate::import::grows_import(error)
-                        || unreached(&read, &sources, source.index(), error))
+                    if settled(source.index(), error)
                         && let Some((path, records, count)) =
                             settle(&read, &sources, source.index(), error)
                     {
@@ -818,7 +783,7 @@ pub(crate) fn positioned(
         &mut attempt,
         reuse,
         |_| (),
-        (|_, _, _, _| None, |_, _, _, _| false),
+        |_, _, _, _| None,
         false,
     ) {
         Ok(lowered) => lowered,
