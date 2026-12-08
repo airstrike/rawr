@@ -2799,6 +2799,64 @@ fn a_type_first_used_at_a_stand_in_joins_its_first_compile_beside_its_held_insta
     assert_eq!(fresh, program);
 }
 
+/// A type first used at a stand-in joins as a piece of a module the load
+/// already opened (#2698): `Plain(3u8)` opens `boxes` at load, with its
+/// `pub use`, and `Boxed<u8>` then joins the same compile as a piece of
+/// `boxes`. The piece reads the module's `use`s through its scope, never
+/// declaring `forms` a second time, so the save completes in its first
+/// compile and compiles the program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_type_piece_of_a_module_the_load_opened_reads_its_uses_through_its_scope() {
+    let growing = Growing::with_twice("shown", "// rawr\nfn main() {}\n", "(value.clone(), value)");
+    let boxes = growing.root.join("parts/src/boxes.rs");
+    std::fs::write(
+        &boxes,
+        format!("pub use crate::shapes as forms;\n{BOXED}{SHOWN}pub struct Plain<T>(pub T);\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "pub fn shown<S: Clone>(shape: S) -> i64 { let _ = shape.clone(); 7 }\n",
+    )
+    .unwrap();
+    let held = "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::shown;\n\
+                fn kept<T: Clone>(value: T) -> T { value }\n\
+                fn main() { let boxed: Boxed<i64> = Boxed::new(1i64); let _ = shown(kept(boxed)); }\n";
+    let carrier = holding_shown(&growing, held);
+    std::fs::write(
+        growing.root.join("src/main.rs"),
+        "// rawr\nuse parts::boxes::{Boxed, Plain};\nuse parts::shapes::shown;\n\
+         fn kept<T: Clone>(value: T) -> T { value }\n\
+         fn main() {\n    let boxed: Boxed<i64> = Boxed::new(1i64);\n    \
+         let _ = shown(kept(boxed));\n    \
+         let _ = Plain(3u8);\n    \
+         let _ = shown(Boxed::new(2u8));\n}\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_showing(),
+            account::Native::transform(
+                rawr_import_model::runner::manifest::Carrier::transform(&carrier)
+                    .expect("the fixture carrier reads"),
+            ),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (#2698)");
+    assert!(
+        program.contains("__rawr_crate__parts__boxes::Plain"),
+        "the load opened `boxes` with `Plain`: {program}"
+    );
+    assert!(
+        program.contains("__rawr_crate__parts__boxes::Boxed::new"),
+        "`Boxed::new(2u8)` is the joined type's own: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}
+
 /// A save's first call of a crate generic whose bound names a std trait
 /// the program never names, as events' `outline::tint(tint: impl
 /// Into<Tint>)`, joins as a piece that declares the trait (#2698): the

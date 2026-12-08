@@ -82,10 +82,35 @@ pub(crate) fn text<S: AsRef<str>>(
 /// iced's `layout` has `mod limits; pub use limits::Limits;`, needn't
 /// resolve from the program module.
 pub(crate) fn without_reexports(text: &str) -> String {
+    without(text, |tokens, item| {
+        item.keyword == "use" && super::bound::public(tokens, item)
+    })
+}
+
+/// `text` with each of its `use` declarations and `macro_rules!`
+/// definitions blank but its line breaks: a piece of a module the program
+/// already holds, which reads them through the module's scope, at the
+/// same file positions (#2698).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn without_uses(text: &str) -> String {
+    without(text, |_, item| {
+        matches!(item.keyword, "use" | "macro_rules")
+    })
+}
+
+/// `text` with each of its module-level items `blank` takes blank but its
+/// line breaks.
+fn without(
+    text: &str,
+    blank: impl Fn(
+        &[(rawr_resolve::project::polyglot::Token<'_>, usize)],
+        &rawr_resolve::project::polyglot::ModuleItem<'_>,
+    ) -> bool,
+) -> String {
     let tokens = rawr_resolve::project::polyglot::placed(text);
     let mut kept = text.to_owned();
     for item in rawr_resolve::project::polyglot::module_items(text, &tokens) {
-        if item.keyword != "use" || !super::bound::public(&tokens, &item) {
+        if !blank(&tokens, &item) {
             continue;
         }
         let blank = text[item.bytes.clone()]
