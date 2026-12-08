@@ -2045,20 +2045,28 @@ pub mod widgets {
             ) {
                 diff_children(&mut self.children, new_children);
             }
+
+            /// The labels `widget` shows, counted: a generic function of
+            /// the type whose parameters only its bound names, which
+            /// `diff_children` hands to `diff_children_custom` as a value,
+            /// as iced's free `diff_children` hands it `Tree::diff`.
+            pub fn labelled<Message, Theme, Renderer>(
+                widget: &impl Widget<Message, Theme, Renderer>,
+            ) -> usize {
+                let mut labels = Vec::new();
+                widget.labels(&mut labels);
+                labels.len()
+            }
         }
 
         /// Reconcile `children` with `new_children`, as iced's free
         /// `diff_children`: it counts each child and the labels it shows,
-        /// through `diff_children_custom`.
+        /// through `diff_children_custom` given `Tree::labelled`.
         pub fn diff_children<Message, Theme, Renderer>(
             children: &mut usize,
             new_children: &mut [impl Widget<Message, Theme, Renderer>],
         ) {
-            diff_children_custom(children, new_children, |widget| {
-                let mut labels = Vec::new();
-                widget.labels(&mut labels);
-                labels.len()
-            });
+            diff_children_custom(children, new_children, Tree::labelled);
         }
 
         /// A length the running program holds natively, as iced's

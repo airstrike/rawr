@@ -1364,6 +1364,23 @@ impl<'a> Parser<'a> {
             tokens.push(parameter(index));
         }
         tokens.push((Token::RightParen, last.end()));
+        // What the value's use gives it, as `impl Fn(&mut Tree, &mut T)`
+        // of `diff_children_custom`, fixes the parameters its own inputs
+        // leave open before its call is read.
+        if let Some(given) = self.closure_hint.take()
+            && given.len() == inputs.len()
+        {
+            let checkpoint = self.inference.checkpoint();
+            if inputs
+                .iter()
+                .zip(&given)
+                .all(|(own, given)| self.unify_type(own, given))
+            {
+                self.inference.commit(checkpoint);
+            } else {
+                self.inference.rollback(checkpoint);
+            }
+        }
         self.splice_tokens(tokens);
         self.closure_hint = Some(inputs);
         self.parse_closure(Token::Pipe, value, false)
