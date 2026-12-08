@@ -29,7 +29,14 @@
 //! and retired only by one made again in its place, never by its age
 //! (`Disk::join_later`). A file that doesn't decode loses its key's
 //! entries alone.
+//!
+//! A kept result holds the declarations its names reached by their digest
+//! together (`interface::Lookups`), and the declarations are in a file of
+//! their own at that digest, written once: a key's file decodes in what
+//! its results hold, and only a miss that names what differs reads the
+//! declarations' (#2698).
 
+use super::interface::{Lookup, Lookups};
 use rawr_runtime::stored::Known;
 use rawr_runtime::Engine;
 use sha2::{Digest as _, Sha256};
@@ -40,7 +47,7 @@ const MAGIC: &[u8; 4] = b"RKLW";
 
 /// Bumped when what a file holds changes in a way the build stamp doesn't
 /// show.
-const FORMAT: u32 = 10;
+const FORMAT: u32 = 11;
 
 /// A runner's files of kept lowerings and readings.
 pub struct Disk {
@@ -57,6 +64,9 @@ pub struct Disk {
     /// What writes the files a compile hands off (`Disk::write_later`),
     /// once one is handed off.
     writer: Option<Writer>,
+    /// The digest of each list of lookups whose file this disk wrote or
+    /// handed off (`Disk::keep_lookups`).
+    listed: std::collections::HashSet<[u8; 32]>,
 }
 
 /// The thread that writes the files a compile hands off, one at a time in
@@ -101,6 +111,9 @@ pub(super) enum Kind {
     /// The lowerings of a body under one key
     /// (`kept::Session::reuse_body`).
     Body,
+    /// The declarations of one list of lookups, at its digest
+    /// (`interface::Lookups`), one for the runner.
+    Lookups,
 }
 
 /// One source's file of one kind, at the key it is made at.
@@ -128,6 +141,61 @@ impl Disk {
             known: None,
             carrier: None,
             writer: None,
+            listed: std::collections::HashSet::new(),
+        }
+    }
+
+    /// Keep the declarations of `lookups` in their file, when they hold
+    /// them and no file of them is there yet, off the compile: the files
+    /// of the results that read them hold their digest alone.
+    pub(super) fn keep_lookups(&mut self, lookups: &Lookups) {
+        let Some(list) = lookups.list() else {
+            return;
+        };
+        if !self.listed.insert(*lookups.digest()) {
+            return;
+        }
+        let list = std::sync::Arc::clone(list);
+        let (stamp, key) = (self.stamp, *lookups.digest());
+        let directory = self.directory.clone();
+        let path = self.path(Entry {
+            identity: "",
+            kind: Kind::Lookups,
+            key: &key,
+        });
+        self.hand_off(Box::new(move || {
+            if path.is_file() {
+                return;
+            }
+            let mut bytes = Vec::from(MAGIC.as_slice());
+            bytes.extend_from_slice(&stamp);
+            bytes.extend_from_slice(&key);
+            if rmp_serde::encode::write(&mut bytes, &*list).is_ok() {
+                Encoded(Some(bytes)).write(&directory, &path);
+            }
+        }));
+    }
+
+    /// `lookups` with their declarations, read from their file when they
+    /// hold their digest alone; as they are when no file holds them.
+    pub(super) fn listed(&self, lookups: &Lookups) -> Lookups {
+        if lookups.list().is_some() {
+            return lookups.clone();
+        }
+        let path = self.path(Entry {
+            identity: "",
+            kind: Kind::Lookups,
+            key: lookups.digest(),
+        });
+        let list = std::fs::read(path).ok().and_then(|bytes| {
+            let rest = bytes.strip_prefix(MAGIC.as_slice())?;
+            let rest = rest.strip_prefix(self.stamp.as_slice())?;
+            let rest = rest.strip_prefix(lookups.digest().as_slice())?;
+            rmp_serde::from_slice::<Vec<Lookup>>(rest).ok()
+        });
+        match list {
+            Some(list) => lookups.listed(list.into()),
+            None => lookups.clone(),
         }
     }
 
@@ -307,6 +375,14 @@ impl Disk {
             Kind::Check => (".check", false),
             Kind::Bodies => (".body-lowerings", false),
             Kind::Body => (".body", true),
+            Kind::Lookups => {
+                // A list's file is named for its digest alone.
+                let mut name = String::with_capacity(64);
+                for byte in entry.key {
+                    name.push_str(&format!("{byte:02x}"));
+                }
+                return self.directory.join("lookups").join(name);
+            }
         };
         // A key's file of its own, named for its source and its key.
         if keyed {

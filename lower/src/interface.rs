@@ -174,7 +174,7 @@ struct Lists {
 }
 
 /// One walk's list for each reader, by `Reader::slot` (`Lists`).
-type WalkLists = [OnceLock<Arc<[Lookup]>>; 2];
+type WalkLists = [OnceLock<Lookups>; 2];
 
 impl Lists {
     /// No list yet of each walk of `walked`.
@@ -209,7 +209,7 @@ impl Lists {
                 if let Some(list) = was[slot].get()
                     && !changed.reached_by(walk)
                 {
-                    let _ = now[slot].set(Arc::clone(list));
+                    let _ = now[slot].set(list.clone());
                 }
             }
         }
@@ -350,6 +350,114 @@ impl Lookup {
     }
 }
 
+/// The declarations a result's names reached, each as it read them
+/// (`Lookup`), with the digest of them all together. Two are read alike
+/// when their digests are, which a kept result's validity compares once
+/// rather than declaration by declaration. A file holds the digest
+/// alone, so a key's file decodes in what its own results hold, never a
+/// list of the declarations a source's names reach; the list is kept in
+/// a file of its own, which a miss reads to name what differs (#2698).
+#[derive(Clone)]
+pub(super) struct Lookups {
+    digest: [u8; 32],
+    /// The declarations, `None` for lookups a file held.
+    list: Option<Arc<[Lookup]>>,
+}
+
+impl Lookups {
+    /// `list`, in the order of its digests, with their digest together.
+    pub(super) fn new(list: Arc<[Lookup]>) -> Self {
+        let mut digest = Sha256::new();
+        digest.update(b"rawr.lookups/v1");
+        for lookup in &*list {
+            digest.update(lookup.digest);
+        }
+        Self {
+            digest: digest.finalize().into(),
+            list: Some(list),
+        }
+    }
+
+    /// The digest of the declarations together, which names their file.
+    pub(super) const fn digest(&self) -> &[u8; 32] {
+        &self.digest
+    }
+
+    /// The declarations, when these lookups hold them rather than a file.
+    pub(super) fn list(&self) -> Option<&Arc<[Lookup]>> {
+        self.list.as_ref()
+    }
+
+    /// These lookups as a file held them, read again with `list`, the
+    /// declarations its file of them holds.
+    pub(super) fn listed(&self, list: Arc<[Lookup]>) -> Self {
+        Self {
+            digest: self.digest,
+            list: Some(list),
+        }
+    }
+
+    /// Whether `other` reads each declaration as these do, and no other.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        self.digest == other.digest
+    }
+
+    /// What first differs between these, the declarations a kept result
+    /// read, and `now`, those its names reach now (`Lookup::changed`);
+    /// `None` when it reads each as it did. Lookups whose declarations
+    /// no file kept name them all together.
+    pub(super) fn changed(&self, now: &Self) -> Option<String> {
+        if self.same(now) {
+            return None;
+        }
+        match (&self.list, &now.list) {
+            (Some(kept), Some(now)) => Lookup::changed(kept, now),
+            _ => Some("the declarations its names reach".to_owned()),
+        }
+    }
+}
+
+impl Default for Lookups {
+    fn default() -> Self {
+        Self::new(Arc::default())
+    }
+}
+
+/// Lookups are equal when they read each declaration alike (`same`).
+impl PartialEq for Lookups {
+    fn eq(&self, other: &Self) -> bool {
+        self.same(other)
+    }
+}
+
+impl Eq for Lookups {}
+
+impl std::fmt::Debug for Lookups {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Lookups")
+            .field("digest", &self.digest)
+            .field("list", &self.list)
+            .finish()
+    }
+}
+
+/// Lookups are written as their digest alone.
+impl serde::Serialize for Lookups {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.digest.serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Lookups {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self {
+            digest: <[u8; 32]>::deserialize(deserializer)?,
+            list: None,
+        })
+    }
+}
+
 impl Interface {
     /// What `source`'s lowering reads of the program. A crate-source
     /// module's reads none of the program's own declarations but those of
@@ -372,21 +480,21 @@ impl Interface {
 
     /// Each declaration `source`'s lowering reaches by name, as it reads
     /// it, in the order of their digests (D1167.2).
-    pub(super) fn reached(&self, source: source::Id) -> Arc<[Lookup]> {
+    pub(super) fn reached(&self, source: source::Id) -> Lookups {
         self.lookups(Site::Source(source), Reader::Lowering)
     }
 
     /// Each declaration the names of `source`'s bodies reach, as reveal's
     /// reading of a body reads them, in the order of their digests
     /// (D1167.2).
-    pub(super) fn revealed_reached(&self, source: source::Id) -> Arc<[Lookup]> {
+    pub(super) fn revealed_reached(&self, source: source::Id) -> Lookups {
         self.lookups(Site::Source(source), Reader::Reveal)
     }
 
     /// Each declaration `site`'s walk for `reader` reached, as `reader`
     /// reads it (`Declarations::read`), in the order of their digests:
     /// made once, and shared by each that asks for it (`Lists`).
-    fn lookups(&self, site: Site, reader: Reader) -> Arc<[Lookup]> {
+    fn lookups(&self, site: Site, reader: Reader) -> Lookups {
         let (walks, lists) = match site {
             Site::Source(source) => (
                 self.reads.walked.sources.get(source.index()),
@@ -399,16 +507,16 @@ impl Interface {
         };
         let make = || self.walk_lookups(walks, reader);
         match lists {
-            Some(lists) => Arc::clone(lists[reader.slot()].get_or_init(make)),
+            Some(lists) => lists[reader.slot()].get_or_init(make).clone(),
             None => make(),
         }
     }
 
     /// Each declaration `walks`, a source's or an item's, reached for
     /// `reader`, as `reader` reads it, in the order of their digests.
-    fn walk_lookups(&self, walks: Option<&(Reached, Reached)>, reader: Reader) -> Arc<[Lookup]> {
+    fn walk_lookups(&self, walks: Option<&(Reached, Reached)>, reader: Reader) -> Lookups {
         let Some((lowering, reveal)) = walks else {
-            return Arc::default();
+            return Lookups::default();
         };
         let walk = match reader {
             Reader::Lowering => lowering,
@@ -431,7 +539,7 @@ impl Interface {
             })
             .collect::<Vec<_>>();
         reached.sort_by_key(|reach| reach.digest);
-        reached.into()
+        Lookups::new(reached.into())
     }
 
     /// What reveal's reading of a body of `source` reads of the program
@@ -540,12 +648,12 @@ impl Interface {
     }
 
     /// [`Self::reached`] of `place`.
-    pub(super) fn reached_at(&self, site: Site) -> Arc<[Lookup]> {
+    pub(super) fn reached_at(&self, site: Site) -> Lookups {
         self.lookups(site, Reader::Lowering)
     }
 
     /// [`Self::revealed_reached`] of `place`.
-    pub(super) fn revealed_reached_at(&self, site: Site) -> Arc<[Lookup]> {
+    pub(super) fn revealed_reached_at(&self, site: Site) -> Lookups {
         self.lookups(site, Reader::Reveal)
     }
 
@@ -553,7 +661,7 @@ impl Interface {
     /// functions': made now, so a later interface keeps those that hold
     /// (`Reads::lists`).
     #[cfg(any(test, feature = "test-fixtures"))]
-    pub(super) fn listed(&self) -> Vec<[Arc<[Lookup]>; 2]> {
+    pub(super) fn listed(&self) -> Vec<[Lookups; 2]> {
         let walked = &self.reads.walked;
         let sources =
             (0..walked.sources.len()).map(|index| Site::Source(source::Id::from_index(index)));
@@ -6712,8 +6820,10 @@ mod tests {
                 },
             )
         };
-        let reached =
-            |text: &str| interface(&engine, text, &mut Remembered::new(), None).reached(root);
+        let reached = |text: &str| {
+            let reached = interface(&engine, text, &mut Remembered::new(), None).reached(root);
+            reached.list().cloned().unwrap_or_default()
+        };
         let before = reached(&text("", ""));
         for after in [
             text("double", ""),
@@ -6800,8 +6910,10 @@ mod tests {
                  fn main() {{ let mut counts = HashMap::new(); counts.insert(1, 2); }}\n"
             )
         };
-        let reached =
-            |text: &str| interface(&engine, text, &mut Remembered::new(), None).reached(root);
+        let reached = |text: &str| {
+            let reached = interface(&engine, text, &mut Remembered::new(), None).reached(root);
+            reached.list().cloned().unwrap_or_default()
+        };
         let before = reached(&text("HashMap"));
         let now = reached(&text("BTreeMap, HashMap"));
         assert!(

@@ -63,8 +63,6 @@
 //! many it reused and the first input that differed for each that missed
 //! (D1167.1).
 
-use std::sync::Arc;
-
 mod replay;
 
 pub(crate) use replay::How;
@@ -76,7 +74,7 @@ use super::entry::{Body, Lowered};
 use super::imported::ImplUse;
 use super::instances::BodySourced;
 use super::interface::{
-    framed, Base, Calls, Instances, Interface, Looked, Lookup, Native, Remembered, Site, Through,
+    framed, Base, Calls, Instances, Interface, Looked, Lookups, Native, Remembered, Site, Through,
     Written,
 };
 use super::models::{Models, Nominal};
@@ -476,9 +474,10 @@ pub(super) struct Kept {
     /// read it: it is reused only while its names reach each as it was,
     /// and no other, which its key leaves out (D1167.2). It shares the
     /// list its site's names reach in the compile that kept or reused it
-    /// (`Interface::reached_at`), never a copy.
+    /// (`Interface::reached_at`), never a copy; a file holds their
+    /// digest alone (`Lookups`).
     #[serde(default)]
-    reached: Arc<[Lookup]>,
+    reached: Lookups,
     /// A body's lines when it was kept, from its name's to its body's
     /// last (`Body::lines`): a body a save moves by whole lines is read
     /// where it now is (`Kept::moved`). `None` for a part's.
@@ -520,7 +519,7 @@ impl Kept {
         // Its lookups hold no place: they stay shared, never written out
         // and read back.
         let mut shell = self.copied();
-        shell.reached = Arc::default();
+        shell.reached = Lookups::default();
         let (moved, outside) = Disk::in_memory(engine, carrier, || {
             let bytes = rmp_serde::to_vec(&shell).ok()?;
             Some(rawr_runtime::types::position::shifted(
@@ -534,7 +533,7 @@ impl Kept {
         if outside {
             return Err("a place outside it its code holds");
         }
-        moved.reached = Arc::clone(&self.reached);
+        moved.reached = self.reached.clone();
         for lowered in &mut moved.lowered {
             for declared in &mut lowered.declared {
                 let line = u16::try_from(declared.line).unwrap_or(0);
@@ -552,7 +551,7 @@ impl Kept {
     /// Whether `other`, kept under the same key, is a lowering of the same
     /// reads, which this one replaces.
     fn same(&self, other: &Self) -> bool {
-        self.looked == other.looked && self.reached == other.reached
+        self.looked == other.looked && self.reached.same(&other.reached)
     }
 
     /// A copy of it without what the compile parsed of its text, which no
@@ -569,7 +568,7 @@ impl Kept {
             outside: self.outside.clone(),
             looked: self.looked.clone(),
             origins: self.origins.clone(),
-            reached: Arc::clone(&self.reached),
+            reached: self.reached.clone(),
             lines: self.lines,
             parsed: None,
         }
@@ -736,10 +735,10 @@ struct Scanned {
     /// digest as it read it: it is reused only while they reach each as
     /// it was, and no other, which its key leaves out (D1167.2). None for
     /// a demand read, which its stamp names what it reads of. Each reading
-    /// of one source in one pass shares its pass's list, and a source's
-    /// file holds each list once ([`Stored`]), never once per reading.
-    #[serde(skip)]
-    reached: Arc<[Lookup]>,
+    /// of one source in one pass shares its pass's list, and a key's file
+    /// holds the list's digest alone (`Lookups`).
+    #[serde(default)]
+    reached: Lookups,
     /// The body's lines when it was read, from its name's to its body's
     /// last (`Body::lines`): a body a save moves by whole lines is read
     /// where it now is (`Scanned::moved`). `None` for a demand read's.
@@ -766,7 +765,7 @@ impl Scanned {
         self.stamp == other.stamp
             && self.instances == other.instances
             && self.looked == other.looked
-            && Lookup::changed(&self.reached, &other.reached).is_none()
+            && self.reached.same(&other.reached)
     }
 
     /// This reading where its body now is, on `lines`, read against
@@ -810,32 +809,19 @@ impl Scanned {
         moved.lines = Some(lines);
         moved.used = self.used;
         moved.unused = self.unused;
-        moved.reached = Arc::clone(&self.reached);
+        moved.reached = self.reached.clone();
         Ok(moved)
     }
 }
 
-/// A key's readings as its file holds them (`Readings::succeeded`): each
-/// distinct list of the declarations their bodies' names reached
-/// (`Scanned::reached`) once, and each reading under its key with the
-/// place of its list among them. Readings share a few lists, so a list
-/// per reading made each write grow with them (#2698).
-#[derive(serde::Deserialize)]
-struct Stored {
-    reached: Vec<Box<[Lookup]>>,
-    readings: Vec<([u8; 32], u32, Scanned)>,
-}
-
-/// [`Stored`] as a save writes it, borrowing the readings it keeps.
-#[derive(serde::Serialize)]
-struct Storing<'s> {
-    reached: Vec<&'s [Lookup]>,
-    readings: Vec<(&'s [u8; 32], u32, &'s Scanned)>,
-}
-
 /// A key's readings a save hands its disk's thread to write
-/// (`Readings::succeeded`), stored as [`Storing`] stores them.
+/// (`Readings::succeeded`), each by its key, as its file holds them: each
+/// one's lookups by their digest alone (`Lookups`).
+#[derive(serde::Serialize)]
 struct Keeping(Vec<([u8; 32], Scanned)>);
+
+/// What a key's file of readings holds.
+type Stored = Vec<([u8; 32], Scanned)>;
 
 impl Keeping {
     /// These readings, and each of `held`, what the key's file holds, that
@@ -845,8 +831,7 @@ impl Keeping {
     /// later runner's round finds the reading an earlier runner's same
     /// round kept after a later round wrote the file (#2698).
     fn joined(mut self, held: Option<Stored>) -> Self {
-        let held = held.and_then(Stored::readings).unwrap_or_default();
-        for (key, scanned) in held {
+        for (key, scanned) in held.unwrap_or_default() {
             if !self
                 .0
                 .iter()
@@ -856,52 +841,6 @@ impl Keeping {
             }
         }
         self
-    }
-}
-
-impl serde::Serialize for Keeping {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        Storing::of(self.0.iter().map(|(key, scanned)| (key, scanned))).serialize(serializer)
-    }
-}
-
-impl<'s> Storing<'s> {
-    /// `readings` by their keys, each list they share held once.
-    fn of(readings: impl IntoIterator<Item = (&'s [u8; 32], &'s Scanned)>) -> Self {
-        let mut places = std::collections::HashMap::<*const Lookup, u32>::new();
-        let mut stored = Self {
-            reached: Vec::new(),
-            readings: Vec::new(),
-        };
-        for (key, scanned) in readings {
-            let place = *places
-                .entry(Arc::as_ptr(&scanned.reached).cast::<Lookup>())
-                .or_insert_with(|| {
-                    stored.reached.push(&scanned.reached);
-                    u32::try_from(stored.reached.len() - 1).unwrap_or(u32::MAX)
-                });
-            stored.readings.push((key, place, scanned));
-        }
-        stored
-    }
-}
-
-impl Stored {
-    /// Each reading under its key, holding its list: `None` when a
-    /// reading's place names no list, as a file no write made holds.
-    fn readings(self) -> Option<Vec<([u8; 32], Scanned)>> {
-        let reached = self
-            .reached
-            .into_iter()
-            .map(Arc::<[Lookup]>::from)
-            .collect::<Vec<_>>();
-        self.readings
-            .into_iter()
-            .map(|(key, place, mut scanned)| {
-                scanned.reached = Arc::clone(reached.get(usize::try_from(place).ok()?)?);
-                Some((key, scanned))
-            })
-            .collect()
     }
 }
 
@@ -1572,10 +1511,10 @@ impl<'e> Readings<'e> {
         // round it is of (#2698).
         let lowerings = &mut *self.lowerings;
         if let Some(disk) = lowerings.disk.as_mut()
-            && let Some(stored) = lowerings
-                .loaded
-                .read::<Stored>((self.engine, disk), identity, Held::Readings, &key)
-                .and_then(Stored::readings)
+            && let Some(stored) =
+                lowerings
+                    .loaded
+                    .read::<Stored>((self.engine, disk), identity, Held::Readings, &key)
         {
             let kept = self.kept.entry(key).or_default();
             for (_, scanned) in stored {
@@ -1597,7 +1536,7 @@ impl<'e> Readings<'e> {
                         .iter()
                         .all(|(template, instances)| pass.instances.of(template) == *instances)
                     && pass.instances.holds(&scanned.looked)
-                    && Lookup::changed(&scanned.reached, &reached).is_none()
+                    && scanned.reached.same(&reached)
             })
             // A body a save moved by whole lines is read where it now is.
             .and_then(|scanned| {
@@ -1623,7 +1562,7 @@ impl<'e> Readings<'e> {
             // place do: it shares their list, so its source's readings file
             // holds the list once however many compiles kept its readings,
             // rather than once per compile that read one (#2698).
-            scanned.reached = Arc::clone(&reached);
+            scanned.reached = reached.clone();
             misses.reused();
             if let Err(error) = scanned.outside.charge(allocation) {
                 self.replay.unkept();
@@ -1662,7 +1601,16 @@ impl<'e> Readings<'e> {
                         "the instances of a template its calls bind".to_owned()
                     } else if !pass.instances.holds(&scanned.looked) {
                         "an instance it looked up".to_owned()
-                    } else if let Some(changed) = Lookup::changed(&scanned.reached, &reached) {
+                    } else if let Some(changed) = self
+                        .lowerings
+                        .disk
+                        .as_ref()
+                        .map_or_else(
+                            || scanned.reached.clone(),
+                            |disk| disk.listed(&scanned.reached),
+                        )
+                        .changed(&reached)
+                    {
                         changed
                     } else if scanned
                         .origins
@@ -1818,7 +1766,10 @@ impl<'e> Readings<'e> {
                 .into_iter()
                 .flatten()
                 .map(|scanned| (key, scanned.clone()))
-                .collect();
+                .collect::<Vec<_>>();
+            for (_, scanned) in &readings {
+                disk.keep_lookups(&scanned.reached);
+            }
             lowerings.loaded.write(
                 (self.engine, disk),
                 (identities.identity(source), Held::Readings, &key),
@@ -1948,9 +1899,9 @@ impl Pass {
     /// reading reads them (D1167.2), shared by each reading of the source
     /// in each pass and round whose walk reads as this one's does
     /// (`Interface::revealed_reached_at`); none for a demand read.
-    fn reached(&self, body: Reading<'_>) -> Arc<[Lookup]> {
+    fn reached(&self, body: Reading<'_>) -> Lookups {
         if let Purpose::Demand(_) = body.purpose {
-            return Arc::default();
+            return Lookups::default();
         }
         self.interface.revealed_reached_at(self.site(body))
     }
@@ -2386,17 +2337,26 @@ impl<'e> Session<'e> {
     /// What first differs between `reached`, the declarations a kept
     /// lowering of `source` read, and those `source`'s names reach now
     /// (`Lookup::changed`); `None` when it reads each as it did.
-    fn changed(&self, site: Site, reached: &[Lookup]) -> Option<String> {
+    fn changed(&self, site: Site, reached: &Lookups) -> Option<String> {
         self.interface.as_ref()?;
-        Lookup::changed(reached, &self.reached(site))
+        let now = self.reached(site);
+        if reached.same(&now) {
+            return None;
+        }
+        let listed = self
+            .lowerings
+            .disk
+            .as_ref()
+            .map_or_else(|| reached.clone(), |disk| disk.listed(reached));
+        listed.changed(&now)
     }
 
     /// Each declaration `site`'s names reach now, as its lowering reads
     /// them: the interface's list, shared, never copied
     /// (`Interface::reached_at`).
-    fn reached(&self, site: Site) -> Arc<[Lookup]> {
+    fn reached(&self, site: Site) -> Lookups {
         let Some((interface, _)) = &self.interface else {
-            return Arc::default();
+            return Lookups::default();
         };
         interface.reached_at(site)
     }
@@ -2470,6 +2430,7 @@ impl<'e> Session<'e> {
             parsed: None,
         };
         if let Some(disk) = self.lowerings.disk.as_mut() {
+            disk.keep_lookups(&kept.reached);
             disk.write_later(self.engine, key.entry(), kept.copied());
         }
         let place = (self.identities.identity(source).into(), key.part);
@@ -2821,6 +2782,7 @@ fn store_bodies(engine: &Engine, lowerings: &mut Lowerings, made: &BTreeSet<[u8;
         let Some((identity, kept)) = lowerings.bodies.get(digest) else {
             continue;
         };
+        disk.keep_lookups(&kept.reached);
         // Each lowering the file holds that this isn't (`Kept::same`),
         // valid by its reads, stays, retired only by a lowering made again
         // in its place, never by its age (#2698).
@@ -2865,7 +2827,7 @@ pub(super) struct Checked {
     /// was, and no other, which its key leaves out (D1167.2). It shares
     /// the interface's list (`Interface::reached`).
     #[serde(default)]
-    reached: Arc<[Lookup]>,
+    reached: Lookups,
 }
 
 /// One check's use of its compiler's kept checks: a source is lowered
@@ -2977,7 +2939,7 @@ impl<'e> Checks<'e> {
                 None if !self.instances.holds(&earlier.looked) => {
                     "an instance its bodies' calls look up".to_owned()
                 }
-                None if let Some(changed) = Lookup::changed(&earlier.reached, &reached) => changed,
+                None if let Some(changed) = earlier.reached.changed(&reached) => changed,
                 None if earlier.origins.onto(&self.identities, None).is_none() => {
                     "the source a use it found names".to_owned()
                 }
@@ -3001,14 +2963,14 @@ impl<'e> Checks<'e> {
             .filter(|earlier| {
                 earlier.key == key
                     && self.instances.holds(&earlier.looked)
-                    && Lookup::changed(&earlier.reached, &reached).is_none()
+                    && earlier.reached.same(&reached)
                     && earlier.outside.holds(models)
             })
             .and_then(|mut earlier| {
                 let rebase = earlier.origins.onto(&self.identities, None)?;
                 earlier.uses.rebase(&rebase);
                 earlier.origins.rebase(&rebase);
-                earlier.reached = Arc::clone(&reached);
+                earlier.reached = reached.clone();
                 Some(earlier)
             });
         let Some(earlier) = earlier else {
@@ -3051,6 +3013,7 @@ impl<'e> Checks<'e> {
                 kind: disk::Kind::Check,
                 key: &key,
             };
+            disk.keep_lookups(&checked.reached);
             disk.write(self.engine, entry, &checked);
         }
         self.kept.insert(name, checked);
@@ -3518,11 +3481,11 @@ impl Models {
 #[cfg(test)]
 mod tests {
     use super::{adapters, applications, Kept, Outside};
-    use super::{Lookup, Scanned, Stored, Storing};
-    use std::sync::Arc;
+    use super::{Keeping, Scanned, Stored};
+    use crate::interface::{Lookup, Lookups};
 
     /// A reading of nothing that read `reached`.
-    fn scanned(reached: &Arc<[Lookup]>) -> Scanned {
+    fn scanned(reached: &Lookups) -> Scanned {
         Scanned {
             found: super::Found::default(),
             outside: Outside::new(Vec::new(), Vec::new()),
@@ -3531,7 +3494,7 @@ mod tests {
             stamp: [0; 32],
             stamped: super::Parts::new(),
             origins: crate::rebase::Origins::default(),
-            reached: Arc::clone(reached),
+            reached: reached.clone(),
             lines: Some((4, 6)),
             used: false,
             unused: 0,
@@ -3546,7 +3509,7 @@ mod tests {
     fn a_reading_the_reveal_before_used_stays_kept() {
         let engine = rawr_runtime::Engine::new();
         let mut lowerings = super::Lowerings::new();
-        let reached: Arc<[Lookup]> = Arc::from([]);
+        let reached = Lookups::default();
         let reading = |stamp: u8, used: bool| Scanned {
             stamp: [stamp; 32],
             used,
@@ -3588,47 +3551,55 @@ mod tests {
         );
     }
 
-    /// A source's file holds each list of reached declarations its
-    /// readings share once, and reads back each reading with the list it
-    /// read, as the save that wrote it kept it (#2698).
+    /// A key's file of readings holds the digest of the declarations
+    /// each reached, never their list, and reads back each reading alike;
+    /// the list is in a file of its own at its digest, which a miss reads
+    /// to name the declaration that differs (#2698).
     #[test]
-    fn a_sources_readings_on_disk_hold_each_shared_list_once() {
-        let shared: Arc<[Lookup]> = [
-            Lookup::new([1; 32], "app::Tone"),
-            Lookup::new([2; 32], "app::tint"),
-        ]
-        .into();
-        let other: Arc<[Lookup]> = [Lookup::new([3; 32], "app::Shade")].into();
-        let keys = [[7; 32], [8; 32], [9; 32]];
-        let readings = [scanned(&shared), scanned(&shared), scanned(&other)];
-        let storing = Storing::of(keys.iter().zip(&readings));
-        assert_eq!(storing.reached.len(), 2, "each shared list is held once");
-        let bytes = rmp_serde::to_vec(&storing).unwrap();
-        let read = rmp_serde::from_slice::<Stored>(&bytes)
-            .unwrap()
-            .readings()
-            .expect("each reading's place names a list");
-        let lists = read
-            .iter()
-            .map(|(key, scanned)| (*key, scanned.reached.to_vec()))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            lists,
+    fn a_keys_readings_on_disk_hold_their_lookups_by_digest() {
+        let directory =
+            std::env::temp_dir().join(format!("rawr-kept-lookups-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut disk = super::Disk::new(directory.clone(), "a build");
+        let shared = Lookups::new(
             [
-                (keys[0], shared.to_vec()),
-                (keys[1], shared.to_vec()),
-                (keys[2], other.to_vec()),
+                Lookup::new([1; 32], "app::Tone"),
+                Lookup::new([2; 32], "app::tint"),
             ]
+            .into(),
         );
+        let keeping = Keeping(vec![
+            ([7; 32], scanned(&shared)),
+            ([8; 32], scanned(&shared)),
+        ]);
+        disk.keep_lookups(&shared);
+        disk.settle();
+        let bytes = rmp_serde::to_vec(&keeping).unwrap();
         assert!(
-            Arc::ptr_eq(&read[0].1.reached, &read[1].1.reached),
-            "the readings that shared a list share it again"
+            !bytes.windows(9).any(|window| window == b"app::Tone"),
+            "the file names no declaration"
         );
-        let unplaced = Stored {
-            reached: Vec::new(),
-            readings: vec![([7; 32], 0, scanned(&shared))],
-        };
-        assert!(unplaced.readings().is_none(), "a place that names no list");
+        let read = rmp_serde::from_slice::<Stored>(&bytes).unwrap();
+        assert_eq!(read.len(), 2);
+        assert!(read
+            .iter()
+            .all(|(_, scanned)| scanned.reached.same(&shared)));
+        assert!(
+            read[0].1.reached.list().is_none(),
+            "a file holds the digest alone"
+        );
+        let now = Lookups::new([Lookup::new([2; 32], "app::tint")].into());
+        assert_eq!(
+            disk.listed(&read[0].1.reached).changed(&now).as_deref(),
+            Some("the declaration app::Tone it reads"),
+            "a miss names the declaration from the list's own file"
+        );
+        assert_eq!(
+            read[0].1.reached.changed(&now).as_deref(),
+            Some("the declarations its names reach"),
+            "with no list, a miss names the declarations together"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
     use crate::entry::{Hidden, Lowered};
     use crate::op::{ExecutableOp, WitnessedOp};
@@ -3671,7 +3642,7 @@ mod tests {
             outside: Outside::new(Vec::new(), Vec::new()),
             looked: Box::default(),
             origins: super::Origins::default(),
-            reached: Arc::default(),
+            reached: crate::interface::Lookups::default(),
             lines: None,
             parsed: None,
         }
@@ -3706,7 +3677,7 @@ mod tests {
             outside: Outside::new(Vec::new(), reads),
             looked: Box::default(),
             origins: super::Origins::default(),
-            reached: Arc::default(),
+            reached: crate::interface::Lookups::default(),
             lines: Some((4, 6)),
             parsed: None,
         }
@@ -3801,7 +3772,7 @@ mod tests {
                     .expect("a session that keeps lowerings keys each body");
                 let reused = session
                     .reuse_body(&key, models)
-                    .map(|kept| Arc::clone(&kept.reached));
+                    .map(|kept| kept.reached.clone());
                 let was_reused = reused.is_some();
                 let list = reused.unwrap_or_else(|| {
                     let digest = key.digest;
@@ -3813,7 +3784,7 @@ mod tests {
                         &BTreeSet::new(),
                         Outside::new(Vec::new(), Vec::new()),
                     );
-                    Arc::clone(&session.bodies[&digest].1.reached)
+                    session.bodies[&digest].1.reached.clone()
                 });
                 reached.push((was_reused, list));
             }
@@ -3830,7 +3801,10 @@ mod tests {
             "f is reused, g lowered"
         );
         assert!(
-            Arc::ptr_eq(&again[0].1, &again[1].1),
+            std::sync::Arc::ptr_eq(
+                again[0].1.list().expect("a list in memory"),
+                again[1].1.list().expect("a list in memory")
+            ),
             "the reused body and the fresh one share one list"
         );
         let wider = resolve(&text("i64"));
@@ -4151,7 +4125,7 @@ mod tests {
                 outside: Outside::new(Vec::new(), vec![super::Read::expansion(read.clone(), text)]),
                 looked: Box::default(),
                 origins: super::Origins::default(),
-                reached: Arc::default(),
+                reached: crate::interface::Lookups::default(),
             },
         );
         assert!(checks.reuse((&program, source), key, &models).is_some());

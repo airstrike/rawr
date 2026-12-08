@@ -546,10 +546,7 @@ pub struct Keys(std::collections::BTreeMap<String, Read>);
 /// What one source's kept results read (`Keys`): their inputs, and the
 /// lookups its lowering's and its readings' names made.
 #[cfg(feature = "rust-import")]
-type Read = (
-    [super::parts::Parts; 3],
-    [std::sync::Arc<[super::interface::Lookup]>; 2],
-);
+type Read = ([super::parts::Parts; 3], [super::interface::Lookups; 2]);
 
 #[cfg(feature = "rust-import")]
 impl Keys {
@@ -680,9 +677,12 @@ impl Keys {
                     .zip(after)
                     .filter_map(|(before, after)| before.first_difference(after))
                     .map(|input| input.to_string())
-                    .chain(looked.iter().zip(looks).filter_map(|(looked, looks)| {
-                        super::interface::Lookup::changed(looked, looks)
-                    }))
+                    .chain(
+                        looked
+                            .iter()
+                            .zip(looks)
+                            .filter_map(|(looked, looks)| looked.changed(looks)),
+                    )
                     .collect::<Vec<_>>();
                 (!differ.is_empty()).then(|| (identity.clone(), differ))
             })
