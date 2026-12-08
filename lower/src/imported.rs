@@ -2404,12 +2404,18 @@ pub trait Sourcing {
     }
 
     /// Each crate type the runner's earlier successful compiles joined as
-    /// a piece, by its path: each round needs it as a [`Need::Type`], so
-    /// a save that stops naming it still declares it in the form it ran
-    /// in, as a live value of it needs (D1165.1, D1165.4).
+    /// a piece whose piece this compile couldn't join before its reveal,
+    /// by its path: each round needs it as a [`Need::Type`], so a save
+    /// that stops naming it still declares it, as a live value of it
+    /// needs (D1165.1).
     fn carried(&self) -> &[ImmutableString] {
         &[]
     }
+
+    /// The program admitted the piece [`Self::piece`] last gave: the
+    /// runner carries it once the compile succeeds, and its later
+    /// compiles join it before their reveals (D1165.1, D1165.4).
+    fn admitted(&self) {}
 
     /// The piece of its crate module's program module that declares what
     /// `need` runs from source, for `program`, which declares nothing of
@@ -3301,7 +3307,10 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     continue;
                 };
                 match program.append_piece(piece, &models.host) {
-                    Ok(items) => appended.extend(items),
+                    Ok(items) => {
+                        sourcing.admitted();
+                        appended.extend(items);
+                    }
                     Err(refused) => {
                         if rawr_resolve::miss::verbose() {
                             eprintln!(

@@ -342,14 +342,22 @@ fn lower<A: host::ImportAllocation, T>(
             .as_ref()
             .and_then(|scope| scope.piece(engine, source, piece))
     };
+    // What the runner's earlier compiles joined is the program's from its
+    // start, where it ran (D1165.1, D1165.4).
     #[cfg(not(target_arch = "wasm32"))]
-    let boundary = boundary.map(|boundary| {
-        let carried = cache
-            .as_deref()
-            .map(|cache| cache.pieces().to_vec())
-            .unwrap_or_default();
-        boundary.with_pieces(&pieces).with_carried(carried)
-    });
+    let mut program = program;
+    #[cfg(not(target_arch = "wasm32"))]
+    let unjoined = match (cache.as_deref(), boundary.is_some()) {
+        (Some(cache), true) => crate::crate_source::interpreted::Joined::join(
+            cache.pieces(),
+            &mut program,
+            &pieces,
+            engine.host_registry(),
+        ),
+        _ => Vec::new(),
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let boundary = boundary.map(|boundary| boundary.with_pieces(&pieces).with_carried(unjoined));
     #[cfg(not(target_arch = "wasm32"))]
     let sourcing = boundary
         .as_ref()

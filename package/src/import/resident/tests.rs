@@ -3356,3 +3356,69 @@ fn a_type_a_piece_joined_stays_in_the_runner_s_later_generations() {
         "the runner carries the joined `Boxed`: {saved}"
     );
 }
+
+/// A save after one whose piece joined a crate type compiles with the
+/// piece already in its program (D1165.1, D1165.4, #2698): the piece's
+/// source is where the first save's reveal appended it and holds what it
+/// held then, so the second save joins nothing, compiles what the first
+/// did, and a same-length body edit after it replays its reveal.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_save_after_a_join_starts_with_the_joined_piece_and_replays_a_body_edit() {
+    let growing = Growing::with_twice(
+        "carried-start",
+        "// rawr\nfn main() {}\n",
+        "(value.clone(), value)",
+    );
+    std::fs::write(
+        growing.root.join("parts/src/boxes.rs"),
+        format!("{BOXED}{SHOWN}"),
+    )
+    .unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "pub fn shown<S: Clone>(shape: S) -> i64 { let _ = shape.clone(); 7 }\n",
+    )
+    .unwrap();
+    let held = "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::shown;\n\
+                fn kept<T: Clone>(value: T) -> T { value }\n\
+                fn main() { let boxed: Boxed<i64> = Boxed::new(1i64); let _ = shown(kept(boxed)); }\n";
+    let carrier = holding_shown(&growing, held);
+    let joined = |count: u8| {
+        format!(
+            "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::shown;\n\
+             fn kept<T: Clone>(value: T) -> T {{ value }}\n\
+             fn main() {{\n    let boxed: Boxed<i64> = Boxed::new(1i64);\n    \
+             let _ = shown(kept(boxed));\n    \
+             let _ = shown(Boxed::new({count}u8));\n}}\n"
+        )
+    };
+    std::fs::write(growing.root.join("src/main.rs"), joined(2)).unwrap();
+    let owner = Owner::new(
+        Growing::engine_showing(),
+        account::Native::transform(
+            rawr_import_model::runner::manifest::Carrier::transform(&carrier)
+                .expect("the fixture carrier reads"),
+        ),
+    );
+    let mut cache = Cache::new();
+    let (first, _) = grown(&owner, &mut cache, &growing);
+    assert!(
+        first.contains("__rawr_crate__parts__boxes::Boxed"),
+        "`Boxed<u8>` joins as a piece: {first}"
+    );
+    assert!(!cache.pieces().is_empty(), "the runner carries the piece");
+    let (again, _) = grown(&owner, &mut cache, &growing);
+    assert!(
+        cache.joined_pieces().is_empty(),
+        "the second save's program holds the piece from its start: it joins nothing"
+    );
+    assert_eq!(again, first, "the piece keeps the form and place it ran in");
+    std::fs::write(growing.root.join("src/main.rs"), joined(3)).unwrap();
+    let _ = grown(&owner, &mut cache, &growing);
+    assert_eq!(
+        cache.lowerings().revealing(),
+        Some(&rawr_lower::Revealing::Replayed),
+        "a same-length body edit replays the second save's reveal"
+    );
+}

@@ -507,6 +507,7 @@ pub(crate) struct Scope<'a>(RefCell<Resolver<'a>>);
 /// item and the module's `use` items at their places, and the glob of the
 /// crate module after them (`crate_source::interpreted::piece`).
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+#[derive(Clone)]
 pub(crate) struct PieceText {
     /// The program module of the crate module.
     pub(crate) module: ImmutableString,

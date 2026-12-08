@@ -299,12 +299,75 @@ pub(crate) struct Boundary<'a> {
     configuration: std::cell::OnceCell<Option<Configuration>>,
     /// What the compile reads of its crates' template rows (D1188.1).
     templates: super::template::save::Save,
-    /// Each crate type a piece joined the compile with, by its path,
-    /// which a runner whose compile succeeds carries (D1165.1).
-    joined: std::cell::RefCell<Vec<ImmutableString>>,
-    /// Each crate type the runner's earlier compiles joined as a piece,
-    /// by its path, which this compile joins again (`Sourcing::carried`).
+    /// The piece last resolved for the reveal, which joins `joined` once
+    /// the program admits it (`Sourcing::admitted`).
+    building: std::cell::RefCell<Option<Joined>>,
+    /// Each piece the program admitted, in order, which a runner whose
+    /// compile succeeds carries (D1165.1).
+    joined: std::cell::RefCell<Vec<Joined>>,
+    /// Each crate type the runner carries whose piece this compile couldn't
+    /// join at its start, by its path, which its reveal joins again
+    /// (`Sourcing::carried`).
     carried: Vec<ImmutableString>,
+}
+
+/// A piece a runner's successful compile joined (D1186.3, D1187.3), which
+/// each of its later compiles joins before its reveal: at the place it
+/// ran and in the form it ran in, so a live value of a type it declares
+/// keeps its type, and a save's program matches the last one's
+/// (D1165.1, D1165.4).
+#[derive(Clone)]
+pub(crate) struct Joined {
+    text: crate::resolution::PieceText,
+    /// The crate type it joined for, by its path, which a compile that
+    /// can't join the piece at its start needs again (`Sourcing::carried`).
+    ty: Option<ImmutableString>,
+}
+
+impl Joined {
+    /// Whether `other` is a piece of the same item of the same module.
+    fn same(&self, other: &Self) -> bool {
+        self.text.identity == other.text.identity && self.text.module == other.text.module
+    }
+
+    /// `carried` with `joined` after it, each one of the same item as one
+    /// of `joined` left out: a piece a compile joined again replaces the
+    /// one it couldn't join.
+    pub(crate) fn carry(carried: &mut Vec<Self>, joined: &[Self]) {
+        carried.retain(|piece| !joined.iter().any(|other| piece.same(other)));
+        carried.extend(joined.iter().cloned());
+    }
+
+    /// Join each of `carried`, in order, to `program` before its reveal,
+    /// each resolved by `pieces` as the program's next source and checked
+    /// by `Program::append_piece` against `host` (D1187.3): what the
+    /// runner's earlier compiles joined is the program's from its start,
+    /// at the places it ran (D1165.4). The crate type of each piece the
+    /// program refuses, as one whose items it now declares, by its path,
+    /// for the reveal to join again.
+    pub(crate) fn join(
+        carried: &[Self],
+        program: &mut rawr_resolve::Program,
+        pieces: &Pieces<'_>,
+        host: &rawr_runtime::host::Registry,
+    ) -> Vec<ImmutableString> {
+        let mut unjoined = Vec::new();
+        for joined in carried {
+            let source = crate::source::Id::from_index(program.source().len());
+            let admitted = pieces(source, joined.text.clone())
+                .is_some_and(|piece| program.append_piece(piece, host).is_ok());
+            if !admitted {
+                if rawr_resolve::miss::verbose() {
+                    eprintln!(
+                        "rawr: the carried piece of `{}` doesn't join the program at its start",
+                        joined.text.identity
+                    );
+                }
+                unjoined.extend(joined.ty.clone());
+            }
+        }
+        unjoined
+    }
 }
 
 impl<'a> Boundary<'a> {
@@ -322,23 +385,40 @@ impl<'a> Boundary<'a> {
             registry,
             configuration: std::cell::OnceCell::new(),
             templates: super::template::save::Save::default(),
+            building: std::cell::RefCell::default(),
             joined: std::cell::RefCell::default(),
             carried: Vec::new(),
         }
     }
 
-    /// The boundary of a compile that joins `carried` again, the crate
-    /// types the runner's earlier compiles joined as pieces (D1165.1).
+    /// The boundary of a compile whose reveal joins `carried` again, the
+    /// crate types the runner carries whose pieces didn't join the program
+    /// at its start ([`Joined::join`]).
     pub(crate) fn with_carried(self, carried: Vec<ImmutableString>) -> Self {
         Self { carried, ..self }
     }
 
-    /// Each crate type a piece joined the compile with, by its path: a
-    /// crate item run from source belongs to the runner, so a later save
-    /// that stops naming the type still joins it, as a live value of it
-    /// needs (D1165.1).
-    pub(crate) fn joined(&self) -> Vec<ImmutableString> {
+    /// Each piece the program admitted, in order: a crate item run from
+    /// source belongs to the runner, so a later save joins it at its
+    /// start, as a live value of a type it declares needs (D1165.1).
+    pub(crate) fn joined(&self) -> Vec<Joined> {
         self.joined.take()
+    }
+
+    /// `text` resolved by `pieces` as the program's next source, `source`,
+    /// kept as the piece the reveal is building, for the crate type `ty`
+    /// when it joins for one, which joins `joined` once the program admits
+    /// it.
+    fn build(
+        &self,
+        pieces: &Pieces<'_>,
+        source: crate::source::Id,
+        text: crate::resolution::PieceText,
+        ty: Option<ImmutableString>,
+    ) -> Option<rawr_resolve::append::Piece> {
+        let built = pieces(source, text.clone());
+        *self.building.borrow_mut() = built.as_ref().map(|_| Joined { text, ty });
+        built
     }
 
     /// This boundary, appending each piece the reveal needs through
@@ -448,8 +528,8 @@ impl<'a> Boundary<'a> {
             .copied()
             .collect();
         let module = configuration.module_path(&item, &path);
-        self.joined.borrow_mut().push(path.join("::").into());
-        pieces(
+        self.build(
+            pieces,
             crate::source::Id::from_index(program.source().len()),
             crate::resolution::PieceText {
                 module: declaring,
@@ -460,6 +540,7 @@ impl<'a> Boundary<'a> {
                 identity: format!("{}#{}", item.file.display(), name),
                 text: piece(&text, program_module.path(), &declares),
             },
+            Some(path.join("::").into()),
         )
     }
 
@@ -534,6 +615,12 @@ impl rawr_lower::Sourcing for Boundary<'_> {
 
     fn carried(&self) -> &[ImmutableString] {
         &self.carried
+    }
+
+    fn admitted(&self) {
+        if let Some(joined) = self.building.take() {
+            self.joined.borrow_mut().push(joined);
+        }
     }
 
     fn erased(
@@ -733,7 +820,8 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             piece.push_str(&member.function);
             piece.push('\n');
         }
-        pieces(
+        self.build(
+            pieces,
             crate::source::Id::from_index(program.source().len()),
             crate::resolution::PieceText {
                 module: declaring,
@@ -744,6 +832,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                 identity: format!("{}#{}", item.file.display(), item.canonical.name),
                 text: piece,
             },
+            None,
         )
     }
 }

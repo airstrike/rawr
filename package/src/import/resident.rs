@@ -37,13 +37,14 @@ pub struct Cache {
     /// What the last compile's load ran from source, carried once that
     /// compile succeeds.
     loaded: Option<crate::crate_source::Carried>,
-    /// Each crate type a piece joined the runner's successful compiles
-    /// with, by its path, which each later compile joins as a piece again
-    /// where its program doesn't declare it (D1165.1, D1186 (d)).
-    pieces: Vec<rawr_runtime::ImmutableString>,
-    /// Those the last compile's pieces joined, carried once that compile
-    /// succeeds.
-    joined: Vec<rawr_runtime::ImmutableString>,
+    /// Each piece the runner's successful compiles joined, in order, which
+    /// each later compile joins before its reveal (D1165.1, D1165.4,
+    /// D1186 (d)).
+    #[cfg(not(target_arch = "wasm32"))]
+    pieces: Vec<crate::crate_source::interpreted::Joined>,
+    /// Those the last compile joined, carried once that compile succeeds.
+    #[cfg(not(target_arch = "wasm32"))]
+    joined: Vec<crate::crate_source::interpreted::Joined>,
     /// The running build a compile's rounds are for, whose carrier their
     /// loads read the first uses of crate types against (D1187.5), lent
     /// for those rounds alone.
@@ -299,7 +300,9 @@ impl Cache {
             answers: rawr_resolve::project::cargo::Answers::new(),
             carried: crate::crate_source::Carried::default(),
             loaded: None,
+            #[cfg(not(target_arch = "wasm32"))]
             pieces: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             joined: Vec::new(),
             native: None,
             graph: None,
@@ -326,7 +329,9 @@ impl Cache {
             answers: rawr_resolve::project::cargo::Answers::new(),
             carried: crate::crate_source::Carried::default(),
             loaded: None,
+            #[cfg(not(target_arch = "wasm32"))]
             pieces: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             joined: Vec::new(),
             native: None,
             graph: None,
@@ -408,28 +413,35 @@ impl Cache {
         Ok(graph)
     }
 
-    /// Each crate type a piece joined the runner's successful compiles
-    /// with, by its path: a later compile joins it again where its program
-    /// doesn't declare it, as a live value of it needs, in the form it
-    /// ran in (D1165.1, D1165.4).
+    /// Each piece the runner's successful compiles joined, in order: a
+    /// later compile joins each before its reveal, where it ran and in
+    /// the form it ran in, as a live value of a type it declares needs
+    /// (D1165.1, D1165.4).
+    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
-    pub(crate) fn pieces(&self) -> &[rawr_runtime::ImmutableString] {
+    pub(crate) fn pieces(&self) -> &[crate::crate_source::interpreted::Joined] {
         &self.pieces
     }
 
-    /// Keep `types`, the crate types the last compile's pieces joined, by
-    /// their paths, to carry once the compile succeeds (D1165.1).
-    pub(crate) fn joined(&mut self, types: Vec<rawr_runtime::ImmutableString>) {
-        self.joined = types;
+    /// Keep `pieces`, those the last compile joined, to carry once the
+    /// compile succeeds (D1165.1).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn joined(&mut self, pieces: Vec<crate::crate_source::interpreted::Joined>) {
+        self.joined = pieces;
+    }
+
+    /// The pieces the last compile joined in its reveal (#2698).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn joined_pieces(&self) -> &[crate::crate_source::interpreted::Joined] {
+        &self.joined
     }
 
     /// Carry what the last compile's load ran from source to the
     /// runner's next compiles, now that the compile succeeded (D1165.1).
     pub(crate) fn carry(&mut self) {
         self.lowerings.carry();
-        self.pieces.append(&mut self.joined);
-        self.pieces.sort();
-        self.pieces.dedup();
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::crate_source::interpreted::Joined::carry(&mut self.pieces, &self.joined);
         if let Some(loaded) = self.loaded.take() {
             let carried = std::mem::take(&mut self.carried);
             self.carried = carried.union(&loaded);
