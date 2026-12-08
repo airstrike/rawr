@@ -5,6 +5,9 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 ## Unreleased
 
 - The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors.
+
+## 0.5.26 (2026-12-08)
+
 - A save that first uses crate code the running build holds no native code for takes effect in that save's own compile. Each crate use is decided per instance by one verdict the check and the runner share (D1186). The crate functions, methods and types it needs join the compile as checked pieces (D1187), so a save no longer climbs growth rounds that each compiled the program again. The pieces a save joined stay in the program for later saves. (#2721; part of #2698)
 - On a release build, a save to iced's counter app swaps in place in under 2 s with its state kept. A first `container(..)` takes 1.5 s, down from 12.6 s. A padding change takes 0.6 s, a swap to a row 0.5 s and a nested container 0.7 s. Kept results are now cheap to reuse: each holds one digest of the declarations it reached, part lowerings are kept per key, and a growth round extends the interface rather than rebuilding it. (#2722; part of #2698)
 - Each crate generic keeps a key-pure template row in rawr's home: its fragment, its paths resolved to canonical identities, and the calls rustc recorded for it (D1188). A save's first use of a chain of crate generics joins the whole chain in one batch along those typed calls. (#2723; part of #2698)

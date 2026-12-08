@@ -1,7 +1,7 @@
 {
   "repo": "airstrike/rawr",
   "updated": "2026-12-08",
-  "version": "0.5.25",
+  "version": "0.5.26",
   "examples": {
     "running": 55,
     "total": 56,
@@ -9,17 +9,19 @@
   },
   "changelog": {
     "intro": ["Each merge to main bumps the patch version. A minor version marks a milestone."],
-    "unreleased": {
-      "notes": ["The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors."],
-      "entries": [
-        {"text":"A save that first uses crate code the running build holds no native code for takes effect in that save's own compile. Each crate use is decided per instance by one verdict the check and the runner share (D1186). The crate functions, methods and types it needs join the compile as checked pieces (D1187), so a save no longer climbs growth rounds that each compiled the program again. The pieces a save joined stay in the program for later saves.","issues":[2721],"refs":[2698]},
-        {"text":"On a release build, a save to iced's counter app swaps in place in under 2 s with its state kept. A first `container(..)` takes 1.5 s, down from 12.6 s. A padding change takes 0.6 s, a swap to a row 0.5 s and a nested container 0.7 s. Kept results are now cheap to reuse: each holds one digest of the declarations it reached, part lowerings are kept per key, and a growth round extends the interface rather than rebuilding it.","issues":[2722],"refs":[2698]},
-        {"text":"Each crate generic keeps a key-pure template row in rawr's home: its fragment, its paths resolved to canonical identities, and the calls rustc recorded for it (D1188). A save's first use of a chain of crate generics joins the whole chain in one batch along those typed calls.","issues":[2723],"refs":[2698]},
-        {"text":"A runner no longer spins at startup digesting a reveal's outputs: they are hashed by structure rather than written out. A program on iced used to sit at full CPU for half an hour before its first save.","issues":[2724],"refs":[2698]},
-        {"text":"`RAWR_VERBOSE=1` names each crate piece a save's compile joins and prints one summary line of crate-use verdicts per pass. `RAWR_TRACE_USES=1` prints one line per use.","issues":[2725],"refs":[2698]}
-      ]
-    },
+    "unreleased": {"notes":["The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors."],"entries":[]},
     "releases": [
+      {
+        "version": "0.5.26",
+        "date": "2026-12-08",
+        "entries": [
+          {"text":"A save that first uses crate code the running build holds no native code for takes effect in that save's own compile. Each crate use is decided per instance by one verdict the check and the runner share (D1186). The crate functions, methods and types it needs join the compile as checked pieces (D1187), so a save no longer climbs growth rounds that each compiled the program again. The pieces a save joined stay in the program for later saves.","issues":[2721],"refs":[2698]},
+          {"text":"On a release build, a save to iced's counter app swaps in place in under 2 s with its state kept. A first `container(..)` takes 1.5 s, down from 12.6 s. A padding change takes 0.6 s, a swap to a row 0.5 s and a nested container 0.7 s. Kept results are now cheap to reuse: each holds one digest of the declarations it reached, part lowerings are kept per key, and a growth round extends the interface rather than rebuilding it.","issues":[2722],"refs":[2698]},
+          {"text":"Each crate generic keeps a key-pure template row in rawr's home: its fragment, its paths resolved to canonical identities, and the calls rustc recorded for it (D1188). A save's first use of a chain of crate generics joins the whole chain in one batch along those typed calls.","issues":[2723],"refs":[2698]},
+          {"text":"A runner no longer spins at startup digesting a reveal's outputs: they are hashed by structure rather than written out. A program on iced used to sit at full CPU for half an hour before its first save.","issues":[2724],"refs":[2698]},
+          {"text":"`RAWR_VERBOSE=1` names each crate piece a save's compile joins and prints one summary line of crate-use verdicts per pass. `RAWR_TRACE_USES=1` prints one line per use.","issues":[2725],"refs":[2698]}
+        ]
+      },
       {
         "version": "0.5.25",
         "date": "2026-12-06",
@@ -6658,11 +6660,11 @@
     {"issue":2718,"title":"Keep a project's remembered crate demand when its Rust side fails to lay out","state":"closed","category":"Importer","release":"0.5.25"},
     {"issue":2719,"title":"rawr-package's hidden items that other crates call","state":"open","category":"Health"},
     {"issue":2720,"title":"The event-mapper projection format nothing produces","state":"open","category":"Health"},
-    {"issue":2721,"title":"A first use of crate code takes effect in one compile","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2722,"title":"Saves on iced's counter swap in under 2 s","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2723,"title":"Crate template facts kept per crate","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2724,"title":"A runner's start no longer spins on large crate types","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2725,"title":"RAWR_VERBOSE names the pieces a save joins","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2721,"title":"A first use of crate code takes effect in one compile","state":"closed","category":"Hot reload of a marked `main` (D555)","release":"0.5.26"},
+    {"issue":2722,"title":"Saves on iced's counter swap in under 2 s","state":"closed","category":"Hot reload of a marked `main` (D555)","release":"0.5.26"},
+    {"issue":2723,"title":"Crate template facts kept per crate","state":"closed","category":"Hot reload of a marked `main` (D555)","release":"0.5.26"},
+    {"issue":2724,"title":"A runner's start no longer spins on large crate types","state":"closed","category":"Hot reload of a marked `main` (D555)","release":"0.5.26"},
+    {"issue":2725,"title":"RAWR_VERBOSE names the pieces a save joins","state":"closed","category":"Hot reload of a marked `main` (D555)","release":"0.5.26"},
     {"issue":2726,"title":"Crossing: a boxed container's private Text literal is refused","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2727,"title":"Crossing: a module beside a function refuses Button::pressing","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2728,"title":"Crossing: a crate generic's Debug builds a private Units","state":"open","category":"Hot reload of a marked `main` (D555)"},
@@ -8768,7 +8770,12 @@
             {"number":1918,"title":"inboard's first text frame after a swap or a restart draws the right layout with the wrong glyphs","state":"retired"},
             {"number":2036,"title":"islands::saves_of_a_marked_file_reach_the_running_program_and_an_error_names_its_line fails on main","state":"closed"},
             {"number":2045,"title":"rawr-import's integration suite leaves about 48 GB of scratch in target/tmp","state":"closed"},
-            {"number":2051,"title":"rawr-import's own integration suite failed 14 of 71 tests on main","state":"closed"}
+            {"number":2051,"title":"rawr-import's own integration suite failed 14 of 71 tests on main","state":"closed"},
+            {"number":2721,"title":"A first use of crate code takes effect in one compile","state":"closed"},
+            {"number":2722,"title":"Saves on iced's counter swap in under 2 s","state":"closed"},
+            {"number":2723,"title":"Crate template facts kept per crate","state":"closed"},
+            {"number":2724,"title":"A runner's start no longer spins on large crate types","state":"closed"},
+            {"number":2725,"title":"RAWR_VERBOSE names the pieces a save joins","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8776,7 +8783,7 @@
           "id": "save-in-place",
           "name": "Save: re-lower only what changed",
           "start": 80,
-          "size": 1.7,
+          "size": 1.5,
           "state": "now",
           "note": "On iced's counter (M1, release, 2026-12-08): a first `container(..)` swaps in 1.5 s, a padding change in 0.6 s, a swap to a row in 0.5 s and a nested container in 0.7 s, each with state kept (D1186-D1188). On inboard (0.3.213): a body edit is on screen in 0.98 s, and a field change to a type native code holds restarts with no native build and settles in 2.5-2.9 s (#1755, #1865).",
           "issues": [
@@ -8824,12 +8831,7 @@
             {"number":2729,"title":"Crossing: an associated type change a live crate loop reads swaps","state":"open"},
             {"number":2730,"title":"Crossing: a generic helper of an unopened module misses Label's construction","state":"open"},
             {"number":2731,"title":"A joining piece's fresh walks share closures; kept walks remap cheaply","state":"open"},
-            {"number":2732,"title":"A crate type's first use builds its whole lowered template (D1188.4)","state":"open"},
-            {"number":2721,"title":"A first use of crate code takes effect in one compile","state":"open"},
-            {"number":2722,"title":"Saves on iced's counter swap in under 2 s","state":"open"},
-            {"number":2723,"title":"Crate template facts kept per crate","state":"open"},
-            {"number":2724,"title":"A runner's start no longer spins on large crate types","state":"open"},
-            {"number":2725,"title":"RAWR_VERBOSE names the pieces a save joins","state":"open"}
+            {"number":2732,"title":"A crate type's first use builds its whole lowered template (D1188.4)","state":"open"}
           ],
           "milestone": "0.6"
         },

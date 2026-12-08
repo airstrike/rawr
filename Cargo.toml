@@ -57,7 +57,7 @@ winit = "0.30"
 
 [package]
 name = "rawr"
-version = "0.5.25"
+version = "0.5.26"
 rust-version = "1.95.0"
 edition = "2024"
 autobenches = false
@@ -75,13 +75,13 @@ categories = ["development-tools", "parser-implementations"]
 # rawr's runtime, without its default features: `default` turns them on, and
 # a runner's manifest, which turns `default` off, keeps hashing at a
 # compile-time random number.
-rawr_runtime = { package = "rawr-runtime", version = "0.5.25", path = "runtime", default-features = false }
+rawr_runtime = { package = "rawr-runtime", version = "0.5.26", path = "runtime", default-features = false }
 # Name resolution and checking of one program, and the compile error.
-rawr_resolve = { package = "rawr-resolve", version = "0.5.25", path = "resolve" }
+rawr_resolve = { package = "rawr-resolve", version = "0.5.26", path = "resolve" }
 # The nominal lowering of a resolved program.
-rawr_lower = { package = "rawr-lower", version = "0.5.25", path = "lower" }
+rawr_lower = { package = "rawr-lower", version = "0.5.26", path = "lower" }
 # Packages, imports, the compile pipeline and the compile API.
-rawr_package = { package = "rawr-package", version = "0.5.25", path = "package" }
+rawr_package = { package = "rawr-package", version = "0.5.26", path = "package" }
 # A project's runner links this crate beside the project's own crates, and any
 # feature added here makes a second smallvec, with every crate above it.
 smallvec = { version = "1.7.0", default-features = false }

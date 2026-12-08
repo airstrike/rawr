@@ -1,6 +1,6 @@
 [package]
 name = "rawr-resolve"
-version = "0.5.25"
+version = "0.5.26"
 rust-version = "1.95.0"
 edition = "2024"
 authors = ["Andy Terra"]
@@ -19,7 +19,7 @@ links = "rawr_resolve"
 # rawr's runtime, without its default features: rawr's `default` turns them
 # on, and a runner's manifest, which turns it off, keeps hashing at a
 # compile-time random number.
-rawr_runtime = { package = "rawr-runtime", version = "0.5.25", path = "../runtime", default-features = false }
+rawr_runtime = { package = "rawr-runtime", version = "0.5.26", path = "../runtime", default-features = false }
 rawr_import_vocabulary = { package = "rawr-import-vocabulary", path = "../importer/vocabulary", optional = true }
 rawr_identity = { package = "rawr-identity", path = "../identity", optional = true }
 # A project's runner links this crate beside the project's own crates, and any
