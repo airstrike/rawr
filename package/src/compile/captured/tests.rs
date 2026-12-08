@@ -632,6 +632,67 @@ pub fn main() {{ let _ = shown(); }}
     );
 }
 
+/// A reveal of an opaque output binds no crate trait instance: it keeps
+/// the output alone and drops its uses, and the lowering that keeps them
+/// binds them. A later runner, whose thread holds no cell, reuses the kept
+/// lowering of the opaque function on a save that edits another body, so
+/// the save binds nothing, where its reveal bound `Shape<Message>`'s
+/// instance only to fill the cell (M1's edit2, #2698).
+#[test]
+fn an_opaque_reveal_binds_no_trait_instance() {
+    let mut engine = Engine::new();
+    engine.register_host_facade(shapes_facade()).unwrap();
+    let source = |label: &str| {
+        format!(
+            r#"
+#[derive(Clone)] enum Message {{ Tick }}
+#[derive(Clone)] struct Circle;
+impl shapes::Shape<Message> for Circle {{}}
+fn shown() -> impl shapes::Shape<Message> {{ let _: shapes::Boxed<Message> = shapes::Shape::boxed(Circle); Circle }}
+pub fn main() {{ let _ = "{label}"; let _ = shown(); }}
+"#
+        )
+    };
+    let mut cache = crate::import::resident::Cache::new();
+    let compile = |label: &str, cache: &mut crate::import::resident::Cache| {
+        let mut allocation = host::TestImportAllocation::default();
+        let output = Output::transform_plain(
+            crate::Compiler::new(&engine),
+            &snapshot(&source(label)),
+            &mut allocation,
+            Some(cache),
+        )
+        .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
+        let mut paths = output
+            .imported
+            .uses
+            .iter()
+            .map(|used| (used.path.to_string(), used.types.clone()))
+            .collect::<Vec<_>>();
+        paths.sort();
+        paths
+    };
+    let before = cache.instances_bound();
+    let started = compile("Foo", &mut cache);
+    assert_eq!(
+        cache.instances_bound() - before,
+        1,
+        "the start's lowering binds Shape<Message> once"
+    );
+    rawr_lower::fixtures::forget_kept_cells();
+    let before = cache.instances_bound();
+    assert_eq!(
+        compile("Bar", &mut cache),
+        started,
+        "the save keeps the opaque function's uses"
+    );
+    assert_eq!(
+        cache.instances_bound() - before,
+        0,
+        "the save's reveal binds no instance"
+    );
+}
+
 #[derive(Clone)]
 struct Triangle;
 
@@ -968,26 +1029,28 @@ fn opaque_save(ahead: bool) -> (String, Uses, bool, Vec<String>, String) {
     .unwrap()
 }
 
-/// A save's reveal of an opaque body binds what the body's calls prove,
-/// as the executable's lowering does, never the inventory of every impl
-/// that fits (#2698): revealing `made`, which boxes `Disc`, binds no
-/// member of `Square`'s or `Boxed`'s impl, and the save lowers, uses and
-/// is admitted by a build without them as when its reveal bound the
-/// whole inventory. The planner reads that inventory after the save as
-/// it does on a thread of its own.
+/// A save of an opaque body binds what the body's calls prove, as the
+/// executable's lowering does, never the inventory of every impl that
+/// fits (#2698): its reveal, which drops its uses, binds nothing,
+/// whatever it reads for, so a reveal that reads as the native build's
+/// plan's leaves the cells the lowering's alone. Saving `made`, which
+/// boxes `Disc`, binds no member of `Square`'s or `Boxed`'s impl, and the
+/// save lowers, uses and is admitted by a build without them either way.
+/// The planner reads that inventory after the save as it does on a
+/// thread of its own.
 #[test]
-fn a_saves_reveal_of_an_opaque_body_binds_what_its_calls_prove() {
+fn a_saves_opaque_body_binds_what_its_calls_prove() {
     let (lowered, uses, admitted, cells, plan) = opaque_save(false);
     let (inventory_lowered, inventory_uses, inventory_admitted, inventory_cells, _) =
         opaque_save(true);
     let other = |path: &String| path == "shapes::Square::boxed" || path == "shapes::Boxed::paint";
     assert!(
-        inventory_cells.iter().any(other),
-        "a reveal that reads as the plan's binds the inventory: {inventory_cells:?}"
-    );
-    assert!(
         !cells.iter().any(other),
-        "the save's reveal binds no other impl's member: {cells:?}"
+        "the save binds no other impl's member: {cells:?}"
+    );
+    assert_eq!(
+        inventory_cells, cells,
+        "a reveal that reads as the plan's binds nothing more"
     );
     assert_eq!(
         (lowered, uses, admitted),

@@ -118,7 +118,14 @@ impl Parser<'_> {
                 (member, arguments),
                 span,
             );
-        } else if !self.collecting_instances {
+        } else if !self.collecting_instances && self.revealing.is_none() {
+            // A reveal of an opaque output keeps its output alone and
+            // drops its uses, so it binds no instance: the lowering that
+            // keeps its uses binds them, from the cell where one holds.
+            // Binding there filled only the cell, and on a save whose
+            // lowerings all hit their kept parts it bound a trait's whole
+            // inventory for nothing (#2698).
+            //
             // Another call at the same arguments and proof, as each child
             // `column!` boxes, binds what the first bound: once is enough.
             // The arguments are compared as types, never by name: two
@@ -1717,6 +1724,13 @@ pub fn mark_kept_cells(mark: &str) -> usize {
         }
         cells.by.len()
     })
+}
+
+/// Forget the cells this thread's compiles made, as a later runner's
+/// thread starts with none while the lowerings it reads from disk hold.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn forget_kept_cells() {
+    CELLS.with_borrow_mut(|cells| cells.by.clear());
 }
 
 /// The path of each use the cells this thread's compiles keep bind,
