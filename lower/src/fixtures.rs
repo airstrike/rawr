@@ -408,6 +408,19 @@ impl Interfaces {
     pub fn kept(&self) -> Vec<String> {
         self.0.kept().iter().map(ToString::to_string).collect()
     }
+
+    /// How many walks the last interface grew, and how many sets of new
+    /// declarations it walked the closure of for them, once per set
+    /// whatever the number of walks that see it.
+    pub fn grown(&self) -> (usize, usize) {
+        self.0.grown()
+    }
+
+    /// How many walks the last interface's sums read whole, rather than
+    /// from what the one before read of them.
+    pub fn summed(&self) -> usize {
+        self.0.summed()
+    }
 }
 
 /// An interface's base of a program, kept to be extended to the program a

@@ -3258,6 +3258,85 @@ pub fn level(gauge: &Gauge) -> f64 {
         assert_eq!(save(Some(GAUGE), &main), Vec::<String>::new());
     }
 
+    /// The program of `MAIN`, `shapes` and `paint`, each of the two asking
+    /// `full`, a local alone, when `asking` names it, saved without
+    /// `gauge` twice and then with it joining: which sources its last
+    /// interface walked again, how many walks it grew, how many sets of
+    /// new declarations it walked the closure of, and how many walks its
+    /// sums read whole. `gauge` declares `Gauge::full`, a member any call
+    /// reaches. Each interface is the one built afresh.
+    fn joining_full(asking: &[&str]) -> (Vec<String>, (usize, usize), usize) {
+        let engine = Engine::new();
+        let mut kept = (
+            Resolutions::new(),
+            rawr_lower::fixtures::Interfaces::default(),
+        );
+        let main = MAIN.replace("mod shapes;\n", "mod shapes;\nmod gauge;\n");
+        let shapes = if asking.contains(&"shapes") {
+            SHAPES.replace(
+                "    circle.radius * circle.radius\n",
+                "    let full = circle.radius * circle.radius;\n    full\n",
+            )
+        } else {
+            SHAPES.to_owned()
+        };
+        let paint = if asking.contains(&"paint") {
+            PAINT.replace(
+                "    circle.radius\n",
+                "    let full = circle.radius;\n    full\n",
+            )
+        } else {
+            PAINT.to_owned()
+        };
+        let mut save = |gauge: Option<&str>, main: &str| {
+            let files = [
+                ("main.rs", main),
+                ("shapes.rs", shapes.as_str()),
+                ("paint.rs", paint.as_str()),
+            ];
+            let files = files
+                .into_iter()
+                .chain(gauge.map(|gauge| ("gauge.rs", gauge)));
+            walked_again_of(
+                &engine,
+                (&mut kept.0, &mut kept.1),
+                &files.collect::<Vec<_>>(),
+                &[],
+            )
+        };
+        save(None, MAIN);
+        save(None, MAIN);
+        let walked = save(Some(GAUGE), &main);
+        (walked, kept.1.grown(), kept.1.summed())
+    }
+
+    /// Two walks that see the same new declaration when a module joins
+    /// share what it reaches, walked once (#2698): `paint` and `shapes`
+    /// each ask `full`, which the joining `gauge` declares.
+    #[test]
+    fn walks_that_see_the_same_joining_declaration_walk_what_it_reaches_once() {
+        let (walked, (grown, closures), _) = joining_full(&["paint", "shapes"]);
+        assert_eq!(walked, ["gauge.rs", "main.rs"]);
+        assert_eq!(grown, 2, "`paint`'s and `shapes`' walks grow");
+        assert_eq!(closures, 1, "what `Gauge::full` reaches is walked once");
+    }
+
+    /// A walk that grows when a module joins reads what it read and what
+    /// it added, not its whole walk again (#2698): `paint` asks `full`,
+    /// which the joining `gauge` declares, and only the walks walked
+    /// again are read whole.
+    #[test]
+    fn a_grown_walk_reads_what_it_read_and_what_it_added() {
+        let (walked, (grown, _), summed) = joining_full(&["paint"]);
+        assert_eq!(walked, ["gauge.rs", "main.rs"]);
+        assert_eq!(grown, 1, "`paint`'s walk grows");
+        assert_eq!(
+            summed,
+            walked.len(),
+            "only the walks walked again are read whole"
+        );
+    }
+
     /// A declaration that writes a name only a joining module declares
     /// grows the walks that reach it rather than moving (#2698): `paint`'s
     /// `topped!` writes `Gauge::full`, which no declaration declares until
