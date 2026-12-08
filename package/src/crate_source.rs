@@ -102,7 +102,7 @@ pub(crate) mod written;
 /// each one's module: an item by its name, an impl's member as
 /// `impl#N::name`, `N` the impl's place among its module's impls
 /// (`prepared`, D1120.5).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Prepared {
     pub(crate) modules:
         std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,

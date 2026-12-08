@@ -4,6 +4,7 @@
 mod item_macro;
 #[cfg(feature = "rust-import")]
 pub(crate) mod kept;
+mod listed;
 pub(crate) mod made;
 mod roots;
 #[cfg(test)]
@@ -1819,7 +1820,7 @@ impl<'a> Builder<'a> {
             },
         };
         let entry_package = self.load_package(request)?;
-        self.load_crate_sources(entry_package)?;
+        self.load_crate_sources(entry_package, None)?;
         let entry_source = self.packages[entry_package.0].source;
         Ok(Graph {
             packages: self.packages.into_boxed_slice(),
@@ -1862,11 +1863,22 @@ impl<'a> Builder<'a> {
 
     /// The graph of the entry package its program's sources were loaded
     /// for, with the crate modules it runs from source.
-    fn finish(mut self, entry_package: Id) -> Result<Graph, Error> {
-        self.load_crate_sources(entry_package)?;
+    fn finish(self, entry_package: Id) -> Result<Graph, Error> {
+        self.finish_listed(entry_package, None)
+            .map(|(graph, _)| graph)
+    }
+
+    /// [`Self::finish`], the crate modules `previous`'s when what it found
+    /// them from holds, with the list of them for the next load.
+    fn finish_listed(
+        mut self,
+        entry_package: Id,
+        previous: Option<&listed::Listed>,
+    ) -> Result<(Graph, Option<listed::Listed>), Error> {
+        let listed = self.load_crate_sources(entry_package, previous)?;
         let entry_source = self.packages[entry_package.0].source;
         let hosted = self.hosted;
-        Ok(Graph {
+        let graph = Graph {
             packages: self.packages.into_boxed_slice(),
             sources: self.sources,
             units: self.units,
@@ -1882,7 +1894,8 @@ impl<'a> Builder<'a> {
             hosted,
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             rawr: None,
-        })
+        };
+        Ok((graph, listed))
     }
 
     fn load_package(&mut self, request: Request) -> Result<Id, Error> {
@@ -2178,12 +2191,17 @@ impl<'a> Builder<'a> {
     /// source (`crate_source`), as a module of `package`'s: the crate's file
     /// with only those items, at their places. A module of a crate that is
     /// no path dependency of the package, or whose file is missing, is left
-    /// to the crate's native build.
-    fn load_crate_sources(&mut self, package: Id) -> Result<(), Error> {
+    /// to the crate's native build. The modules are `previous`'s when what
+    /// it found them from holds (`listed`), and the result lists them for
+    /// the next load.
+    fn load_crate_sources(
+        &mut self,
+        package: Id,
+        previous: Option<&listed::Listed>,
+    ) -> Result<Option<listed::Listed>, Error> {
         made::begin();
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
         let _load = super::crate_source::located::Load::begin();
-        let mut opened = Vec::new();
         let finding = std::time::Instant::now();
         // The items of crate modules run from source that failed where no
         // seed included them, which their modules' texts leave out.
@@ -2192,7 +2210,7 @@ impl<'a> Builder<'a> {
         // Those its checks found too (D1120.2), kept in a Cargo package's
         // Rawr directory.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let (modules, prepared, included, copies) = match &self.packages[package.0].cargo {
+        let (modules, prepared, included, copies, seeds) = match &self.packages[package.0].cargo {
             Some(cargo) => {
                 let rawr = rawr_location::rawr_directory_here(&self.packages[package.0].root);
                 let name = &self.packages[package.0].name;
@@ -2317,22 +2335,24 @@ impl<'a> Builder<'a> {
                     rawr: rawr.clone(),
                     items,
                     carried,
-                    seeds,
+                    seeds: seeds.clone(),
                 });
-                (modules, prepared, included, copies)
+                (modules, prepared, included, copies, seeds)
             }
             None => (
                 Vec::new(),
                 Default::default(),
                 BTreeMap::new(),
                 std::collections::BTreeSet::new(),
+                Vec::new(),
             ),
         };
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-        let (modules, prepared, included) = (
+        let (modules, prepared, included, seeds) = (
             Vec::<Box<[ImmutableString]>>::new(),
-            std::rc::Rc::<super::crate_source::Prepared>::default(),
+            std::sync::Arc::<super::crate_source::Prepared>::default(),
             BTreeMap::<Box<[ImmutableString]>, std::collections::BTreeSet<String>>::new(),
+            Vec::<listed::Seed>::new(),
         );
         self.packages[package.0].crate_source_demand = prepared
             .paths
@@ -2369,50 +2389,6 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|(spelled, bound)| (Box::from(spelled.as_str()), Box::from(bound.as_str())))
             .collect();
-        // The kept modules, whose generic items a round runs from source,
-        // then each module the prepared walk reaches a from-source body
-        // in, a routing shell from the start that holds generic items only
-        // once an instance includes some (D1130.1), then each other module
-        // with a prepared item, whose generic items stay native.
-        let kept = modules.len();
-        let shells = prepared.kept.len();
-        let modules = modules
-            .into_iter()
-            .chain(prepared.kept.iter().cloned())
-            // A crate's root is a prepared module too (D1123.4), though no
-            // kept module is one (`crate_source::modules_in`).
-            .chain(prepared.modules.keys().cloned())
-            .collect::<Vec<_>>();
-        // Each prepared module's items, by its file and its path in its
-        // crate, which a kept module of it shares whatever path the
-        // program reaches it by.
-        // Each module's file, found once while the package's dependencies
-        // are as they were: a module found later may add one of them.
-        let mut files = BTreeMap::<Box<[ImmutableString]>, Option<CrateModule>>::new();
-        let dependencies = |builder: &Self| {
-            builder.packages[package.0]
-                .rust
-                .as_ref()
-                .map_or(0, |config| config.dependencies.len())
-        };
-        let found_with = dependencies(self);
-        let mut prepared_at = BTreeMap::new();
-        for (path, names) in &prepared.modules {
-            let found = files
-                .entry(path.clone())
-                .or_insert_with(|| self.crate_module_file(package, path));
-            if let Some(found) = found {
-                prepared_at.insert(
-                    (found.file.clone(), found.module.clone()),
-                    (path.clone(), names.clone()),
-                );
-            }
-        }
-        // The names each kept module's program module includes from
-        // source, by its file and its path in its crate, whatever path
-        // the program reaches it by: an instance's item and what its typed
-        // edges reach, never a name another module's text writes
-        // (D1130.1).
         // Each opened module's `use`s of functions the build binds only once
         // a seed includes them, none of which does, by the program's path to
         // the module: no check can bind them, so its text leaves them out
@@ -2432,136 +2408,38 @@ impl<'a> Builder<'a> {
                     .insert(reexported.to_owned());
             }
         }
-        let mut included_at = BTreeMap::<_, std::collections::BTreeSet<String>>::new();
-        for (path, names) in included {
-            let found = files
-                .entry(path.clone())
-                .or_insert_with(|| self.crate_module_file(package, &path));
-            if let Some(found) = found {
-                included_at
-                    .entry((found.file.clone(), found.module.clone()))
-                    .or_default()
-                    .extend(names);
-            }
-        }
-        let mut places = std::collections::BTreeSet::new();
-        let mut names = std::collections::BTreeSet::new();
-        for (index, path) in modules.into_iter().enumerate() {
-            let found = match files.get(&path) {
-                Some(found) if dependencies(self) == found_with => found.clone(),
-                _ => self.crate_module_file(package, &path),
-            };
-            let Some(found) = found else {
-                continue;
-            };
-            let place = (found.file.clone(), found.module.clone());
-            if places.contains(&place) {
-                continue;
-            }
-            // A shell no instance included an item of yet, with no
-            // prepared item and no parent it stands for, opens later:
-            // opened now, it would demand its forwarders, which an API
-            // holds no generic alias of (rangemap's
-            // `inclusive_set::Intersection`). One with prepared items, or
-            // globbed into its parent, opens now as a prepared module.
-            if (kept..kept + shells).contains(&index)
-                && found.mount.is_none()
-                && !prepared_at.contains_key(&place)
-                && included_at
-                    .get(&place)
-                    .is_none_or(std::collections::BTreeSet::is_empty)
-            {
-                continue;
-            }
-            // A kept module globbed into its parent stands for the
-            // parent's path, so it holds the program module of a prepared
-            // parent, whose items stay native through its glob. Kept
-            // modules come first.
-            let name = rawr_runtime::naming::name(
-                found
-                    .mount
-                    .as_deref()
-                    .or(found.hidden.as_deref())
-                    .unwrap_or(&path[..]),
-            );
-            if !names.insert(name) {
-                continue;
-            }
-            let reached = included_at.remove(&place).unwrap_or_default();
-            let (at, bound) = match prepared_at.get(&place) {
-                Some((at, bound)) => (Some(at.clone()), bound.clone()),
-                None => (None, std::collections::BTreeSet::new()),
-            };
-            places.insert(place);
-            // A crate's sources are an immutable checkout, so a module a
-            // save's snapshot lacks, one its edit opens, is read from there:
-            // it is never a native miss (D1152.1, D1152.4).
-            let Ok(text) = self
-                .read_to_string(&found.file)
-                .or_else(|_| fs::read_to_string(&found.file))
-            else {
-                continue;
-            };
-            // The crate's items as its own features select them, kept by
-            // what selects them (`made`). The file stays a reload input
-            // with its text on disk.
-            let selecting = made::Key::new("selected")
-                .text(&text)
-                .debug(&(&found.features, found.module.is_empty(), &found.inline))
-                .finish();
-            let selected = made::selected(selecting, || made::selected_text(&text, &found));
-            if let Some(config) = self.packages[package.0].rust.as_mut() {
-                // The module's crate, and each crate its text starts a
-                // path at by a dependency of its own, by the program's
-                // hidden name: a dependency it never names, as a platform's
-                // crate on another platform, is none of the program's.
-                let written = |dependency: &&manifest::rust::Dependency| {
-                    found.externs.iter().any(|(name, alias)| {
-                        *alias == dependency.alias && starts_path(&selected, name)
-                    })
-                };
-                for dependency in found
-                    .dependency
-                    .iter()
-                    .chain(found.extern_dependencies.iter().filter(written))
-                {
-                    if !config
-                        .dependencies
-                        .iter()
-                        .any(|known| known.alias == dependency.alias)
-                    {
-                        let mut dependencies = std::mem::take(&mut config.dependencies).into_vec();
-                        dependencies.push(dependency.clone());
-                        config.dependencies = dependencies.into_boxed_slice();
-                    }
-                }
-            }
-            let from_source = index < kept || !reached.is_empty();
-            // The module whose refusals a check of this one keeps
-            // (D1120.4): its prepared module's, else a kept module's own
-            // path, as futures-util's `stream` keeps `pub use
-            // futures_core::stream::{BoxStream, LocalBoxStream};` and binds
-            // no prepared item.
-            let refusing = at.clone().or_else(|| from_source.then(|| path.clone()));
-            opened.push((
-                path,
-                found,
-                text,
-                (selecting, selected),
-                (from_source, bound, at, refusing, reached),
-            ));
-        }
+        let listing = listed::Listing {
+            seeds,
+            prepared: std::sync::Arc::clone(&prepared),
+            dependencies: self.packages[package.0]
+                .rust
+                .as_ref()
+                .map(|config| config.dependencies.clone())
+                .unwrap_or_default(),
+        };
+        let derived = listed::Derived {
+            modules,
+            prepared: &prepared,
+            included,
+        };
+        let listed = self.list(package, listing, derived, previous);
+        let opened = std::sync::Arc::clone(&listed.opened);
         if !opened.is_empty()
             && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
         {
             eprintln!(
-                "rawr: the opened modules were found in {:.1} s",
+                "rawr: the opened modules were {} in {:.1} s",
+                if listed.reused {
+                    "kept from the last load"
+                } else {
+                    "found"
+                },
                 finding.elapsed().as_secs_f64()
             );
         }
         let bindings_before = super::crate_source::bound::written();
         if opened.is_empty() {
-            return Ok(());
+            return Ok(Some(listed));
         }
         let (name, root) = {
             let package = &self.packages[package.0];
@@ -2580,12 +2458,24 @@ impl<'a> Builder<'a> {
         // nameable (D1158.2).
         let defining = opened
             .iter()
-            .filter_map(|(.., (_, _, at, _, _))| at.clone())
+            .filter_map(|opening| opening.at.clone())
             .collect::<std::collections::BTreeSet<_>>();
         let mut claimed = std::collections::BTreeSet::new();
-        for (path, found, text, (selecting, selected), (kept, bound, at, refusing, included)) in
-            opened
-        {
+        for opening in opened.iter() {
+            let listed::Opening {
+                path,
+                found,
+                text,
+                selecting,
+                selected,
+                from_source: kept,
+                bound,
+                at,
+                refusing,
+                reached: included,
+                ..
+            } = opening;
+            let kept = *kept;
             let imported = found
                 .imported
                 .iter()
@@ -2631,7 +2521,7 @@ impl<'a> Builder<'a> {
                         .insert(vec![(member.to_owned(), String::new())]);
                 }
             }
-            let file = found.file;
+            let file = found.file.clone();
             let bindings = if self.snapshot.is_some() {
                 super::crate_source::generic::Bindings::Left
             } else {
@@ -2655,7 +2545,7 @@ impl<'a> Builder<'a> {
                 failed
                     .get(&kept_path)
                     .map(|names: &std::collections::BTreeSet<String>| {
-                        names.difference(&included).cloned().collect()
+                        names.difference(included).cloned().collect()
                     })
                     .unwrap_or_default()
             } else {
@@ -2663,7 +2553,11 @@ impl<'a> Builder<'a> {
             };
             #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
             let left_out = std::collections::BTreeSet::new();
-            let path = found.mount.or(found.hidden).unwrap_or(path);
+            let path = found
+                .mount
+                .clone()
+                .or_else(|| found.hidden.clone())
+                .unwrap_or_else(|| path.clone());
             let joined = |path: &[ImmutableString]| {
                 path.iter()
                     .map(ImmutableString::as_str)
@@ -2707,18 +2601,18 @@ impl<'a> Builder<'a> {
             // module's text alone, so a check and the runner it builds make
             // one text.
             let sourced = if kept {
-                made::sourced(selecting, &selected)
+                made::sourced(*selecting, selected)
             } else {
                 std::collections::BTreeSet::new()
             };
             let inputs = made::ModuleText {
-                selected: &selected,
+                selected,
                 kept,
-                included: &included,
+                included,
                 sourced: &sourced,
                 failed: &left_out,
                 unheld: &unheld,
-                bound: &bound,
+                bound,
                 refusing: refusing.as_deref(),
                 prepared: &prepared,
                 imported: &imported,
@@ -2730,13 +2624,13 @@ impl<'a> Builder<'a> {
                 root: found.module.is_empty(),
             };
             let making = made::Key::new("made")
-                .digest(&selecting)
+                .digest(selecting)
                 .digest(&refused)
                 .debug(&inputs)
                 .finish();
             let made = match made::made(making, || inputs.make()) {
                 Ok(made) => made,
-                Err(refusal) => return Err(self.held_private_type(&file, &selected, &refusal)),
+                Err(refusal) => return Err(self.held_private_type(&file, selected, &refusal)),
             };
             // Each binding the module's bindings leave out is kept with the
             // configuration's refusals, with why, as a dropped one is: its
@@ -2751,24 +2645,24 @@ impl<'a> Builder<'a> {
             }
             self.packages[package.0]
                 .crate_sources
-                .push((file.clone(), text));
+                .push((file.clone(), text.clone()));
             self.packages[package.0]
                 .crate_source_roots
                 .push(CrateSourceRoot {
                     module: rawr_runtime::naming::name(&path),
-                    root: found.root,
-                    path: found.module,
+                    root: found.root.clone(),
+                    path: found.module.clone(),
                     mounted,
-                    spelled: found.spelled,
+                    spelled: found.spelled.clone(),
                     prepared: !kept,
                     kept: kept_path,
                     binds: at.is_some(),
-                    bound: refusing,
+                    bound: refusing.clone(),
                     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
                     demand: made.demand.clone(),
-                    externs: found.externs.into_boxed_slice(),
-                    children: found.children.into_boxed_slice(),
-                    ancestors: found.ancestors.into_boxed_slice(),
+                    externs: found.externs.clone().into_boxed_slice(),
+                    children: found.children.clone().into_boxed_slice(),
+                    ancestors: found.ancestors.clone().into_boxed_slice(),
                 });
             let module_root = file.parent().unwrap_or(&root).to_path_buf();
             self.load_module_text(
@@ -2789,7 +2683,7 @@ impl<'a> Builder<'a> {
                 "rawr: {} opened modules wrote {} binding functions: {} concrete items named by \
                  path alone, {} trait impl members, {} calls at written types, {} opaque plan \
                  calls and {} structural rows (D1157.2)",
-                places.len(),
+                opened.len(),
                 written.all,
                 written.concrete(),
                 written.trait_members,
@@ -2818,7 +2712,7 @@ impl<'a> Builder<'a> {
                 );
             }
         }
-        Ok(())
+        Ok(Some(listed))
     }
 
     /// The file of the module at `path` of a crate `package` names, the

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use rawr_runtime::{diagnostic, item, macro_rules, Engine, ImmutableString};
 
+#[cfg(test)]
+pub(crate) use super::listed::found_count;
 use super::{error, project, source, Builder, Graph, Id, Loaded, Package, Unit};
 use crate::Error;
 
@@ -39,6 +41,9 @@ struct Program {
 pub(crate) struct Kept {
     snapshot: crate::snapshot::Snapshot,
     program: Program,
+    /// The crate modules the load opened, which the next load reuses when
+    /// it patches the program and what they were found from holds.
+    listed: Option<super::listed::Listed>,
 }
 
 /// What a load lends a kept load: the engine, the parse cells, Cargo's
@@ -75,22 +80,29 @@ impl Kept {
         }
         #[cfg(target_arch = "wasm32")]
         let _ = (lent.carried, lent.carrier);
-        let program = match patched {
+        // A patched program keeps its manifests, its lockfile and every
+        // other source of the snapshot, so the last load's crate modules
+        // hold while what they were found from does (`listed`).
+        let (program, listed) = match patched {
             Some(program) => {
                 program.clone().resume(&mut builder);
-                program
+                (
+                    program,
+                    previous.and_then(|previous| previous.listed.as_ref()),
+                )
             }
             None => {
                 let entry_package = builder.load_snapshot_program()?;
-                Program::of(&builder, entry_package)
+                (Program::of(&builder, entry_package), None)
             }
         };
-        let graph = builder.finish(program.entry_package)?;
+        let (graph, listed) = builder.finish_listed(program.entry_package, listed)?;
         Ok((
             graph,
             Self {
                 snapshot: snapshot.clone(),
                 program,
+                listed,
             },
         ))
     }

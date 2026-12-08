@@ -1281,6 +1281,87 @@ fn a_from_source_bodys_call_of_another_crate_reaches_its_grown_callee() {
     assert_eq!(fresh_program, grown_program);
 }
 
+/// A runner's load of `snapshot` after `previous`, through `parses`: the
+/// graph, by its `Debug`, and the load kept for the next.
+#[cfg(not(target_arch = "wasm32"))]
+fn kept_load(
+    previous: Option<&crate::graph::kept::Kept>,
+    snapshot: &crate::snapshot::Snapshot,
+    parses: &crate::Cells,
+) -> (String, crate::graph::kept::Kept) {
+    let engine = Growing::engine();
+    let (graph, kept) = crate::graph::kept::Kept::load(
+        previous,
+        snapshot,
+        crate::graph::kept::Lent {
+            engine: &engine,
+            cells: parses,
+            answers: &mut rawr_resolve::project::cargo::Answers::new(),
+            carried: &crate::crate_source::Carried::default(),
+            carrier: None,
+        },
+    )
+    .unwrap();
+    assert!(
+        !graph.entry_package().crate_sources().is_empty(),
+        "the load opens `shapes`"
+    );
+    (format!("{graph:?}"), kept)
+}
+
+/// A save that changes only a program body reuses the crate modules the
+/// load before it opened, as they were found, and loads the graph a fresh
+/// load makes; a save whose records seed another module finds them again
+/// (D1152.1, D1167.2, #2698).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_kept_load_reuses_its_opened_modules_while_their_inputs_hold() {
+    use crate::crate_source::{keep_in, program_item, program_items, Cause};
+    use crate::graph::kept::found_count;
+    use rawr_runtime::ImmutableString;
+
+    let main = "// rawr\nuse parts::shapes::twice;\n\
+                fn helper() -> (i64, i64) { twice(1i64) }\n\
+                fn main() { let _ = helper(); }\n";
+    let growing = Growing::new("listed", main);
+    let entry = growing.root.join("src/main.rs");
+    let rawr = rawr_location::rawr_directory_here(&growing.root);
+    let keep = |text: &str, at: &str, module: [&str; 2], seed: &str| {
+        let item = program_item(&entry, text, text.find(at).unwrap()).unwrap();
+        assert!(keep_in(
+            &rawr,
+            &program_items([(entry.as_path(), text)].into_iter()),
+            &Cause::Item(item),
+            &[(module.map(ImmutableString::from).into(), seed.to_owned())],
+        ));
+    };
+    // A check found that `helper`'s call runs `twice` from source.
+    keep(
+        main,
+        "twice(1i64)",
+        ["parts", "shapes"],
+        "parts|shapes|twice",
+    );
+    let parses = crate::Cells::in_memory();
+    let (_, started) = kept_load(None, &growing.snapshot(), &parses);
+    let edited = main.replace("let _ = helper();", "let _ = helper();\n    let _ = 2;");
+    std::fs::write(&entry, &edited).unwrap();
+    let saved = growing.snapshot();
+    let found = found_count();
+    let (graph, kept) = kept_load(Some(&started), &saved, &parses);
+    assert_eq!(found_count(), found, "the save reuses the opened modules");
+    let (fresh, _) = kept_load(None, &saved, &parses);
+    assert_eq!(found_count(), found + 1, "a fresh load finds them");
+    assert_eq!(graph, fresh, "the reused list loads as a fresh one");
+    // The records now seed `more::inner` too, which the save's load opens.
+    keep(&edited, "helper()", ["more", "inner"], "more|inner|once");
+    let seeded = growing.snapshot();
+    let (graph, _) = kept_load(Some(&kept), &seeded, &parses);
+    assert_eq!(found_count(), found + 2, "changed seeds find them again");
+    let (fresh, _) = kept_load(None, &seeded, &parses);
+    assert_eq!(graph, fresh);
+}
+
 /// A growth round's load keeps the program's sources the round before it
 /// loaded, and what the round's records run from source joins them
 /// (D1152.1, #2698): once the rounds end, the kept load of the final
