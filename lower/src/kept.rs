@@ -2429,12 +2429,14 @@ impl<'e> Session<'e> {
     }
 
     /// Keep what a part of `source` lowered to under `key`, when there is
-    /// one, in memory and in its file.
+    /// one, in memory and in its file, which the disk's thread writes off
+    /// the save's path: a part most of whose bodies a save reused is kept
+    /// whole again, and encoding it costs what its hits hold.
     pub(super) fn keep(
         &mut self,
         source: source::Id,
         key: Option<Key<'_>>,
-        lowered: &[Lowered],
+        lowered: Vec<Lowered>,
         uses: &[ImportedUse],
         dependencies: &BTreeSet<host::facade::Dependency>,
         outside: Outside,
@@ -2444,7 +2446,7 @@ impl<'e> Session<'e> {
         let Some(key) = key else {
             return;
         };
-        let origins = Origins::new(&self.identities, uses, super::rebase::placed(lowered));
+        let origins = Origins::new(&self.identities, uses, super::rebase::placed(&lowered));
         let kept = Kept {
             key: key.digest,
             parts: self
@@ -2453,20 +2455,20 @@ impl<'e> Session<'e> {
                 .get(&(source, key.part))
                 .cloned()
                 .unwrap_or_default(),
-            lowered: lowered.to_vec().into_boxed_slice(),
+            adapters: adapters(&lowered),
+            applications: applications(&lowered),
+            looked: self.looked(&lowered),
+            lowered: lowered.into_boxed_slice(),
             uses: uses.to_vec().into_boxed_slice(),
             dependencies: dependencies.clone(),
-            adapters: adapters(lowered),
-            applications: applications(lowered),
             outside,
-            looked: self.looked(lowered),
             origins,
             reached: self.reached(Site::Source(source)),
             lines: None,
             parsed: None,
         };
         if let Some(disk) = self.lowerings.disk.as_mut() {
-            disk.write(self.engine, key.entry(), &kept);
+            disk.write_later(self.engine, key.entry(), kept.copied());
         }
         let place = (self.identities.identity(source).into(), key.part);
         self.kept.insert(place, kept);
@@ -3097,19 +3099,29 @@ impl Lowered {
     /// This kept lowering for a new generation of the program: what an op
     /// or a pattern holds of the generation it was made in made again.
     /// `None` when one can't be, and the body is lowered again.
+    /// Its ops and patterns are made once, and the rest copied only
+    /// once both are.
     pub(super) fn renewed(&self, models: &Models) -> Option<Self> {
-        let mut lowered = self.clone();
-        lowered.ops = self
+        let ops = self
             .ops
             .iter()
             .map(|op| op.renewed(models))
             .collect::<Option<_>>()?;
-        lowered.patterns = self
+        let patterns = self
             .patterns
             .iter()
             .map(|pattern| models.renewed_pattern(pattern))
             .collect::<Option<_>>()?;
-        Some(lowered)
+        Some(Self {
+            source: self.source.clone(),
+            locations: self.locations.clone(),
+            ops,
+            patterns,
+            closures: self.closures.clone(),
+            declared: self.declared.clone(),
+            hidden: self.hidden.clone(),
+            instances: self.instances.clone(),
+        })
     }
 }
 

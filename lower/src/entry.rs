@@ -579,10 +579,15 @@ fn lower_part(
     let mut closures = Naming::new(&unit.numbering);
     #[cfg(feature = "rust-import")]
     if let Some(imported) = imported {
+        // What each piece of the part's work takes, summed within the
+        // step: its keys, the kept lowerings it renews and rebases, the
+        // bodies it lowers, what it keeps and where it places them.
+        let mut split = rawr_resolve::steps::Split::begin();
         let mut session = session;
         let key = session
             .as_ref()
             .and_then(|(session, part)| session.key(*part, unit.source, unit.program, bodies));
+        split.end("keying");
         if let (Some((session, _)), Some(key)) = (session.as_mut(), key)
             && let Some(reused) = session.reuse(key, unit.models)
             && let Some(renewed) = reused
@@ -600,11 +605,14 @@ fn lower_part(
             imported
                 .dependencies
                 .extend(reused.dependencies.iter().cloned());
+            split.end("reusing");
             for (body, lowered) in bodies.iter().zip(renewed) {
                 assembly.place(unit, &mut closures, *body, lowered);
             }
+            split.end("placing");
             return Ok(());
         }
+        split.end("reusing");
         let mut charges = Vec::new();
         let mut uses = Vec::new();
         let mut dependencies = BTreeSet::new();
@@ -621,6 +629,7 @@ fn lower_part(
             .as_ref()
             .is_some_and(|(_, part)| *part == kept::Part::Bodies)
             .then(|| outline(unit.program.source().text_at(unit.source), bodies));
+        split.end("keying");
         for body in bodies {
             let text = body.text(unit.program);
             let instance = match body {
@@ -636,6 +645,7 @@ fn lower_part(
                     .and_then(|((session, _), outline)| {
                         session.body_key(key, outline, *body, &text, instance.as_ref())
                     });
+            split.end("keying");
             // A body whose own text and reads are as they were keeps its
             // lowering, charged again and its reads named again.
             let reused = match (session.as_mut(), &body_key) {
@@ -665,12 +675,16 @@ fn lower_part(
                 uses.append(&mut kept_uses);
                 dependencies.append(&mut kept_dependencies);
                 reads.extend(kept_reads);
+                split.end("reusing");
                 if key.is_some() {
                     lowerings.push(lowered.clone());
                 }
+                split.end("keeping");
                 assembly.place(unit, &mut closures, *body, lowered);
+                split.end("placing");
                 continue;
             }
+            split.end("reusing");
             let mut recording = kept::Recording {
                 inner: &mut *imported.allocation,
                 charges: Vec::new(),
@@ -708,22 +722,26 @@ fn lower_part(
             uses.append(&mut own_uses);
             dependencies.append(&mut own_dependencies);
             reads.append(&mut own_reads);
+            split.end("lowering");
             if key.is_some() {
                 lowerings.push(lowered.clone());
             }
+            split.end("keeping");
             assembly.place(unit, &mut closures, *body, lowered);
+            split.end("placing");
         }
         reads.extend(asking.end());
         if let Some((session, _)) = session {
             session.keep(
                 unit.source,
                 key,
-                &lowerings,
+                lowerings,
                 &uses,
                 &dependencies,
                 kept::Outside::new(charges, reads),
             );
         }
+        split.end("keeping");
         imported.uses.append(&mut uses);
         imported.dependencies.append(&mut dependencies);
         return Ok(());

@@ -68,6 +68,40 @@ fn a_body_edit_lowers_only_that_body() {
     );
 }
 
+/// A save whose part reuses all but one of its bodies keeps the part
+/// whole as it lowered it, renewed hits beside the one it lowered, so the
+/// next compile of the same text reuses the part and lowers nothing; each
+/// lowers the program a fresh compile does (D1152.2, #2698).
+#[test]
+fn a_part_kept_from_its_reused_bodies_lowers_as_a_fresh_compile() {
+    let engine = compiler();
+    let compile = |label: &str, cache: &mut crate::import::resident::Cache| {
+        let mut allocation = host::TestImportAllocation::default();
+        let output = Output::transform_plain(
+            crate::Compiler::new(&engine),
+            &snapshot(&source(label)),
+            &mut allocation,
+            Some(cache),
+        )
+        .unwrap_or_else(|_| panic!("the fixture compiles"));
+        let (_, ast) = output.candidate.with_top_level();
+        format!("{ast:?}")
+    };
+    let mut cache = crate::import::resident::Cache::new();
+    compile("Foo", &mut cache);
+    let saved = compile("Bar", &mut cache);
+    let lowered = cache.bodies_lowered();
+    let again = compile("Bar", &mut cache);
+    assert_eq!(
+        cache.bodies_lowered(),
+        lowered,
+        "the same text reuses the part whole"
+    );
+    let fresh = compile("Bar", &mut crate::import::resident::Cache::new());
+    assert_eq!(saved, fresh, "the part a save reassembled");
+    assert_eq!(again, fresh, "the part it kept whole");
+}
+
 /// A save that edits one function's body, its length too, walks none of
 /// the program's declarations again: what each source reads of the
 /// program is read from the walks the compile before made (D1152.2).
