@@ -3027,6 +3027,40 @@ pub fn level(gauge: &Gauge) -> f64 {
         );
     }
 
+    /// The inline modules of one file are each a source of their own, of
+    /// one identity, its file (#2698): a save that changes nothing keeps
+    /// what the interface read of each, never what it read of another of
+    /// its file, so it walks none again, as iced's crate sources with
+    /// inline modules, such as `allocation.rs`, walked again each build.
+    #[test]
+    fn a_saves_interface_keeps_each_inline_module_of_a_file() {
+        let engine = Engine::new();
+        let mut kept = Resolutions::new();
+        let mut interfaces = rawr_lower::fixtures::Interfaces::default();
+        let shapes = format!(
+            "{SHAPES}\npub mod inner {{\n    pub fn depth() -> f64 {{\n        1.0\n    }}\n}}\n\n\
+             pub mod outer {{\n    pub fn width() -> f64 {{\n        2.0\n    }}\n}}\n"
+        );
+        let mut save = || {
+            let program = kept_program(&engine, &mut kept, (MAIN, &shapes, PAINT));
+            let (reused, fresh, rewalked) = interfaces.interface(&engine, &program);
+            assert_eq!(reused, fresh, "the interface is the one built afresh");
+            let of_shapes = (0..program.source().len())
+                .filter(|index| {
+                    program
+                        .source()
+                        .identity_at(rawr_runtime::program::source::Id::from_index(*index))
+                        .ends_with("shapes.rs")
+                })
+                .count();
+            (rewalked, of_shapes)
+        };
+        let _ = save();
+        let (rewalked, of_shapes) = save();
+        assert_eq!(of_shapes, 3, "`shapes.rs` and its two inline modules");
+        assert_eq!(rewalked, Vec::<String>::new());
+    }
+
     /// The program of `MAIN`'s text `main` beside `shapes` and `paint`,
     /// resolved with what `kept` holds, each module of `crates` held as a
     /// crate's source module is, and what its interface, built from what

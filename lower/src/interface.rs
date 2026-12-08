@@ -701,7 +701,13 @@ impl Base {
             &mut remembered.outlined,
             disk.as_deref_mut(),
         );
-        let identities = (0..outlines.sources.len())
+        // Each source by its name, which the inline modules of one file
+        // each have of their own: what a build keeps of a source is never
+        // another's of its file (D1167.4, #2698).
+        let names = super::naming::source_names(program);
+        let identities = names.iter().map(AsRef::as_ref).collect::<Vec<&str>>();
+        // Each source's file, which what a build reports names.
+        let files = (0..outlines.sources.len())
             .map(|index| program.source().identity_at(source::Id::from_index(index)))
             .collect::<Vec<_>>();
         // What the last first build read of each source whose resolution
@@ -722,7 +728,7 @@ impl Base {
             .collect::<Vec<_>>();
         #[cfg(any(test, feature = "test-fixtures"))]
         {
-            remembered.kept = identities
+            remembered.kept = files
                 .iter()
                 .zip(&kept)
                 .filter(|(_, kept)| kept.is_some())
@@ -800,7 +806,7 @@ impl Base {
                     (&scoped, &opened),
                     (&declarations, &shapes, &added),
                 );
-                remembered.rewalked = identities
+                remembered.rewalked = files
                     .iter()
                     .zip(&walks)
                     .filter(|(_, walk)| walk.is_none())
@@ -846,10 +852,7 @@ impl Base {
                     ))
                 })?;
                 remembered.rewalked = if walked {
-                    identities
-                        .iter()
-                        .map(|identity| Box::from(*identity))
-                        .collect()
+                    files.iter().map(|identity| Box::from(*identity)).collect()
                 } else {
                     Vec::new()
                 };
