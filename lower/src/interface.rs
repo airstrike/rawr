@@ -3421,13 +3421,14 @@ impl<'p> Declarations<'p> {
         if walk.next.is_empty() {
             return ((was_lowering, was_reveal), kept.asked);
         }
-        for entry in was_lowering.0.iter() {
-            walk.reached[Reached::split(*entry).0] = true;
-        }
+        // What it reached before is found by halves, and only what it
+        // reaches now is marked: a walk that grows costs what it sees
+        // anew, never what it reached (#2698).
         let mut found = Vec::new();
         while let Some((name, by)) = walk.next.pop() {
             for &(index, declared) in &self.declaring[name] {
                 if walk.reached[index]
+                    || was_lowering.holds(index)
                     || !declared.reached(by, |source| self.declares.contains(&(source, name)))
                 {
                     continue;
@@ -3445,14 +3446,11 @@ impl<'p> Declarations<'p> {
                 }
             }
         }
-        let mut asked = kept.asked.to_vec();
-        asked.extend(walk.seen.iter().map(|(name, _)| hashes[*name]));
-        asked.sort_unstable();
-        asked.dedup();
+        let asked = merged(
+            &kept.asked,
+            walk.seen.iter().map(|(name, _)| hashes[*name]).collect(),
+        );
         walk.seen.clear();
-        for entry in was_lowering.0.iter() {
-            walk.reached[Reached::split(*entry).0] = false;
-        }
         for index in &found {
             walk.reached[*index] = false;
         }
@@ -3460,14 +3458,16 @@ impl<'p> Declarations<'p> {
             if found.is_empty() {
                 return was.clone();
             }
-            let mut entries = was.0.to_vec();
-            entries.extend(found.iter().map(|index| {
-                let unseen = outside
-                    .is_some_and(|outside| self.declarations[*index].source.is_some_and(outside));
-                Reached::entry(*index, unseen)
-            }));
-            entries.sort_unstable();
-            Reached(entries.into())
+            let entries = found
+                .iter()
+                .map(|index| {
+                    let unseen = outside.is_some_and(|outside| {
+                        self.declarations[*index].source.is_some_and(outside)
+                    });
+                    Reached::entry(*index, unseen)
+                })
+                .collect();
+            Reached(merged(&was.0, entries).into())
         };
         let lowering = grow(&was_lowering, lowering);
         let reveal = grow(&was_reveal, Some(reveal));
@@ -3970,6 +3970,32 @@ impl Reached {
                 .any(|entry| changed.get(Self::split(*entry).0).copied().unwrap_or(true))
         }
     }
+}
+
+/// `sorted`, in order and each once, with `more`, as `sorted` and `more`
+/// together sorted with each once: `more` alone is sorted, and the two
+/// are merged, so a walk that grows by a few names costs its length,
+/// never a sort of it (`Declarations::grown`, #2698).
+fn merged(sorted: &[u64], mut more: Vec<u64>) -> Vec<u64> {
+    more.sort_unstable();
+    more.dedup();
+    let mut all = Vec::with_capacity(sorted.len() + more.len());
+    let (mut one, mut other) = (sorted.iter().peekable(), more.into_iter().peekable());
+    loop {
+        let next = match (one.peek(), other.peek()) {
+            (Some(&&left), Some(&right)) if left < right => one.next().copied(),
+            (Some(&&left), Some(&right)) if right < left => other.next(),
+            (Some(_), Some(_)) => {
+                other.next();
+                one.next().copied()
+            }
+            (Some(_), None) => one.next().copied(),
+            (None, Some(_)) => other.next(),
+            (None, None) => break,
+        };
+        all.extend(next);
+    }
+    all
 }
 
 /// What the last interface read of each of its walks (`Declarations::
@@ -7987,5 +8013,27 @@ mod tests {
             arguments: Box::default(),
         };
         assert_eq!(written(&[instance]), written(&[]));
+    }
+
+    /// A walk that grows merges what it adds into what it had, as sorting
+    /// the two together with each once would (`Declarations::grown`): each
+    /// added entry lands in order, and one it had already is kept once.
+    #[test]
+    fn a_grown_walks_entries_are_merged_in_order_each_once() {
+        let sorted = [2, 5, 9, 14];
+        for more in [
+            vec![],
+            vec![1],
+            vec![20, 7, 3],
+            vec![9, 9, 2, 15, 0],
+            vec![14, 5],
+        ] {
+            let mut expected = sorted.to_vec();
+            expected.extend(&more);
+            expected.sort_unstable();
+            expected.dedup();
+            assert_eq!(super::merged(&sorted, more.clone()), expected, "{more:?}");
+        }
+        assert_eq!(super::merged(&[], vec![4, 1, 4]), vec![1, 4]);
     }
 }
