@@ -9,6 +9,41 @@ use crate::crate_source::located;
 /// crate's root with `+` when it runs from source, or `-` when it names no
 /// crate item.
 fn met(paths: &[(&str, Namespace)]) -> Vec<String> {
+    configured(|configuration| {
+        paths
+            .iter()
+            .map(|(path, namespace)| {
+                let path = path.split("::").map(String::from).collect::<Vec<_>>();
+                let Some(fetched) = configuration.item(&path, *namespace) else {
+                    return "-".to_owned();
+                };
+                // The bytes are the item's own, in its file's text and its
+                // module's alike.
+                let text = configuration.text(&fetched).unwrap();
+                let written = &text[fetched.bytes.clone()];
+                let name = fetched.canonical.name.rsplit("::").next().unwrap();
+                assert!(written.contains(name), "{written}");
+                let module = configuration.module_text(&fetched).unwrap();
+                assert_eq!(&module[fetched.bytes.clone()], written);
+                let mut shown = fetched.canonical.module.clone();
+                shown.push(fetched.canonical.name.clone());
+                format!(
+                    "{}{}",
+                    shown.join("::"),
+                    if fetched.from_source { "+" } else { "" }
+                )
+            })
+            .collect()
+    })
+}
+
+/// How many copies of the fixture this process made, so each test reads its
+/// own.
+static COPIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// What `read` reads of the configuration of a copy of the crossing
+/// fixture's crates.
+fn configured<R>(read: impl FnOnce(&Configuration) -> R) -> R {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("rawr-package is a member of rawr's workspace")
@@ -17,7 +52,11 @@ fn met(paths: &[(&str, Namespace)]) -> Vec<String> {
         .parent()
         .expect("rawr-package is a member of rawr's workspace")
         .join("target/tmp")
-        .join(format!("rawr-fetch-{}", std::process::id()));
+        .join(format!(
+            "rawr-fetch-{}-{}",
+            std::process::id(),
+            COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).unwrap();
     for part in ["Cargo.toml", "events", "parts", "relay"] {
@@ -28,29 +67,29 @@ fn met(paths: &[(&str, Namespace)]) -> Vec<String> {
     let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
     let crates = Crates::new(graph, &[(Vec::new(), root.join("src/main.rs"), main)], None).unwrap();
     let configuration = Configuration::new(crates);
-    let met = paths
-        .iter()
-        .map(|(path, namespace)| {
-            let path = path.split("::").map(String::from).collect::<Vec<_>>();
-            let Some(fetched) = configuration.item(&path, *namespace) else {
-                return "-".to_owned();
-            };
-            // The bytes are the item's own.
-            let text = configuration.text(&fetched).unwrap();
-            let written = &text[fetched.bytes.clone()];
-            let name = fetched.canonical.name.rsplit("::").next().unwrap();
-            assert!(written.contains(name), "{written}");
-            let mut shown = fetched.canonical.module.clone();
-            shown.push(fetched.canonical.name.clone());
-            format!(
-                "{}{}",
-                shown.join("::"),
-                if fetched.from_source { "+" } else { "" }
-            )
-        })
-        .collect();
+    let read = read(&configuration);
     let _ = std::fs::remove_dir_all(&root);
-    met
+    read
+}
+
+/// An inline module's text holds its own items alone, at their places in
+/// the file it shares with its crate's root (D1187.3): `events::widgets`
+/// holds `Container`, never the root's `pub use parts::tally;`, which a
+/// piece of `widgets` would declare a second time.
+#[test]
+fn an_inline_module_s_text_holds_its_own_items_alone() {
+    let (file, module) = configured(|configuration| {
+        let path = ["events", "widgets", "Container"].map(String::from);
+        let container = configuration.item(&path, Namespace::Type).unwrap();
+        (
+            configuration.text(&container).unwrap(),
+            configuration.module_text(&container).unwrap(),
+        )
+    });
+    assert_eq!(module.len(), file.len());
+    assert!(file.contains("pub use parts::tally;"));
+    assert!(!module.contains("pub use parts::tally;"));
+    assert!(module.contains("pub struct Container<"));
 }
 
 fn copy(from: &Path, to: &Path) {

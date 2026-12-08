@@ -420,6 +420,24 @@ impl Crates {
         self.graph.text_of(index, file)
     }
 
+    /// The bytes of `module`'s items in the file it shares with its
+    /// parent when it is an inline module: the body of its parent's `mod`
+    /// item, between its braces. `None` for a crate's root and a module
+    /// file of its own.
+    pub(crate) fn inline_bytes(&self, module: ModuleId) -> Option<std::ops::Range<usize>> {
+        let package = self.package(module.package);
+        let own = &package.modules[module.module];
+        let parent = &package.modules[own.parent?];
+        if own.file != parent.file {
+            return None;
+        }
+        let declared = parent
+            .items
+            .iter()
+            .find(|item| item.kind == Kind::Module && item.module == Some(module.module))?;
+        Some(declared.signature + 1..declared.bytes.end.checked_sub(1)?)
+    }
+
     /// The canonical identity of `item`.
     pub(crate) fn canonical(&self, item: ItemId) -> Canonical {
         let package = self.package(item.module.package);

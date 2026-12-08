@@ -77,6 +77,8 @@ type Found = BTreeMap<(Vec<String>, Namespace), Option<Rc<Fetched>>>;
 pub(crate) struct Configuration {
     crates: Crates,
     found: RefCell<Found>,
+    /// Each inline module's text, as [`Configuration::module_text`] makes it.
+    inline: RefCell<BTreeMap<ModuleId, std::sync::Arc<str>>>,
 }
 
 impl Configuration {
@@ -84,6 +86,7 @@ impl Configuration {
         Self {
             crates,
             found: RefCell::new(BTreeMap::new()),
+            inline: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -106,6 +109,27 @@ impl Configuration {
     /// items.
     pub(crate) fn text(&self, fetched: &Fetched) -> Option<std::sync::Arc<str>> {
         self.crates.text(fetched.module.package, &fetched.file)
+    }
+
+    /// The text of the module that defines `fetched`, at its file's
+    /// positions: the file's text, with every byte outside an inline
+    /// module's body blank but its line breaks. A piece or a closure of
+    /// an inline module, as the crossing fixture's `events::widgets` in
+    /// its crate's `lib.rs`, reads that module's items alone, never its
+    /// parent's `use`s, which the parent's program module holds (D1187.3).
+    pub(crate) fn module_text(&self, fetched: &Fetched) -> Option<std::sync::Arc<str>> {
+        let text = self.text(fetched)?;
+        let Some(inline) = self.crates.inline_bytes(fetched.module) else {
+            return Some(text);
+        };
+        if let Some(known) = self.inline.borrow().get(&fetched.module) {
+            return Some(std::sync::Arc::clone(known));
+        }
+        let blanked: std::sync::Arc<str> = blank_outside(&text, &inline).into();
+        self.inline
+            .borrow_mut()
+            .insert(fetched.module, std::sync::Arc::clone(&blanked));
+        Some(blanked)
     }
 
     /// The path the program reaches the module that defines `fetched` by,
@@ -427,6 +451,20 @@ impl Configuration {
                 })
             })
     }
+}
+
+/// `text` with each byte outside `kept` a space but its line breaks, so
+/// every byte keeps its position.
+fn blank_outside(text: &str, kept: &Range<usize>) -> String {
+    let mut blanked = String::with_capacity(text.len());
+    for (at, character) in text.char_indices() {
+        if kept.contains(&at) || character == '\n' {
+            blanked.push(character);
+        } else {
+            blanked.extend(std::iter::repeat_n(' ', character.len_utf8()));
+        }
+    }
+    blanked
 }
 
 #[cfg(test)]

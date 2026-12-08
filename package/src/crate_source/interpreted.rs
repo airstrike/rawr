@@ -398,7 +398,7 @@ impl<'a> Boundary<'a> {
         if declares_type(program, &declaring, name) {
             return None;
         }
-        let text = configuration.text(&item)?;
+        let text = configuration.module_text(&item)?;
         let closure = Closure::of(&text, Root::Type(name), |sibling| {
             let at = program_module.item(sibling.name);
             match sibling.kind {
@@ -615,7 +615,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         };
         let item = self.source_item(&path, namespace)?;
         let configuration = self.configuration()?;
-        let text = configuration.text(&item)?;
+        let text = configuration.module_text(&item)?;
         let module = configuration.module_path(&item, &path);
         let program_module = configuration.program_module(&item, &path);
         // A member of a crate type's inherent impl is a function over its
@@ -1076,7 +1076,7 @@ pub(crate) fn first_used_types(
     }
     while let Some((path, item)) = pending.pop() {
         let path = &path;
-        let Some(text) = configuration.text(&item) else {
+        let Some(text) = configuration.module_text(&item) else {
             continue;
         };
         let module = configuration.module_path(&item, path);
@@ -1184,7 +1184,7 @@ impl Build<'_> {
             if used != Some(true) {
                 continue;
             }
-            let Some(text) = self.configuration.text(&ty) else {
+            let Some(text) = self.configuration.module_text(&ty) else {
                 continue;
             };
             let tokens = rawr_resolve::project::polyglot::placed(&text);
