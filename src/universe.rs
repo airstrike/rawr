@@ -215,10 +215,7 @@ fn compile(
     owner: &resident::Owner,
     snapshot: &rawr_package::snapshot::Snapshot,
 ) -> Result<rawr_package::reload::Candidate, Error> {
-    match owner
-        .covered(snapshot, None, false)
-        .map_err(Error::compile)?
-    {
+    match owner.covered(snapshot, None).map_err(Error::compile)? {
         Ok(compiled) => {
             let (candidate, _, _) = compiled.into_parts();
             Ok(candidate)

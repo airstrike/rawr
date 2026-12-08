@@ -94,7 +94,7 @@ impl Snapshot {
     /// # Errors
     ///
     /// When `path` escapes the root it was captured under.
-    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[cfg(all(test, feature = "rust-import", not(target_arch = "wasm32")))]
     pub(crate) fn with_file(&self, path: PathBuf, text: Box<str>) -> Result<Self, Error> {
         let path = normalize(path)?;
         let mut files = self.files.to_vec();

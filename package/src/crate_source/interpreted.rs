@@ -497,9 +497,6 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             return Vec::new();
         };
         stood_in(using, &positions, self.registry)
-            .into_iter()
-            .map(|used| ImmutableString::from(&*used.path))
-            .collect()
     }
 
     fn declared(&self, path: &str) -> Option<rawr_lower::Declared> {
@@ -1441,92 +1438,18 @@ pub(crate) fn stood_in(
     used: &ImportedUse,
     positions: &[usize],
     registry: &rawr_runtime::host::Registry,
-) -> Vec<FirstUsed> {
+) -> Vec<ImmutableString> {
     positions
         .iter()
         .filter_map(|position| match used.types.get(*position)? {
-            Type::Nominal {
-                definition,
-                arguments,
-            } => {
+            Type::Nominal { definition, .. } => {
                 let identity =
                     rawr_runtime::host::type_def::import::Identity::new(*definition.as_bytes());
-                Some(FirstUsed {
-                    path: registry.imported_type_name(&identity)?.to_string().into(),
-                    arguments: arguments.clone(),
-                    source: used.source,
-                    span: used.span,
-                })
+                Some(registry.imported_type_name(&identity)?.to_string().into())
             }
             _ => None,
         })
         .collect()
-}
-
-/// A crate type a use reaches at a trait's stand-in that the runner holds
-/// the use at, where it holds no instance at the type itself: the floor
-/// never made or held a value of it at the class, so it is first used and
-/// runs from source from birth (D1152.5). Its path is as the registry
-/// spells it, and its arguments are in declared order.
-#[derive(Clone, Debug)]
-pub(crate) struct FirstUsed {
-    pub(crate) path: Box<str>,
-    pub(crate) arguments: Box<[Type]>,
-    pub(crate) source: rawr_runtime::program::source::Id,
-    pub(crate) span: Span,
-}
-
-/// The instances of `first`'s types the next round runs from source: each
-/// type's declaration, with the impls reach includes with it (D1130.1), so
-/// a value of it is interpreted and crosses at the stand-in the runner
-/// holds (D1152.5, D1156.2). A type whose item doesn't run from source
-/// stays native.
-pub(crate) fn of_types(
-    program: &Program,
-    first: &[FirstUsed],
-    store: impl FnOnce() -> Option<PathBuf>,
-) -> Vec<Instance> {
-    if first.is_empty() {
-        return Vec::new();
-    }
-    let Some(configuration) = program.configuration(store()) else {
-        return Vec::new();
-    };
-    let verbose = std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1");
-    let mut instances = Vec::new();
-    for used in first {
-        let path = used.path.split("::").map(String::from).collect::<Vec<_>>();
-        let item = configuration
-            .item(&path, Namespace::Type)
-            .filter(|item| item.from_source);
-        if verbose {
-            eprintln!(
-                "rawr: crate type {} is first used at a stand-in: {}",
-                used.path,
-                if item.is_some() {
-                    "from source next round"
-                } else {
-                    "no from-source item"
-                }
-            );
-        }
-        let Some(item) = item else {
-            continue;
-        };
-        let module = configuration
-            .module_path(&item, &path)
-            .into_iter()
-            .map(ImmutableString::from)
-            .collect();
-        instances.push(Instance {
-            item,
-            module,
-            types: used.arguments.clone(),
-            source: used.source,
-            span: used.span,
-        });
-    }
-    instances
 }
 
 /// Whether `using` names a crate type itself, its declaration,

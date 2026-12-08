@@ -219,25 +219,6 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
         false,
     );
     assert_eq!(names(&provided), ["Shown::held", "Shown::held"]);
-    // A first-used crate type is the same item whichever path spells it:
-    // the program's own, or the runner's hidden dependency on its crate,
-    // as the registry names it (D1152.5).
-    let first = |path: &str| super::FirstUsed {
-        path: path.into(),
-        arguments: Box::default(),
-        source: rawr_runtime::program::source::Id::ROOT,
-        span: Span::NONE,
-    };
-    let opened = super::of_types(
-        &program,
-        &[
-            first("events::widgets::Container"),
-            first("__rawr_source_events::widgets::Container"),
-        ],
-        || None,
-    );
-    assert_eq!(names(&opened), ["Container", "Container"]);
-    assert_eq!(opened[0].item.canonical, opened[1].item.canonical);
     let _ = std::fs::remove_dir_all(&root);
 }
 

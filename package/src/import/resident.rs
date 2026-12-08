@@ -182,7 +182,7 @@ impl Owner {
         snapshot: &crate::snapshot::Snapshot,
         cache: &mut Cache,
     ) -> Result<Outcome, Error> {
-        match self.covered(snapshot, Some(cache), true)? {
+        match self.covered(snapshot, Some(cache))? {
             Ok(compiled) => Ok(Outcome::Compiled(compiled)),
             // A save never prepares (D1152.4, D1157.3). Its rounds ran each
             // miss with a source form from source already, so what is left
@@ -215,76 +215,36 @@ impl Owner {
     /// or the native account's refusal.
     #[doc(hidden)]
     pub fn compile_covered(&self, snapshot: &crate::snapshot::Snapshot) -> Result<Compiled, Error> {
-        self.covered(snapshot, None, false)?
+        self.covered(snapshot, None)?
             .map_err(|unbound| Error::Source(unbound.error()))
     }
 
     /// The compiled program, or the first native miss: a lookup with
     /// native provenance, or a use the carrier doesn't cover. A compile
-    /// lent `cache` reads and keeps there.
-    ///
-    /// With `rounds`, a crate generic use the carrier doesn't hold whose
-    /// item runs from source grows what runs from source, kept by its
-    /// program item, and the snapshot compiles again in a round of its
-    /// own (D1140.2): a save never prepares for an instance the inclusion
-    /// set lacks. Each such round keeps a new record, so the rounds end.
+    /// lent `cache` reads and keeps there. A crate use the carrier doesn't
+    /// hold whose item runs from source joins this compile as a piece
+    /// (D1186 (e), D1187.3): no round grows it and compiles again.
     pub fn covered(
         &self,
         snapshot: &crate::snapshot::Snapshot,
         mut cache: Option<&mut Cache>,
-        rounds: bool,
     ) -> Result<Result<Compiled, captured::Unbound>, Error> {
         let native = &self.native;
-        // The snapshot with what the runner's rounds kept, once one grew
-        // what runs from source: the next round reads those records.
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut grown: Option<crate::snapshot::Snapshot> = None;
-        let (output, attempt) = loop {
-            let current = grown.as_ref().unwrap_or(snapshot);
-            let mut attempt = account::support::Pending::transform(native.attempt()?);
-            // Lent to the round's load alone, so the cache holds no share
-            // of the account past the rounds.
-            if let Some(cache) = cache.as_deref_mut() {
-                cache.native = Some(native.clone());
-            }
-            let settling = if rounds {
-                captured::Settling::InRound
-            } else {
-                captured::Settling::ByCheck
-            };
-            let output = captured::Output::transform_settling(
-                self.compiler(),
-                current,
-                &mut attempt,
-                cache.as_deref_mut(),
-                settling,
-            );
-            #[cfg(not(target_arch = "wasm32"))]
-            if rounds
-                && let Ok(output) = &output
-                && output.grew(native.carrier(), self.engine.host_registry())
-                && let Ok(next) = output.grown(current)
-            {
-                grown = Some(next);
-                continue;
-            }
-            // A from-source body's failure the check would settle grew
-            // what runs from source in this round, as the check's round
-            // grows it (D1137.2): the next round reads what it kept.
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Err(captured::Error::Grew { records, text, .. }) = &output
-                && let Ok(next) = current.with_file(records.clone(), text.clone().into_boxed_str())
-            {
-                grown = Some(next);
-                continue;
-            }
-            break (output, attempt);
-        };
+        let mut attempt = account::support::Pending::transform(native.attempt()?);
+        // Lent to the compile's load alone, so the cache holds no share of
+        // the account past it.
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.native = Some(native.clone());
+        }
+        let output = captured::Output::transform_plain(
+            self.compiler(),
+            snapshot,
+            &mut attempt,
+            cache.as_deref_mut(),
+        );
         if let Some(cache) = cache.as_deref_mut() {
             cache.native = None;
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = rounds;
         let output = match output {
             Ok(output) => output,
             Err(captured::Error::NativeMiss(error)) => {
@@ -295,14 +255,6 @@ impl Owner {
             }
             Err(captured::Error::Source(error)) => return Err(Error::Source(error)),
             Err(captured::Error::Resource(error)) => return Err(Error::Resource(error)),
-            // A round that grew, whose records the snapshot can't take:
-            // the check settles it.
-            #[cfg(not(target_arch = "wasm32"))]
-            Err(captured::Error::Grew { count, .. }) => {
-                return Ok(Err(captured::Unbound::missed(crate::Error::import(
-                    crate::import::Error::CrateSourcesGrew { count },
-                ))));
-            }
         };
         let covered = match output.cover(native.carrier()) {
             captured::Coverage::Uncovered(unbound) => return Ok(Err(*unbound)),

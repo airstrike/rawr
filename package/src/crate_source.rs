@@ -992,16 +992,6 @@ pub(crate) fn records_path(rawr: &std::path::Path) -> std::path::PathBuf {
     std::fs::canonicalize(rawr).map_or_else(|_| records_file(rawr), |rawr| records_file(&rawr))
 }
 
-/// The records kept in `rawr` that a runner's next round reads after its
-/// round kept more there (D1140.2): those [`records_read`] reads, with the
-/// file left as it is.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn records_kept(rawr: &std::path::Path) -> String {
-    std::fs::read_to_string(records_file(rawr))
-        .map(|text| readable_by(&text, &RECORDS_BUILD))
-        .unwrap_or_default()
-}
-
 /// The seeds of the instances that run from source for the program whose
 /// items are `items`, from the records' text `text` ([`seeds_in`]).
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
