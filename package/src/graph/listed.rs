@@ -287,7 +287,12 @@ impl Builder<'_> {
             // with its text on disk.
             let selecting = made::Key::new("selected")
                 .text(&text)
-                .debug(&(&found.features, found.module.is_empty(), &found.inline))
+                .debug(&(
+                    &found.features,
+                    found.module.is_empty(),
+                    &found.inline,
+                    crate::crate_source::built_for(),
+                ))
                 .finish();
             let selected = made::selected(selecting, || made::selected_text(&text, &found));
             if let Some(config) = self.packages[package.0].rust.as_mut() {

@@ -1218,7 +1218,7 @@ impl Graph {
             return Some(Arc::clone(text));
         }
         let features = Enabled::of_names(self.features(package).iter().map(String::as_str))
-            .with_target(rawr_resolve::project::cargo::host_target().clone());
+            .with_target(super::built_target());
         let read = stamp(file);
         let text: Arc<str> =
             polyglot::cfg_resolved(&std::fs::read_to_string(file).ok()?, &features).into();

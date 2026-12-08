@@ -98,6 +98,43 @@ mod wheel;
 )]
 pub(crate) mod written;
 
+/// The target `cargo build` builds the project's crates for when none is
+/// named: `CARGO_BUILD_TARGET`, then `build.target` of the Cargo config
+/// files read from the current directory, as `rawr run --web` names
+/// wasm32. `None` for the host.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn built_for() -> Option<String> {
+    let named = std::env::var("CARGO_BUILD_TARGET").ok();
+    let directory = std::env::current_dir().unwrap_or_default();
+    let cargo_home = rawr_location::env::cargo_home();
+    rawr_location::build_target(
+        &directory,
+        |key| {
+            (key == "CARGO_BUILD_TARGET")
+                .then_some(named.as_deref())
+                .flatten()
+        },
+        Some(&cargo_home),
+    )
+}
+
+/// The target a build with no Rust crates builds for: the host.
+#[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
+pub(crate) fn built_for() -> Option<String> {
+    None
+}
+
+/// The options rustc sets for the crates the build compiles
+/// ([`built_for`]), which select a crate module's items as its native
+/// build compiles them: glam's `neon` module is aarch64's, never
+/// wasm32's.
+pub(crate) fn built_target() -> rawr_runtime::features::cfg::Target {
+    match built_for() {
+        Some(platform) => rawr_resolve::project::cargo::target_on(&platform),
+        None => rawr_resolve::project::cargo::host_target().clone(),
+    }
+}
+
 /// The concrete items a runner is prepared with, by the program's path to
 /// each one's module: an item by its name, an impl's member as
 /// `impl#N::name`, `N` the impl's place among its module's impls

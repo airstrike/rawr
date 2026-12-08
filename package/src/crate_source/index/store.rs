@@ -50,11 +50,12 @@ pub(crate) fn key(graph: &located::Graph, index: usize) -> String {
     let mut features = graph.features_of(index).to_vec();
     features.sort();
     let identity = format!(
-        "{FORMAT}\n{}\n{}\n{}-{}",
+        "{FORMAT}\n{}\n{}\n{}-{}\n{}",
         package.id,
         features.join(","),
         std::env::consts::ARCH,
         std::env::consts::OS,
+        super::super::built_for().unwrap_or_default(),
     );
     let digest = ahash::RandomState::with_seeds(0x7261_7772, 0x696e_6478, 0x6372_6174, 0x6573)
         .hash_one(identity);

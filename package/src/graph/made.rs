@@ -253,7 +253,7 @@ pub(super) fn selected_text(text: &str, found: &super::CrateModule) -> String {
         Some(features) => rawr_resolve::project::polyglot::cfg_resolved(
             text,
             &rawr_runtime::features::Enabled::of_names(features.iter().map(String::as_str))
-                .with_target(rawr_resolve::project::cargo::host_target().clone()),
+                .with_target(crate::crate_source::built_target()),
         ),
         None => text.to_owned(),
     };

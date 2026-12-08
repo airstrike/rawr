@@ -714,6 +714,38 @@ pub fn host_target() -> &'static cfg::Target {
     })
 }
 
+/// The options of a source rustc builds for `platform`, as `rustc
+/// --target <platform> file.rs` builds it: rustc's own defaults there,
+/// as [`host_target`] gives the host's. Asked once per platform and
+/// process; none when rustc cannot be asked.
+#[must_use]
+pub fn target_on(platform: &str) -> cfg::Target {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static TARGETS: OnceLock<Mutex<HashMap<String, cfg::Target>>> = OnceLock::new();
+    let targets = TARGETS.get_or_init(Mutex::default);
+    if let Some(known) = targets
+        .lock()
+        .ok()
+        .and_then(|known| known.get(platform).cloned())
+    {
+        return known;
+    }
+    let output = rustc()
+        .args(["--print", "cfg", "--target", platform])
+        .output();
+    let target = match output {
+        Ok(output) if output.status.success() => {
+            cfg::Target::of_lines(String::from_utf8_lossy(&output.stdout).lines())
+        }
+        _ => cfg::Target::default(),
+    };
+    if let Ok(mut known) = targets.lock() {
+        known.insert(platform.to_owned(), target.clone());
+    }
+    target
+}
+
 /// The configuration of a source built outside any Cargo package, as
 /// `rustc file.rs` builds it: no features, and the host's options
 /// ([`host_target`]).
@@ -870,5 +902,15 @@ mod tests {
         assert!(enabled.holds("x") && enabled.holds("default"));
         assert!(!enabled.holds("y"));
         assert_eq!(enabled.names().collect::<Vec<_>>(), ["default", "x"]);
+    }
+
+    /// A crate built for wasm32 reads wasm32's options, never the host's:
+    /// glam's `neon` module, aarch64's, is no wasm32 build's.
+    #[test]
+    fn a_platform_s_options_are_its_own_never_the_host_s() {
+        let wasm = target_on("wasm32-unknown-unknown");
+        assert!(wasm.holds("target_arch", Some("wasm32")));
+        assert!(!wasm.holds("target_arch", Some("aarch64")));
+        assert!(!wasm.holds("target_feature", Some("sse2")));
     }
 }
