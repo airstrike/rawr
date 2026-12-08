@@ -2403,6 +2403,14 @@ pub trait Sourcing {
         false
     }
 
+    /// Each crate type the runner's earlier successful compiles joined as
+    /// a piece, by its path: each round needs it as a [`Need::Type`], so
+    /// a save that stops naming it still declares it in the form it ran
+    /// in, as a live value of it needs (D1165.1, D1165.4).
+    fn carried(&self) -> &[ImmutableString] {
+        &[]
+    }
+
     /// The piece of its crate module's program module that declares what
     /// `need` runs from source, for `program`, which declares nothing of
     /// it yet (D1187.3): the source after `program`'s. `None` when it has
@@ -2858,6 +2866,16 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
 ) -> Result<Vec<Member>, rawr_resolve::ImportedFailure> {
     let templates = instances.templates.keys().cloned().collect::<BTreeSet<_>>();
     let mut deciding = sourcing.map(Deciding::new);
+    // The crate types the runner carries join as pieces where the program
+    // doesn't declare them yet (D1165.1).
+    if let Some(deciding) = deciding.as_mut()
+        && deciding.sourcing.appends()
+    {
+        let carried = deciding.sourcing.carried();
+        deciding
+            .needs
+            .extend(carried.iter().cloned().map(Need::Type));
+    }
     {
         rawr_resolve::steps::next("reveal › instance round: interface");
         models.extend(engine, program, instances);

@@ -343,7 +343,13 @@ fn lower<A: host::ImportAllocation, T>(
             .and_then(|scope| scope.piece(engine, source, piece))
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let boundary = boundary.map(|boundary| boundary.with_pieces(&pieces));
+    let boundary = boundary.map(|boundary| {
+        let carried = cache
+            .as_deref()
+            .map(|cache| cache.pieces().to_vec())
+            .unwrap_or_default();
+        boundary.with_pieces(&pieces).with_carried(carried)
+    });
     #[cfg(not(target_arch = "wasm32"))]
     let sourcing = boundary
         .as_ref()
@@ -416,11 +422,11 @@ fn lower<A: host::ImportAllocation, T>(
             }
         }
     })?;
-    // Each crate type a piece joined the compile with is a seed the
-    // runner carries once the compile succeeds (D1165.1).
+    // Each crate type a piece joined the compile with, which the runner
+    // carries once the compile succeeds (D1165.1).
     #[cfg(not(target_arch = "wasm32"))]
     if let (Some(cache), Some(boundary)) = (cache, boundary.as_ref()) {
-        cache.join_loaded(&boundary.joined());
+        cache.joined(boundary.joined());
     }
     Ok(Lowered {
         executable,

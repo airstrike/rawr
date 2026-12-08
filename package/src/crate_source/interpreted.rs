@@ -299,10 +299,12 @@ pub(crate) struct Boundary<'a> {
     configuration: std::cell::OnceCell<Option<Configuration>>,
     /// What the compile reads of its crates' template rows (D1188.1).
     templates: super::template::save::Save,
-    /// The seed of each crate type a piece joined the compile with, with
-    /// the program's path to its module, which a runner whose compile
-    /// succeeds carries on as a seed of its load (D1165.1).
-    joined: std::cell::RefCell<Vec<(String, Box<[ImmutableString]>)>>,
+    /// Each crate type a piece joined the compile with, by its path,
+    /// which a runner whose compile succeeds carries (D1165.1).
+    joined: std::cell::RefCell<Vec<ImmutableString>>,
+    /// Each crate type the runner's earlier compiles joined as a piece,
+    /// by its path, which this compile joins again (`Sourcing::carried`).
+    carried: Vec<ImmutableString>,
 }
 
 impl<'a> Boundary<'a> {
@@ -321,14 +323,21 @@ impl<'a> Boundary<'a> {
             configuration: std::cell::OnceCell::new(),
             templates: super::template::save::Save::default(),
             joined: std::cell::RefCell::default(),
+            carried: Vec::new(),
         }
     }
 
-    /// The seed of each crate type a piece joined the compile with, with
-    /// the program's path to its module: a crate item run from source
-    /// belongs to the runner, so a later save that stops naming the type
-    /// still loads it, as a live value of it needs (D1165.1).
-    pub(crate) fn joined(&self) -> Vec<(String, Box<[ImmutableString]>)> {
+    /// The boundary of a compile that joins `carried` again, the crate
+    /// types the runner's earlier compiles joined as pieces (D1165.1).
+    pub(crate) fn with_carried(self, carried: Vec<ImmutableString>) -> Self {
+        Self { carried, ..self }
+    }
+
+    /// Each crate type a piece joined the compile with, by its path: a
+    /// crate item run from source belongs to the runner, so a later save
+    /// that stops naming the type still joins it, as a live value of it
+    /// needs (D1165.1).
+    pub(crate) fn joined(&self) -> Vec<ImmutableString> {
         self.joined.take()
     }
 
@@ -439,17 +448,7 @@ impl<'a> Boundary<'a> {
             .copied()
             .collect();
         let module = configuration.module_path(&item, &path);
-        self.joined.borrow_mut().push((
-            super::seed(
-                &item.canonical.package,
-                &item.canonical.module,
-                &item.canonical.name,
-            ),
-            module
-                .iter()
-                .map(|segment| segment.as_str().into())
-                .collect(),
-        ));
+        self.joined.borrow_mut().push(path.join("::").into());
         pieces(
             crate::source::Id::from_index(program.source().len()),
             crate::resolution::PieceText {
@@ -531,6 +530,10 @@ impl rawr_lower::Sourcing for Boundary<'_> {
 
     fn appends(&self) -> bool {
         self.pieces.is_some()
+    }
+
+    fn carried(&self) -> &[ImmutableString] {
+        &self.carried
     }
 
     fn erased(

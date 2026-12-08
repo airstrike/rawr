@@ -37,6 +37,13 @@ pub struct Cache {
     /// What the last compile's load ran from source, carried once that
     /// compile succeeds.
     loaded: Option<crate::crate_source::Carried>,
+    /// Each crate type a piece joined the runner's successful compiles
+    /// with, by its path, which each later compile joins as a piece again
+    /// where its program doesn't declare it (D1165.1, D1186 (d)).
+    pieces: Vec<rawr_runtime::ImmutableString>,
+    /// Those the last compile's pieces joined, carried once that compile
+    /// succeeds.
+    joined: Vec<rawr_runtime::ImmutableString>,
     /// The running build a compile's rounds are for, whose carrier their
     /// loads read the first uses of crate types against (D1187.5), lent
     /// for those rounds alone.
@@ -292,6 +299,8 @@ impl Cache {
             answers: rawr_resolve::project::cargo::Answers::new(),
             carried: crate::crate_source::Carried::default(),
             loaded: None,
+            pieces: Vec::new(),
+            joined: Vec::new(),
             native: None,
             graph: None,
             held: None,
@@ -317,6 +326,8 @@ impl Cache {
             answers: rawr_resolve::project::cargo::Answers::new(),
             carried: crate::crate_source::Carried::default(),
             loaded: None,
+            pieces: Vec::new(),
+            joined: Vec::new(),
             native: None,
             graph: None,
             held: None,
@@ -397,23 +408,28 @@ impl Cache {
         Ok(graph)
     }
 
-    /// Join `seeds`, what the last compile ran from source past its load,
-    /// as the crate types its pieces joined, to what its load ran from
-    /// source: the runner carries them once the compile succeeds
-    /// (D1165.1).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn join_loaded(&mut self, seeds: &[(String, Box<[rawr_runtime::ImmutableString]>)]) {
-        if seeds.is_empty() {
-            return;
-        }
-        let loaded = self.loaded.take().unwrap_or_default();
-        self.loaded = Some(loaded.joined(seeds));
+    /// Each crate type a piece joined the runner's successful compiles
+    /// with, by its path: a later compile joins it again where its program
+    /// doesn't declare it, as a live value of it needs, in the form it
+    /// ran in (D1165.1, D1165.4).
+    #[must_use]
+    pub(crate) fn pieces(&self) -> &[rawr_runtime::ImmutableString] {
+        &self.pieces
+    }
+
+    /// Keep `types`, the crate types the last compile's pieces joined, by
+    /// their paths, to carry once the compile succeeds (D1165.1).
+    pub(crate) fn joined(&mut self, types: Vec<rawr_runtime::ImmutableString>) {
+        self.joined = types;
     }
 
     /// Carry what the last compile's load ran from source to the
     /// runner's next compiles, now that the compile succeeded (D1165.1).
     pub(crate) fn carry(&mut self) {
         self.lowerings.carry();
+        self.pieces.append(&mut self.joined);
+        self.pieces.sort();
+        self.pieces.dedup();
         if let Some(loaded) = self.loaded.take() {
             let carried = std::mem::take(&mut self.carried);
             self.carried = carried.union(&loaded);
