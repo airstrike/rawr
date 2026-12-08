@@ -3022,3 +3022,68 @@ fn a_piece_whose_bound_names_a_std_trait_the_program_never_names_declares_it() {
         rawr_lower::fixtures::rebuilt(|| grown(&owner(), &mut Cache::new(), &growing));
     assert_eq!(rebuilt, program);
 }
+
+/// A type first used at a stand-in joins with an inherent member whose
+/// `where` clause and body name `Shower`, a public alias of a boxed
+/// closure its module declares after the impl (#2698), as iced's
+/// `Container::style` names `StyleFn`. The type's piece declares the alias
+/// and resolves its target before the bound reads it, so the save
+/// completes in its first compile and compiles the program a fresh runner
+/// compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_type_piece_resolves_the_alias_its_members_name() {
+    let growing = Growing::with_twice(
+        "aliased",
+        "// rawr\nfn main() {}\n",
+        "(value.clone(), value)",
+    );
+    let boxes = growing.root.join("parts/src/boxes.rs");
+    std::fs::write(
+        &boxes,
+        format!(
+            "{BOXED}{SHOWN}impl<T> Boxed<T> {{\n    \
+             pub fn shower<'a>(&'a self) -> i64\n    where\n        \
+             T: From<Shower<'a, T>> + 'a,\n    {{\n        \
+             let shower: Shower<'a, T> = Box::new(|_| 7);\n        \
+             shower(&self.value)\n    }}\n}}\n\
+             pub type Shower<'a, T> = Box<dyn Fn(&T) -> i64 + 'a>;\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "pub fn shown<S: Clone>(shape: S) -> i64 { let _ = shape.clone(); 7 }\n",
+    )
+    .unwrap();
+    let held = "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::shown;\n\
+                fn kept<T: Clone>(value: T) -> T { value }\n\
+                fn main() { let boxed: Boxed<i64> = Boxed::new(1i64); let _ = shown(kept(boxed)); }\n";
+    let carrier = holding_shown(&growing, held);
+    std::fs::write(
+        growing.root.join("src/main.rs"),
+        "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::shown;\n\
+         fn kept<T: Clone>(value: T) -> T { value }\n\
+         fn main() {\n    let boxed: Boxed<i64> = Boxed::new(1i64);\n    \
+         let _ = shown(kept(boxed));\n    \
+         let _ = shown(Boxed::new(2u8));\n}\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_showing(),
+            account::Native::transform(
+                rawr_import_model::runner::manifest::Carrier::transform(&carrier)
+                    .expect("the fixture carrier reads"),
+            ),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (#2698)");
+    assert!(
+        program.contains("__rawr_crate__parts__boxes::Boxed::new"),
+        "`Boxed::new(2u8)` is the joined type's own: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}

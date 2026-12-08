@@ -622,6 +622,12 @@ impl<'a> Resolver<'a> {
             }
         };
         declaring.map_err(refused).ok()?;
+        // Each alias the piece declares, as iced's `StyleFn` beside
+        // `Container`, has its target before a signature or bound names
+        // it, as the program's own aliases do (`resolve_aliases`).
+        self.resolve_aliases_of(std::slice::from_ref(&unit))
+            .map_err(refused)
+            .ok()?;
         let calls = self.unit_qualified_calls(&unit).map_err(refused).ok()?;
         let owners = self.unit_pattern_owners(&unit).map_err(refused).ok()?;
         let Unit {
