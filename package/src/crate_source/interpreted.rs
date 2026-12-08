@@ -299,6 +299,10 @@ pub(crate) struct Boundary<'a> {
     configuration: std::cell::OnceCell<Option<Configuration>>,
     /// What the compile reads of its crates' template rows (D1188.1).
     templates: super::template::save::Save,
+    /// The seed of each crate type a piece joined the compile with, with
+    /// the program's path to its module, which a runner whose compile
+    /// succeeds carries on as a seed of its load (D1165.1).
+    joined: std::cell::RefCell<Vec<(String, Box<[ImmutableString]>)>>,
 }
 
 impl<'a> Boundary<'a> {
@@ -316,7 +320,16 @@ impl<'a> Boundary<'a> {
             registry,
             configuration: std::cell::OnceCell::new(),
             templates: super::template::save::Save::default(),
+            joined: std::cell::RefCell::default(),
         }
+    }
+
+    /// The seed of each crate type a piece joined the compile with, with
+    /// the program's path to its module: a crate item run from source
+    /// belongs to the runner, so a later save that stops naming the type
+    /// still loads it, as a live value of it needs (D1165.1).
+    pub(crate) fn joined(&self) -> Vec<(String, Box<[ImmutableString]>)> {
+        self.joined.take()
     }
 
     /// This boundary, appending each piece the reveal needs through
@@ -426,6 +439,17 @@ impl<'a> Boundary<'a> {
             .copied()
             .collect();
         let module = configuration.module_path(&item, &path);
+        self.joined.borrow_mut().push((
+            super::seed(
+                &item.canonical.package,
+                &item.canonical.module,
+                &item.canonical.name,
+            ),
+            module
+                .iter()
+                .map(|segment| segment.as_str().into())
+                .collect(),
+        ));
         pieces(
             crate::source::Id::from_index(program.source().len()),
             crate::resolution::PieceText {

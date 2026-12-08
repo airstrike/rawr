@@ -3301,3 +3301,58 @@ fn a_function_generic_over_its_closure_alone_runs_from_source_when_unheld() {
     let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
     assert_eq!(fresh, program);
 }
+
+/// A crate type a piece joined a runner's compile with stays in the
+/// runner's later generations (D1165.1, #2698): `Boxed<u8>` joins at
+/// `Show`'s stand-in, as M1's `Container` does, and a later save that
+/// stops naming it still declares it, as a live value of it, which
+/// iced's retained widget tree holds, needs. The runner carries the
+/// type's seed, so the save's load opens its module for it.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_type_a_piece_joined_stays_in_the_runner_s_later_generations() {
+    let growing = Growing::with_twice(
+        "carried-piece",
+        "// rawr\nfn main() {}\n",
+        "(value.clone(), value)",
+    );
+    std::fs::write(
+        growing.root.join("parts/src/boxes.rs"),
+        format!("{BOXED}{SHOWN}"),
+    )
+    .unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "pub fn shown<S: Clone>(shape: S) -> i64 { let _ = shape.clone(); 7 }\n",
+    )
+    .unwrap();
+    let held = "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::shown;\n\
+                fn kept<T: Clone>(value: T) -> T { value }\n\
+                fn main() { let boxed: Boxed<i64> = Boxed::new(1i64); let _ = shown(kept(boxed)); }\n";
+    let carrier = holding_shown(&growing, held);
+    let joined = "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::shown;\n\
+                  fn kept<T: Clone>(value: T) -> T { value }\n\
+                  fn main() {\n    let boxed: Boxed<i64> = Boxed::new(1i64);\n    \
+                  let _ = shown(kept(boxed));\n    \
+                  let _ = shown(Boxed::new(2u8));\n}\n";
+    std::fs::write(growing.root.join("src/main.rs"), joined).unwrap();
+    let owner = Owner::new(
+        Growing::engine_showing(),
+        account::Native::transform(
+            rawr_import_model::runner::manifest::Carrier::transform(&carrier)
+                .expect("the fixture carrier reads"),
+        ),
+    );
+    let mut cache = Cache::new();
+    let (first, _) = grown(&owner, &mut cache, &growing);
+    assert!(
+        first.contains("__rawr_crate__parts__boxes::Boxed"),
+        "`Boxed<u8>` joins as a piece: {first}"
+    );
+    std::fs::write(growing.root.join("src/main.rs"), held).unwrap();
+    let (saved, _) = grown(&owner, &mut cache, &growing);
+    assert!(
+        saved.contains("__rawr_crate__parts__boxes::Boxed"),
+        "the runner carries the joined `Boxed`: {saved}"
+    );
+}

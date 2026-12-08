@@ -353,7 +353,9 @@ fn lower<A: host::ImportAllocation, T>(
     let (executable, imported) = crate::program::Executable::from_package_with_uses(
         engine,
         (
-            cache.map(crate::import::resident::Cache::lowerings),
+            cache
+                .as_deref_mut()
+                .map(crate::import::resident::Cache::lowerings),
             compiler.native().map(|native| *native.carrier().identity()),
             sourcing,
         ),
@@ -414,6 +416,12 @@ fn lower<A: host::ImportAllocation, T>(
             }
         }
     })?;
+    // Each crate type a piece joined the compile with is a seed the
+    // runner carries once the compile succeeds (D1165.1).
+    #[cfg(not(target_arch = "wasm32"))]
+    if let (Some(cache), Some(boundary)) = (cache, boundary.as_ref()) {
+        cache.join_loaded(&boundary.joined());
+    }
     Ok(Lowered {
         executable,
         imported,

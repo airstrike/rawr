@@ -397,6 +397,19 @@ impl Cache {
         Ok(graph)
     }
 
+    /// Join `seeds`, what the last compile ran from source past its load,
+    /// as the crate types its pieces joined, to what its load ran from
+    /// source: the runner carries them once the compile succeeds
+    /// (D1165.1).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn join_loaded(&mut self, seeds: &[(String, Box<[rawr_runtime::ImmutableString]>)]) {
+        if seeds.is_empty() {
+            return;
+        }
+        let loaded = self.loaded.take().unwrap_or_default();
+        self.loaded = Some(loaded.joined(seeds));
+    }
+
     /// Carry what the last compile's load ran from source to the
     /// runner's next compiles, now that the compile succeeded (D1165.1).
     pub(crate) fn carry(&mut self) {
