@@ -2107,8 +2107,8 @@ fn a_first_use_of_an_unheld_crate_generic_completes_in_one_compile() {
 }
 
 /// The fixture's `inner` module for a reveal's purposes (#2698): the
-/// program builds `Shown<u8>`, which the build doesn't hold, so a round
-/// opens the module. `Shown<T = i64>`'s inherent impl writes `T` where
+/// program builds `Shown<u8>`, which the build doesn't hold, so the load
+/// opens the module (D1187.5). `Shown<T = i64>`'s inherent impl writes `T` where
 /// `Shown` declares its default, so the native build's plan reads `shown`
 /// at `i64` ahead of any call, for `marked`, which the build holds.
 #[cfg(not(target_arch = "wasm32"))]
@@ -2145,10 +2145,7 @@ fn reading_ahead(name: &str) -> (Growing, impl Fn() -> Owner) {
 fn a_save_s_executable_is_the_one_a_reveal_that_reads_ahead_lowers() {
     let (growing, owner) = reading_ahead("ahead-save");
     let (saved, records) = grown(&owner(), &mut Cache::new(), &growing);
-    assert!(
-        records.contains("|inner|"),
-        "a round opens inner: {records}"
-    );
+    assert_eq!(records, "", "the load opens inner, no round (D1187.5)");
     let (ahead, _) =
         rawr_lower::fixtures::reading_ahead(|| grown(&owner(), &mut Cache::new(), &growing));
     assert_eq!(saved, ahead);
@@ -2164,10 +2161,7 @@ fn a_save_s_executable_is_the_one_a_reveal_that_reads_ahead_lowers() {
 fn the_native_planner_reads_ahead_what_a_save_s_reveal_skips() {
     let (growing, owner) = reading_ahead("ahead-plan");
     let (_, records) = grown(&owner(), &mut Cache::new(), &growing);
-    assert!(
-        records.contains("|inner|"),
-        "a round opens inner: {records}"
-    );
+    assert_eq!(records, "", "the load opens inner, no round (D1187.5)");
     let engine = Growing::engine_marking();
     let snapshot = growing.snapshot();
     let program = || {

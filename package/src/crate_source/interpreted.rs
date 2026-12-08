@@ -1057,6 +1057,23 @@ pub(crate) fn first_used_types(
         .iter()
         .map(|(_, item)| item.canonical.clone())
         .collect::<BTreeSet<_>>();
+    // A tuple struct the program calls by its constructor, as
+    // `Shown(2u8)` through `use more::inner::Shown;`, is a type the call
+    // reads itself.
+    for path in called {
+        if configuration
+            .item(path, Namespace::Value)
+            .is_some_and(|item| item.kind == super::index::package::Kind::Fn)
+        {
+            continue;
+        }
+        if let Some(ty) = configuration
+            .item(path, Namespace::Type)
+            .filter(|ty| ty.kind == super::index::package::Kind::Struct)
+        {
+            build.first_use(&mut found, ty, path);
+        }
+    }
     while let Some((path, item)) = pending.pop() {
         let path = &path;
         let Some(text) = configuration.text(&item) else {
