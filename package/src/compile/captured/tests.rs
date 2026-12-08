@@ -881,6 +881,99 @@ pub fn main() { let _: shapes::Boxed<u32> = shapes::Shape::boxed(shapes::disc())
     }
 }
 
+/// A program whose opaque `made` boxes the crate's `Disc`, which its reveal
+/// reads for the type it hides.
+const OPAQUE_SOURCE: &str = r"
+#[derive(Clone)] enum Message { Tick }
+fn made() -> impl shapes::Shape<Message> { shapes::Shape::boxed(shapes::disc()) }
+pub fn main() { let _ = made(); }
+";
+
+/// What a save of `OPAQUE_SOURCE` gives on a thread that has kept no cell,
+/// its reveal reading as the native build's plan's does when `ahead`
+/// (`reading_ahead`): the lowered program and its uses, whether a build
+/// that holds no member of `Square`'s or `Boxed`'s impl admits it, the
+/// paths the thread's kept cells bind after it, and what the planner then
+/// reads on that thread.
+fn opaque_save(ahead: bool) -> (String, Uses, bool, Vec<String>, String) {
+    std::thread::spawn(move || {
+        let engine = engine_of(vec![shapes_facade()]);
+        let compile = || saved(&engine, OPAQUE_SOURCE, None);
+        let output = if ahead {
+            rawr_lower::fixtures::reading_ahead(compile)
+        } else {
+            compile()
+        };
+        let (uses, _) = unmarked(
+            output
+                .imported
+                .uses
+                .iter()
+                .map(|used| (used.path.to_string(), used.types.clone()))
+                .collect(),
+        );
+        let other =
+            |path: &str| path.starts_with("shapes::Square") || path.starts_with("shapes::Boxed");
+        let carrier = holding(&output, other);
+        // The lowered program, read from the output the carrier admits.
+        let (lowered, admitted) = match output.cover(&carrier) {
+            super::Coverage::Matched(matched) => {
+                let (_, ast) = matched.output.candidate.with_top_level();
+                (format!("{ast:?}"), true)
+            }
+            super::Coverage::Uncovered(unbound) => {
+                (unbound.describe(engine.host_registry()).to_string(), false)
+            }
+        };
+        let cells = rawr_lower::fixtures::kept_cell_paths();
+        let imported = planned(&engine, OPAQUE_SOURCE);
+        let plan = format!("{:?}\n{:?}", imported.uses, imported.prepared);
+        (lowered, uses, admitted, cells, plan)
+    })
+    .join()
+    .unwrap()
+}
+
+/// A save's reveal of an opaque body binds what the body's calls prove,
+/// as the executable's lowering does, never the inventory of every impl
+/// that fits (#2698): revealing `made`, which boxes `Disc`, binds no
+/// member of `Square`'s or `Boxed`'s impl, and the save lowers, uses and
+/// is admitted by a build without them as when its reveal bound the
+/// whole inventory. The planner reads that inventory after the save as
+/// it does on a thread of its own.
+#[test]
+fn a_saves_reveal_of_an_opaque_body_binds_what_its_calls_prove() {
+    let (lowered, uses, admitted, cells, plan) = opaque_save(false);
+    let (inventory_lowered, inventory_uses, inventory_admitted, inventory_cells, _) =
+        opaque_save(true);
+    let other = |path: &String| path == "shapes::Square::boxed" || path == "shapes::Boxed::paint";
+    assert!(
+        inventory_cells.iter().any(other),
+        "a reveal that reads as the plan's binds the inventory: {inventory_cells:?}"
+    );
+    assert!(
+        !cells.iter().any(other),
+        "the save's reveal binds no other impl's member: {cells:?}"
+    );
+    assert_eq!(
+        (lowered, uses, admitted),
+        (inventory_lowered, inventory_uses, inventory_admitted),
+        "the save lowers and uses the same"
+    );
+    assert!(admitted, "a build without the other impls admits the save");
+    let fresh = std::thread::spawn(|| {
+        let imported = planned(&engine_of(vec![shapes_facade()]), OPAQUE_SOURCE);
+        format!("{:?}\n{:?}", imported.uses, imported.prepared)
+    })
+    .join()
+    .unwrap();
+    assert!(
+        fresh.contains("shapes::Square::boxed"),
+        "the plan prepares Square's member: {fresh}"
+    );
+    assert_eq!(plan, fresh, "the planner reads what it reads fresh");
+}
+
 /// The source of a program whose `Circle` crosses at `shapes::Shape`
 /// with its own `size`, the member native code calls back, and that
 /// boxes one `Circle` when `boxing`.

@@ -141,8 +141,9 @@ impl Parser<'_> {
 
     /// What the call of a crate trait's member over `Self` whose types are
     /// `requirements` proves the executable dispatches through the trait's
-    /// native impls (#2698). Only an executable's lowering narrows: every
-    /// other reading binds the whole inventory the native build prepares.
+    /// native impls (#2698). Only an executable's reveal and lowering
+    /// narrow: the native build's plan binds the whole inventory it
+    /// prepares.
     fn proof(
         &mut self,
         requirements: &[(ImmutableString, Ty, rawr_runtime::capability::Set)],
@@ -1515,6 +1516,19 @@ pub(super) enum Collecting {
     Proven,
 }
 
+impl Collecting {
+    /// What a reveal for `purpose`, and the models it builds, binds: an
+    /// executable's reveal reads its opaque bodies for their types alone
+    /// and keeps none of their uses, so it binds what the executable's
+    /// lowering binds, in the cells that lowering reads again.
+    pub(super) const fn of(purpose: super::imported::Purpose) -> Self {
+        match purpose {
+            super::imported::Purpose::Plan => Self::Inventory,
+            super::imported::Purpose::Executable => Self::Proven,
+        }
+    }
+}
+
 /// What one call of a crate trait's member over `Self` proves the
 /// executable dispatches through the trait (#2698), as its producer
 /// decides it (`Parser::proof`).
@@ -1702,6 +1716,22 @@ pub fn mark_kept_cells(mark: &str) -> usize {
             });
         }
         cells.by.len()
+    })
+}
+
+/// The path of each use the cells this thread's compiles keep bind,
+/// sorted: what a reading bound of the trait instances its calls fixed.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn kept_cell_paths() -> Vec<String> {
+    CELLS.with_borrow(|cells| {
+        let mut paths = cells
+            .by
+            .values()
+            .flat_map(|kept| kept.cell.uses.iter())
+            .map(|binding| binding.path.to_string())
+            .collect::<Vec<_>>();
+        paths.sort();
+        paths
     })
 }
 

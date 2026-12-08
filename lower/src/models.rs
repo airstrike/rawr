@@ -38,8 +38,9 @@ pub(super) struct Models {
     #[cfg(feature = "rust-import")]
     pub(super) _imported_owner: Option<rawr_runtime::keep::Keep>,
     /// What a call of a crate trait's member over `Self` binds of the
-    /// trait's native impls: what the call proves only for an executable's
-    /// lowering (`entry::with_uses`), the whole inventory otherwise (#2698).
+    /// trait's native impls: what the call proves for an executable's
+    /// reveal and lowering (`entry::with_uses`), the whole inventory for
+    /// the native build's plan (#2698).
     #[cfg(feature = "rust-import")]
     pub(super) collecting: super::exact::Collecting,
     #[cfg(any(test, feature = "test-fixtures"))]
@@ -1366,7 +1367,7 @@ impl Models {
             #[cfg(feature = "rust-import")]
             _imported_owner: None,
             #[cfg(feature = "rust-import")]
-            collecting: super::exact::Collecting::Inventory,
+            collecting: super::exact::Collecting::of(instances.purpose),
             #[cfg(any(test, feature = "test-fixtures"))]
             _meter: Meter,
         }

@@ -9,7 +9,7 @@ use rawr_runtime::Engine;
 use rawr_runtime::{host, receiver, Shared};
 
 #[cfg(feature = "rust-import")]
-pub use super::exact::mark_kept_cells;
+pub use super::exact::{kept_cell_paths, mark_kept_cells};
 
 #[derive(Clone)]
 pub struct RequiredValue;
