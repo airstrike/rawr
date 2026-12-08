@@ -175,6 +175,14 @@ pub struct Facade {
     /// requirement through any facade's path to it reaches (D1118).
     #[cfg(feature = "rust-import")]
     defined: BTreeMap<DefinedKey, Shared<dyn Callback>>,
+    /// Each binding of a member of an opaque type a crate function gives,
+    /// by the opaque type's name, the member and its selector's digest:
+    /// one selector serves each opaque type's member of one trait (both
+    /// `Layout::iter`'s and `Layout::iter_mut`'s `next`), so the name
+    /// tells them apart, as [`same_item`] does, and a requirement through
+    /// another facade's path reaches it (D1118).
+    #[cfg(feature = "rust-import")]
+    opaque: BTreeMap<OpaqueKey, Shared<dyn Callback>>,
     /// One binding per proof-backed application, by its identity.
     #[cfg(feature = "rust-import")]
     applications: BTreeMap<[u8; 32], Shared<dyn Callback>>,
@@ -189,6 +197,24 @@ pub struct Facade {
 /// a generic item, the instance's key.
 #[cfg(feature = "rust-import")]
 type DefinedKey = ([u8; 32], Option<[u8; 32]>);
+
+/// A binding of an opaque type's member by the type's name and the
+/// member's, with its [`DefinedKey`].
+#[cfg(feature = "rust-import")]
+type OpaqueKey = (Box<str>, Box<str>, DefinedKey);
+
+/// The [`OpaqueKey`] of the item at `path`, selected by `selector` at
+/// `instance`, when it is a member of an opaque type.
+#[cfg(feature = "rust-import")]
+fn opaque_key(path: &str, selector: [u8; 32], instance: Option<[u8; 32]>) -> Option<OpaqueKey> {
+    if !host::defined::opaque_member(path) {
+        return None;
+    }
+    let mut segments = path.rsplit("::");
+    let member = segments.next()?;
+    let opaque = segments.next()?;
+    Some((opaque.into(), member.into(), (selector, instance)))
+}
 
 /// Runtime facade implementations available to one application launch.
 ///
@@ -984,7 +1010,7 @@ impl Builder {
         );
         let dependencies = self.definition.dependencies().into_iter().collect();
         #[cfg(feature = "rust-import")]
-        let defined = {
+        let (defined, opaque) = {
             let items = self
                 .bindings
                 .iter()
@@ -993,12 +1019,18 @@ impl Builder {
                 .instances
                 .iter()
                 .map(|((item, instance), bound)| (item, Some(*instance), bound));
-            items
-                .chain(instances)
-                .filter_map(|(item, instance, bound)| {
-                    Some(((*item.imported()?, instance), Shared::clone(bound)))
-                })
-                .collect()
+            let mut defined = BTreeMap::new();
+            let mut opaque = BTreeMap::new();
+            for (item, instance, bound) in items.chain(instances) {
+                let Some(selector) = item.imported() else {
+                    continue;
+                };
+                if let Some(key) = opaque_key(item.path(), *selector, instance) {
+                    opaque.insert(key, Shared::clone(bound));
+                }
+                defined.insert((*selector, instance), Shared::clone(bound));
+            }
+            (defined, opaque)
         };
         Facade {
             dependency,
@@ -1008,6 +1040,8 @@ impl Builder {
             instances: self.instances,
             #[cfg(feature = "rust-import")]
             defined,
+            #[cfg(feature = "rust-import")]
+            opaque,
             #[cfg(feature = "rust-import")]
             applications: self.applications,
             structural: self.structural,
@@ -1339,10 +1373,18 @@ impl Registry {
                 None => facade.bindings.get(item),
             }
             .or_else(|| {
+                let selector = *item.imported()?;
+                // An opaque type's member by its type's name too, as
+                // iced_widget's `core::__rawr_opaque_Layout__iter::next`
+                // is iced_core's (#2698).
                 if host::defined::opaque_member(&requirement.path) {
-                    return None;
+                    let key = opaque_key(&requirement.path, selector, requirement.instance)?;
+                    return self
+                        .facades
+                        .values()
+                        .find_map(|other| other.opaque.get(&key));
                 }
-                let key = (*item.imported()?, requirement.instance);
+                let key = (selector, requirement.instance);
                 self.facades
                     .values()
                     .find_map(|other| other.defined.get(&key))
@@ -2330,6 +2372,102 @@ mod tests {
             .item(host::item::Definition::function("inspect", signature.finish()).unwrap())
             .unwrap();
         facade.finish().unwrap()
+    }
+
+    /// A member of an opaque type a crate function gives, which each
+    /// facade spells from its own root, reaches the binding another facade
+    /// holds for the opaque type of its name, as iced_widget's
+    /// `core::__rawr_opaque_Layout__iter::next` reaches iced_core's: never
+    /// the one of `iter_mut`'s, which has the same selector (#2698).
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn an_opaque_member_reaches_the_binding_of_its_type_s_name_through_another_facade() {
+        let next = rawr_identity::Selector::Method {
+            item: rawr_identity::Definition::authenticated([0x6e; 32]),
+            receiver: rawr_identity::ownership::Receiver::Mutable,
+        };
+        let opaques = [
+            ("__rawr_opaque_Layout__iter", [0x73; 32]),
+            ("__rawr_opaque_Layout__iter_mut", [0x74; 32]),
+        ];
+        let facade = |root: &str| {
+            let mut allocation = host::TestImportAllocation::default();
+            let mut facade =
+                host::facade::Builder::new(root, host::facade::Abi::new(1).unwrap()).unwrap();
+            for (opaque, identity) in opaques {
+                facade
+                    .imported_type(
+                        opaque,
+                        host::type_def::import::Identity::new(identity),
+                        &[],
+                        Box::default(),
+                        Box::default(),
+                        Shared::new(host::type_def::Shape::Opaque),
+                        &mut allocation,
+                    )
+                    .unwrap();
+                let mut signature = host::signature::Builder::new();
+                signature.output(host::type_ref::Type::builtin(host::type_ref::Builtin::I64));
+                facade
+                    .item(
+                        host::item::Definition::method(
+                            format!("{opaque}::next"),
+                            crate::receiver::Mode::Mutable,
+                            signature.finish(),
+                        )
+                        .unwrap()
+                        .imported(next.clone()),
+                    )
+                    .unwrap();
+            }
+            facade.finish().unwrap()
+        };
+        let core = facade("core");
+        let widget = facade("widget");
+        let mut builder = Builder::new(core.clone());
+        for (opaque, _) in opaques {
+            builder
+                .bind_imported_at(
+                    next.fingerprint(),
+                    &format!("core::{opaque}::next"),
+                    |_, _| Ok(Dynamic::UNIT),
+                )
+                .unwrap();
+        }
+        let mut registry = Registry::new();
+        registry.install(builder.finish()).unwrap();
+        registry
+            .install(Builder::new(widget.clone()).finish())
+            .unwrap();
+        let requirement = |definition: &host::facade::Definition, opaque: &str| {
+            let item = definition
+                .items()
+                .find(|item| {
+                    item.path()
+                        .to_string()
+                        .ends_with(&format!("{opaque}::next"))
+                })
+                .unwrap()
+                .fingerprint();
+            super::Requirement::new(
+                host::facade::Dependency::new(
+                    definition.root_path(),
+                    definition.fingerprint().clone(),
+                ),
+                item,
+                format!("{}::{opaque}::next", definition.root()),
+                Box::default(),
+                type_ref::Type::tuple(Box::default()),
+                Some(crate::receiver::Mode::Mutable),
+            )
+        };
+        let through = registry
+            .binding(&requirement(&widget, opaques[0].0))
+            .expect("iced_widget's spelling reaches iced_core's binding");
+        let own = registry.binding(&requirement(&core, opaques[0].0)).unwrap();
+        let other = registry.binding(&requirement(&core, opaques[1].0)).unwrap();
+        assert!(Shared::ptr_eq(through, own));
+        assert!(!Shared::ptr_eq(through, other));
     }
 
     /// The model of a program that declares no script type.

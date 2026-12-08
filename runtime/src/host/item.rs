@@ -952,6 +952,12 @@ impl Definition {
 }
 
 impl Fingerprint {
+    /// The path the item's facade spells it by.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+
     /// The digest of the crate's selector of the item, which names its
     /// definition whichever path reaches it.
     #[cfg(feature = "rust-import")]
