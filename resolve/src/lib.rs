@@ -281,6 +281,10 @@ pub struct Program {
     /// holds of its unit may have changed (`stamp`). A source with none is
     /// one no kept resolution stamped.
     resolutions: BTreeMap<program::source::Id, stamp::Stamp>,
+    /// Its items by their keys, which an append keys its batch against
+    /// (`append::Keyed`).
+    #[cfg(feature = "rust-import")]
+    keyed: append::Keyed,
 }
 
 pub struct Script {
@@ -1147,6 +1151,8 @@ fn resolve_with_evidence_and_namespace(
         macros,
         // A unit resolved alone keeps no resolution to stamp.
         resolutions: BTreeMap::new(),
+        #[cfg(feature = "rust-import")]
+        keyed: append::Keyed::default(),
     };
     validate_invocation_storage(&program).map_err(LocatedError::into_error)?;
     infinite::Layouts::of(&program)

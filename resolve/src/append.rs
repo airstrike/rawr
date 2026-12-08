@@ -7,8 +7,8 @@
 //! take publishes nothing.
 
 use std::collections::BTreeMap;
-
 use std::collections::BTreeSet;
+use std::collections::HashMap;
 
 use super::{item, Error, LocatedError, Program};
 use rawr_runtime::resolved;
@@ -70,6 +70,31 @@ pub struct Piece {
     /// The types its fragments declare, each by the id the compile gave
     /// it, which no type of the program holds.
     pub declarations: Vec<type_def::Declaration>,
+}
+
+/// Each of a program's items by its key, of its items before `through`,
+/// and the id past theirs: what [`Program::append`] keys a batch against.
+/// The first append of a compile makes it, and each later one indexes
+/// only the items added since, so an append costs its batch's size, never
+/// the program's (#2698).
+#[derive(Default)]
+pub(crate) struct Keyed {
+    places: HashMap<rawr_runtime::item::Key, usize>,
+    through: usize,
+    next: usize,
+}
+
+impl Keyed {
+    /// Index the items of `items` past those indexed.
+    fn extend(&mut self, items: &[item::Shell]) {
+        for (at, shell) in items.iter().enumerate().skip(self.through) {
+            if let Some(key) = &shell.key {
+                self.places.insert(key.clone(), at);
+            }
+            self.next = self.next.max(shell.id.index() + 1);
+        }
+        self.through = self.through.max(items.len());
+    }
 }
 
 impl Program {
@@ -179,11 +204,8 @@ impl Program {
             )
         };
         let source = piece.as_ref().map(|piece| piece.source);
-        let mut keys = self
-            .items
-            .iter()
-            .filter_map(|shell| shell.key.as_ref().map(|key| (key.clone(), shell)))
-            .collect::<BTreeMap<_, _>>();
+        self.keyed.extend(&self.items);
+        let mut batch = BTreeMap::new();
         for fragment in &fragments {
             let shell = &fragment.shell;
             let pieced = Some(shell.source) == source;
@@ -208,7 +230,11 @@ impl Program {
                     "an item with no key joining a compiled program",
                 ));
             };
-            if let Some(previous) = keys.insert(key.clone(), shell) {
+            let previous = match self.keyed.places.get(key) {
+                Some(&at) => Some(&self.items[at]),
+                None => batch.insert(key, shell),
+            };
+            if let Some(previous) = previous {
                 return Err(LocatedError::related(
                     shell.source,
                     previous.source,
@@ -244,12 +270,7 @@ impl Program {
                 ));
             }
         }
-        let next = self
-            .items
-            .iter()
-            .map(|shell| shell.id.index())
-            .max()
-            .map_or(0, |index| index + 1);
+        let next = self.keyed.next;
         let mut shells = fragments
             .iter()
             .enumerate()

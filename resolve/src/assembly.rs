@@ -187,6 +187,8 @@ impl Program {
             placements,
             macros,
             resolutions,
+            #[cfg(feature = "rust-import")]
+            keyed: super::append::Keyed::default(),
         };
         super::validate_invocation_storage(&program).map_err(Unfinished::Invalid)?;
         super::infinite::Layouts::of(&program)
