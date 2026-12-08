@@ -4113,8 +4113,9 @@ fn resolve_methods(
 /// A batch that would change what one of the program's lookups found is
 /// refused (D1187.4): an impl for a type the batch doesn't declare (`declared`),
 /// as a blanket impl, an impl for a builtin or facade type or a second
-/// impl for a program type, and a std trait the program never named, whose
-/// std impls would join the program's types.
+/// impl for a program type, and a std trait the program never named whose
+/// std impls would join the program's types. Each std trait the batch
+/// first names otherwise is given back, to join the program's.
 #[cfg(feature = "rust-import")]
 pub(crate) fn appended_methods(
     program: &Program,
@@ -4124,7 +4125,7 @@ pub(crate) fn appended_methods(
         &[type_def::Definition],
     ),
     host: &host::Registry,
-) -> Result<Defined, LocatedError> {
+) -> Result<(Defined, BTreeMap<ImmutableString, item::Trait>), LocatedError> {
     let refused = |shell: &item::Shell, construct: &str| {
         LocatedError::primary(
             shell.source,
@@ -4181,23 +4182,24 @@ pub(crate) fn appended_methods(
                 item::Kind::Trait(own) if own.name.text == declared.name.text)))
     }));
     elaborate_supertraits((context, items))?;
-    let named = std_trait::declarations(items, host);
-    if let Some(name) = named
-        .keys()
-        .find(|name| !program.std_traits.contains_key(*name))
-    {
+    // A std trait the program never named joins its declarations, unless
+    // std's own impls of it would join too: those would answer the
+    // program's lookups of std's types.
+    let mut std_traits = program.std_traits.clone();
+    let mut named = std_trait::declarations(items, host);
+    named.retain(|name, _| !std_traits.contains_key(name));
+    let mut probed = std_traits.clone();
+    probed.extend(named.clone());
+    if let Some(joining) = std_trait::impls(&mut probed, items, items.len(), host).first() {
         return Err(LocatedError::primary(
             items[0].source,
             Error::UnsupportedNominalSyntax {
-                construct: format!(
-                    "a std trait `{name}` the compiled program never names joining it"
-                )
-                .into(),
-                source: Span::NONE,
+                construct: "a std trait whose std impls would join the compiled program".into(),
+                source: joining.span,
             },
         ));
     }
-    let std_traits = program.std_traits.clone();
+    std_traits.extend(named.clone());
     let mut fail = Err;
     let mut past = Past::new(&mut fail);
     resolve_projections((context, items), &std_traits, host, &mut past)?;
@@ -4208,7 +4210,7 @@ pub(crate) fn appended_methods(
     fill_dyn_defaults(items, &mut traits);
     check_generic_arity((context, items), &traits, &mut past)?;
     check_trait_bounds(items, &traits, &mut past)?;
-    define_methods(
+    let defined = define_methods(
         (items, &mut []),
         &traits,
         definitions,
@@ -4217,7 +4219,8 @@ pub(crate) fn appended_methods(
             methods: program.methods.len(),
             builtin_methods: program.builtin_methods.len(),
         },
-    )
+    )?;
+    Ok((defined, named))
 }
 
 /// Whether `ty` is one of the types `declared`, by reference or not.

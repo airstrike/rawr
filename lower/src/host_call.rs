@@ -773,6 +773,20 @@ impl<'a> Parser<'a> {
         self.models.trait_function_keyed(declaration).cloned()
     }
 
+    /// The program's method of a crate type a piece declares with its
+    /// impls that the call kept at `at` lowers to, when the verdict runs
+    /// the call from source (D1186 (d)): one of the type's inherent impl,
+    /// by its key.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn sourced_owned(&self, at: rawr_runtime::Position) -> Option<method::Definition> {
+        let declaration = self.sourced_declaration(at)?;
+        self.models
+            .methods
+            .values()
+            .find(|definition| definition.key() == declaration)
+            .cloned()
+    }
+
     /// The declaration the call kept at `at` lowers to (`sourced_at`): the
     /// reveal's reading's own (`Parser::sourced`), else the lowered body's
     /// in the instance tables (`Instances::sourced`).

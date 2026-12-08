@@ -756,6 +756,13 @@ impl Growing {
         Self::engine_of(&[], &[], Resident::Boxed)
     }
 
+    /// [`Self::engine_boxing`], `parts`'s facade holding the generic
+    /// `shapes::shown<S>(S) -> i64` too, by its identity, as a runner's
+    /// build holds a crate function it calls a trait's members through.
+    pub(crate) fn engine_showing() -> rawr_runtime::Engine {
+        Self::engine_of(&[], &[], Resident::Shown)
+    }
+
     /// [`Self::engine_holding`] with no macros, `parts`'s facade holding
     /// the resident type `shapes::Holder` too, with its generic method
     /// `keep<T>(&self, T) -> T` and its maker `shapes::holder() -> Holder`,
@@ -826,10 +833,48 @@ impl Growing {
                         .item(item::Definition::function("shapes::holder", make.finish()).unwrap())
                         .unwrap();
                 }
-                if resident == Resident::Boxed {
+                if resident == Resident::Shown {
+                    use rawr_runtime::host::{item, signature, type_ref};
+                    let mut shown = signature::Builder::new();
+                    shown.type_parameter("S", &[]).unwrap();
+                    shown.parameter(type_ref::Type::parameter("S").unwrap());
+                    shown.output(type_ref::Type::builtin(type_ref::Builtin::I64));
+                    facade
+                        .item(
+                            item::Definition::function("shapes::shown", shown.finish())
+                                .unwrap()
+                                .imported(shown_selector()),
+                        )
+                        .unwrap();
+                }
+                if matches!(resident, Resident::Boxed | Resident::Shown) {
                     use rawr_runtime::host::{item, signature, type_ref};
                     struct Boxed;
-                    facade.type_::<Boxed>("boxes::Boxed", &["T"], &[]).unwrap();
+                    if resident == Resident::Shown {
+                        // By its identity, which a use's types name it by.
+                        facade
+                            .imported_type(
+                                "boxes::Boxed",
+                                rawr_runtime::host::type_def::import::Identity::new(BOXED_TYPE),
+                                &[rawr_runtime::capability::Kind::Clone],
+                                Box::new(["T".into()]),
+                                Box::new([None]),
+                                rawr_runtime::Shared::new(
+                                    rawr_runtime::host::type_def::Shape::Struct {
+                                        form: rawr_runtime::host::type_def::Form::Record,
+                                        constructor: None,
+                                        fields: Box::default(),
+                                        constructible: false,
+                                        unsupported: None,
+                                        layout: None,
+                                    },
+                                ),
+                                &mut rawr_runtime::host::TestImportAllocation::default(),
+                            )
+                            .unwrap();
+                    } else {
+                        facade.type_::<Boxed>("boxes::Boxed", &["T"], &[]).unwrap();
+                    }
                     let boxed = || {
                         type_ref::Type::applied(
                             "boxes::Boxed",
@@ -1003,8 +1048,28 @@ enum Resident {
     Holder,
     /// `parts::boxes::Boxed<T>`, with its members.
     Boxed,
+    /// [`Self::Boxed`], with `parts::shapes::shown<S>`.
+    Shown,
     /// `more::inner::Mark<T>`, with the generic function `marked`.
     Mark,
+}
+
+/// The identity of the fixture's resident `parts::boxes::Boxed` where an
+/// engine holds it by one ([`Growing::engine_showing`]).
+#[cfg(not(target_arch = "wasm32"))]
+const BOXED_TYPE: [u8; 32] = [0x42; 32];
+
+/// The identity of the trait whose stand-in the fixture's build holds
+/// `shown` at.
+#[cfg(not(target_arch = "wasm32"))]
+const SHOW_TRAIT: [u8; 32] = [0x53; 32];
+
+/// The selector of the fixture's `parts::shapes::shown`.
+#[cfg(not(target_arch = "wasm32"))]
+fn shown_selector() -> rawr_identity::Selector {
+    rawr_identity::Selector::Function {
+        item: rawr_identity::Definition::authenticated([0x73; 32]),
+    }
 }
 
 /// The identity of the fixture's `more::inner::marked`.
@@ -2577,3 +2642,128 @@ fn a_transitive_resident_type_s_unheld_members_join_as_pieces_in_one_compile() {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod templates;
+
+/// `Boxed<T>`'s impl of the std trait `Clone`, which a value crossing at
+/// a stand-in carries with it.
+#[cfg(not(target_arch = "wasm32"))]
+const SHOWN: &str = "impl<T: Clone> Clone for Boxed<T> {\n    \
+    fn clone(&self) -> Self { Self { value: self.value.clone() } }\n}\n";
+
+/// A build that holds each use `held`'s program makes, and `shown` at
+/// `Show`'s stand-in, as a runner's floor holds a boxing generic at its
+/// trait's stand-in beside the instances it made (D1156.3).
+#[cfg(not(target_arch = "wasm32"))]
+fn holding_shown(growing: &Growing, held: &str) -> Vec<u8> {
+    use rawr_import_model::runner::manifest;
+    use rawr_import_vocabulary::classify::representability::{convert::Type, object};
+    std::fs::write(growing.root.join("src/main.rs"), held).unwrap();
+    let output = crate::compile::captured::Output::transform_plain(
+        crate::Compiler::new(&Growing::engine_showing()),
+        &growing.snapshot(),
+        &mut rawr_runtime::host::TestImportAllocation::default(),
+        None,
+    )
+    .unwrap_or_else(|error| panic!("the held program compiles: {error:?}"));
+    let imported = &output.imported;
+    let mut uses = imported
+        .uses
+        .iter()
+        .map(|used| {
+            let path = rawr_runtime::host::path::public(&used.path).into_owned();
+            let impls = crate::import::crossing_impls(
+                &used.types,
+                &imported.impls,
+                imported.programs.source(used.source),
+            );
+            (used.clone(), path, impls)
+        })
+        .collect::<Vec<_>>();
+    let shown = uses
+        .iter()
+        .find(|(used, ..)| used.selector == shown_selector())
+        .cloned()
+        .expect("the held program calls `shown`");
+    let mut standing = shown.0.clone();
+    standing.types = Box::new([Type::Object(Box::new(object::Object::new(
+        rawr_identity::object::Pointer::StandIn,
+        rawr_identity::Definition::authenticated(SHOW_TRAIT),
+        Box::default(),
+        Vec::new(),
+    )))]);
+    uses.push((standing, shown.1, shown.2));
+    let entries = (1..=uses.len())
+        .map(|row| ([row as u8; 32], [0; 32], 0))
+        .collect::<Vec<_>>();
+    let covered = uses
+        .iter()
+        .enumerate()
+        .map(|(row, (used, path, impls))| {
+            (row, crate::crate_source::verdict::facts(used, path, impls))
+        })
+        .collect::<Vec<_>>();
+    manifest::carrier_fixture_covering(&entries, &covered)
+}
+
+/// A save that builds a resident generic type at the instance the running
+/// build holds and at one it doesn't, and hands each to a crate generic
+/// that calls the trait's member (D1186 (d), D1152.5, #2698): the build
+/// holds `Boxed::new` and `shown` at `i64` and `shown` at `Show`'s
+/// stand-in. `Boxed<u8>` is first used there, so it joins the compile with
+/// its impls, `Show`'s among them, and crosses as the stand-in, while
+/// `Boxed<i64>` and its call stay native. The save completes in its first
+/// compile, keeps no record, and compiles the program a fresh runner
+/// compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_type_first_used_at_a_stand_in_joins_its_first_compile_beside_its_held_instance() {
+    let growing = Growing::with_twice("shown", "// rawr\nfn main() {}\n", "(value.clone(), value)");
+    let boxes = growing.root.join("parts/src/boxes.rs");
+    std::fs::write(&boxes, format!("{BOXED}{SHOWN}")).unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "pub fn shown<S: Clone>(shape: S) -> i64 { let _ = shape.clone(); 7 }\n",
+    )
+    .unwrap();
+    let held = "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::shown;\n\
+                fn kept<T: Clone>(value: T) -> T { value }\n\
+                fn main() { let boxed: Boxed<i64> = Boxed::new(1i64); let _ = shown(kept(boxed)); }\n";
+    let carrier = holding_shown(&growing, held);
+    std::fs::write(
+        growing.root.join("src/main.rs"),
+        "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::shown;\n\
+         fn kept<T: Clone>(value: T) -> T { value }\n\
+         fn main() {\n    let boxed: Boxed<i64> = Boxed::new(1i64);\n    \
+         let _ = shown(kept(boxed));\n    \
+         let _ = shown(Boxed::new(2u8));\n}\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_showing(),
+            account::Native::transform(
+                rawr_import_model::runner::manifest::Carrier::transform(&carrier)
+                    .expect("the fixture carrier reads"),
+            ),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (D1186 (d))");
+    assert!(
+        program.contains("__rawr_crate__parts__boxes::Boxed"),
+        "`Boxed<u8>` runs from source: {program}"
+    );
+    assert!(
+        program.contains("rawr.intrinsic.parts::shapes::shown"),
+        "each `shown` is the native call: {program}"
+    );
+    assert!(
+        program.contains("rawr.intrinsic.parts::boxes::Boxed::new"),
+        "`Boxed::new(1i64)` stays native beside the program's `Boxed<u8>`: {program}"
+    );
+    assert!(
+        program.contains("__rawr_crate__parts__boxes::Boxed::new"),
+        "`Boxed::new(2u8)` is the joined type's own: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}

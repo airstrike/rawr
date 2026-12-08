@@ -2344,6 +2344,19 @@ pub trait Sourcing {
     /// `None` when it stays native.
     fn source(&self, using: &ImportedUse, impls: &[NativeImpl], program: &str) -> Option<Declared>;
 
+    /// The crate types `using` gives where the verdict holds it at a
+    /// trait's stand-in, by their paths: each runs from source (D1152.5).
+    /// `impls` and `program` are [`Self::source`]'s.
+    fn stand_ins(
+        &self,
+        using: &ImportedUse,
+        impls: &[NativeImpl],
+        program: &str,
+    ) -> Vec<ImmutableString> {
+        let _ = (using, impls, program);
+        Vec::new()
+    }
+
     /// Where the program would declare the crate function at `path`, one
     /// no facade holds (`Import::CrateSource`), which runs from source.
     fn declared(&self, path: &str) -> Option<Declared> {
@@ -2415,6 +2428,12 @@ impl Erased {
 #[cfg(feature = "rust-import")]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Need {
+    /// A crate type a use gives where the build holds the use at a
+    /// trait's stand-in, by its path: it runs from source with its impls
+    /// and its values cross as the stand-in (D1152.5, D1186 (d)). A type
+    /// joins before the functions of its round, so a piece that builds it
+    /// names the program's declaration.
+    Type(ImmutableString),
     /// A use at type arguments the verdict runs from source.
     Use(ImportedUse),
     /// A crate function no facade holds, by its path.
@@ -2492,7 +2511,32 @@ impl Declared {
                 };
                 (method, definition.key().clone())
             });
-        functions.chain(methods).collect()
+        // A method of an inherent impl of a crate type a piece declares
+        // (`Program::append_piece`, D1186 (d)) is the method of its owner's
+        // crate path.
+        let pieced = program
+            .methods()
+            .iter()
+            .filter(|definition| definition.trait_name().is_none())
+            .filter_map(|definition| {
+                let rawr_runtime::type_def::Identity::Script(owner) = definition.owner_identity()
+                else {
+                    return None;
+                };
+                let [module] = owner.modules() else {
+                    return None;
+                };
+                let mut path = rawr_runtime::naming::path_of(module)?;
+                path.push(owner.name());
+                let method = Self::Method {
+                    owner: rawr_runtime::host::path::public(&path.join("::"))
+                        .as_ref()
+                        .into(),
+                    name: definition.name().into(),
+                };
+                Some((method, definition.key().clone()))
+            });
+        functions.chain(methods).chain(pieced).collect()
     }
 }
 
@@ -2626,6 +2670,14 @@ impl<'s> Deciding<'s> {
                 .sourcing
                 .source(using, impls, programs.source(using.source))
             else {
+                // A type the use gives at a stand-in joins the program
+                // with its impls (D1186 (d)).
+                self.needs.extend(
+                    self.sourcing
+                        .stand_ins(using, impls, programs.source(using.source))
+                        .into_iter()
+                        .map(Need::Type),
+                );
                 continue;
             };
             let declared = self.declared.get_or_insert_with(|| Declared::all(program));
@@ -3137,8 +3189,16 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 let Some(piece) = sourcing.piece(need, program) else {
                     continue;
                 };
-                if let Ok(items) = program.append_piece(piece, &models.host) {
-                    appended.extend(items);
+                match program.append_piece(piece, &models.host) {
+                    Ok(items) => appended.extend(items),
+                    Err(refused) => {
+                        if rawr_resolve::miss::verbose() {
+                            eprintln!(
+                                "rawr: a piece the reveal needs was refused: {}",
+                                refused.error()
+                            );
+                        }
+                    }
                 }
             }
             if !appended.is_empty() {

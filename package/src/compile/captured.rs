@@ -205,7 +205,13 @@ impl Output {
         let first = decided
             .stand_ins
             .iter()
-            .flat_map(|(at, positions)| first_used(&self.imported.uses[*at], positions, registry))
+            .flat_map(|(at, positions)| {
+                crate::crate_source::interpreted::stood_in(
+                    &self.imported.uses[*at],
+                    positions,
+                    registry,
+                )
+            })
             .collect::<Vec<_>>();
         let opened = !first.is_empty() && self.rounds.opened(&self.sources, &first);
         let grew = self
@@ -786,35 +792,6 @@ fn stands_in(
         imported.programs.source(used.source),
     );
     verdict::stands_in(used, &impls, carrier)
-}
-
-/// The crate types `used` gives at `positions`, the stand-in's, each by
-/// the path `registry` holds it at: the types the floor holds no instance
-/// at, which are first used (D1152.5).
-#[cfg(not(target_arch = "wasm32"))]
-fn first_used(
-    used: &rawr_resolve::imported_use::ImportedUse,
-    positions: &[usize],
-    registry: &host::Registry,
-) -> Vec<crate::crate_source::interpreted::FirstUsed> {
-    positions
-        .iter()
-        .filter_map(|position| match used.types.get(*position)? {
-            convert::Type::Nominal {
-                definition,
-                arguments,
-            } => {
-                let identity = host::type_def::import::Identity::new(*definition.as_bytes());
-                Some(crate::crate_source::interpreted::FirstUsed {
-                    path: registry.imported_type_name(&identity)?.to_string().into(),
-                    arguments: arguments.clone(),
-                    source: used.source,
-                    span: used.span,
-                })
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 /// The program `snapshot` holds, compiled as a save compiles it against

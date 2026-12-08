@@ -859,7 +859,7 @@ fn is_trait_impl(header: &[(Token<'_>, usize)]) -> bool {
     })
 }
 
-fn impl_owner<'t>(header: &[(Token<'t>, usize)]) -> Option<&'t str> {
+pub(crate) fn impl_owner<'t>(header: &[(Token<'t>, usize)]) -> Option<&'t str> {
     let mut depth = 0_usize;
     let mut start = 0;
     for (index, (token, _)) in header.iter().enumerate() {

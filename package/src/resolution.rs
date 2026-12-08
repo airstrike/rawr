@@ -551,9 +551,18 @@ impl<'a> Resolver<'a> {
         let declared = self.type_declarations.len();
         let declaring = self.declare_unit(&mut unit, &mut next_item);
         let declarations = self.type_declarations.split_off(declared);
-        declaring.ok()?;
-        let calls = self.unit_qualified_calls(&unit).ok()?;
-        let owners = self.unit_pattern_owners(&unit).ok()?;
+        let refused = |failure: Failure| {
+            if rawr_resolve::miss::verbose() {
+                eprintln!(
+                    "rawr: a piece of `{}` doesn't resolve: {}",
+                    piece.path.join("::"),
+                    failure.error
+                );
+            }
+        };
+        declaring.map_err(refused).ok()?;
+        let calls = self.unit_qualified_calls(&unit).map_err(refused).ok()?;
+        let owners = self.unit_pattern_owners(&unit).map_err(refused).ok()?;
         let Unit {
             context,
             parsed,
@@ -565,6 +574,7 @@ impl<'a> Resolver<'a> {
         let (map, items, _, statements) = parsed.into_parts();
         let resolved = self
             .resolve_unit(&context, items, (&slots, &blocks), BTreeMap::new(), &[])
+            .map_err(refused)
             .ok()?;
         let at = program::source::Id::from_index(source.index());
         let mut uses = Vec::new();

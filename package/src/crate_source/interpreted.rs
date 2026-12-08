@@ -375,6 +375,71 @@ impl<'a> Boundary<'a> {
         })
     }
 
+    /// The piece of its crate module's program module that declares the
+    /// crate type at `path`, a use's at a trait's stand-in, with its
+    /// inherent and trait impls and what their bodies need of the module
+    /// that the build doesn't hold (D1152.5, D1186 (d)): one batch
+    /// `Program::append_piece` checks. `None` when the type has no source
+    /// form, or `program` declares it already.
+    fn type_piece(
+        &self,
+        pieces: &Pieces<'_>,
+        path: &str,
+        program: &rawr_resolve::Program,
+    ) -> Option<rawr_resolve::append::Piece> {
+        let path = path.split("::").map(String::from).collect::<Vec<_>>();
+        let configuration = self.configuration()?;
+        let item = configuration
+            .item(&path, Namespace::Type)
+            .filter(|item| item.from_source)?;
+        let name = item.canonical.name.as_str();
+        let program_module = configuration.program_module(&item, &path);
+        let declaring = program_module.name();
+        if declares_type(program, &declaring, name) {
+            return None;
+        }
+        let text = configuration.text(&item)?;
+        let closure = Closure::of(&text, Root::Type(name), |sibling| {
+            let at = program_module.item(sibling.name);
+            match sibling.kind {
+                Sibling::Function => {
+                    !holds_value(&at, self.registry)
+                        && !declares_function(program, &declaring, sibling.name)
+                }
+                Sibling::Type => {
+                    !resident_type(&at, self.registry)
+                        && !declares_type(program, &declaring, sibling.name)
+                }
+            }
+        });
+        if rawr_resolve::miss::verbose() {
+            eprintln!(
+                "rawr: crate type {} is first used at a stand-in: it joins the compile with \
+                 its impls",
+                path.join("::")
+            );
+        }
+        let declares = closure
+            .functions
+            .iter()
+            .chain(&closure.types)
+            .copied()
+            .collect();
+        let module = configuration.module_path(&item, &path);
+        pieces(
+            crate::source::Id::from_index(program.source().len()),
+            crate::resolution::PieceText {
+                module: declaring,
+                path: module
+                    .iter()
+                    .map(|segment| segment.as_str().into())
+                    .collect(),
+                identity: format!("{}#{}", item.file.display(), name),
+                text: piece(&text, program_module.path(), &declares),
+            },
+        )
+    }
+
     /// The crate function or member of an inherent impl `path` names, from
     /// the program's root, when it runs from source: what a piece declares.
     fn source_item(&self, path: &[String], namespace: Namespace) -> Option<Rc<Fetched>> {
@@ -415,6 +480,26 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             return None;
         }
         self.declaration(&item, &path)
+    }
+
+    fn stand_ins(
+        &self,
+        using: &ImportedUse,
+        impls: &[rawr_lower::NativeImpl],
+        program: &str,
+    ) -> Vec<ImmutableString> {
+        let crossing =
+            |using: &ImportedUse| crate::import::crossing_impls(&using.types, impls, program);
+        let resident = |using: &ImportedUse| resident(using, self.registry);
+        let build = verdict::Build::new(self.coverage, &crossing, &resident);
+        // A stand-in's verdict never turns on the use's source form.
+        let verdict::Verdict::StandIn(positions) = verdict::of(using, &build, || false) else {
+            return Vec::new();
+        };
+        stood_in(using, &positions, self.registry)
+            .into_iter()
+            .map(|used| ImmutableString::from(&*used.path))
+            .collect()
     }
 
     fn declared(&self, path: &str) -> Option<rawr_lower::Declared> {
@@ -467,6 +552,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
     ) -> Option<rawr_resolve::append::Piece> {
         let pieces = self.pieces?;
         let (path, namespace) = match need {
+            rawr_lower::Need::Type(path) => return self.type_piece(pieces, path, program),
             rawr_lower::Need::Use(using) => (item_path(using), namespace(&using.selector)),
             rawr_lower::Need::Path(path) => (
                 path.split("::").map(String::from).collect(),
@@ -525,7 +611,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                     )
                 },
             ),
-            Root::Member(_) => None,
+            Root::Member(_) | Root::Type(_) => None,
         };
         let closure = match rows {
             Some(rows) => rows,
@@ -637,6 +723,8 @@ enum Sibling {
 enum Root<'t> {
     Function(&'t str),
     Member(std::ops::Range<usize>),
+    /// A type of its module, which it declares, read with its impls.
+    Type(&'t str),
 }
 
 impl<'t> Closure<'t> {
@@ -663,6 +751,22 @@ impl<'t> Closure<'t> {
                 pending.extend(function(name));
             }
             Root::Member(bytes) => pending.push(bytes),
+            Root::Type(name) => {
+                types.insert(name);
+                pending.extend(
+                    items
+                        .iter()
+                        .filter(|item| match item.keyword {
+                            "struct" | "enum" | "union" => item.name == Some(name),
+                            "impl" => {
+                                super::generic::impl_owner(&tokens[item.header.clone()])
+                                    == Some(name)
+                            }
+                            _ => false,
+                        })
+                        .map(|item| item.bytes.clone()),
+                );
+            }
         }
         let mut read = Vec::new();
         while let Some(body) = pending.pop() {
@@ -1256,6 +1360,36 @@ fn bounds_beyond_class(text: &str) -> bool {
         }
     }
     false
+}
+
+/// The crate types `used` gives at `positions`, a trait's stand-in's
+/// (`verdict::Verdict::StandIn`), each by the path `registry`, the
+/// build's, holds it at: each is first used, so it runs from source and
+/// its values cross at the stand-in (D1152.5).
+pub(crate) fn stood_in(
+    used: &ImportedUse,
+    positions: &[usize],
+    registry: &rawr_runtime::host::Registry,
+) -> Vec<FirstUsed> {
+    positions
+        .iter()
+        .filter_map(|position| match used.types.get(*position)? {
+            Type::Nominal {
+                definition,
+                arguments,
+            } => {
+                let identity =
+                    rawr_runtime::host::type_def::import::Identity::new(*definition.as_bytes());
+                Some(FirstUsed {
+                    path: registry.imported_type_name(&identity)?.to_string().into(),
+                    arguments: arguments.clone(),
+                    source: used.source,
+                    span: used.span,
+                })
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// A crate type a use reaches at a trait's stand-in that the runner holds

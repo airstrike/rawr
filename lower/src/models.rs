@@ -1427,8 +1427,13 @@ impl Models {
         let tables = Shared::get_mut(&mut self.tables)
             .expect("no parser holds a compile's models between its rounds");
         // A piece whose sources hold what the tables can't take by key is
-        // read with the program again.
-        if !tables.takes_sources(program) {
+        // read with the program again, as one that brings a type with its
+        // impls is (D1186 (d)).
+        let typed = program
+            .types()
+            .iter()
+            .any(|definition| !tables.by_definition.contains_key(&definition.id()));
+        if typed || !tables.takes_sources(program) {
             if rawr_resolve::miss::verbose() {
                 eprintln!(
                     "rawr: an appended piece holds what the models can't take by key: they \

@@ -863,6 +863,16 @@ impl<'a> Parser<'a> {
                 let name = function.definition.name.text.clone();
                 return self.parse_script_call(name, Some(function), member_span);
             }
+            // `Boxed::new(..)` of a resident crate type that joined the
+            // program with its impls, at an instance the build doesn't hold:
+            // the program type's own function (D1186 (d)).
+            #[cfg(feature = "rust-import")]
+            if matches!(binding.target, item::Import::Type { .. })
+                && let Some(function) = self.sourced_owned(owner_span.start())
+            {
+                let ty = impl_self_ty(&function, &BTreeMap::new());
+                return self.parse_owner_function(ty, function, owner_span, member, member_span);
+            }
             // `Tree::new(widget)` of a crate type that declares `new`
             // inherently with no native code for it runs from source at
             // every instance: the call is kept for the reveal, which

@@ -280,8 +280,10 @@ impl Program {
         if let Some(Batch {
             definitions,
             defined,
+            std_traits,
         }) = batch
         {
+            self.std_traits.extend(std_traits);
             let mut types = std::mem::take(&mut self.types).into_vec();
             types.extend(definitions);
             self.types = types.into_boxed_slice();
@@ -376,7 +378,8 @@ impl Program {
             .cloned()
             .collect::<Vec<_>>();
         let batch = shells.len();
-        let defined = super::appended_methods(self, shells, (&declared, &known), host)?;
+        let (defined, std_traits) =
+            super::appended_methods(self, shells, (&declared, &known), host)?;
         // Each impl is for a type the batch declares, or of a trait at
         // one, so its members are new: asserted, not assumed, as an
         // overlap would answer a lookup the program made already.
@@ -411,6 +414,7 @@ impl Program {
         Ok(Batch {
             definitions,
             defined,
+            std_traits,
         })
     }
 }
@@ -423,10 +427,12 @@ struct Admitting<'h> {
     host: &'h host::Registry,
 }
 
-/// A piece's types, defined, and the methods of its impls.
+/// A piece's types, defined, the methods of its impls, and the std
+/// traits it first names.
 struct Batch {
     definitions: Vec<type_def::Definition>,
     defined: super::Defined,
+    std_traits: BTreeMap<ImmutableString, item::Trait>,
 }
 
 /// The first place `added` holds that `held` holds already.

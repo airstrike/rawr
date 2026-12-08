@@ -251,7 +251,7 @@ fn a_blanket_impl_is_refused() {
 /// std's types, which would answer the program's lookups, so a batch that
 /// first names one is refused (D1187.4).
 #[test]
-fn a_std_trait_the_program_never_names_is_refused() {
+fn a_std_trait_whose_std_impls_would_join_is_refused() {
     let mut appended = program("pub fn work() -> i64 { 1 }");
     let items = appended.item_count();
     let pieces = program(
@@ -260,9 +260,9 @@ fn a_std_trait_the_program_never_names_is_refused() {
          fn write_str(&mut self, _text: &str) -> std::fmt::Result { Ok(()) }\n}\n",
     );
     let Err(refused) = admit_type(&mut appended, &pieces, "Kept", &[]) else {
-        panic!("a std trait the program never names is refused");
+        panic!("a std trait whose std impls would join is refused");
     };
     let said = refused.into_error().to_string();
-    assert!(said.contains("std trait"), "{said}");
+    assert!(said.contains("std impls"), "{said}");
     assert_eq!(appended.item_count(), items);
 }
