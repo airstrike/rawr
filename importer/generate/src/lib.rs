@@ -24,6 +24,7 @@ mod frame;
 mod lends;
 mod locked;
 pub(crate) mod member;
+mod named;
 mod object;
 mod opaques;
 mod place;
@@ -8800,11 +8801,6 @@ fn render<B: rawr_import_model::surface::Runner>(
     if spans.len() != request.plans().len() {
         return Err(request::drift("adapter span cardinality"));
     }
-    let lock = member::runner_lock(
-        &runner_lock(rendering.lock(), &hidden)?,
-        &members.list,
-        &members.exclusions(),
-    )?;
     let (manifest, aliases) = runner_manifest_aliased(rendering.manifest(), &hidden, &locked)?;
     let manifest = member::runner_manifest(&manifest, &members.list, members.binary.as_deref())?;
     let without = members.without();
@@ -8814,8 +8810,6 @@ fn render<B: rawr_import_model::surface::Runner>(
         .parse::<DocumentMut>()
         .map_err(request::misread)?;
     for member in &members.list {
-        let path = format!("{}/{MANIFEST_PATH}", member.directory());
-        sources.push((path.into(), member.manifest(&runner, &without)?));
         if let member::Member::Floor { .. } = member {
             sources.push((
                 format!("{}/{LIBRARY_PATH}", member.directory()).into(),
@@ -8823,7 +8817,34 @@ fn render<B: rawr_import_model::surface::Runner>(
             ));
         }
     }
-    alias_crates(&aliases, &members, &mut sources)?;
+    // What each member's sources name, before the aliases its root takes.
+    let mut names = members.names(&sources);
+    alias_crates(&aliases, &members, &mut names, &mut sources)?;
+    // The roots the program reaches, which name crates by their libraries.
+    let roots = request
+        .plans()
+        .iter()
+        .map(|plan| plan.export().root_alias().to_owned())
+        .chain(
+            rendering
+                .facade()?
+                .into_iter()
+                .flat_map(rawr_import_model::surface::facade::Plan::facades)
+                .map(|facade| facade.root().to_owned()),
+        )
+        .collect::<std::collections::BTreeSet<_>>();
+    let exclusions = members.exclusions(&runner, &names, &roots);
+    drop(names);
+    for member in &members.list {
+        let path = format!("{}/{MANIFEST_PATH}", member.directory());
+        let left = exclusions.get(&member.package()).unwrap_or(&without);
+        sources.push((path.into(), member.manifest(&runner, left)?));
+    }
+    let lock = member::runner_lock(
+        &runner_lock(rendering.lock(), &hidden)?,
+        &members.list,
+        &exclusions,
+    )?;
     sources
         .try_reserve(3)
         .map_err(|_| request::Error::Allocation)?;
@@ -9004,24 +9025,28 @@ fn depends_at(lock: &locked::Locked, harness: &str, package: &str, version: &str
 /// Make each extra name the runner needs for a crate the project already
 /// depends on: `extern crate` at the crate root puts the project's crate in
 /// the extern prelude under that name too, as Cargo allows one name per
-/// package.
+/// package. A member whose sources `names` hold takes only the names they
+/// name, and then names each crate it takes one for, so it depends on the
+/// crates it names and no others (#2650).
 fn alias_crates(
     aliases: &[(String, String)],
     members: &Members,
+    names: &mut std::collections::BTreeMap<String, named::Names>,
     sources: &mut [(Box<str>, Vec<u8>)],
 ) -> Result<(), request::Error> {
     if aliases.is_empty() {
         return Ok(());
     }
+    let line = |existing: &str, required: &str| {
+        format!("#[allow(unused_extern_crates)]\nextern crate {existing} as {required};\n")
+    };
     let mut lines = Vec::new();
     // A member that leaves the program's crates out names none of them.
     let mut kept = Vec::new();
     for (existing, required) in aliases {
-        let line =
-            format!("#[allow(unused_extern_crates)]\nextern crate {existing} as {required};\n");
-        lines.extend_from_slice(line.as_bytes());
+        lines.extend_from_slice(line(existing, required).as_bytes());
         if !members.names_program_crate(existing) {
-            kept.extend_from_slice(line.as_bytes());
+            kept.extend_from_slice(line(existing, required).as_bytes());
         }
     }
     // Each crate's root: the runner's and every member's.
@@ -9034,10 +9059,24 @@ fn alias_crates(
             .iter()
             .position(|byte| *byte == b'\n')
             .map_or(0, |at| at + 1);
-        let lines = if members.reaches_program(path) {
-            &lines
-        } else {
-            &kept
+        let named = members
+            .list
+            .iter()
+            .find(|member| path.starts_with(&format!("{}/", member.directory())))
+            .and_then(|member| names.get_mut(&member.package()));
+        let lines = match named {
+            Some(named) => {
+                let mut own = Vec::new();
+                for (existing, required) in aliases {
+                    if !members.names_program_crate(existing) && named.contains(required) {
+                        own.extend_from_slice(line(existing, required).as_bytes());
+                        named.insert(existing);
+                    }
+                }
+                std::borrow::Cow::<[u8]>::Owned(own)
+            }
+            None if members.reaches_program(path) => std::borrow::Cow::Borrowed(lines.as_slice()),
+            None => std::borrow::Cow::Borrowed(kept.as_slice()),
         };
         root.splice(first..first, lines.iter().copied());
         roots += 1;
@@ -9905,11 +9944,63 @@ impl Members {
             .unwrap_or_default()
     }
 
-    /// The packages each member leaves out, by its package.
-    fn exclusions(&self) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+    /// What each member's Rust sources of `sources` name, by its package,
+    /// but the floor's, which loads every dependency. A crate of adapters
+    /// also names what the base's runtime names, whose macros it expands.
+    fn names(
+        &self,
+        sources: &[(Box<str>, Vec<u8>)],
+    ) -> std::collections::BTreeMap<String, named::Names> {
+        let within = |member: &member::Member| {
+            let directory = format!("{}/", member.directory());
+            sources
+                .iter()
+                .filter(move |(path, _)| path.starts_with(&directory) && path.ends_with(".rs"))
+                .map(|(_, source)| source.as_slice())
+        };
+        let runtime = self
+            .list
+            .iter()
+            .find(|member| matches!(member, member::Member::Base { .. }))
+            .map(|base| format!("{}/src/{RUNNER_FILE}", base.directory()));
         self.list
             .iter()
-            .map(|member| (member.package(), self.without()))
+            .filter(|member| !matches!(member, member::Member::Floor { .. }))
+            .map(|member| {
+                let mut names = named::Names::of(within(member));
+                if let member::Member::Adapters { .. } = member {
+                    names.extend(
+                        sources
+                            .iter()
+                            .filter(|(path, _)| Some(&**path) == runtime.as_deref())
+                            .map(|(_, source)| source.as_slice()),
+                    );
+                }
+                (member.package(), names)
+            })
+            .collect()
+    }
+
+    /// The packages each member leaves out, by its package: the program's,
+    /// and each of the runner's manifest `runner` whose dependencies the
+    /// member's `names` don't name (`named`). `roots` are the roots the
+    /// program reaches. The floor loads every dependency but the program's.
+    fn exclusions(
+        &self,
+        runner: &DocumentMut,
+        names: &std::collections::BTreeMap<String, named::Names>,
+        roots: &std::collections::BTreeSet<String>,
+    ) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+        self.list
+            .iter()
+            .map(|member| {
+                let package = member.package();
+                let mut without = self.without();
+                if let Some(names) = names.get(&package) {
+                    without.extend(names.unnamed(runner, roots));
+                }
+                (package, without)
+            })
             .filter(|(_, without)| !without.is_empty())
             .collect()
     }

@@ -379,7 +379,8 @@ impl Runtime {
     }
 
     /// The lock cargo settled the runner's `pruned` lock to at an earlier
-    /// build, for the same `manifest`: the lock this build writes instead.
+    /// build, for the same `manifest`, the runner workspace's manifests: the
+    /// lock this build writes instead.
     pub(crate) fn settled_lock(work: &Path, manifest: &[u8], pruned: &[u8]) -> Option<String> {
         let recorded = fs::read_to_string(work.join(SETTLED)).ok()?;
         let (digest, settled) = recorded.split_once('\n')?;
@@ -441,7 +442,7 @@ impl Runtime {
 }
 
 /// Settle the runner's lockfile in `work`, written from the `pruned` lock
-/// and `manifest`, with the project's `cargo`, for a build that found no
+/// and `manifest`, the runner workspace's manifests, with the project's `cargo`, for a build that found no
 /// lock an earlier build settled ([`Runtime::settled_lock`]). The runner
 /// starts from the project's own lock when it has one (#1912): cargo adds
 /// what the runner adds and keeps every version and git revision the

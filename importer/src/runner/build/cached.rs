@@ -495,7 +495,7 @@ fn compile<B>(
                 &work,
                 context.project(),
                 context.environment(),
-                file("Cargo.toml"),
+                &manifests(&staged),
                 file("Cargo.lock"),
             )?;
             // Cargo settled with every patch; the runner builds without the
@@ -919,16 +919,32 @@ fn with_version(path: &str, document: &mut toml_edit::DocumentMut, version: &str
     Some(())
 }
 
-/// The settled lock for the pruned manifest and lock in `sources`
+/// The settled lock for the manifests and the pruned lock in `sources`
 /// (`Runtime::settle_lock`).
 fn settled_lock(work: &Path, sources: &[(&str, std::borrow::Cow<'_, [u8]>)]) -> Option<String> {
-    let file = |name: &str| {
-        sources
-            .iter()
-            .find(|(path, _)| *path == name)
-            .map(|(_, bytes)| bytes.as_ref())
-    };
-    crate::runner::runtime::Runtime::settled_lock(work, file("Cargo.toml")?, file("Cargo.lock")?)
+    let lock = sources
+        .iter()
+        .find(|(path, _)| *path == "Cargo.lock")
+        .map(|(_, bytes)| bytes.as_ref())?;
+    crate::runner::runtime::Runtime::settled_lock(work, &manifests(sources), lock)
+}
+
+/// Every manifest of the runner's workspace in `sources`, the runner's and
+/// each member's, each after its path and length: what Cargo settles the
+/// lock against. Each member depends on what its sources name (#2650), so
+/// a member's manifest changes the lock apart from the runner's.
+fn manifests(sources: &[(&str, std::borrow::Cow<'_, [u8]>)]) -> Vec<u8> {
+    let named = sources.iter().filter(|(path, _)| {
+        *path == "Cargo.toml" || crate::runner::workspace::is_member_manifest(path)
+    });
+    let mut manifests = Vec::new();
+    for (path, bytes) in named {
+        manifests.extend_from_slice(&(path.len() as u64).to_le_bytes());
+        manifests.extend_from_slice(path.as_bytes());
+        manifests.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        manifests.extend_from_slice(bytes);
+    }
+    manifests
 }
 
 /// Keep the generated sources in the bundle as the manifests of their parts,
