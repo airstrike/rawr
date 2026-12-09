@@ -9,7 +9,7 @@ import os from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { messageFormat, prune, rewrite, toolchainFor } from "./cargo.mjs";
+import { messageFormat, prune, rewrite, toolchainFor, withProfile } from "./cargo.mjs";
 
 const WORKSPACE = "aaaaaaaaaaaaaaaa";
 const DEPENDENCIES = "bbbbbbbbbbbbbbbb";
@@ -145,4 +145,14 @@ test("a command that names no nightly runs on the pinned one", () => {
   assert.equal(toolchainFor("beta-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)\n", pinned), pinned);
   assert.equal(toolchainFor("nightly-2026-09-01-aarch64-apple-darwin (directory override for '/w')\n", pinned), null);
   assert.equal(toolchainFor("nightly (overridden by '/w/rust-toolchain.toml')\n", pinned), null);
+});
+
+test("a build that names no profile builds with local where the workspace defines it", () => {
+  assert.deepEqual(withProfile("test", ["test", "-p", "rawr-lower"], true), ["--profile", "local"]);
+  assert.deepEqual(withProfile("clippy", ["clippy", "--workspace"], true), ["--profile", "local"]);
+  assert.deepEqual(withProfile("test", ["test", "--release"], true), []);
+  assert.deepEqual(withProfile("build", ["build", "--profile", "dev"], true), []);
+  assert.deepEqual(withProfile("run", ["run", "--profile=release"], true), []);
+  assert.deepEqual(withProfile("bench", ["bench"], true), []);
+  assert.deepEqual(withProfile("test", ["test"], false), []);
 });

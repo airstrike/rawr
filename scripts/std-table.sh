@@ -21,14 +21,15 @@ if [[ -z "$channel" ]]; then
     exit 1
 fi
 
-# The driver CI already built (RAWR_IMPORT_DRIVER), or a debug one.
+# The driver CI already built (RAWR_IMPORT_DRIVER), or one built with the
+# `local` profile the tests and installs build with.
 driver="${RAWR_IMPORT_DRIVER:-}"
 if [[ -z "$driver" ]]; then
     rustup toolchain install "$channel" --profile minimal \
         --component rustc-dev --no-self-update >&2
-    cargo "+$channel" build --manifest-path "$root/Cargo.toml" -p rawr-import-driver \
-        --features rustc-driver >&2
-    driver="$root/target/debug/rawr-import-driver"
+    cargo "+$channel" build --manifest-path "$root/Cargo.toml" --profile local \
+        -p rawr-import-driver --features rustc-driver >&2
+    driver="$root/target/local/rawr-import-driver"
 fi
 rustup target add --toolchain "$channel" "$target" >&2
 
@@ -53,7 +54,8 @@ if [[ "${1:-}" == "--check" ]]; then
 else
     cp "$out/paths.tsv" "$out/items.tsv" "$out/impls.tsv" "$out/TOOLCHAIN" "$table/"
     # The std facade's declarations are read from the table once, here.
-    RAWR_STD_FACADE_WRITE=1 cargo test --manifest-path "$root/Cargo.toml" -p rawr-runtime --lib \
+    RAWR_STD_FACADE_WRITE=1 cargo test --manifest-path "$root/Cargo.toml" --profile local \
+        -p rawr-runtime --lib \
         std_facade_declared_is_the_std_tables >&2
     rustfmt +stable --edition 2024 "$root/runtime/src/std_facade/declared.rs"
     echo "std-table: wrote std-table/src and runtime/src/std_facade/declared.rs for $channel"

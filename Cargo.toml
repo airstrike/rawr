@@ -242,6 +242,9 @@ required-features = ["grain"]
 [patch.crates-io]
 iced_core = { git = "https://github.com/iced-rs/iced", rev = "be88873d38544455e26c7a104eb757da2cbbac6b" }
 
+# A plain Cargo outside scripts/cargo.mjs (rust-analyzer, a Codex session,
+# CI's driver build on the newest nightly) still builds with `dev`. Through
+# the script every build, check and test builds with `local`.
 [profile.dev]
 # Line tables keep file:line backtraces; full debug info made each test
 # binary hundreds of MB and the target dir tens of GB.
@@ -254,15 +257,21 @@ debug = false
 lto = "fat"
 codegen-units = 1
 
-# Local installs of rawr's own tools (scripts/install-local.sh): release
-# optimisation without the whole-program link, which takes minutes per binary
-# and buys a few percent that development doesn't need. Published builds keep
-# `release`.
+# Local installs of rawr's own tools (scripts/install-local.sh) and every
+# build, check and test scripts/cargo.mjs runs, so they share one build tree:
+# release optimisation without the whole-program link, which takes minutes
+# per binary and buys a few percent that development doesn't need. Published
+# builds keep `release`. Debug assertions stay off: a cheap invariant is a
+# plain `assert!`, and a costly one runs under a crate's `checks` feature,
+# which its `test-fixtures` turns on. Overflow checks stay on, as in `dev`:
+# they cost little, and an overflow in rawr's own arithmetic panics in an
+# installed build as it does in a test.
 [profile.local]
 inherits = "release"
 lto = false
 codegen-units = 256
 incremental = true
+overflow-checks = true
 #opt-level = "z"     # optimize for size
 #panic = 'abort'     # remove stack backtrace
 

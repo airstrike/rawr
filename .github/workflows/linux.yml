@@ -72,7 +72,7 @@ jobs:
         run: cc -std=gnu11 -Wall -Werror -fsyntax-only directory/tests/abi-linux.c
 
       - name: Test rawr-directory
-        run: cargo "+$TOOLCHAIN" test --locked -p rawr-directory
+        run: cargo "+$TOOLCHAIN" test --locked --profile local -p rawr-directory
 
       # rawr finds rawr-import beside itself, and rawr-import finds
       # rawr-import-driver beside itself, as an install leaves them.

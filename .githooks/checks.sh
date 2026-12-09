@@ -89,9 +89,10 @@ check_clippy() {
     # Clippy over the packages "$@" selects, in the current directory's tree:
     # pre-commit runs it in a mirror of the index, pre-push in the checkout.
     # It runs through scripts/cargo.mjs, which records its units and removes
-    # the ones a newer build supersedes (#2314).
+    # the ones a newer build supersedes (#2314). It checks with the `local`
+    # profile the tests and installs build with, so it adds no `debug` tree.
     echo "Running cargo clippy $* ..."
-    if ! node "$PWD/scripts/cargo.mjs" "+$clippy_toolchain" clippy -q "$@" --all-targets -- -D warnings; then
+    if ! node "$PWD/scripts/cargo.mjs" "+$clippy_toolchain" clippy -q --profile local "$@" --all-targets -- -D warnings; then
         echo "ERROR: Clippy found issues (D114: fix them; only narrow, named, documented exceptions)."
         return 1
     fi

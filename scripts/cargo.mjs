@@ -55,6 +55,12 @@
 // worktree outside the checkout that rustup's directory override covers
 // still builds `rawr-import-driver`, which needs a nightly's rustc-dev.
 //
+// In a workspace that defines a `local` profile, as rawr's does, a `build`,
+// `check`, `clippy`, `test`, `run` or `doc` that names no profile builds
+// with it, so tests and installs (scripts/install-local.sh) share
+// `<target>/local` and no `<target>/debug` grows beside it. `bench` keeps
+// its own profile.
+//
 // `scripts/cargo.mjs --hook` is a Claude Code PreToolUse hook for Bash. It
 // sends a command's `cargo <subcommand>` for the subcommands above through
 // this script, so sessions keep typing plain `cargo`, after any variable
@@ -69,6 +75,7 @@ import { fileURLToPath } from "node:url";
 
 const RECORDED = new Set(["build", "b", "check", "c", "clippy", "test", "t", "bench", "run", "r", "doc", "d"]);
 const DIRECTORIES = ["deps", ".fingerprint", "build", "examples"];
+const PROFILED = new Set(["build", "b", "check", "c", "clippy", "test", "t", "run", "r", "doc", "d"]);
 
 function wrap(typed) {
   const args = withToolchain(typed);
@@ -90,7 +97,8 @@ function wrap(typed) {
   // Ctrl-C reaches Cargo too; wait for it to stop, then record what it reached.
   process.on("SIGINT", () => {});
   const tail = separator < 0 ? [] : rest.slice(separator);
-  const cargo = spawn("cargo", [...toolchain, rest[0], `--message-format=${format}`, ...options.slice(1), ...tail], {
+  const profile = withProfile(rest[0], options, localProfile(metadata.workspace_root));
+  const cargo = spawn("cargo", [...toolchain, rest[0], `--message-format=${format}`, ...profile, ...options.slice(1), ...tail], {
     stdio: ["inherit", "pipe", "inherit"],
   });
   const messages = [];
@@ -136,6 +144,26 @@ export function messageFormat(given) {
   if (values.some((value) => value.startsWith("json"))) return { options, format: values.join(","), json: true };
   const short = values.includes("short") ? ",json-diagnostic-short" : "";
   return { options, format: `json-render-diagnostics${short}`, json: false };
+}
+
+// The profile options a command adds to `options`: `--profile local` for a
+// subcommand that builds with a profile, in a workspace that defines `local`
+// (`defined`), when the command names none.
+export function withProfile(subcommand, options, defined) {
+  if (!defined || !PROFILED.has(subcommand)) return [];
+  const named = options.some(
+    (arg) => arg === "--release" || arg === "-r" || arg === "--profile" || arg.startsWith("--profile="),
+  );
+  return named ? [] : ["--profile", "local"];
+}
+
+// Whether the workspace at `root` defines a `local` profile.
+function localProfile(root) {
+  try {
+    return /^\[profile\.local\]\s*$/m.test(fs.readFileSync(join(root, "Cargo.toml"), "utf8"));
+  } catch {
+    return false;
+  }
 }
 
 // `args` with the toolchain rawr-import would pick put first, when they
