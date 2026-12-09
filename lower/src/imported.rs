@@ -916,9 +916,13 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
         if let Some(readings) = readings.as_mut() {
             readings.revealed(&revealed, &waiting);
         }
-        // A round that reveals nothing and adds no instance has no other
-        // reveal to wait for.
-        if revealed.is_empty() && added.is_empty() {
+        // A round that reveals nothing, adds no instance and appends no
+        // piece has no other reveal to wait for. A body that calls a crate
+        // function whose piece the round appended, as M1's `view` calls
+        // iced's `container(..)` on a base that never named it, reveals
+        // once the next round reads it with the piece's declaration
+        // (D1187.3, #2698).
+        if revealed.is_empty() && added.is_empty() && !std::mem::take(&mut instances.appended) {
             return Err(rawr_resolve::ImportedFailure::Lowering(
                 match (first_unknown, first_failure) {
                     (Some(mut unknown), Some(failure)) => {
