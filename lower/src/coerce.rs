@@ -927,7 +927,10 @@ impl<'a> Parser<'a> {
                 let operand = self.materialize_in_place(value, &format!("{helper}_arg_0"));
                 value.source = self.op_call(&helper, [operand]);
             } else {
-                debug_assert!(value.prelude.is_empty());
+                assert!(
+                    value.prelude.is_empty(),
+                    "a value lowered without normalized private calls has no prelude"
+                );
                 value.source = self.op_call(&helper, [std::mem::take(&mut value.source)]);
             }
             value.ty = target;

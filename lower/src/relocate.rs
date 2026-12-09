@@ -318,7 +318,7 @@ pub(super) fn rewrite_pointer(
                 definition,
                 rawr_runtime::eval::machine::Frames::Copied,
             );
-            debug_assert!(lowered.is_ok(), "a step's loops are ones a machine lowers");
+            assert!(lowered.is_ok(), "a step's loops are ones a machine lowers");
         }
     }
     for value in pointer.iter_curry_mut() {
@@ -481,7 +481,7 @@ fn relower(definition: &mut ast::ScriptFuncDef) {
             definition,
             rawr_runtime::eval::machine::Frames::Copied,
         );
-        debug_assert!(lowered.is_ok(), "a step's loops are ones a machine lowers");
+        assert!(lowered.is_ok(), "a step's loops are ones a machine lowers");
     }
 }
 

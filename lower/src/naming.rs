@@ -341,8 +341,20 @@ pub(super) fn try_operands_placeholder(index: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::body_numbering;
+    use super::{body_numbering, trait_dispatcher_name, DEBUG_DISPATCHER, DEBUG_GENERIC};
+    use crate::op::PreludeOp;
     use rawr_runtime::item::{Key, Kind};
+
+    /// The `Debug` names a debugger looks up are the names the compiler
+    /// registers the generic `Debug` op and the `Debug::fmt` dispatcher by.
+    #[test]
+    fn the_debug_names_are_the_registered_ones() {
+        assert_eq!(
+            format!("\0rawr.{}", PreludeOp::GenericDebug.name()),
+            DEBUG_GENERIC
+        );
+        assert_eq!(trait_dispatcher_name("Debug", "fmt"), DEBUG_DISPATCHER);
+    }
 
     /// A body's ops and patterns are numbered by its identity in its part,
     /// never by how many the bodies before it lowered to, so a body a save

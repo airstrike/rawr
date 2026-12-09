@@ -195,7 +195,11 @@ impl Fragment {
     /// Replace each `from` with `to`, which has the same length, so every
     /// origin keeps its offsets. Whether `from` was there.
     pub(super) fn replace_same_length(&mut self, from: &str, to: &str) -> bool {
-        debug_assert_eq!(from.len(), to.len());
+        assert_eq!(
+            from.len(),
+            to.len(),
+            "a same-length replacement keeps every origin's offsets"
+        );
         let found = self.0.text.contains(from);
         if found {
             self.0.text = self.0.text.replace(from, to);
@@ -207,7 +211,7 @@ impl Fragment {
     /// replaced range moves with the text after it, and one around it
     /// grows or shrinks with it. Whether `from` was there.
     pub(super) fn replace(&mut self, from: &str, to: &str) -> bool {
-        debug_assert!(!from.is_empty());
+        assert!(!from.is_empty(), "an empty text matches between every byte");
         if from.len() == to.len() {
             return self.replace_same_length(from, to);
         }

@@ -1861,7 +1861,7 @@ impl Error {
     /// `import`, another member's [`Error::UnknownImport`]: rustc's one
     /// E0432 for them all, its members in source order.
     pub fn with_unknown_import(self, import: Self) -> Self {
-        debug_assert!(
+        assert!(
             matches!(import, Self::UnknownImport { .. }),
             "a `use` gathers its members' unresolved imports alone"
         );

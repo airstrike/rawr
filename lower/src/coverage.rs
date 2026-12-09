@@ -1300,8 +1300,15 @@ impl<'a> Parser<'a> {
         rows: &[Vec<Pattern>],
         candidate: &[Pattern],
     ) -> bool {
-        debug_assert!(rows.iter().all(|row| row.len() == types.len()));
-        debug_assert_eq!(candidate.len(), types.len());
+        assert!(
+            rows.iter().all(|row| row.len() == types.len()),
+            "each row of the matrix has a pattern per column"
+        );
+        assert_eq!(
+            candidate.len(),
+            types.len(),
+            "the candidate has a pattern per column"
+        );
 
         if candidate.is_empty() {
             return rows.iter().any(Vec::is_empty);
@@ -1403,7 +1410,10 @@ impl<'a> Parser<'a> {
         rows: &[Vec<Pattern>],
         scrutinee: bool,
     ) -> Vec<Vec<Witness>> {
-        debug_assert!(rows.iter().all(|row| row.len() == types.len()));
+        assert!(
+            rows.iter().all(|row| row.len() == types.len()),
+            "each row of the matrix has a pattern per column"
+        );
 
         if types.is_empty() {
             return if rows.is_empty() {

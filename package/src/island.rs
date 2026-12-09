@@ -6201,12 +6201,12 @@ pub trait LendByLoan<T> {
 }
 impl<T> LendByLoan<T> for &Hand<T> {
     unsafe fn lend_part<'c>(&self, call: &mut Call<'c>, value: &'c T, lend: Lend, name: &'static str) {
-        debug_assert!(lend.mutable.is_none());
+        assert!(lend.mutable.is_none(), "a shared lend carries no mutable borrow");
         // SAFETY: as the caller's.
         unsafe { call.lend_part(::std::ptr::from_ref(value).cast_mut().cast(), lend, name) }
     }
     unsafe fn lend_part_mut<'c>(&self, call: &mut Call<'c>, value: &'c mut T, lend: Lend, name: &'static str) {
-        debug_assert!(lend.mutable.is_some());
+        assert!(lend.mutable.is_some(), "a mutable lend carries its borrow");
         // SAFETY: as the caller's.
         unsafe { call.lend_part(::std::ptr::from_mut(value).cast(), lend, name) }
     }
@@ -7537,7 +7537,7 @@ impl<'c> Call<'c> {
     /// `lend`'s accessors read its key's place as a `T`, and no other
     /// lend uses its key. `name` is `T`'s name.
     pub unsafe fn lend<T>(&mut self, value: &'c mut T, lend: Lend, name: &'static str) {
-        debug_assert!(lend.mutable.is_some());
+        assert!(lend.mutable.is_some(), "a mutable lend carries its borrow");
         self.lent_value(::std::ptr::from_mut(value).cast(), lend, name);
     }
     /// [`Call::lend`] of a shared borrow, which needn't be `Sync`.
@@ -7546,7 +7546,7 @@ impl<'c> Call<'c> {
     ///
     /// As for [`Call::lend`], and `lend` has no mutable accessor.
     pub unsafe fn lend_ref<T>(&mut self, value: &'c T, lend: Lend, name: &'static str) {
-        debug_assert!(lend.mutable.is_none());
+        assert!(lend.mutable.is_none(), "a shared lend carries no mutable borrow");
         self.lent_value(::std::ptr::from_ref(value).cast_mut().cast(), lend, name);
     }
     fn lent_value(&mut self, place: *mut (), lend: Lend, name: &'static str) {
@@ -7576,7 +7576,7 @@ impl<'c> Call<'c> {
     ///
     /// As for [`Call::lend_part`], `lend` having no mutable accessor.
     pub unsafe fn lend_whole(&mut self, place: *mut (), lend: Lend, name: &'static str) {
-        debug_assert!(lend.mutable.is_none());
+        assert!(lend.mutable.is_none(), "a shared lend carries no mutable borrow");
         self.values.byte(WHOLE);
         self.values.count(self.lent.len());
         self.lent.push((lend.key, name, place, lend.mutable, lend.shared));
@@ -7625,7 +7625,7 @@ impl<'c> Call<'c> {
     /// As for [`Call::lend_ref`], `lend`'s accessor reading its key's
     /// place as a `&[T]`.
     pub unsafe fn lend_slice<T>(&mut self, value: &'c &'c [T], lend: Lend, name: &'static str) {
-        debug_assert!(lend.mutable.is_none());
+        assert!(lend.mutable.is_none(), "a shared lend carries no mutable borrow");
         self.lent_value(::std::ptr::from_ref(value).cast_mut().cast(), lend, name);
     }
     /// An argument moved to the interpreter, which keeps it: a value of

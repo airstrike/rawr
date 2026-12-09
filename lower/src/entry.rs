@@ -14,10 +14,9 @@ use super::location::{resolve_locations, retain_locations, Location};
 use super::models::Models;
 use super::naming::{
     body_numbering, function_name, method_name, part_numbering, pattern_name, private_method_name,
-    source_names, trait_dispatcher_name, DEBUG_DISPATCHER, DEBUG_GENERIC, HIDDEN_DISPATCHER,
-    NATIVE_ONLY, SENTINEL,
+    source_names, HIDDEN_DISPATCHER, NATIVE_ONLY, SENTINEL,
 };
-use super::op::{register, witness_code, ExecutableOp, PreludeOp};
+use super::op::{register, witness_code, ExecutableOp};
 use super::ty::Ty;
 use super::{
     closure, lex_rust, location, rewrite_statements, source_full_span, source_span, this_parameter,
@@ -1685,17 +1684,12 @@ pub(super) fn lower_with_context(
     // reads what one registered from its start does (#2297). Its name is
     // private to the compiler: a program's own `{:?}` is checked as Rust
     // checks it.
-    debug_assert_eq!(
-        format!("\0rawr.{}", PreludeOp::GenericDebug.name()),
-        DEBUG_GENERIC
-    );
-    debug_assert_eq!(trait_dispatcher_name("Debug", "fmt"), DEBUG_DISPATCHER);
     #[cfg(feature = "debugging")]
     {
         register(
             &mut module,
-            DEBUG_GENERIC.into(),
-            ExecutableOp::Prelude(PreludeOp::GenericDebug),
+            super::naming::DEBUG_GENERIC.into(),
+            ExecutableOp::Prelude(super::op::PreludeOp::GenericDebug),
             &models,
         );
         // Its locals by their functions' names as the program runs them.

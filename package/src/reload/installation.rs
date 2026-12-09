@@ -43,7 +43,11 @@ impl reload::Candidate {
             ..
         } = self;
         let catalog = catalog.bind(engine, runtime)?;
-        debug_assert_eq!(generation.id(), catalog.generation());
+        assert_eq!(
+            generation.id(),
+            catalog.generation(),
+            "a candidate's catalog is built for its generation"
+        );
         Ok(Bootstrap {
             generation,
             binding: Arc::new(catalog),

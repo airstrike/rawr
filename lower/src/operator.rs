@@ -855,7 +855,10 @@ impl<'a> Parser<'a> {
                     "__rawr_float_rounding_{:016}",
                     self.pending_float_kinds.len()
                 );
-                debug_assert!(helper.len() <= placeholder.len());
+                assert!(
+                    helper.len() <= placeholder.len(),
+                    "the rounding placeholder is wider than any helper's name"
+                );
                 self.pending_float_kinds.push(PendingFloat {
                     placeholder: placeholder.clone(),
                     ty: value.ty.clone(),

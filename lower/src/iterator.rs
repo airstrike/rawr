@@ -1942,7 +1942,10 @@ impl Parser<'_> {
                         let segment = &mut pipeline.segments[0];
                         let entry = segment.entry.as_str().to_string();
                         let stepped = entry.replacen(" += 1; ", &format!(" += {step}; "), 1);
-                        debug_assert_ne!(entry, stepped);
+                        assert_ne!(
+                            entry, stepped,
+                            "a range's entry steps by `+= 1`, which the step replaces"
+                        );
                         segment.entry = origin::Fragment::plain(stepped);
                     }
                 }

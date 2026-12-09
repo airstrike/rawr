@@ -1997,7 +1997,7 @@ impl<'a> Parser<'a> {
             .collect::<BTreeMap<_, _>>();
         let self_ty = self.unreferenced(self_ty);
         let fits = self.unify_type(&impl_self_ty(definition, &substitution), &self_ty);
-        debug_assert!(fits, "a std impl's caller selected it for the value's type");
+        assert!(fits, "a std impl's caller selected it for the value's type");
         // A crate-source impl's method compiled per instance (D1144.5) runs
         // at the value's type, as a `dyn` coercion binds its instance where
         // it coerces. One not collected yet reads on as its template.

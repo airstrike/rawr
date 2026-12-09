@@ -1535,7 +1535,11 @@ impl<'a> Parser<'a> {
                 format!("{helper}(")
             };
             let replacement = format!("{helper:<width$}", width = conversion.placeholder.len());
-            debug_assert_eq!(replacement.len(), conversion.placeholder.len());
+            assert_eq!(
+                replacement.len(),
+                conversion.placeholder.len(),
+                "a placeholder is reserved wide enough for its conversion's call"
+            );
             self.output
                 .replace_same_length(&conversion.placeholder, &replacement);
             for closure in &mut self.lifted {

@@ -2918,7 +2918,7 @@ impl<'p> Declarations<'p> {
                 }
                 let found =
                     reusing.carry((shell.source, Category::Item), || rekeyed(held, tables))?;
-                debug_assert!(found == digest, "a carried item's digest is its base's");
+                assert!(found == digest, "a carried item's digest is its base's");
                 let (writes, same) = carry.written((Some(shell.source), index), write);
                 Some((was, found, writes, same))
             });
@@ -3125,7 +3125,7 @@ impl<'p> Declarations<'p> {
                 }
                 let found =
                     reusing.carry((shell.source, Category::Member), || rekeyed(held, tables))?;
-                debug_assert!(found == digest, "a carried function's digest is its base's");
+                assert!(found == digest, "a carried function's digest is its base's");
                 let (writes, same) = carry.written((Some(shell.source), then), write);
                 Some((then, was, found, writes, same))
             });

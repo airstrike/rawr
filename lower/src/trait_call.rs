@@ -109,7 +109,7 @@ impl<'a> Parser<'a> {
                 .map(|generic| (generic.name.text.clone(), self.inference.fresh()))
                 .collect::<BTreeMap<_, _>>();
             let fits = self.unify_type(&impl_self_ty(&definition, &impl_substitution), &resolved);
-            debug_assert!(fits, "`blanket_function` found the impl for the Self type");
+            assert!(fits, "`blanket_function` found the impl for the Self type");
             let name = self.method_call_name(&definition, &impl_substitution, call);
             let witnesses = self.witness_arguments(definition.generics(), &impl_substitution, call);
             let source = origin::Fragment::call(
@@ -2048,7 +2048,7 @@ impl<'a> Parser<'a> {
                 .map(|generic| (generic.name.text.clone(), self.inference.fresh()))
                 .collect::<BTreeMap<_, _>>();
             let fits = self.unify_type(&impl_self_ty(&definition, &substitution), &resolved);
-            debug_assert!(fits, "the impl selected for a Self type is for it");
+            assert!(fits, "the impl selected for a Self type is for it");
             arguments.extend(
                 self.witness_arguments(definition.generics(), &substitution, call)
                     .into_iter()

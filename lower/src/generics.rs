@@ -198,7 +198,7 @@ impl<'a> Parser<'a> {
             let fresh = self.fresh_generics(std::slice::from_ref(&bounds), span);
             if let Some(fresh) = fresh.into_values().next() {
                 let fits = self.unify_type(&fresh, &written);
-                debug_assert!(fits, "a fresh type unifies with any type");
+                assert!(fits, "a fresh type unifies with any type");
             }
         }
     }
@@ -245,7 +245,7 @@ impl<'a> Parser<'a> {
             if let Some(fixed) = &generic.fixed {
                 let fixed = instantiate(&Ty::from_resolved(fixed), &substitution);
                 let fits = self.unify_type(&substitution[&generic.name.text], &fixed);
-                debug_assert!(fits, "a fresh type unifies with any type");
+                assert!(fits, "a fresh type unifies with any type");
             }
         }
         // `U: Convert<V>`: the trait's arguments may name any parameter.
@@ -584,7 +584,7 @@ impl<'a> Parser<'a> {
         for hidden in hidden_outputs.collect::<Vec<_>>() {
             if let Some(fallback) = literal_fallback(&self.inference.resolve(&hidden)) {
                 let fits = self.unify_type(&hidden, &fallback);
-                debug_assert!(fits, "a literal unifies with its fallback kind");
+                assert!(fits, "a literal unifies with its fallback kind");
             }
         }
         for (ty, kind, span, site) in std::mem::take(&mut self.pending_bounds) {

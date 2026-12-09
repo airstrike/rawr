@@ -3140,6 +3140,56 @@ struct Facade<'contract> {
     std_reexports: Vec<(Box<str>, Box<str>)>,
 }
 
+/// What every facade reads of the contract, read once for all of them
+/// rather than once per facade.
+struct Surface<'contract> {
+    /// The identities of the opaque types the API's functions give
+    /// (`api::opaque::identities`), which a facade adds its own to.
+    opaque: std::collections::BTreeSet<[u8; 32]>,
+    /// The graph as each facade's trait and impl headers read it.
+    headers: rawr_import_model::surface::headers::Index<'contract>,
+    /// The traits whose header holds the vtable of the runner's one
+    /// stand-in for each (#2698).
+    objects: std::collections::BTreeMap<[u8; 32], host::facade::Supertraits>,
+}
+
+impl<'contract> Surface<'contract> {
+    fn new(
+        contract: &'contract rawr_import_model::Contract<rawr_import_model::Classified>,
+    ) -> Self {
+        let objects = contract
+            .outcomes()
+            .filter_map(|outcome| {
+                Some((
+                    *outcome.identity().definition()?.as_bytes(),
+                    runner::stand_in(outcome.outputs())?,
+                ))
+            })
+            .collect();
+        Self {
+            opaque: rawr_import_model::api::opaque::identities(contract.raw_graph()),
+            headers: rawr_import_model::surface::headers::Index::new(contract.raw_graph()),
+            objects,
+        }
+    }
+}
+
+/// How many of `entries` are a struct or an enum whose definition no
+/// entry before it has: each crate type once, however many paths reach it.
+fn first_types<'a, 'contract: 'a>(entries: impl Iterator<Item = &'a Entry<'contract>>) -> usize {
+    let mut seen = std::collections::BTreeSet::new();
+    entries
+        .filter(|entry| {
+            let first = seen.insert(entry.definition);
+            first
+                && matches!(
+                    entry.outcome.representability(),
+                    Representability::Struct(_) | Representability::Enum(_)
+                )
+        })
+        .count()
+}
+
 struct Entry<'contract> {
     relative: Box<str>,
     definition: rawr_identity::Definition,
@@ -3622,21 +3672,7 @@ fn install(
         reexports.push((relative, std));
     }
 
-    let shape_count = facades
-        .iter()
-        .flat_map(|facade| &facade.entries)
-        .enumerate()
-        .filter(|(index, entry)| {
-            matches!(
-                entry.outcome.representability(),
-                Representability::Struct(_) | Representability::Enum(_)
-            ) && !facades
-                .iter()
-                .flat_map(|facade| &facade.entries)
-                .take(*index)
-                .any(|prior| prior.definition == entry.definition)
-        })
-        .count();
+    let shape_count = first_types(facades.iter().flat_map(|facade| &facade.entries));
     allocation.retain_checked(
         Some(shape_count),
         shape_count.checked_mul(std::mem::size_of::<(
@@ -3648,6 +3684,7 @@ fn install(
     shapes
         .try_reserve_exact(shape_count)
         .map_err(|_| Error::Allocation)?;
+    let surface = Surface::new(contract);
     // A facade resolves a type it names and another facade declares through
     // that facade, which is built first, as in the facade plan the runner
     // builds (`facade::Resolution`). An item whose signature names a type
@@ -3667,7 +3704,7 @@ fn install(
                 })
                 .map(|entry| entry.definition)
                 .chain(
-                    opaque_types(contract, facade)
+                    opaque_types(&surface.opaque, facade)
                         .into_iter()
                         .map(|(_, definition, ..)| definition),
                 )
@@ -3730,7 +3767,7 @@ fn install(
             })
             .collect();
         let (definition, families) = build(
-            contract,
+            &surface,
             facade,
             &declared[index],
             &resolved,
@@ -3857,7 +3894,7 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
 }
 
 fn build(
-    contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
+    surface: &Surface<'_>,
     mut facade: Facade<'_>,
     declared: &std::collections::BTreeSet<rawr_identity::Definition>,
     resolved: &std::collections::BTreeSet<rawr_identity::Definition>,
@@ -3873,19 +3910,7 @@ fn build(
             .cmp(&right.relative)
             .then_with(|| left.outcome.identity().cmp(&right.outcome.identity()))
     });
-    let type_count = facade
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(index, entry)| {
-            matches!(
-                entry.outcome.representability(),
-                Representability::Struct(_) | Representability::Enum(_)
-            ) && !facade.entries[..*index]
-                .iter()
-                .any(|prior| prior.definition == entry.definition)
-        })
-        .count();
+    let type_count = first_types(facade.entries.iter());
     allocation.retain_checked(
         Some(type_count),
         type_count.checked_mul(std::mem::size_of::<(rawr_identity::Definition, usize)>()),
@@ -4004,7 +4029,13 @@ fn build(
     // declared beside the function, at the type arguments its caller fixes.
     // Its paths are the owners its members are declared under.
     let mut opaque_paths = std::collections::BTreeSet::new();
-    for (path, definition, parameters, associated) in opaque_types(contract, &facade) {
+    let opaque_types = opaque_types(&surface.opaque, &facade);
+    // Each opaque type's parameter count, as `opaque_types` declares it.
+    let opaque = opaque_types
+        .iter()
+        .map(|(_, definition, parameters, _)| (*definition.as_bytes(), parameters.len()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for (path, definition, parameters, associated) in opaque_types {
         let shape = rawr_runtime::Shared::new(host::type_def::Shape::Opaque);
         // An iterator, as `impl Iterator<Item = T>` is, whatever bound
         // makes it one (`Definition::iterator`'s mark).
@@ -4539,28 +4570,10 @@ fn build(
         .iter()
         .map(|definition| *definition.as_bytes())
         .collect::<std::collections::BTreeSet<_>>();
-    // Each opaque type's parameter count, as `opaque_types` declares it.
-    let opaque = opaque_types(contract, &facade)
-        .into_iter()
-        .map(|(_, definition, parameters, _)| (*definition.as_bytes(), parameters.len()))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let (trait_headers, impl_headers) = rawr_import_model::surface::headers::headers(
-        contract.raw_graph(),
-        &declared_bytes,
-        &opaque,
-        &facade.trait_identities,
-    );
-    // The traits whose header holds the vtable of the runner's one
-    // stand-in for each (#2698).
-    let objects = contract
-        .outcomes()
-        .filter_map(|outcome| {
-            Some((
-                *outcome.identity().definition()?.as_bytes(),
-                runner::stand_in(outcome.outputs())?,
-            ))
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let (trait_headers, impl_headers) =
+        surface
+            .headers
+            .headers(&declared_bytes, &opaque, &facade.trait_identities);
     for header in trait_headers {
         if let Some(undeclared) =
             Undeclared::first(header.defaults.iter().flatten(), &header.parameters)
@@ -4606,7 +4619,7 @@ fn build(
                 .collect(),
             defaults,
             call,
-            objects.get(&header.identity).cloned(),
+            surface.objects.get(&header.identity).cloned(),
             header
                 .associated
                 .iter()
@@ -5446,7 +5459,7 @@ type OpaqueType = (
 /// and its type parameters, named as the function's parameters its
 /// arguments are, so its members' signatures name them.
 fn opaque_types(
-    contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
+    identities: &std::collections::BTreeSet<[u8; 32]>,
     facade: &Facade<'_>,
 ) -> Vec<OpaqueType> {
     fn walk<'t>(
@@ -5486,17 +5499,18 @@ fn opaque_types(
             _ => {}
         }
     }
-    let mut opaque = rawr_import_model::api::opaque::identities(contract.raw_graph());
     // So is the opaque type a trait method's type parameter is, which the
     // function beside the trait's methods over its `Self` gives
     // (`surface::opaque::parameter_name`).
+    let mut opaque = std::borrow::Cow::Borrowed(identities);
     for (path, associated) in &facade.self_members {
         if let Representability::Function(plan) = associated.representability()
             && rawr_import_vocabulary::surface::opaque::is_parameter(path)
             && let representability::convert::Type::Nominal { definition, .. } =
                 plan.signature().output()
+            && !opaque.contains(definition.as_bytes())
         {
-            opaque.insert(*definition.as_bytes());
+            opaque.to_mut().insert(*definition.as_bytes());
         }
     }
     if opaque.is_empty() {

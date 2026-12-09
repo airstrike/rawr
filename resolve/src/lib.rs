@@ -4178,15 +4178,21 @@ pub(crate) fn appended_methods(
         }
     }
     let context = &program.items[..];
+    #[cfg(any(test, feature = "checks"))]
     let batch = items.len();
     declare_facade_traits((context, items), host)?;
     // A facade trait no item of the program named is one no lookup of the
-    // program found (`facade_traits`).
-    debug_assert!(items[batch..].iter().all(|shell| {
-        matches!(&shell.kind, item::Kind::Trait(declared)
-            if !context.iter().any(|known| matches!(&known.kind,
-                item::Kind::Trait(own) if own.name.text == declared.name.text)))
-    }));
+    // program found (`facade_traits`). The check reads the whole program for
+    // each declared trait, so only the test builds run it.
+    #[cfg(any(test, feature = "checks"))]
+    assert!(
+        items[batch..].iter().all(|shell| {
+            matches!(&shell.kind, item::Kind::Trait(declared)
+                if !context.iter().any(|known| matches!(&known.kind,
+                    item::Kind::Trait(own) if own.name.text == declared.name.text)))
+        }),
+        "a facade trait is declared only where no lookup of the program found one"
+    );
     elaborate_supertraits((context, items))?;
     // A std trait the program never named joins its declarations, unless
     // std's own impls of it would join too: those would answer the

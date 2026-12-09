@@ -9,7 +9,11 @@ impl<'a> Parser<'a> {
     /// the placeholder was written yet: a call still being read isn't.
     pub(super) fn write_over(&mut self, placeholder: &str, text: &str) -> bool {
         let replacement = format!("{text:<width$}", width = placeholder.len());
-        debug_assert_eq!(replacement.len(), placeholder.len());
+        assert_eq!(
+            replacement.len(),
+            placeholder.len(),
+            "a placeholder is reserved wide enough for what is written over it"
+        );
         let mut found = self.output.replace_same_length(placeholder, &replacement);
         for closure in &mut self.lifted {
             found |= closure.body.replace_same_length(placeholder, &replacement);
@@ -31,7 +35,10 @@ impl<'a> Parser<'a> {
             let operands = operands
                 .into_iter()
                 .map(|operand| {
-                    debug_assert!(operand.prelude.is_empty());
+                    assert!(
+                        operand.prelude.is_empty(),
+                        "an operand lowered without normalized private calls has no prelude"
+                    );
                     operand.source
                 })
                 .collect::<Vec<_>>();
@@ -103,7 +110,7 @@ impl<'a> Parser<'a> {
         // Invocation authority may only remain the exact current formal. It must
         // never acquire an alias, even in compiler-private generated source.
         if operand.ty.invocation().is_some() {
-            debug_assert!(
+            assert!(
                 operand.prelude.is_empty(),
                 "invocation authority must remain an unadorned current formal"
             );

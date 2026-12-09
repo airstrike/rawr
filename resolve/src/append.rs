@@ -172,7 +172,10 @@ impl Program {
             }),
         )?;
         let (appended, id) = self.source.appended(map, evidence);
-        debug_assert_eq!(id, source);
+        assert_eq!(
+            id, source,
+            "the source was admitted under the id it is appended at"
+        );
         self.source = appended;
         if !self.editions.is_empty() {
             let mut editions = std::mem::take(&mut self.editions).into_vec();

@@ -36,5 +36,9 @@ rawr_runtime = { package = "rawr-runtime", path = "../runtime", default-features
 ## vocabulary, which this feature pulls in (D1170.6, D1171, D1172).
 rust-import = ["rawr_runtime/rust-import", "dep:rawr_import_vocabulary", "dep:rawr_identity", "dep:serde"]
 ## The resolver's test helpers, as plain public items, for the tests of the
-## crates above it (D1176.5).
-test-fixtures = []
+## crates above it (D1176.5). They run the resolver's checks too.
+test-fixtures = ["checks"]
+## The resolver's own checks too costly for an installed build, such as one
+## that reads the whole program for each trait a batch declares. Tests turn
+## them on through `test-fixtures`; installs leave them off.
+checks = []

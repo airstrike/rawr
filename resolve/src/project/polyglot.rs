@@ -214,7 +214,11 @@ pub fn references(text: &str, features: &Enabled) -> Vec<Reference> {
                     .collect::<Vec<_>>();
                 let off = disabled || inline.iter().any(|(_, _, disabled)| *disabled);
                 let (prefix, last) = run(index);
-                debug_assert_eq!(prefix.first().map(String::as_str), Some(first));
+                assert_eq!(
+                    prefix.first().map(String::as_str),
+                    Some(first),
+                    "a path's run starts at its first segment"
+                );
                 let group = colons(last + 1) && tokens.get(last + 3) == Some(&Token::Punct(b'{'));
                 if !group {
                     references.push(Reference {

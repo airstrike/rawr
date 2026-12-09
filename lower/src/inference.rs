@@ -145,7 +145,11 @@ impl Inference {
     }
 
     pub(super) fn rollback(&mut self, checkpoint: Checkpoint) {
-        debug_assert_eq!(self.depth, checkpoint.depth + 1);
+        assert_eq!(
+            self.depth,
+            checkpoint.depth + 1,
+            "checkpoints end innermost first"
+        );
         while self.journal.len() > checkpoint.journal {
             let Some(undo) = self.journal.pop() else {
                 unreachable!("inference journal length was checked before rollback");
@@ -174,7 +178,11 @@ impl Inference {
     }
 
     pub(super) fn commit(&mut self, checkpoint: Checkpoint) {
-        debug_assert_eq!(self.depth, checkpoint.depth + 1);
+        assert_eq!(
+            self.depth,
+            checkpoint.depth + 1,
+            "checkpoints end innermost first"
+        );
         self.depth = checkpoint.depth;
         if self.depth == 0 {
             self.journal.truncate(checkpoint.journal);
@@ -182,7 +190,11 @@ impl Inference {
     }
 
     pub(super) fn patch(&self, checkpoint: Checkpoint) -> Patch {
-        debug_assert_eq!(self.depth, checkpoint.depth + 1);
+        assert_eq!(
+            self.depth,
+            checkpoint.depth + 1,
+            "checkpoints end innermost first"
+        );
         let changed = self.journal[checkpoint.journal..]
             .iter()
             .map(|undo| undo.id)
