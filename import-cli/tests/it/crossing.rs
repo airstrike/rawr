@@ -1173,6 +1173,18 @@ fn an_opaque_program_takes_a_subscription_of_its_state() {
     );
 }
 
+/// iced's builder chain read through a program's own generic function:
+/// `P::Message` of the opaque program `application(..)` gives, and of the
+/// one `.subscription(..)` and `.theme(..)` give after it, is each opaque
+/// type's `Message = Message` binding, as rustc normalises the projection.
+/// The output is `cargo run`'s.
+#[test]
+fn a_projection_of_an_opaque_program_is_its_binding() {
+    let (rawr, cargo) = both_printed("echoed.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr, "booted Toggled(true)\nchained Ticked(2)");
+}
+
 /// iced's pane_grid (#1234): a closure the crate calls on another thread
 /// gives `Some` of a program message holding crate values, which move with
 /// it to the program's thread, as `Some` or `None` is read at once. The

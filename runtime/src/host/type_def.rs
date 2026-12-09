@@ -645,6 +645,25 @@ impl Definition {
             .map(|(_, _, position)| *position)
     }
 
+    /// The parameter that is the value of the associated type `name` this
+    /// opaque type binds, when exactly one of its bound's traits binds a
+    /// type of that name: what `P::Message` names of an `impl
+    /// Program<Message = M>`, as rustc finds a shorthand projection's trait
+    /// among a parameter's bounds and refuses two (E0221).
+    #[cfg(feature = "rust-import")]
+    pub fn binding(&self, name: &str) -> Option<usize> {
+        let mut named = self
+            .generics
+            .as_ref()?
+            .associated
+            .iter()
+            .filter(|(_, known, _)| known.as_str() == name);
+        match (named.next(), named.next()) {
+            (Some((_, _, position)), None) => Some(*position),
+            _ => None,
+        }
+    }
+
     /// rustc's layout of the type, when the import driver gave one.
     #[must_use]
     pub fn layout(&self) -> Option<&layout::Layout> {
@@ -1491,5 +1510,49 @@ mod selector_hash_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "rust-import"))]
+mod binding_tests {
+    use super::{import, Definition, Shape};
+    use crate::host::path::Path;
+    use crate::Shared;
+
+    fn opaque(associated: &[([u8; 32], &str, usize)]) -> Definition {
+        let path = Path::parse("builder::__rawr_opaque_builder").expect("the path parses");
+        Definition::imported(
+            path,
+            import::Identity::new([1; 32]),
+            &[],
+            ["M".into(), "S".into()].into(),
+            [None, None].into(),
+            Shared::new(Shape::Opaque),
+        )
+        .expect("the opaque type is declared")
+        .with_associated(
+            associated
+                .iter()
+                .map(|(identity, name, position)| (*identity, (*name).into(), *position))
+                .collect(),
+        )
+    }
+
+    /// `P::Message` of an `impl Program<Message = M, State = S>` is the
+    /// parameter its binding names, whichever trait binds it.
+    #[test]
+    fn a_shorthand_projection_reads_the_one_binding_of_its_name() {
+        let definition = opaque(&[([2; 32], "Message", 0), ([2; 32], "State", 1)]);
+        assert_eq!(definition.binding("Message"), Some(0));
+        assert_eq!(definition.binding("State"), Some(1));
+        assert_eq!(definition.binding("Theme"), None);
+    }
+
+    /// Two traits of the bound that each bind `Message` leave the shorthand
+    /// ambiguous, as rustc's E0221 does.
+    #[test]
+    fn two_bindings_of_one_name_are_no_binding() {
+        let definition = opaque(&[([2; 32], "Message", 0), ([3; 32], "Message", 1)]);
+        assert_eq!(definition.binding("Message"), None);
     }
 }

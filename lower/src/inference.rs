@@ -627,6 +627,19 @@ impl Inference {
             {
                 return self.resolve(output);
             }
+            // The opaque `impl Program<Message = M>` a crate function gives,
+            // at the call's arguments: its binding, as rustc normalises
+            // `P::Message` of it, also in a generic function of the
+            // program's own that the opaque type fills.
+            #[cfg(feature = "rust-import")]
+            Ty::Host { proof, arguments }
+                if let Some(value) = proof
+                    .definition
+                    .binding(name)
+                    .and_then(|position| arguments.get(position)) =>
+            {
+                return self.resolve(value);
+            }
             // `dyn Shape<Output = i64>`: its binding.
             Ty::Dyn(object, bindings, _) if object == trait_name => {
                 if let Some((_, ty)) = bindings.iter().find(|(bound, _)| bound == name) {
