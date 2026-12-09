@@ -57,6 +57,7 @@ pub(super) const NATIVE_ONLY: &str = "\0rawr.native-only";
 pub(super) const DISPATCH_SENTINEL: &str = "__rawr_nominal_dispatch_";
 /// The program's dispatcher of `Debug::fmt`, present when it has a
 /// hand-written `Debug` impl; it falls back to [`DEBUG_GENERIC`].
+#[cfg(any(test, feature = "debugging"))]
 pub const DEBUG_DISPATCHER: &str = "__rawr_nominal_dispatch_Debug__fmt";
 /// The `Debug` text of any value: a derive's, a builtin's or a crate
 /// type's. Present when the program formats with `Debug` or a debugger is
