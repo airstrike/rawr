@@ -456,10 +456,7 @@ pub(super) fn parse_postfix_steps<'a>(
         // Rawr doesn't know (`Column::with_children(..).spacing(10)`) is
         // asked of that type; any other names nothing more to ask.
         #[cfg(feature = "rust-import")]
-        if parser.recover_misses
-            && !parser.recovered.is_empty()
-            && matches!(parser.inference.resolve(&value.ty), Ty::Never)
-        {
+        if parser.recovered_never(&value.ty) {
             let start = value.span.start();
             let owner = parser
                 .recovered_types
@@ -4698,6 +4695,13 @@ pub(super) fn parse_try(
     end: Position,
 ) -> Result<ParsedExpr, Error> {
     let expression = span(value.span.start(), end);
+    // The `?` of a call a recovered miss stands for (`recover_miss`), as
+    // `backend.on_key_event(..)?` of a method the facade lacks, is that
+    // miss's too: `!` again, so the body goes on to its next miss (#2733).
+    #[cfg(feature = "rust-import")]
+    if parser.recovered_never(&value.ty) {
+        return Ok(parser.operator_expr(origin::Fragment::from("()"), Ty::Never, expression));
+    }
     let (element, early, is, unwrap) = match parser.inference.resolve(&value.ty) {
         Ty::Option(element) => (
             *element,
@@ -4923,7 +4927,8 @@ pub(super) fn parse_try(
                         .map(|owner| (owner, "into"))
                 })
             {
-                return Err(parser.demanded_member(owner, member, value.span));
+                let miss = parser.demanded_member(owner, member, value.span);
+                return parser.recover_conversion_miss(miss, element, expression);
             }
             return Err(try_operator(parser, &output, &early, expression));
         };

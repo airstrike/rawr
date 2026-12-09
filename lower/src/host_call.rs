@@ -1913,16 +1913,7 @@ impl<'a> Parser<'a> {
             Err(error) => error,
             result => return result,
         };
-        let missed = match &error {
-            Error::UnknownMember { .. }
-            | Error::NotInModule { .. }
-            | Error::UnknownType { .. }
-            | Error::UnknownImport { .. }
-            | Error::UnknownImports { .. } => true,
-            Error::ImportedApplicationRequired { miss, .. } => miss.is_some(),
-            _ => false,
-        };
-        if !self.recover_misses || !missed || self.pending_arguments.is_some() {
+        if !self.recovers(&error) {
             return Err(error);
         }
         let mut end = self.position();
@@ -1956,6 +1947,52 @@ impl<'a> Parser<'a> {
         }
         self.recovered.push(error);
         Ok(self.operator_expr(origin::Fragment::from("()"), Ty::Never, span(start, end)))
+    }
+
+    /// Whether this pass goes on past `error` (`recover_miss`): it asks the
+    /// crates for every miss at once, `error` misses an item Rawr doesn't
+    /// know, and no call is waiting for its arguments.
+    #[cfg(feature = "rust-import")]
+    fn recovers(&self, error: &Error) -> bool {
+        let missed = match error {
+            Error::UnknownMember { .. }
+            | Error::NotInModule { .. }
+            | Error::UnknownType { .. }
+            | Error::UnknownImport { .. }
+            | Error::UnknownImports { .. } => true,
+            Error::ImportedApplicationRequired { miss, .. } => miss.is_some(),
+            _ => false,
+        };
+        self.recover_misses && missed && self.pending_arguments.is_none()
+    }
+
+    /// `value?` whose error conversion misses a member Rawr doesn't know,
+    /// as a crate error's `into` that the facade lacks, in a pass that
+    /// asks the crates for every miss at once (#662, #2733): the miss is
+    /// kept and the `?` reads as its `Ok` value `ok`, so the statements
+    /// after it are read for their own misses in the same pass. Any other
+    /// failure is as it was.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn recover_conversion_miss(
+        &mut self,
+        error: Error,
+        ok: Ty,
+        expression: Span,
+    ) -> Result<ParsedExpr, Error> {
+        if !self.recovers(&error) {
+            return Err(error);
+        }
+        self.recovered.push(error);
+        Ok(self.operator_expr(origin::Fragment::from("()"), ok, expression))
+    }
+
+    /// Whether `ty` is a call a recovered miss stands for (`recover_miss`),
+    /// which reads as `!` in a pass that goes on past its misses.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn recovered_never(&self, ty: &Ty) -> bool {
+        self.recover_misses
+            && !self.recovered.is_empty()
+            && matches!(self.inference.resolve(ty), Ty::Never)
     }
 
     /// `value.method(..)` of an imported type that only a proof-backed

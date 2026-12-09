@@ -319,6 +319,49 @@ fn every_miss_is_demanded_at_once() {
         .expect("every demanded path resolves");
 }
 
+/// One compilation goes on past a `?` whose error conversion it misses
+/// and past the `?` of a method it misses, so the members a body's
+/// consecutive statements miss are asked for in one round, not one round
+/// each, as todo.rs's `DomBackend::new()?`, `on_key_event(..)?` and
+/// `draw_web` were (#2733): a cold check takes the minimum, one round
+/// that asks and one that passes.
+#[test]
+fn a_bodys_misses_past_its_question_marks_are_demanded_at_once() {
+    let mut lane = rawr_import::store::test_lane();
+    let limits = Limits::standard();
+    let native = Native::pinned().expect("the pinned driver toolchain is installed");
+    let engine = Engine::new();
+    let source = Fixture::new(
+        "use app::fallible::{Backend, Fault, Listen};\n\
+         fn run() -> Result<i64, Fault> {\n    let mut backend = Backend::open(1)?;\n    backend.listen(2)?;\n    Ok(backend.heard())\n}\n\
+         match run() { Ok(value) => value, Err(_) => 0 }\n",
+    );
+    // Each round demands what the last one missed, as a cold check does,
+    // till a compile passes.
+    let mut demand = vec!["app::fallible::Backend".to_owned(), "app::fallible::Fault".to_owned(), "app::fallible::Listen".to_owned()];
+    let mut asked = Vec::new();
+    let rounds = (1..=4)
+        .find(|_| {
+            let paths = demand.iter().map(String::as_str).collect::<Vec<_>>();
+            let contract = demand_contract(&mut lane, &source.root, &native, &limits, &paths);
+            match rawr_package::Compiler::new(&engine).compile_imported(&contract, snapshot(&engine, &source.source)) {
+                Ok(_) => true,
+                Err(error) => {
+                    let missed = error.rust_misses().into_iter().map(|(path, ..)| path.to_owned()).collect::<Vec<_>>();
+                    assert!(!missed.is_empty(), "a failing round misses something: {error}");
+                    demand.extend(missed.iter().cloned());
+                    asked.push(missed);
+                    false
+                }
+            }
+        })
+        .expect("the compile passes within four rounds");
+    assert_eq!(rounds, 2, "one round asks for every member, one passes: {asked:?}");
+    for member in ["app::fallible::Fault::from", "app::fallible::Backend::listen", "app::fallible::Backend::heard"] {
+        assert!(asked[0].iter().any(|path| path == member), "{member} is asked for in the first round: {asked:?}");
+    }
+}
+
 fn demand_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Native, limits: &Limits, demand: &[&str]) -> rawr_import_model::Contract<rawr_import_model::Classified> {
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))

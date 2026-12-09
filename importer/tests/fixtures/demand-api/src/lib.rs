@@ -73,3 +73,45 @@ impl std::fmt::Display for Label {
         write!(f, "label {}", self.0)
     }
 }
+
+/// A backend whose failures convert, and whose listener a trait gives:
+/// each a member Rawr asks for only once a body names it.
+pub mod fallible {
+    /// The error a backend opens with.
+    pub struct Failure;
+
+    /// The error a program returns, which `Failure` converts into.
+    pub struct Fault(pub i64);
+
+    impl From<Failure> for Fault {
+        fn from(_: Failure) -> Self {
+            Self(0)
+        }
+    }
+
+    pub struct Backend(pub i64);
+
+    impl Backend {
+        pub fn open(value: i64) -> Result<Self, Failure> {
+            Ok(Self(value))
+        }
+    }
+
+    /// A listener whose methods only its impl gives the backend.
+    pub trait Listen {
+        fn listen(&mut self, value: i64) -> Result<(), Fault>;
+
+        fn heard(&self) -> i64;
+    }
+
+    impl Listen for Backend {
+        fn listen(&mut self, value: i64) -> Result<(), Fault> {
+            self.0 += value;
+            Ok(())
+        }
+
+        fn heard(&self) -> i64 {
+            self.0
+        }
+    }
+}
