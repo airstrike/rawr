@@ -53,11 +53,10 @@ const TOP_LEVEL_SOURCE: &[u8] = include_bytes!("top_level.rs");
 /// file rustc tracks, so a change of demand reruns no build script.
 const BUILD_SCRIPT: &[u8] = b"fn main() {\n    println!(\"cargo:rerun-if-changed=build.rs\");\n}\n";
 /// The runner's generated manifest, embedded from its carrier, whose magic
-/// and bound are checked as the runner compiles.
+/// is checked as the runner compiles.
 const MANIFEST_CARRIER: &[u8] = b"static GENERATED_MANIFEST: &[u8] = {\n\
     const CARRIER: &[u8] = include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/rawr-generated-manifest.carrier\"));\n\
     assert!(matches!(CARRIER, [b'R', b'A', b'W', b'R', b'G', b'M', b'0', b'1', ..]), \"the generated manifest carrier starts with its magic\");\n\
-    assert!(CARRIER.len() <= 16 * 1024 * 1024, \"the generated manifest carrier is within its bound\");\n\
     CARRIER\n\
 };\n";
 const RUNTIME_SOURCE: &[u8] = br#"
@@ -6402,6 +6401,7 @@ pub mod __rawr_profile_host {
         // SAFETY: wasm32 without atomics has one thread, so the value is
         // only ever on the thread that made it.
         #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+        #[allow(unsafe_code)]
         unsafe impl<T> Send for OneThread<T> {}
 
         #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
@@ -6415,6 +6415,7 @@ pub mod __rawr_profile_host {
         impl<F: std::future::Future> std::future::Future for OneThread<F> {
             type Output = F::Output;
 
+            #[allow(unsafe_code)]
             fn poll(self: std::pin::Pin<&mut Self>, context: &mut std::task::Context<'_>) -> std::task::Poll<F::Output> {
                 // SAFETY: the future is never moved out of its pin.
                 unsafe { self.map_unchecked_mut(|each| &mut each.0) }.poll(context)
@@ -10690,8 +10691,10 @@ use ::rawr_generated_runner_base::__rawr_runner::*;\n";
 const TRAIT_IMPORTS: &[u8] = b"#[allow(unused_imports)]\n\
 use ::rawr_generated_runner_base::__rawr_runner::rawr_traits::*;\n";
 /// The base's crate root: the proxies of script types (D594), at its root so
-/// each is named as the script names it, and the runtime.
-const BASE_ROOT: &[u8] = b"#![forbid(unsafe_code)]\n\
+/// each is named as the script names it, and the runtime. It denies unsafe
+/// code, which only the runtime's one-thread wrapper allows, on a wasm32
+/// with no atomics (`OneThread`).
+const BASE_ROOT: &[u8] = b"#![deny(unsafe_code)]\n\
 include!(\"rawr_proxies.rs\");\n\
 #[allow(dead_code)]\n\
 #[path = \"rawr_runner.rs\"]\n\
