@@ -6,6 +6,7 @@ use rawr_runtime::{capability, diagnostic, host, receiver, ImmutableString};
 
 pub mod runner;
 
+mod converted;
 #[cfg(not(target_arch = "wasm32"))]
 mod copied;
 mod kept;
@@ -3151,11 +3152,14 @@ struct Surface<'contract> {
     /// The traits whose header holds the vtable of the runner's one
     /// stand-in for each (#2698).
     objects: std::collections::BTreeMap<[u8; 32], host::facade::Supertraits>,
+    /// How many workers a facade's items convert on (`converted`).
+    workers: usize,
 }
 
 impl<'contract> Surface<'contract> {
     fn new(
         contract: &'contract rawr_import_model::Contract<rawr_import_model::Classified>,
+        workers: usize,
     ) -> Self {
         let objects = contract
             .outcomes()
@@ -3170,6 +3174,7 @@ impl<'contract> Surface<'contract> {
             opaque: rawr_import_model::api::opaque::identities(contract.raw_graph()),
             headers: rawr_import_model::surface::headers::Index::new(contract.raw_graph()),
             objects,
+            workers,
         }
     }
 }
@@ -3318,7 +3323,7 @@ impl super::Compiler<'_> {
                 let (items, bytes) = allocation.retained_usage();
                 let mut registry =
                     own.clone_for_import(&mut runner::account::Contract::new(allocation))?;
-                install(contract, &mut registry, allocation)?;
+                install(contract, &mut registry, allocation, converted::workers())?;
                 let Some(kept) = kept else {
                     admit_applications(&mut registry, applications)?;
                     return Ok(rawr_runtime::Shared::new(registry));
@@ -3343,10 +3348,14 @@ impl super::Compiler<'_> {
     }
 }
 
+/// Install `contract`'s facades into `registry`, each facade's items
+/// converted on at most `workers` threads, with the same result however
+/// many (`converted`).
 fn install(
     contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
     registry: &mut host::Registry,
     allocation: &mut rawr_import_model::contract::Allocation,
+    workers: usize,
 ) -> Result<(), Error> {
     let retained = contract
         .outcomes()
@@ -3684,7 +3693,7 @@ fn install(
     shapes
         .try_reserve_exact(shape_count)
         .map_err(|_| Error::Allocation)?;
-    let surface = Surface::new(contract);
+    let surface = Surface::new(contract, workers);
     // A facade resolves a type it names and another facade declares through
     // that facade, which is built first, as in the facade plan the runner
     // builds (`facade::Resolution`). An item whose signature names a type
@@ -3893,9 +3902,9 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
     named
 }
 
-fn build(
+fn build<'contract>(
     surface: &Surface<'_>,
-    mut facade: Facade<'_>,
+    mut facade: Facade<'contract>,
     declared: &std::collections::BTreeSet<rawr_identity::Definition>,
     resolved: &std::collections::BTreeSet<rawr_identity::Definition>,
     foreign: Box<[(host::type_def::import::Identity, host::type_def::Export)]>,
@@ -4276,9 +4285,27 @@ fn build(
         )?;
     }
 
+    // The items the entries give, in the order the facade takes them, with
+    // each step around them: the paths retained and the items reported
+    // left out. The items convert apart, then join in this order.
+    let mut steps = Vec::new();
+    let mut jobs = Vec::new();
+    let mut take = |steps: &mut Vec<converted::Step<'contract>>,
+                    path: String,
+                    outcome: rawr_import_model::classify::Outcome<'contract>,
+                    alias: bool| {
+        let left = undeclared(outcome).is_some();
+        if left {
+            steps.push(converted::Step::LeftOut(path, outcome));
+        } else if names_declared(outcome, resolved) {
+            steps.push(converted::Step::Convert);
+            jobs.push(converted::Job::new(path, outcome, alias));
+        }
+        left
+    };
     for entry in &facade.entries {
         // A type left out above has no members either.
-        let left = left_out(&entry.relative, entry.outcome);
+        let left = take(&mut steps, entry.relative.to_string(), entry.outcome, false);
         if left
             && matches!(
                 entry.outcome.representability(),
@@ -4288,20 +4315,6 @@ fn build(
             )
         {
             continue;
-        }
-        // The values form stands alone where no closure fills the callable
-        // form, as iced's `selector::find(S)` takes a widget `Id` through
-        // `Selector`, which iced also implements for `FnMut` closures.
-        if !left && names_declared(entry.outcome, resolved) {
-            let item = imported_item(&types, entry.relative.as_ref(), entry.outcome, allocation)?;
-            if let Some(item) = item {
-                builder.imported_item(item)?;
-            }
-            if let Some(values) =
-                imported_values(&types, entry.relative.as_ref(), entry.outcome, allocation)?
-            {
-                builder.imported_item(values)?;
-            }
         }
         // A function's members are those of the opaque type it gives.
         let owner = if matches!(
@@ -4330,7 +4343,7 @@ fn build(
                 .checked_add(2)
                 .and_then(|bytes| bytes.checked_add(associated.name().len()))
                 .ok_or(Error::Allocation)?;
-            allocation.retain(1, path_bytes)?;
+            steps.push(converted::Step::Retain(path_bytes));
             let mut path = String::new();
             path.try_reserve_exact(path_bytes)
                 .map_err(|_| Error::Allocation)?;
@@ -4341,23 +4354,7 @@ fn build(
             // type's associated functions, as `widget::Text::new`; its
             // methods are reached through the type's values.
             let alias = matches!(entry.outcome.representability(), Representability::Value(_));
-            let reached = |item: &host::item::Definition| !alias || item.receiver().is_none();
-            // The values form stands alone where no closure fills the
-            // callable form, as iced_test's `Simulator::click(S)` takes a
-            // `&str` through `Selector`, which it also implements for
-            // closures over a `Candidate<'_>` that Rawr can't write (#1678).
-            if !left_out(&path, associated) && names_declared(associated, resolved) {
-                if let Some(item) =
-                    imported_item(&types, &path, associated, allocation)?.filter(reached)
-                {
-                    builder.imported_item(item)?;
-                }
-                if let Some(values) =
-                    imported_values(&types, &path, associated, allocation)?.filter(reached)
-                {
-                    builder.imported_item(values)?;
-                }
-            }
+            take(&mut steps, path, associated, alias);
             // The members of the opaque type the method gives, declared in
             // its owner's module (`opaque_types`), each with its owner.
             let opaque = rawr_import_vocabulary::surface::opaque::path(
@@ -4373,30 +4370,44 @@ fn build(
                 .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
                 .filter(|_| opaque_paths.contains(&opaque));
             for member in members {
-                let path = format!("{opaque}::{}", member.name());
-                if left_out(&path, member) || !names_declared(member, resolved) {
-                    continue;
-                }
-                if let Some(item) = imported_item(&types, &path, member, allocation)? {
-                    builder.imported_item(item)?;
-                }
-                if let Some(values) = imported_values(&types, &path, member, allocation)? {
-                    builder.imported_item(values)?;
-                }
+                take(
+                    &mut steps,
+                    format!("{opaque}::{}", member.name()),
+                    member,
+                    false,
+                );
             }
         }
     }
     // A member of the opaque type a trait's method over its `Self` gives,
     // as a function's member is (`surface::opaque`).
     for (path, member) in &facade.opaque_members {
-        if left_out(path, *member) || !names_declared(*member, resolved) {
-            continue;
-        }
-        if let Some(item) = imported_item(&types, path, *member, allocation)? {
-            builder.imported_item(item)?;
-        }
-        if let Some(values) = imported_values(&types, path, *member, allocation)? {
-            builder.imported_item(values)?;
+        take(&mut steps, path.clone(), *member, false);
+    }
+    let mut converted = converted::convert(&jobs, allocation, surface.workers).into_iter();
+    for step in steps {
+        match step {
+            converted::Step::Retain(bytes) => allocation.retain(1, bytes)?,
+            converted::Step::LeftOut(path, outcome) => {
+                left_out(&path, outcome);
+            }
+            // The values form stands alone where no closure fills the
+            // callable form, as iced's `selector::find(S)` takes a widget
+            // `Id` through `Selector`, which iced also implements for
+            // `FnMut` closures, and iced_test's `Simulator::click(S)` takes
+            // a `&str` through `Selector`, which it also implements for
+            // closures over a `Candidate<'_>` that Rawr can't write (#1678).
+            converted::Step::Convert => {
+                let mut next = converted
+                    .next()
+                    .expect("each item the steps convert has converted");
+                if let Some(item) = next.item(allocation)? {
+                    builder.imported_item(item)?;
+                }
+                if let Some(values) = next.values(allocation)? {
+                    builder.imported_item(values)?;
+                }
+            }
         }
     }
     // A trait's member its impl for a number, `bool` or `char` gives it: a
@@ -6954,6 +6965,39 @@ mod tests {
             super::unsupported_use(Surface::Allocation, "a::b", "main.rs", text, span).report(),
             Ok(report) if !report.message().contains("calling")
         ));
+    }
+
+    /// A contract's facades installed with their items converted on several
+    /// workers are those one thread converting in order installs, and
+    /// retain as much.
+    #[test]
+    fn facades_whose_items_convert_on_several_workers_install_as_on_one() {
+        use rawr_import_model::test_fixture;
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
+        for graph in [
+            test_fixture::graph(),
+            test_fixture::support_outcomes(),
+            test_fixture::captured_support_outcomes(),
+            test_fixture::future_closure_functions(),
+        ] {
+            let contract = graph
+                .classify(&rawr_import_model::classify::Policy::standard(), &limits)
+                .expect("the fixture classifies");
+            let install = |workers| {
+                let mut registry = rawr_runtime::host::Registry::default();
+                let mut allocation = contract
+                    .allocation(&limits)
+                    .expect("the contract's allocation");
+                super::install(&contract, &mut registry, &mut allocation, workers)
+                    .expect("the fixture installs");
+                (registry.facades().to_vec(), allocation.retained_usage())
+            };
+            let alone = install(1);
+            assert!(!alone.0.is_empty(), "the fixture has a facade");
+            for workers in [2, 4, 8] {
+                assert_eq!(install(workers), alone);
+            }
+        }
     }
 
     /// A crate's `String`, `&str` and `Cow<'a, str>` inputs are three host

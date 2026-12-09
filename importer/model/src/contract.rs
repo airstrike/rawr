@@ -751,6 +751,29 @@ impl Allocation {
         self.retain(items, bytes)
     }
 
+    /// An allocation of the same contract and limits that has retained
+    /// nothing: what work done apart, as on another thread, charges, to be
+    /// [`join`](Self::join)ed back in the order the work is taken.
+    #[must_use = "a fork's charges count only once joined"]
+    pub const fn fork(&self) -> Self {
+        Self {
+            contract: self.contract,
+            usage: Usage { items: 0, bytes: 0 },
+            item_limit: self.item_limit,
+            byte_limit: self.byte_limit,
+        }
+    }
+
+    /// Retain what `fork`, a [`fork`](Self::fork) of this allocation,
+    /// retained.
+    pub fn join(&mut self, fork: Self) -> Result<(), crate::surface::Error> {
+        assert!(
+            fork.contract == self.contract,
+            "a fork is joined back into the allocation it was forked from"
+        );
+        self.retain(fork.usage.items, fork.usage.bytes)
+    }
+
     pub(crate) fn matches(&self, contract: fingerprint::Fingerprint) -> bool {
         self.contract == contract
     }
