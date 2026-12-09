@@ -101,6 +101,7 @@ impl<'tcx, 'invocation, 'budget, 'diagnostic> Builder<'tcx, 'invocation, 'budget
             instance_aliases: None,
             passing_aliases: std::collections::HashMap::new(),
             scope: None,
+            sysroot_paths: std::collections::HashMap::new(),
             budget,
             diagnostic,
         }

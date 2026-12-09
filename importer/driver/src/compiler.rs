@@ -151,7 +151,7 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // the importer's `src/cargo/toolchain.rs` and `src/extract.rs` (`PROTOCOL`)
 // hold the same number and move with it. Schema 122 writes each elaborated supertrait of a crate's
 // trait by its crate and definition path, whichever crate extracts it.
-const PROTOCOL_SCHEMA: u32 = 122;
+const PROTOCOL_SCHEMA: u32 = 123;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -264,6 +264,9 @@ struct Builder<'tcx, 'invocation, 'budget, 'diagnostic> {
     /// from these alone, so the crate's table is the crate's whatever else
     /// is selected (#1097).
     scope: Option<scope::Scope>,
+    /// Each sysroot crate's traits by their shortest public path in it,
+    /// found once per crate (`sysroot_trait_path`).
+    sysroot_paths: HashMap<CrateNum, HashMap<DefId, Vec<String>>>,
     budget: &'budget mut Budget,
     diagnostic: &'diagnostic mut Option<Diagnostic>,
 }
@@ -1492,6 +1495,41 @@ fn handshake(
 /// edges. Each module is walked once, so a module public under two paths is
 /// one alias edge (the same id); a re-exported foreign crate root
 /// (`pub use other_crate;`) is an edge of kind `crate`, never walked.
+/// Each trait of `krate` by its shortest path through the crate's public
+/// modules, its crate's name first: a breadth-first walk from its root,
+/// whose children come in the crate's own order, so every session that
+/// loads the crate finds the same path.
+fn public_traits(tcx: TyCtxt<'_>, krate: CrateNum) -> HashMap<DefId, Vec<String>> {
+    let root = krate.as_def_id();
+    let mut traits = HashMap::new();
+    let mut walked = HashSet::from([root]);
+    let mut pending =
+        std::collections::VecDeque::from([(root, vec![tcx.crate_name(krate).as_str().to_owned()])]);
+    while let Some((module, path)) = pending.pop_front() {
+        for child in tcx.module_children(module) {
+            let Res::Def(kind, def_id) = child.res else {
+                continue;
+            };
+            if !child.vis.is_public() || def_id.krate != krate {
+                continue;
+            }
+            let named = || {
+                let mut named = path.clone();
+                named.push(child.ident.name.as_str().to_owned());
+                named
+            };
+            match kind {
+                DefKind::Trait => {
+                    traits.entry(def_id).or_insert_with(named);
+                }
+                DefKind::Mod if walked.insert(def_id) => pending.push_back((def_id, named())),
+                _ => {}
+            }
+        }
+    }
+    traits
+}
+
 fn name_index(tcx: TyCtxt<'_>, root: DefId, budget: &mut Budget) -> Result<Vec<IndexName>, String> {
     let mut index = vec![IndexName {
         parent: String::new(),
@@ -4105,12 +4143,25 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         Ok(paths)
     }
 
-    /// A sysroot trait's path through public modules, as rustc prints it:
-    /// `core::ops::Add` of `core::ops::arith::Add`. Empty for anything
-    /// else.
-    fn sysroot_trait_path(&self, def_id: DefId) -> Vec<String> {
+    /// A sysroot trait's shortest path through its own crate's public
+    /// modules: `core::ops::Add` of `core::ops::arith::Add`. Empty for
+    /// anything else. rustc's own printing names a trait through the
+    /// shortest re-export the session sees (`futures::Future` in a crate
+    /// that depends on futures), so it differs per crate and one
+    /// definition was extracted with two shapes; the crate's own modules
+    /// are the same in every session. A trait no public path reaches
+    /// keeps rustc's.
+    fn sysroot_trait_path(&mut self, def_id: DefId) -> Vec<String> {
         if self.tcx.def_kind(def_id) != DefKind::Trait {
             return Vec::new();
+        }
+        let tcx = self.tcx;
+        let paths = self
+            .sysroot_paths
+            .entry(def_id.krate)
+            .or_insert_with(|| public_traits(tcx, def_id.krate));
+        if let Some(path) = paths.get(&def_id) {
+            return path.clone();
         }
         rustc_middle::ty::print::with_no_trimmed_paths!(self.tcx.def_path_str(def_id))
             .split("::")
