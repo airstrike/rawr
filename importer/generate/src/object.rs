@@ -17,6 +17,7 @@ use rawr_import_vocabulary::classify::representability::convert;
 use rawr_import_vocabulary::classify::representability::object::{
     Method, Object, Supertrait, ARGUMENTS, CALLABLE, PROGRAM,
 };
+use rawr_import_vocabulary::surface::instance::ImplReceiver;
 
 /// A type the facade implements a trait for that the adapter coerces a
 /// program's value of to the trait's object.
@@ -207,27 +208,35 @@ fn render_stand_in(
     // body, over a second handle to the value whose impl writes only the
     // required methods. One whose output borrows its `&mut self` receiver
     // borrows that handle, which the value keeps for as long (#2698). One
-    // that takes `self`, as iced's `Widget::_boxed<'a>(self)`, moves the
-    // handle in, and its output borrows nothing of the stand-in, which is
-    // `'static`. One whose output borrows a `&self` receiver can't come
-    // back from that handle, and calls the impl's alone.
+    // whose output borrows a `&self` receiver can't come back from that
+    // handle, and calls the impl's alone. One that takes `self` runs over
+    // the moved stand-in (`Owned`).
     let defaulted = |method: &Method| {
-        use rawr_import_vocabulary::surface::instance::ImplReceiver;
         method.provided()
+            && !moved(method)
             && (!super::carries_lifetime(method.output())
-                || matches!(
-                    method.receiver(),
-                    ImplReceiver::Mutable | ImplReceiver::Owned
-                ))
+                || method.receiver() == ImplReceiver::Mutable)
     };
-    let defaults = format!("{name}Defaults");
+    let names = Names {
+        stand_in: name,
+        defaults: format!("{name}Defaults"),
+        owned: format!("{name}Owned"),
+    };
     let mut impls = String::new();
     let mut required_impls = String::new();
+    let mut owned_impls = String::new();
     for implemented in &traits {
-        let Some((body, required)) = render_stand_in_methods(implemented, &defaults, defaulted)?
+        let Some(Rendered {
+            body,
+            required,
+            forwarded,
+        }) = render_stand_in_methods(implemented, &names, defaulted)?
         else {
             return Ok(None);
         };
+        let Names {
+            defaults, owned, ..
+        } = &names;
         let path = &implemented.path;
         write!(
             impls,
@@ -247,7 +256,19 @@ impl {path} for {defaults} {{
 "
         )
         .map_err(request::unwritable)?;
+        write!(
+            owned_impls,
+            "
+#[allow(unused_mut, unused_variables, clippy::all)]
+impl {path} for {owned} {{
+{forwarded}}}
+"
+        )
+        .map_err(request::unwritable)?;
     }
+    let Names {
+        defaults, owned, ..
+    } = &names;
     let mut text = format!(
         "/// The runner's one stand-in for `{dynamic}`: a program's value of any type, \
          whose impl each method calls (#2698).
@@ -268,20 +289,80 @@ pub struct {defaults}(pub __rawr_runtime::crossing::Object);
         )
         .map_err(request::unwritable)?;
     }
+    if traits
+        .iter()
+        .any(|implemented| implemented.methods.iter().any(moved))
+    {
+        write!(
+            text,
+            "
+/// A [`{name}`] moved into a provided method that takes `self`, which its
+/// impl doesn't write: the trait's body runs over it, and each other
+/// method is the stand-in's, so what the body makes of it, as iced's
+/// `Element::new(self)`, still calls the impl's methods.
+pub struct {owned}(pub {name});
+{owned_impls}"
+        )
+        .map_err(request::unwritable)?;
+    }
     Ok(Some(text))
 }
 
+/// Whether `method` is a provided one that takes `self`, as iced's
+/// `Widget::_boxed<'a>(self)`. Where the program's impl doesn't write it,
+/// the trait's body runs over the stand-in moved into its `Owned` value,
+/// whose impl writes every other method as the stand-in's. Over the
+/// defaults' value instead, what the body makes, as iced's
+/// `Element::new(self)`, would run the trait's bodies of the methods the
+/// impl does write, as iced's `Container::diff`, and lose its children
+/// (#2698).
+fn moved(method: &Method) -> bool {
+    method.provided() && method.receiver() == ImplReceiver::Owned
+}
+
+/// The stand-in's name, and those of its defaults' value and its moved
+/// value (`moved`).
+struct Names<'a> {
+    stand_in: &'a str,
+    defaults: String,
+    owned: String,
+}
+
+/// The methods of the impls of one trait for the stand-in, its defaults'
+/// value and its moved value.
+struct Rendered {
+    /// The stand-in's: each calls the program's impl's.
+    body: String,
+    /// The defaults' value's: only the required ones.
+    required: String,
+    /// The moved value's: each but a [`moved`] one, as the stand-in's.
+    forwarded: String,
+}
+
 /// The methods of the stand-in's impl of `implemented`, and those of the
-/// impl of its `defaults` value, which writes only the required ones.
-/// `None` where a method's inputs or output can't cross.
+/// impls of its defaults' and moved values. `None` where a method's inputs
+/// or output can't cross.
 fn render_stand_in_methods(
     implemented: &Implemented<'_>,
-    defaults: &str,
+    names: &Names<'_>,
     defaulted: impl Fn(&Method) -> bool,
-) -> Result<Option<(String, String)>, request::Error> {
-    use rawr_import_vocabulary::surface::instance::ImplReceiver;
-    let mut body = String::new();
-    let mut required = String::new();
+) -> Result<Option<Rendered>, request::Error> {
+    let Names {
+        stand_in,
+        defaults,
+        owned,
+    } = names;
+    let path = &implemented.path;
+    let mut rendered_methods = Rendered {
+        body: String::new(),
+        required: String::new(),
+        forwarded: String::new(),
+    };
+    let Rendered {
+        body,
+        required,
+        forwarded,
+    } = &mut rendered_methods;
     for method in implemented.methods {
         let key = implemented.position.map_or_else(
             || method.name().to_owned(),
@@ -306,13 +387,43 @@ fn render_stand_in_methods(
         if !method.provided() {
             required.push_str(&rendered);
         }
+        let Some((header, rest)) = rendered.split_once("{\n") else {
+            return Err(request::drift("a stand-in's method"));
+        };
+        let inputs = |receiver: Option<&str>| {
+            receiver
+                .map(str::to_owned)
+                .into_iter()
+                .chain((0..method.inputs().len()).map(|position| format!("input_{position}")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let name = method.name();
+        if moved(method) {
+            write!(
+                body,
+                "{header}{{\n        if !self.0.writes({key:?}) {{\n            return <{owned} as {path}>::{name}({});\n        }}\n{rest}",
+                inputs(Some(&format!("{owned}(self)"))),
+            )
+            .map_err(request::unwritable)?;
+            continue;
+        }
+        let receiver = match method.receiver() {
+            ImplReceiver::Mutable => Some("&mut self.0"),
+            ImplReceiver::Owned => Some("self.0"),
+            ImplReceiver::Shared => Some("&self.0"),
+            ImplReceiver::None => None,
+        };
+        write!(
+            forwarded,
+            "{header}{{\n        <{stand_in} as {path}>::{name}({})\n    }}\n",
+            inputs(receiver),
+        )
+        .map_err(request::unwritable)?;
         if !defaulted(method) {
             body.push_str(&rendered);
             continue;
         }
-        let Some((header, rest)) = rendered.split_once("{\n") else {
-            return Err(request::drift("a stand-in's method"));
-        };
         // An output that borrows the receiver borrows the defaults' value,
         // which the value keeps for as long (`Object::defaulted`).
         let borrows =
@@ -323,10 +434,6 @@ fn render_stand_in_methods(
             ImplReceiver::Owned => "defaults",
             ImplReceiver::Shared | ImplReceiver::None => "&defaults",
         };
-        let inputs = std::iter::once(receiver.to_owned())
-            .chain((0..method.inputs().len()).map(|position| format!("input_{position}")))
-            .collect::<Vec<_>>()
-            .join(", ");
         let made = if borrows {
             format!("let shared = {defaults}(self.0.share());\n            let defaults = self.0.defaulted(shared);")
         } else {
@@ -334,13 +441,12 @@ fn render_stand_in_methods(
         };
         write!(
             body,
-            "{header}{{\n        if !self.0.writes({key:?}) {{\n            {made}\n            return <{defaults} as {path}>::{method}({inputs});\n        }}\n{rest}",
-            path = implemented.path,
-            method = method.name(),
+            "{header}{{\n        if !self.0.writes({key:?}) {{\n            {made}\n            return <{defaults} as {path}>::{name}({});\n        }}\n{rest}",
+            inputs(Some(receiver)),
         )
         .map_err(request::unwritable)?;
     }
-    Ok(Some((body, required)))
+    Ok(Some(rendered_methods))
 }
 
 /// `rendered`, a stand-in's method, declaring the trait method's own

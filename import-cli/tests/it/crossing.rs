@@ -4452,7 +4452,10 @@ fn a_save_that_imports_a_container_the_base_never_named_takes_effect() {
 /// that instance from the body's record (D1157.2), and defaults it through
 /// `Option::unwrap_or_default`, through the derived `Default` the floor
 /// holds at the instance the span's default parameter fixes (D1158.2), as
-/// `Container::operate` defaults a `Rectangle<f32>`.
+/// `Container::operate` defaults a `Rectangle<f32>`. The `column![..]`
+/// boxes the widget by the trait's provided `boxed(self)`, which the impl
+/// doesn't write, and the element it gives still calls the impl's
+/// `children`, as iced's `Element` calls `Container::diff` (#2698).
 #[test]
 fn a_save_whose_widget_diffs_through_a_resident_generic_method_takes_effect() {
     let text = CROSSING.read("variants/tree_boxed.rs");
@@ -4477,7 +4480,7 @@ fn a_save_whose_widget_diffs_through_a_resident_generic_method_takes_effect() {
     );
     fs::write(&main, saved).unwrap();
     run.until_unless(
-        |line| line.contains(" view ") && line.contains("framer 2 framed@16"),
+        |line| line.contains(" view ") && line.contains("holds 1 framer 2 framed@16"),
         |line| line.contains("keeps running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();

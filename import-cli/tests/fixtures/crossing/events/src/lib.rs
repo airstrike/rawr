@@ -812,6 +812,12 @@ pub mod widgets {
         /// The message a press on the button labelled `label` sends.
         fn press(&self, label: &str) -> Option<Message>;
 
+        /// The children its state tree holds, as iced's `Widget::children`
+        /// gives their trees: none, unless its impl says so.
+        fn children(&self) -> usize {
+            0
+        }
+
         /// The widget as an element, by the element's constructor, as
         /// iced's `Widget::_boxed` calls `Element::new(self)`.
         fn boxed<'a>(self) -> element::Element<'a, Message, Theme, Renderer>
@@ -997,6 +1003,10 @@ pub mod widgets {
 
         fn press(&self, label: &str) -> Option<Message> {
             self.0.press(label)
+        }
+
+        fn children(&self) -> usize {
+            self.0.children()
         }
     }
 
@@ -1239,6 +1249,10 @@ pub mod widgets {
         fn labels(&self, labels: &mut Vec<String>) {
             labels.push(format!("pad {}", self.padding));
             for child in &self.children {
+                let held = child.children();
+                if held > 0 {
+                    labels.push(format!("holds {held}"));
+                }
                 child.labels(labels);
             }
         }
@@ -2169,6 +2183,11 @@ pub mod widgets {
 
         fn press(&self, label: &str) -> Option<Message> {
             self.framed.borrow().content.press(label)
+        }
+
+        /// Its content's tree, as iced's `Container::children` gives it.
+        fn children(&self) -> usize {
+            1
         }
     }
 }
