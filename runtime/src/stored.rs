@@ -79,6 +79,16 @@ impl Known {
         }
     }
 
+    /// These, and `facade` besides: a read of facades kept in the order
+    /// they were installed knows each one before it (#2735). The facades
+    /// are copied only while another `Known` shares them.
+    #[must_use]
+    pub fn with_facade(mut self, facade: &crate::host::facade::Dependency) -> Self {
+        Shared::make_mut(&mut self.facades)
+            .insert(facade.root().into(), facade.fingerprint().clone());
+        self
+    }
+
     /// What `f` gives, writing and reading what these know.
     pub fn within<R>(&self, f: impl FnOnce() -> R) -> R {
         let earlier = KNOWN.replace(Some(self.clone()));

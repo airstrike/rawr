@@ -5,6 +5,7 @@ use crate::host;
 /// Resolved, distinctly identified imported methods at one path. These are
 /// candidates, not ordinary host overloads and not a proof of Rust ambiguity.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Pending {
     path: host::path::Path,
     methods: Box<[host::item::Definition]>,

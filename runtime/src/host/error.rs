@@ -188,6 +188,12 @@ pub enum Error {
         /// The incoming facade's root.
         root: ImmutableString,
     },
+    /// A facade a file kept holds contents that don't seal the digest it
+    /// was kept with.
+    StoredFacadeMismatch {
+        /// The facade's root.
+        root: ImmutableString,
+    },
     /// A finished facade conflicts with compiler metadata already installed.
     RegistryConflict {
         /// Conflicting qualified path.
@@ -344,6 +350,10 @@ impl fmt::Display for Error {
             Self::ForeignImage { root } => write!(
                 formatter,
                 "cannot install `{root}` from another runner image than the installed facades'"
+            ),
+            Self::StoredFacadeMismatch { root } => write!(
+                formatter,
+                "the kept facade `{root}` differs from the proof it was kept with"
             ),
             Self::RegistryConflict {
                 path,

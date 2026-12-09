@@ -77,6 +77,7 @@ pub struct Body {
 /// parameters with their defaults, and the type it names, in which each
 /// parameter is a type parameter.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct TypeAlias {
     path: host::path::Path,
     parameters: Box<[ImmutableString]>,
@@ -194,6 +195,7 @@ impl TypeAlias {
 /// stand-in for it that a program's value of any type fills (#2698), the
 /// path and identity of each supertrait the stand-in implements too.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct TraitHeader {
     pub(crate) path: host::path::Path,
     pub(crate) identity: [u8; 32],
@@ -310,6 +312,7 @@ pub type Supertraits = Box<[(ImmutableString, [u8; 32])]>;
 /// where-clause bounds as (type, trait identity, trait arguments), and
 /// those that fix an associated type.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct ImplHeader {
     pub(crate) parameters: Box<[ImmutableString]>,
     pub(crate) trait_identity: [u8; 32],
@@ -398,6 +401,7 @@ impl ImplHeader {
 /// is `value`, and is each case's second type where `ty` is its first, as
 /// the crate's impls give it.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct ImplProjection {
     pub(crate) ty: host::type_ref::Type,
     pub(crate) value: host::type_ref::Type,
@@ -436,6 +440,7 @@ impl ImplProjection {
 
 /// A where-clause bound of an [`ImplHeader`].
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct ImplBound {
     pub(crate) ty: host::type_ref::Type,
     pub(crate) trait_identity: [u8; 32],
@@ -721,6 +726,89 @@ pub(crate) struct RegistryParts {
     pub(crate) impl_headers: Box<[ImplHeader]>,
     pub(crate) derives: Box<[host::path::Path]>,
     pub(crate) fingerprint: Fingerprint,
+}
+
+/// A facade an install made, as a file keeps it for the next install of
+/// the same API (#2735): its contents, and its proof's modules and digest.
+/// It becomes a facade again only when its contents seal that digest
+/// again ([`Stored::into_definition`]).
+#[cfg(feature = "rust-import")]
+#[derive(Debug, serde::Deserialize)]
+pub struct Stored {
+    root: host::path::Path,
+    abi: Abi,
+    modules: Box<[host::path::Path]>,
+    types: Box<[host::type_def::Definition]>,
+    items: Box<[host::item::Definition]>,
+    aliases: Box<[(host::path::Path, host::path::Path)]>,
+    reexports: Box<[(host::path::Path, host::path::Path)]>,
+    type_aliases: Box<[TypeAlias]>,
+    trait_headers: Box<[TraitHeader]>,
+    impl_headers: Box<[ImplHeader]>,
+    derives: Box<[host::path::Path]>,
+    families: Box<[host::family::Pending]>,
+    /// The proof's modules, which hold its re-exports, aliases and headers
+    /// besides the facade's modules, in the order the proof took them.
+    proofs: Box<[ImmutableString]>,
+    content: [u8; 32],
+}
+
+/// A facade as a file keeps it, borrowed for the write
+/// ([`Definition::storing`]): a read of what it writes is a [`Stored`],
+/// field for field.
+#[cfg(feature = "rust-import")]
+#[derive(serde::Serialize)]
+pub struct Storing<'a> {
+    root: &'a host::path::Path,
+    abi: Abi,
+    modules: &'a [host::path::Path],
+    types: &'a [host::type_def::Definition],
+    items: &'a [host::item::Definition],
+    aliases: &'a [(host::path::Path, host::path::Path)],
+    reexports: &'a [(host::path::Path, host::path::Path)],
+    type_aliases: &'a [TypeAlias],
+    trait_headers: &'a [TraitHeader],
+    impl_headers: &'a [ImplHeader],
+    derives: &'a [host::path::Path],
+    families: &'a [host::family::Pending],
+    proofs: &'a [ImmutableString],
+    content: &'a [u8; 32],
+}
+
+#[cfg(feature = "rust-import")]
+impl Stored {
+    /// The facade stored, and the methods it keeps apart until a use
+    /// settles one (`host::family`), as `Builder::finish_imported` gives
+    /// them. Contents that don't seal the digest they were stored with are
+    /// `host::Error::StoredFacadeMismatch`.
+    pub fn into_definition(self) -> Result<(Definition, Vec<host::family::Pending>), host::Error> {
+        let fingerprint = sealed(&self.root, self.abi, self.proofs, &self.types, &self.items)?;
+        if fingerprint.content != self.content {
+            return Err(host::Error::StoredFacadeMismatch {
+                root: self.root.to_string().into(),
+            });
+        }
+        let families = self.families.to_vec();
+        Ok((
+            Definition(Shared::new(Body {
+                root: self.root,
+                abi: self.abi,
+                modules: self.modules,
+                types: self.types,
+                items: self.items,
+                aliases: self.aliases,
+                reexports: self.reexports,
+                type_aliases: self.type_aliases,
+                trait_headers: self.trait_headers,
+                impl_headers: self.impl_headers,
+                derives: self.derives,
+                families: self.families,
+                fingerprint,
+                held: None,
+            })),
+            families,
+        ))
+    }
 }
 
 /// A deterministic exact proof of a complete static facade contract. A
@@ -2306,6 +2394,33 @@ impl Definition {
         }))
     }
 
+    /// This facade as a file keeps it (#2735), borrowed for the write. A
+    /// facade its runner's image holds or carries has no contents of its
+    /// own to keep: `None`.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub fn storing(&self) -> Option<Storing<'_>> {
+        if self.held.is_some() || self.fingerprint.carried {
+            return None;
+        }
+        Some(Storing {
+            root: &self.root,
+            abi: self.abi,
+            modules: &self.modules,
+            types: &self.types,
+            items: &self.items,
+            aliases: &self.aliases,
+            reexports: &self.reexports,
+            type_aliases: &self.type_aliases,
+            trait_headers: &self.trait_headers,
+            impl_headers: &self.impl_headers,
+            derives: &self.derives,
+            families: &self.families,
+            proofs: &self.fingerprint.modules,
+            content: &self.fingerprint.content,
+        })
+    }
+
     /// Return the script-visible root namespace.
     #[must_use]
     pub fn root(&self) -> &str {
@@ -3412,6 +3527,18 @@ fn fingerprint(
     for path in modules {
         module_proofs.push(path.to_string().into());
     }
+    sealed(root, abi, module_proofs.into_boxed_slice(), types, items)
+}
+
+/// The proof of a facade at `root` whose proof's modules are `modules`, as
+/// texts, with its `types` and `items`, its digest sealed.
+fn sealed(
+    root: &host::path::Path,
+    abi: Abi,
+    modules: Box<[ImmutableString]>,
+    types: &[host::type_def::Definition],
+    items: &[host::item::Definition],
+) -> Result<Fingerprint, host::Error> {
     let mut type_proofs = Vec::new();
     type_proofs
         .try_reserve_exact(types.len())
@@ -3461,7 +3588,7 @@ fn fingerprint(
         carried: false,
         root: root.to_string().into(),
         abi,
-        modules: module_proofs.into_boxed_slice().into(),
+        modules: modules.into(),
         types: type_proofs.into_boxed_slice().into(),
         items: item_proofs.into_boxed_slice().into(),
     };
