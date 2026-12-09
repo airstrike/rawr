@@ -3554,10 +3554,10 @@ mod tests {
         );
         assert_eq!(
             report.line(),
-            "rawr: ready in   21.0s: resolving your dependencies    2.2s, \
-             importing the dependencies' API    9.4s, generating your program's runner    3.0s, \
-             building your program    5.0s, starting your program    1.0s; \
-             alongside, compiling rawr's runtime   10.0s"
+            "rawr: ready in 21.0s: resolving your dependencies 2.2s, \
+             importing the dependencies' API 9.4s, generating your program's runner 3.0s, \
+             building your program 5.0s, starting your program 1.0s; \
+             alongside, compiling rawr's runtime 10.0s"
         );
     }
 
