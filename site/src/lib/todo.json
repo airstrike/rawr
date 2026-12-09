@@ -1,6 +1,6 @@
 {
   "repo": "airstrike/rawr",
-  "updated": "2026-12-08",
+  "updated": "2026-12-09",
   "version": "0.5.26",
   "examples": {
     "running": 55,
@@ -6673,7 +6673,9 @@
     {"issue":2731,"title":"A joining piece's fresh walks share closures; kept walks remap cheaply","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2732,"title":"A crate type's first use builds its whole lowered template (D1188.4)","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2733,"title":"A cold check of the playground universe climbs eight passes","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2734,"title":"The check's install converts facade items on one core","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2734,"title":"The check's install converts facade items on one core","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2735,"title":"A warm launch installs the dependencies' API into the checker again","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2736,"title":"A launch checks the whole program again when one item changed","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8426,7 +8428,7 @@
           "id": "check-after-install-0-3",
           "name": "Check after an install",
           "start": 80,
-          "size": 1.7,
+          "size": 1.3,
           "state": "done",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8443,11 +8445,13 @@
           "id": "check-after-install",
           "name": "Check after an install",
           "start": 80,
-          "size": 0.5,
+          "size": 0.7,
           "state": "next",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
-            {"number":1701,"title":"An install with a different driver binds a new harness and rebuilds and copies a project's own bundle","state":"open"}
+            {"number":1701,"title":"An install with a different driver binds a new harness and rebuilds and copies a project's own bundle","state":"open"},
+            {"number":2735,"title":"A warm launch installs the dependencies' API into the checker again","state":"open"},
+            {"number":2736,"title":"A launch checks the whole program again when one item changed","state":"open"}
           ],
           "milestone": "0.6"
         },
