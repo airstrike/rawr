@@ -22,6 +22,7 @@ pub struct Capture {
 /// what it found: what a kept resolution reads of the roots, rather than
 /// the whole set (D1167.2, #2698).
 #[derive(Clone, Default)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Roots(BTreeMap<ImmutableString, bool>);
 
 impl Roots {

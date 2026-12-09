@@ -27,7 +27,90 @@ use rawr_runtime::{type_def, ImmutableString};
 /// A unit's items, shared by what keeps them.
 pub(super) type Items = Arc<[rawr_runtime::item::Parsed]>;
 
+/// A unit's items as a compile keeps them: the items, with their digest
+/// once one is made, or their digest alone, as a file keeps them, which a
+/// compile in another process reads (#2736). A unit's items are the same
+/// while their digest is.
+#[derive(Clone)]
+#[cfg_attr(
+    not(feature = "rust-import"),
+    allow(dead_code, reason = "only a check with rust-import keeps a file")
+)]
+pub(super) enum Held {
+    Items(Items, Arc<std::sync::OnceLock<[u8; 32]>>),
+    Digest([u8; 32]),
+}
+
+impl Held {
+    /// `items`, whose digest is made when one is asked for.
+    pub(super) fn new(items: Items) -> Self {
+        Self::Items(items, Arc::default())
+    }
+
+    /// The items, when it holds them rather than their digest.
+    pub(super) fn items(&self) -> Option<&Items> {
+        match self {
+            Self::Items(items, _) => Some(items),
+            Self::Digest(_) => None,
+        }
+    }
+
+    /// Whether these are `items`: by their digest, when it holds that
+    /// alone.
+    pub(super) fn holds(&self, items: &[rawr_runtime::item::Parsed]) -> bool {
+        match self {
+            Self::Items(held, _) => **held == *items,
+            Self::Digest(digest) => *digest == digest_of(items),
+        }
+    }
+
+    /// Whether it and `other` hold one list of items.
+    pub(super) fn shares(&self, other: &Self) -> bool {
+        matches!((self, other), (Self::Items(held, _), Self::Items(other, _)) if Arc::ptr_eq(held, other))
+    }
+
+    #[cfg(feature = "rust-import")]
+    fn digest(&self) -> [u8; 32] {
+        match self {
+            Self::Items(items, digest) => *digest.get_or_init(|| digest_of(items)),
+            Self::Digest(digest) => *digest,
+        }
+    }
+}
+
+/// The digest of `items`: of what they are written as, every place and
+/// body in them (#2736).
+fn digest_of(items: &[rawr_runtime::item::Parsed]) -> [u8; 32] {
+    use sha2::Digest as _;
+    struct Written(sha2::Sha256);
+    impl std::fmt::Write for Written {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.update(text.as_bytes());
+            Ok(())
+        }
+    }
+    let mut written = Written(sha2::Sha256::new());
+    // Writing into a digest can't fail.
+    let _ = std::fmt::Write::write_fmt(&mut written, format_args!("{items:?}"));
+    written.0.finalize().into()
+}
+
+#[cfg(feature = "rust-import")]
+impl serde::Serialize for Held {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.digest().serialize(serializer)
+    }
+}
+
+#[cfg(feature = "rust-import")]
+impl<'de> serde::Deserialize<'de> for Held {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        <[u8; 32]>::deserialize(deserializer).map(Self::Digest)
+    }
+}
+
 /// One operation declaring a unit made, in the order it made them.
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) enum Op {
     Declare(Address, Declaration),
     Variants(type_def::Id, Box<[ImmutableString]>),
@@ -51,10 +134,11 @@ pub(super) struct Recording {
 
 /// What declaring one unit did: the unit it declared, the operations, and
 /// what it gave the unit.
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct Declared {
     namespace: Namespace,
     package: graph::Id,
-    items: Items,
+    items: Held,
     /// How many items it numbered.
     count: usize,
     ops: Vec<Op>,
@@ -95,7 +179,7 @@ impl Recording {
 
 impl Declared {
     /// The unit's items, as its declaring read them.
-    pub(super) const fn items(&self) -> &Items {
+    pub(super) const fn items(&self) -> &Held {
         &self.items
     }
 
@@ -104,7 +188,7 @@ impl Declared {
     fn fits(&self, unit: &Unit) -> bool {
         self.namespace == unit.context.namespace
             && self.package == unit.context.package
-            && *self.items == *unit.parsed.items()
+            && self.items.holds(unit.parsed.items())
     }
 }
 
@@ -162,7 +246,7 @@ impl Resolver<'_> {
         Some(Declared {
             namespace: unit.context.namespace.clone(),
             package: unit.context.package,
-            items: unit.parsed.items().into(),
+            items: Held::new(unit.parsed.items().into()),
             count,
             ops: recording.ops,
             slots: unit.slots.clone(),
@@ -179,11 +263,16 @@ impl Resolver<'_> {
     pub(super) fn redeclare(
         &mut self,
         unit: &mut Unit,
-        kept: Declared,
+        mut kept: Declared,
         next_item: &mut usize,
     ) -> Option<Declared> {
         if !kept.fits(unit) || !self.meets_nothing(&kept) {
             return None;
+        }
+        // A file's declaring holds its items' digest alone: it holds the
+        // items from now on.
+        if kept.items.items().is_none() {
+            kept.items = Held::new(unit.parsed.items().into());
         }
         let first = *next_item;
         let number = |item: usize| rawr_runtime::item::Id::from_index(first + item);

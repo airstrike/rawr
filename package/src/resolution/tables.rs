@@ -123,10 +123,24 @@ pub(super) struct Stamped(Box<[(Part, u64)]>);
 
 /// What a kept resolution read, each with what it found.
 #[derive(Clone, Default)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct Reads(BTreeMap<Read, Answer>);
+
+impl Tables {
+    /// The root of each package, at its id's index: what a kept
+    /// resolution's package ids name (#2736).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn package_roots(&self) -> Box<[Box<str>]> {
+        self.packages
+            .iter()
+            .map(|package| package.root().to_string_lossy().into())
+            .collect()
+    }
+}
 
 /// One read of the tables.
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 enum Read {
     Declaration(Address),
     Export(Address),
@@ -158,6 +172,7 @@ enum Read {
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 enum Imports {
     Exports,
     Aliases,
@@ -299,6 +314,7 @@ impl Read {
 
 /// What a [`Read`] found.
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 enum Answer {
     Declaration(Option<Declared>),
     Export(Option<Export>),
@@ -316,6 +332,7 @@ enum Answer {
 /// resolution reports, and one that fails is never kept, so a line
 /// written above an item keeps the resolutions that read the item.
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 struct Declared {
     reach: rawr_resolve::Reach,
     target: Target,

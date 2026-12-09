@@ -24,6 +24,42 @@ use rawr_runtime::{diagnostic, program, ImmutableString};
 #[derive(Clone)]
 pub(super) struct Sources(Arc<[ImmutableString]>);
 
+#[cfg(feature = "rust-import")]
+thread_local! {
+    /// The sources a file read so far, each list once, so the kept
+    /// results of one compile share one list as they did when it kept
+    /// them (`read_sources_done`).
+    static READ: RefCell<Vec<Sources>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Forget the sources the file read: the next read shares none of them.
+#[cfg(feature = "rust-import")]
+pub(super) fn read_sources_done() {
+    READ.with_borrow_mut(Vec::clear);
+}
+
+#[cfg(feature = "rust-import")]
+impl serde::Serialize for Sources {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+#[cfg(feature = "rust-import")]
+impl<'de> serde::Deserialize<'de> for Sources {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let read = Vec::<ImmutableString>::deserialize(deserializer)?;
+        Ok(READ.with_borrow_mut(|sources| {
+            if let Some(found) = sources.iter().find(|sources| *sources.0 == *read) {
+                return found.clone();
+            }
+            let new = Self(read.into());
+            sources.push(new.clone());
+            new
+        }))
+    }
+}
+
 /// The id the current compile gives each source of an earlier one, by its
 /// identity: `None` for one the current compile no longer has.
 pub(super) struct Rebase(Box<[Option<source::Id>]>);

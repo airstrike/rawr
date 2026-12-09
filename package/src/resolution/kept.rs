@@ -62,7 +62,7 @@
 
 use std::collections::BTreeMap;
 
-use super::declared::{self, Declared, Items};
+use super::declared::{self, Declared, Held};
 use super::rebase::{Identities, Rebase, Rebased, Sources};
 use super::tables::{Changed, History, Reads, Stamped, Tables};
 use super::{
@@ -112,6 +112,95 @@ pub(crate) struct Resolutions {
     /// with what a unit the last stamping didn't stamp may move of the
     /// others' (`Reach`).
     headers: BTreeMap<ImmutableString, (Header, Reach)>,
+    /// Where a check keeps them for a check in a later process, and
+    /// whether this compiler read that file yet and wrote it since
+    /// (#2736).
+    #[cfg(feature = "rust-import")]
+    stored: Option<Store>,
+    /// How many resolutions this compile made rather than reused.
+    #[cfg(test)]
+    made: usize,
+}
+
+/// The file a compiler's kept resolutions are in, for a compiler in a
+/// later process (#2736).
+#[cfg(feature = "rust-import")]
+struct Store {
+    disk: rawr_lower::Disk,
+    /// Whether the file was read yet.
+    read: bool,
+    /// Whether this compiler wrote it.
+    written: bool,
+    /// The root of each package of the current compile, at its id's index:
+    /// a file is read only where each id names the package it named.
+    packages: Box<[Box<str>]>,
+}
+
+/// What a file keeps of a compiler's resolutions (`Resolutions::save`):
+/// each unit's resolutions and declaring, its items by their digest,
+/// each glob's names and each valid re-export, without the change stamps
+/// of the process that made them, so each is valid by its reads
+/// (D1167.2, #2736).
+#[cfg(feature = "rust-import")]
+#[derive(serde::Serialize)]
+struct Storing<'a> {
+    packages: &'a [Box<str>],
+    every: &'a Every,
+    units: &'a BTreeMap<ImmutableString, Unit>,
+    globs: &'a BTreeMap<Glob, Memo<Option<Vec<ImmutableString>>>>,
+    exports: &'a BTreeMap<Address, Memo<Export>>,
+    declarations: &'a declared::Kept,
+}
+
+/// [`Storing`], read back.
+#[cfg(feature = "rust-import")]
+#[derive(serde::Deserialize)]
+struct Stored {
+    packages: Box<[Box<str>]>,
+    every: Every,
+    units: BTreeMap<ImmutableString, Unit>,
+    globs: BTreeMap<Glob, Memo<Option<Vec<ImmutableString>>>>,
+    exports: BTreeMap<Address, Memo<Export>>,
+    declarations: declared::Kept,
+}
+
+/// The name of the file a compiler's resolutions are kept in.
+#[cfg(feature = "rust-import")]
+const STORED: &str = "resolutions";
+
+/// A kept resolution's std trait names, each definition by its text, read
+/// back as the std table's (`std_trait::Written`).
+#[cfg(feature = "rust-import")]
+mod written {
+    use rawr_resolve::std_trait::Written;
+    use rawr_runtime::ImmutableString;
+    use serde::{Deserialize as _, Serialize as _};
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        written: &[Written],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        written
+            .iter()
+            .map(|(name, definition)| (name, *definition))
+            .collect::<Vec<_>>()
+            .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<Written>, D::Error> {
+        Vec::<(ImmutableString, String)>::deserialize(deserializer)?
+            .into_iter()
+            .map(|(name, definition)| {
+                rawr_runtime::std_table::item(&definition)
+                    .map(|item| (name, item.definition))
+                    .ok_or_else(|| {
+                        <D::Error as serde::de::Error>::custom("a std trait the table lacks")
+                    })
+            })
+            .collect()
+    }
 }
 
 /// What the last passes read of a unit that another unit's items may hold
@@ -172,6 +261,7 @@ type Glob = (ImmutableString, Box<[ImmutableString]>, bool);
 
 /// What every kept resolution reads besides the tables.
 #[derive(PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 struct Every {
     /// What the registry declares (`host::Registry::declared`).
     registry: [u8; 32],
@@ -209,9 +299,10 @@ impl Every {
 }
 
 /// One unit as it was resolved, and what its resolutions gave.
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct Unit {
     context: Context,
-    items: Items,
+    items: declared::Held,
     /// Each item's key, `None` for an item with no slot.
     keys: Box<[Option<Option<rawr_runtime::item::Key>>]>,
     blocks: BlockItems,
@@ -220,14 +311,17 @@ pub(super) struct Unit {
     resolved: Option<Memo<Resolved>>,
     /// Its resolution stamp: `None` once one of its resolutions is made or
     /// bound again, till the compile's stamping gives it another.
+    #[cfg_attr(feature = "rust-import", serde(skip))]
     stamp: Option<Stamp>,
     /// What the last passes read of it when it was last stamped
     /// (`header`).
+    #[cfg_attr(feature = "rust-import", serde(skip))]
     header: Header,
 }
 
 /// What a unit's own resolution gives (`Resolver::resolve_unit`).
 #[derive(Clone)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct Resolved {
     /// The names the blocks around the unit's derive bind.
     pub(super) entering: BTreeMap<ImmutableString, resolved::Target>,
@@ -251,6 +345,7 @@ pub(super) struct Resolved {
 
 /// One resolution's output, and what it read and did, with the sources
 /// of the compile whose ids they hold.
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct Memo<T> {
     trace: Trace,
     output: T,
@@ -258,17 +353,23 @@ pub(super) struct Memo<T> {
 }
 
 /// What one resolution read and did besides its output.
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 struct Trace {
     reads: Reads,
     /// The stamp of each part of the tables it read, when it read them
-    /// once the tables were whole.
+    /// once the tables were whole. A file keeps none: a stamp is one
+    /// process's (#2736).
+    #[cfg_attr(feature = "rust-import", serde(skip))]
     stamped: Option<Stamped>,
+    #[cfg_attr(feature = "rust-import", serde(with = "written"))]
     written: Vec<std_trait::Written>,
     /// The native roots it asked whether the manifest declares, with what
     /// it found.
     #[cfg(feature = "rust-import")]
     roots: rawr_resolve::native::Roots,
+    /// A check, whose resolutions a file keeps, records no miss.
     #[cfg(feature = "rust-import")]
+    #[serde(skip)]
     miss: Option<rawr_resolve::native::Miss>,
 }
 
@@ -307,7 +408,80 @@ impl Resolutions {
             declarations: BTreeMap::new(),
             stamped: None,
             headers: BTreeMap::new(),
+            #[cfg(feature = "rust-import")]
+            stored: None,
+            #[cfg(test)]
+            made: 0,
         }
+    }
+
+    /// Keep them in `disk` too, the project's, where a compiler in a later
+    /// process reads them before its first compile (#2736).
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn store_in(&mut self, disk: rawr_lower::Disk) {
+        if self.stored.is_none() {
+            self.stored = Some(Store {
+                disk,
+                read: false,
+                written: false,
+                packages: Box::default(),
+            });
+        }
+    }
+
+    /// Read what the file holds, before this compiler's first compile,
+    /// whose packages are `packages` and whose registry is `host`: kept
+    /// while each package id names the package it named, as the units'
+    /// contexts and the reads hold them. Its units are then valid by what
+    /// they hold and read, as any kept unit is.
+    #[cfg(feature = "rust-import")]
+    fn read_stored(&mut self, host: &rawr_runtime::host::Registry, packages: Box<[Box<str>]>) {
+        let Some(store) = self.stored.as_mut() else {
+            return;
+        };
+        store.packages = packages;
+        if std::mem::replace(&mut store.read, true) || self.every.is_some() {
+            return;
+        }
+        let stored = store.disk.read_named::<Stored>(host, STORED);
+        super::rebase::read_sources_done();
+        let Some(stored) = stored.filter(|stored| {
+            stored.packages == store.packages && stored.every.registry == host.declared()
+        }) else {
+            return;
+        };
+        self.every = Some(stored.every);
+        self.units = stored.units;
+        self.globs = stored.globs;
+        self.exports = stored.exports;
+        self.declarations = stored.declarations;
+    }
+
+    /// Write what this compile kept to the file, against `host`, when it
+    /// resolved a unit afresh or the file wasn't written yet: a check that
+    /// records misses against native code, which a runner's compile is,
+    /// writes nothing.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn save(&mut self, host: &rawr_runtime::host::Registry) {
+        let (Some(store), Some(every)) = (self.stored.as_mut(), self.every.as_ref()) else {
+            return;
+        };
+        if every.native || (store.written && self.fresh.is_empty()) {
+            return;
+        }
+        store.written = true;
+        store.disk.write_named(
+            host,
+            STORED,
+            &Storing {
+                packages: &store.packages,
+                every,
+                units: &self.units,
+                globs: &self.globs,
+                exports: &self.exports,
+                declarations: &self.declarations,
+            },
+        );
     }
 
     /// Stamp each module of `tables`, now whole, against what the last
@@ -368,6 +542,10 @@ impl Resolutions {
         self.valid = std::mem::take(&mut self.exports);
         self.fresh.clear();
         self.headers.clear();
+        #[cfg(test)]
+        {
+            self.made = 0;
+        }
         let mut changed = None;
         if self.every.as_ref() != Some(&every) {
             changed = self
@@ -403,7 +581,7 @@ impl Resolutions {
                 None => changed.or(Some("no unit kept of its source")),
                 Some(kept) => kept.first_difference(unit, &keys, items.as_ref()),
             };
-            let items = items.unwrap_or_else(|| unit.parsed.items().into());
+            let items = items.unwrap_or_else(|| Held::new(unit.parsed.items().into()));
             // What the last passes read of the unit when it was last
             // stamped, which its stamping compares, whether or not it is
             // kept.
@@ -616,6 +794,8 @@ impl Resolutions {
     /// Name each source of `resolver`'s compile by its identity, with the
     /// module its unit is, before its units are declared.
     pub(super) fn identify(&mut self, resolver: &Resolver<'_>) {
+        #[cfg(feature = "rust-import")]
+        self.read_stored(resolver.host, resolver.tables.package_roots());
         let modules = resolver
             .units
             .iter()
@@ -682,6 +862,13 @@ impl Resolutions {
         self.fresh.len()
     }
 
+    /// How many resolutions of its units the last compile made, rather
+    /// than reusing what an earlier compile kept.
+    #[cfg(test)]
+    pub(crate) const fn made(&self) -> usize {
+        self.made
+    }
+
     /// How many units hold a kept resolution.
     pub(crate) fn kept(&self) -> usize {
         self.units
@@ -698,10 +885,10 @@ impl Unit {
         &self,
         unit: &super::Unit,
         keys: &[Option<Option<rawr_runtime::item::Key>>],
-        declared: Option<&Items>,
+        declared: Option<&Held>,
     ) -> Option<&'static str> {
-        let items = declared.is_some_and(|declared| std::sync::Arc::ptr_eq(&self.items, declared))
-            || *self.items == *unit.parsed.items();
+        let items = declared.is_some_and(|declared| self.items.shares(declared))
+            || self.items.holds(unit.parsed.items());
         let context = &unit.context;
         let parts = [
             (
@@ -827,6 +1014,10 @@ impl Resolver<'_> {
             .misses
             .borrow_mut()
             .missed(&input, &module);
+        #[cfg(test)]
+        {
+            kept.borrow_mut().made += 1;
+        }
         let (resolved, trace) = self.traced(resolve);
         let output = resolved?;
         let mut kept = kept.borrow_mut();
@@ -1614,10 +1805,12 @@ pub fn outline(circle: &Circle) -> f64 {
     }
 
     /// Each unit's kept declaring's items, by the file of its source.
-    fn declared_items(kept: &Resolutions) -> Vec<(String, super::Items)> {
+    fn declared_items(kept: &Resolutions) -> Vec<(String, super::declared::Items)> {
         kept.declarations
             .iter()
-            .map(|(identity, declared)| (identity.to_string(), declared.items().clone()))
+            .filter_map(|(identity, declared)| {
+                Some((identity.to_string(), declared.items().items()?.clone()))
+            })
             .collect()
     }
 
@@ -1653,7 +1846,7 @@ pub fn outline(circle: &Circle) -> f64 {
         );
         assert_eq!(reused, fresh, "a module opened and another changed");
         let after = declared_items(&kept);
-        let shapes = |items: &[(String, super::Items)]| {
+        let shapes = |items: &[(String, super::declared::Items)]| {
             items
                 .iter()
                 .find(|(identity, _)| identity.contains("shapes.rs"))
@@ -1664,7 +1857,7 @@ pub fn outline(circle: &Circle) -> f64 {
             std::sync::Arc::ptr_eq(&shapes(&before), &shapes(&after)),
             "the unchanged module's kept declaring is replayed"
         );
-        let paint = |items: &[(String, super::Items)]| {
+        let paint = |items: &[(String, super::declared::Items)]| {
             items
                 .iter()
                 .find(|(identity, _)| identity.contains("paint.rs"))

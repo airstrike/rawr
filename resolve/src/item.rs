@@ -16,7 +16,7 @@ pub type Equality = (
 );
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Shell {
     pub id: item::Id,
     pub source: rawr_runtime::program::source::Id,
@@ -43,7 +43,7 @@ impl Shell {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum Kind {
     Use(Use),
     Struct(Struct),
@@ -54,7 +54,7 @@ pub enum Kind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Use {
     pub header: rawr_runtime::item::Header,
     pub bindings: Box<[Binding]>,
@@ -67,7 +67,7 @@ pub struct Use {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Binding {
     pub name: rawr_runtime::item::Name,
     pub qualified: rawr_runtime::ImmutableString,
@@ -75,7 +75,7 @@ pub struct Binding {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum Import {
     Module,
     ModuleItem {
@@ -135,7 +135,7 @@ pub enum Import {
 /// name, or a declaration whose kind the import table doesn't keep, is in
 /// both. A crate's macro is in the macro namespace, apart from both.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum Namespace {
     Type,
     Value,
@@ -318,7 +318,7 @@ impl Generic {
 /// `Self`; provided functions keep their default bodies, which each impl
 /// that does not override them receives as its own method.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Trait {
     pub header: rawr_runtime::item::Header,
     pub name: rawr_runtime::item::Name,
@@ -372,14 +372,15 @@ pub struct Trait {
     pub declaration: Option<rawr_runtime::ImmutableString>,
     /// A std trait's definition, `core::str::traits::FromStr`, whose
     /// declaration is std's (D711 step 2).
-    pub std: Option<&'static str>,
+    #[cfg_attr(feature = "rust-import", serde(with = "std_definition"))]
+    pub std: StdDefinition,
 }
 
 /// `impl<T: Trait + ..> Trait for &T` (or `&mut T`) whose every item
 /// forwards to `T`'s impl: `&T` implements the trait when `T` does and has
 /// these bounds besides.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct ReferenceForward {
     /// The impl is for `&mut T`.
     pub mutable: bool,
@@ -502,7 +503,7 @@ pub struct Variant {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Impl {
     pub header: rawr_runtime::item::Header,
     pub generics: Box<[Generic]>,
@@ -516,12 +517,13 @@ pub struct Impl {
     pub associated: Box<[(rawr_runtime::item::Name, resolved::Type)]>,
     /// std's impl, of the std trait this defines, for one of std's own
     /// types (`std_trait::impls`); `None` for the program's.
-    pub std: Option<&'static str>,
+    #[cfg_attr(feature = "rust-import", serde(with = "std_definition"))]
+    pub std: StdDefinition,
 }
 
 /// The trait of `impl Trait for Type`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum TraitImpl {
     /// `impl Trait for Owner` of a trait declared in the crate or the
     /// prelude (`From<T>`), with the trait's type arguments: `i64`
@@ -548,7 +550,7 @@ pub enum TraitImpl {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Function {
     pub header: rawr_runtime::item::Header,
     pub name: rawr_runtime::item::Name,
@@ -639,7 +641,7 @@ pub struct OpaqueOutput {
 /// has, which native code fills (`resolve::opaque_generics`): its name, as
 /// the runner's impl writes it, and its bounds.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct OpaqueGeneric {
     pub name: rawr_runtime::ImmutableString,
     /// The host path of its opaque type.
@@ -650,7 +652,7 @@ pub struct OpaqueGeneric {
 /// One bound of an [`OpaqueGeneric`]: the trait's path from the crate's
 /// root, the lifetimes it takes by name, and its type arguments.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct OpaqueBound {
     pub path: rawr_runtime::ImmutableString,
     pub lifetimes: Box<[rawr_runtime::ImmutableString]>,
@@ -835,7 +837,7 @@ impl Introduced {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Parameter {
     pub name: rawr_runtime::item::Name,
     pub ty: resolved::Type,
@@ -844,7 +846,7 @@ pub struct Parameter {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Body {
     pub span: Span,
     pub lowering: Lowering,
@@ -868,9 +870,38 @@ pub struct Body {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum Lowering {
     Unavailable,
     NominalFunction,
     NominalMethod(crate::method::Id),
+}
+
+/// A std trait's definition, `core::str::traits::FromStr`, as the std
+/// table holds it. A file keeps it as its text, which reads back as the
+/// table's own (#2736); its type is named apart, so a derive that reads it
+/// back borrows nothing for its `'static`.
+pub type StdDefinition = Option<&'static str>;
+
+/// A std trait's definition, written as its text and read back as the std
+/// table's own, which a kept resolution a file holds names (#2736).
+#[cfg(feature = "rust-import")]
+mod std_definition {
+    pub(super) fn serialize<S: serde::Serializer>(
+        definition: &Option<&'static str>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(definition, serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<&'static str>, D::Error> {
+        let Some(text) = <Option<String> as serde::Deserialize>::deserialize(deserializer)? else {
+            return Ok(None);
+        };
+        rawr_runtime::std_table::item(&text)
+            .map(|item| Some(item.definition))
+            .ok_or_else(|| <D::Error as serde::de::Error>::custom("a std trait the table lacks"))
+    }
 }

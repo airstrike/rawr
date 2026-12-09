@@ -132,6 +132,9 @@ impl Kept {
         let mut disk = rawr_lower::Disk::new(directory.clone(), super::BUILD);
         disk.collect_later();
         self.lowerings.store(disk);
+        // And so is each unit's resolution.
+        self.resolutions
+            .store_in(rawr_lower::Disk::new(directory.clone(), super::BUILD));
         self.lowered_in = Some(directory);
     }
 

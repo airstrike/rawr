@@ -1602,6 +1602,7 @@ pub enum AllocationOrder {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Namespace {
     package: ImmutableString,
     modules: Box<[ImmutableString]>,
@@ -1725,6 +1726,7 @@ fn opens(
 /// everywhere, or in one module of its crate and that module's
 /// descendants.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum Reach {
     Everywhere,
     Within(Namespace),

@@ -6,6 +6,7 @@ use rawr_runtime::{diagnostic, ImmutableString};
 
 /// An opaque source identity owned by one package graph.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Id(usize);
 
 /// One canonical Rawr source snapshot in a package graph.

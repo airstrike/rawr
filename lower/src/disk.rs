@@ -127,6 +127,9 @@ pub(super) enum Kind {
     /// What a check found of one body under its key
     /// (`kept::Checks::reuse_body`, #2736).
     CheckedBody,
+    /// A value a compile keeps whole under a name of its own, as a check's
+    /// resolutions (`Disk::read_named`, #2736).
+    Named,
     /// The declarations of one list of lookups, at its digest
     /// (`interface::Lookups`), one for the runner.
     Lookups,
@@ -260,6 +263,39 @@ impl Disk {
         let known = self.known(engine);
         let path = self.path(entry);
         encoded(&self.stamp, entry.key, &known, value).write(&self.directory, &path);
+    }
+
+    /// What the file named `name` holds, when this build wrote it and it
+    /// decodes, naming what `registry` holds (#2736).
+    pub fn read_named<T: serde::de::DeserializeOwned>(
+        &self,
+        registry: &rawr_runtime::host::Registry,
+        name: &str,
+    ) -> Option<T> {
+        let key = Sha256::digest(name.as_bytes()).into();
+        let path = self.path(Entry {
+            identity: name,
+            kind: Kind::Named,
+            key: &key,
+        });
+        decoded(&self.stamp, &key, &named(registry), &path)
+    }
+
+    /// Write `value` as the file named `name`, naming what `registry`
+    /// holds: a value naming what it doesn't is no file (#2736).
+    pub fn write_named<T: serde::Serialize>(
+        &self,
+        registry: &rawr_runtime::host::Registry,
+        name: &str,
+        value: &T,
+    ) {
+        let key = Sha256::digest(name.as_bytes()).into();
+        let path = self.path(Entry {
+            identity: name,
+            kind: Kind::Named,
+            key: &key,
+        });
+        encoded(&self.stamp, &key, &named(registry), value).write(&self.directory, &path);
     }
 
     /// Write `value` as `entry`'s file off the compile that hands it off:
@@ -421,6 +457,7 @@ impl Disk {
             Kind::Check => (".check", false),
             Kind::Bodies => (".body-lowerings", false),
             Kind::Body => (".body", true),
+            Kind::Named => (".named", false),
             Kind::CheckedBody => (".check-body", true),
             Kind::Lookups => {
                 // A list's file is named for its digest alone.
@@ -513,6 +550,15 @@ fn collect(directory: &Path, stamp: &[u8; 32]) {
             }
         }
     }
+}
+
+/// What a file kept against `registry` with no carrier may name.
+fn named(registry: &rawr_runtime::host::Registry) -> Known {
+    Known::new(
+        super::ty::Ty::native_type_ids().chain(registry.linked()),
+        registry.facades(),
+        None,
+    )
 }
 
 /// What the file at `path` holds, when the build `stamp` wrote it at

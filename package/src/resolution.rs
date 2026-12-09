@@ -68,6 +68,7 @@ pub(crate) struct Failure {
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 struct Address {
     package: ImmutableString,
     modules: Box<[ImmutableString]>,
@@ -75,6 +76,7 @@ struct Address {
 }
 
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 struct Declaration {
     source: source::Id,
     span: Span,
@@ -83,6 +85,7 @@ struct Declaration {
 }
 
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 enum Target {
     Module,
     /// A crate trait at its address, known by its name, or by its path
@@ -124,6 +127,7 @@ impl Target {
 }
 
 #[derive(Clone, Default)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 struct ResolvedQualifiedCalls {
     functions: BTreeMap<(program::source::Id, Span), rawr_runtime::item::Key>,
     owners: BTreeMap<(program::source::Id, Span), type_def::Identity>,
@@ -141,6 +145,7 @@ struct QualifiedCall {
 }
 
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 struct Export {
     source: source::Id,
     context: Context,
@@ -157,6 +162,7 @@ struct Export {
 }
 
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 struct Context {
     source: source::Id,
     package: graph::Id,
@@ -171,6 +177,7 @@ struct Unit {
 }
 
 #[derive(Clone)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 struct Slot {
     id: rawr_runtime::item::Id,
     key: Option<rawr_runtime::item::Key>,
@@ -423,6 +430,12 @@ pub(crate) fn resolve_tolerating(
     if let (Some(cell), Some(kept)) = (cell, kept) {
         *kept = cell.into_inner();
         kept.said();
+        // What a pass that resolved the program kept, for a check in a
+        // later process (#2736).
+        #[cfg(feature = "rust-import")]
+        if resolved.is_ok() {
+            kept.save(host);
+        }
     }
     resolved
 }
@@ -7348,6 +7361,37 @@ mod tests {
             checked_pair(&engine, None, edited)
         );
         assert_eq!(kept.afresh(), 1, "the edited module alone");
+    }
+
+    /// A check in a later process reads the resolutions an earlier check
+    /// kept in the project: after an edit to one module's function it
+    /// resolves again only that module's unit and gives what a fresh
+    /// resolution gives. Another rawr build reads none of them (#2736).
+    #[test]
+    fn a_later_checks_stored_resolutions_resolve_again_only_the_edited_unit() {
+        let directory =
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
+                .join(format!("rawr-stored-resolutions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let engine = rawr_runtime::Engine::new();
+        let launch = |build: &str, left: &str| {
+            let mut kept = super::Resolutions::new();
+            kept.store_in(rawr_lower::Disk::new(directory.clone(), build));
+            let found = checked_pair(&engine, Some(&mut kept), left);
+            (found, kept.afresh(), kept.made())
+        };
+        let (first, afresh, made) = launch("a build", "{}");
+        assert_eq!(first, checked_pair(&engine, None, "{}"));
+        assert_eq!(afresh, 3, "nothing kept yet");
+        let edited = "{\n    let _ = 3;\n}";
+        let (found, afresh, again) = launch("a build", edited);
+        assert_eq!(found, checked_pair(&engine, None, edited));
+        assert_eq!(afresh, 1, "the edited module alone");
+        assert!(again < made, "{again} of {made} resolutions made again");
+        let (found, afresh, _) = launch("another build", edited);
+        assert_eq!(found, checked_pair(&engine, None, edited));
+        assert_eq!(afresh, 3, "another build reads nothing");
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// A pass that goes on past the units it tolerates fails at the first

@@ -7,7 +7,7 @@ use crate::ImmutableString;
 
 /// A constant's value, as a const generic parameter or a pattern takes it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum Value {
     Integer(i128),
     Bool(bool),
@@ -71,7 +71,7 @@ impl Value {
 
 /// An operator of a constant expression.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum Operator {
     Add,
     Subtract,

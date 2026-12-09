@@ -1206,18 +1206,18 @@ pub struct Function {
 /// an item, as resolution and each lowering's interface make, copies none
 /// of them (#1850).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct BodySyntax(crate::Shared<[BodyToken]>);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct BodyToken {
     kind: BodyTokenKind,
     span: Span,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum BodyTokenKind {
     Identifier(ImmutableString),
     DoubleColon,
@@ -1346,7 +1346,7 @@ impl BodyToken {
 
 /// An associated function receiver.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum Receiver {
     /// An `&self` receiver.
     Shared(Span),
@@ -1408,7 +1408,7 @@ pub struct Parameter {
 /// A parameter pattern, which the body's lowering refuses where it misses
 /// some of its parameter's values (rustc's E0005).
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum ParameterPattern {
     /// `name` or `mut name`.
     Binding {
@@ -1483,7 +1483,7 @@ pub enum ParameterPattern {
 
 /// A literal in a parameter pattern.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub enum PatternLiteral {
     /// An integer, negated by its `-`.
     Integer {

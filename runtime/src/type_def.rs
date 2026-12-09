@@ -137,6 +137,7 @@ pub enum Kind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Declaration {
     id: Id,
     item: item::Id,

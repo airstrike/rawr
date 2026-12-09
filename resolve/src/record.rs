@@ -12,7 +12,7 @@ use rawr_runtime::{ImmutableString, Span};
 /// names them, and the key its instance is named by, which native code's
 /// trampoline calls it by.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-#[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Native {
     pub path: ImmutableString,
     pub types: Box<[rawr_runtime::resolved::Type]>,

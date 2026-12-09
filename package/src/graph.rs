@@ -30,6 +30,7 @@ type Parts = (
 
 /// An opaque package identity local to one source graph.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Id(usize);
 
 /// One canonical package inside a static graph: the crate being run.
