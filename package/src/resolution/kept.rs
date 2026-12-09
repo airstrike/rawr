@@ -1377,37 +1377,45 @@ fn digest(shells: &[item::Shell], names: std::rc::Rc<[Box<str>]>) -> Option<[u8;
     };
     let unplaced = rawr_runtime::types::position::Places::new(Vec::new());
     let mut written = Written(sha2::Sha256::new());
-    let wrote = program::source::named(names, || {
-        rawr_runtime::item::unnumbered(|| -> std::fmt::Result {
-            for shell in shells {
-                match &shell.kind {
-                    item::Kind::Use(used) => {
-                        let bindings = used
-                            .bindings
-                            .iter()
-                            .filter(|binding| std_path(&binding.qualified));
-                        for binding in bindings {
-                            write!(written, "use|{}|{}|", binding.name.text, binding.qualified)?;
-                        }
-                    }
-                    item::Kind::Trait(_) => write!(
-                        written,
-                        "trait|{:?}|{:?}|{:?}|{:?}|",
-                        shell.key, shell.span, shell.facades, shell.kind
-                    )?,
-                    kind => {
-                        let kind = bodiless(kind);
-                        unplaced.writing(|| {
-                            write!(
-                                written,
-                                "item|{:?}|{:?}|{kind:?}|",
-                                shell.key, shell.facades
-                            )
-                        })?;
+    let write = || -> std::fmt::Result {
+        for shell in shells {
+            match &shell.kind {
+                item::Kind::Use(used) => {
+                    let bindings = used
+                        .bindings
+                        .iter()
+                        .filter(|binding| std_path(&binding.qualified));
+                    for binding in bindings {
+                        write!(written, "use|{}|{}|", binding.name.text, binding.qualified)?;
                     }
                 }
+                item::Kind::Trait(_) => write!(
+                    written,
+                    "trait|{:?}|{:?}|{:?}|{:?}|",
+                    shell.key, shell.span, shell.facades, shell.kind
+                )?,
+                kind => {
+                    let kind = bodiless(kind);
+                    unplaced.writing(|| {
+                        write!(
+                            written,
+                            "item|{:?}|{:?}|{kind:?}|",
+                            shell.key, shell.facades
+                        )
+                    })?;
+                }
             }
-            Ok(())
+        }
+        Ok(())
+    };
+    // A crate type is written by its path and its identity, and the facade
+    // that owns it by its root: their shapes and proofs are the registry's,
+    // and a registry that declares otherwise moves every unit's stamp
+    // (`Every`), so writing them whole at each use only made the text grow
+    // past the program's (#2736).
+    let wrote = program::source::named(names, || {
+        rawr_runtime::host::facade::Fingerprint::rooted(|| {
+            rawr_runtime::host::type_def::briefly(|| rawr_runtime::item::unnumbered(write))
         })
     });
     wrote.ok()?;

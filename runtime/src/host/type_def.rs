@@ -28,7 +28,7 @@ pub enum Identity {
 }
 
 /// Compiler metadata for one registered host type.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub struct Definition {
     path: host::path::Path,
@@ -56,6 +56,72 @@ impl std::hash::Hash for Definition {
         self.path.hash(state);
         self.identity.hash(state);
     }
+}
+
+/// A definition is written whole, or as its path and its identity alone
+/// while this thread writes definitions [`briefly`].
+impl std::fmt::Debug for Definition {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            path,
+            identity,
+            parameters,
+            capabilities,
+            storage,
+            role,
+            usage,
+            visibility,
+            shape,
+            projections,
+            exact_arity,
+            generics,
+        } = self;
+        let mut written = formatter.debug_struct("Definition");
+        written.field("path", path).field("identity", identity);
+        if BRIEF.get() {
+            return written.finish_non_exhaustive();
+        }
+        written
+            .field("parameters", parameters)
+            .field("capabilities", capabilities)
+            .field("storage", storage)
+            .field("role", role)
+            .field("usage", usage)
+            .field("visibility", visibility)
+            .field("shape", shape)
+            .field("projections", projections)
+            .field("exact_arity", exact_arity)
+            .field("generics", generics)
+            .finish()
+    }
+}
+
+std::thread_local! {
+    /// Whether this thread writes definitions by their path and identity
+    /// alone (`briefly`).
+    static BRIEF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What `write` gives, each definition this thread writes by `Debug`
+/// meanwhile written as its path and its identity alone, which tell it
+/// apart within its registry, as it hashes: a digest of what an item
+/// declares then grows with the item's text, not with the shapes of the
+/// crate types it names, which a crate's whole type and its layout make
+/// large and which each use writes again (#2736).
+#[cfg(feature = "rust-import")]
+pub fn briefly<T>(write: impl FnOnce() -> T) -> T {
+    /// Puts back how definitions were written before, as `write` ends or
+    /// unwinds.
+    struct Restore(bool);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BRIEF.set(self.0);
+        }
+    }
+
+    let _restore = Restore(BRIEF.replace(true));
+    write()
 }
 
 /// The rarely present parts of a [`Definition`].

@@ -64,9 +64,24 @@ impl Held {
         }
     }
 
-    /// Whether it and `other` hold one list of items.
+    /// Whether it and `other` hold one list of items: the same list, or
+    /// its digest alone where `other` holds a list of that digest.
     pub(super) fn shares(&self, other: &Self) -> bool {
-        matches!((self, other), (Self::Items(held, _), Self::Items(other, _)) if Arc::ptr_eq(held, other))
+        match (self, other) {
+            (Self::Items(held, _), Self::Items(other, _)) => Arc::ptr_eq(held, other),
+            (Self::Digest(digest), Self::Items(_, other)) => other.get() == Some(digest),
+            (_, Self::Digest(_)) => false,
+        }
+    }
+
+    /// It, holding `items`, which [`Self::holds`] found it holds: a file's
+    /// digest alone holds them from now on with that digest, so no compile
+    /// of this process digests them again (#2736).
+    fn holding(self, items: Items) -> Self {
+        match self {
+            Self::Digest(digest) => Self::Items(items, Arc::new(digest.into())),
+            held @ Self::Items(..) => held,
+        }
     }
 
     #[cfg(feature = "rust-import")]
@@ -78,21 +93,11 @@ impl Held {
     }
 }
 
-/// The digest of `items`: of what they are written as, every place and
-/// body in them (#2736).
+/// The digest of `items`: of every place and body in them, as a parse
+/// cell encodes them (`cell::items_digest`), which grows with their text
+/// (#2736).
 fn digest_of(items: &[rawr_runtime::item::Parsed]) -> [u8; 32] {
-    use sha2::Digest as _;
-    struct Written(sha2::Sha256);
-    impl std::fmt::Write for Written {
-        fn write_str(&mut self, text: &str) -> std::fmt::Result {
-            self.0.update(text.as_bytes());
-            Ok(())
-        }
-    }
-    let mut written = Written(sha2::Sha256::new());
-    // Writing into a digest can't fail.
-    let _ = std::fmt::Write::write_fmt(&mut written, format_args!("{items:?}"));
-    written.0.finalize().into()
+    crate::cell::items_digest(items)
 }
 
 #[cfg(feature = "rust-import")]
@@ -272,7 +277,7 @@ impl Resolver<'_> {
         // A file's declaring holds its items' digest alone: it holds the
         // items from now on.
         if kept.items.items().is_none() {
-            kept.items = Held::new(unit.parsed.items().into());
+            kept.items = kept.items.holding(unit.parsed.items().into());
         }
         let first = *next_item;
         let number = |item: usize| rawr_runtime::item::Id::from_index(first + item);
@@ -366,3 +371,26 @@ impl Resolver<'_> {
 
 /// Each unit's kept declaring, by its source's identity.
 pub(super) type Kept = BTreeMap<ImmutableString, Declared>;
+
+#[cfg(test)]
+mod tests {
+    /// A unit's items digest the same across two parses of its text and
+    /// otherwise once an edit changes them, so a file's digest alone holds
+    /// the items a later process parses while its text is as it was
+    /// (#2736).
+    #[test]
+    fn a_units_items_digest_the_same_till_an_edit_changes_them() {
+        let engine = rawr_runtime::Engine::new();
+        let items =
+            |text: &str| -> super::Items { engine.parse_unit(text).unwrap().items().into() };
+        let text = "pub struct Circle {\n    pub radius: f64,\n}\n\n\
+                    pub fn area(circle: &Circle) -> f64 {\n    circle.radius * circle.radius\n}\n";
+        let (first, again) = (items(text), items(text));
+        assert_eq!(super::digest_of(&first), super::digest_of(&again));
+        let edited = items(&text.replace("circle.radius * circle.radius", "circle.radius"));
+        assert_ne!(super::digest_of(&first), super::digest_of(&edited));
+        let stored = super::Held::Digest(super::digest_of(&first));
+        assert!(stored.holds(&again));
+        assert!(!stored.holds(&edited));
+    }
+}

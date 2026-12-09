@@ -370,6 +370,15 @@ fn decode(reader: &mut Reader, text: &str) -> Option<parse::Unit> {
     })
 }
 
+/// The digest of `items` as a cell encodes them: each field of each item,
+/// which a cell decodes back whole, so two lists digest the same when they
+/// are equal and otherwise when they differ (#2736).
+pub(crate) fn items_digest(items: &[item::Parsed]) -> [u8; 32] {
+    let mut writer = Writer(Vec::new());
+    put_all(items, &mut writer);
+    Sha256::digest(&writer.0).into()
+}
+
 struct Writer(Vec<u8>);
 
 impl Writer {
