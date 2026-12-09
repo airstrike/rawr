@@ -183,7 +183,7 @@ pub(crate) fn prepare(
 }
 
 /// What a launch's block calls compiling the runtime.
-const COMPILING: &str = "compiling rawr's runtime";
+const COMPILING: &str = "compiling the runtime";
 
 /// The compile of the runtime a start began ahead ([`warm_ahead`]).
 static AHEAD: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);

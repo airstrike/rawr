@@ -63,7 +63,7 @@ const BUILD_DIRECTORY: &str = "build directory";
 
 /// What a wait for the nightly's directory names: it is rawr's, shared by
 /// every project on the machine, and no build directory of the user's.
-const NIGHTLY_DIRECTORY: &str = "rawr's shared extraction directory";
+const NIGHTLY_DIRECTORY: &str = "rawr's shared check directory";
 
 /// Lock the nightly `directory` for one Cargo run and the copy of what it
 /// wrote, so no other project's build rewrites those files in between and

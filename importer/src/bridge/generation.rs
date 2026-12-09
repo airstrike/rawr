@@ -82,7 +82,7 @@ impl<B: rawr_import_model::surface::Runner> super::GenerationRequestKey<B> {
         );
         // A launch is building its runner from here, a build hit included:
         // its sources are generated first.
-        crate::progress::stage(3, "generating your program's runner");
+        crate::progress::stage(3, "generating the runner");
         let began = std::time::Instant::now();
         // Under `RAWR_VERBOSE`, what keys the runner's sources: the build
         // request key, the rendering key, the profile parent's read-set

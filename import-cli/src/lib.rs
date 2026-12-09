@@ -519,7 +519,7 @@ mod superseded_tests {
     fn a_superseded_preparation_ends_at_its_next_phase() {
         let flag = Arc::new(AtomicBool::new(false));
         super::superseded::within(&flag, || {
-            assert!(super::superseded::phase("loading your program").is_ok());
+            assert!(super::superseded::phase("loading the program").is_ok());
             flag.store(true, Ordering::Relaxed);
             let other = std::thread::spawn(|| super::superseded::phase("checking").is_ok());
             assert!(

@@ -34,7 +34,7 @@ fn lock_saying(
 ) -> io::Result<crate::blocking::Exclusive> {
     let directory = build.as_path();
     let path = build.lock_path();
-    let what = format!("rawr's env build directory {}", directory.display());
+    let what = format!("rawr's shared build directory {}", directory.display());
     let mut say = Some(say);
     loop {
         fs::create_dir_all(directory)?;

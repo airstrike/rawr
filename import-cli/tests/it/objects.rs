@@ -134,7 +134,7 @@ fn a_borrowed_local_for_a_static_object_field_does_not_live_long_enough() {
     assert!(
         stderr.contains("error[E0597]: `side` does not live long enough")
             && stderr.contains("main.rs:5:29")
-            && !stderr.contains("building your program")
+            && !stderr.contains("building the program")
             && !stderr.contains("Runtime error"),
         "{stderr}"
     );
@@ -159,7 +159,7 @@ fn a_borrowed_local_crate_value_for_a_static_object_field_does_not_live_long_eno
     assert!(
         stderr.contains("error[E0597]: `square` does not live long enough")
             && stderr.contains("main.rs:5:29")
-            && !stderr.contains("building your program")
+            && !stderr.contains("building the program")
             && !stderr.contains("Runtime error"),
         "{stderr}"
     );

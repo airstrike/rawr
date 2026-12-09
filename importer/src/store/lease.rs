@@ -579,7 +579,7 @@ fn with_file<T>(
             source,
         })?;
     let guard =
-        crate::blocking::Fixed::new(file, "the store", root).map_err(|source| Error::Io {
+        crate::blocking::Fixed::new(file, "the cache", root).map_err(|source| Error::Io {
             operation: label,
             path: path.to_path_buf(),
             source,

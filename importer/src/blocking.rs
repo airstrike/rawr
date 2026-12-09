@@ -436,14 +436,14 @@ mod tests {
             pid: 4242,
             project: "/work/app".into(),
         };
-        let shared = super::Wording::Rawr("rawr's shared extraction directory");
+        let shared = super::Wording::Rawr("rawr's shared check directory");
         assert_eq!(
             shared.message(Some(&builder)),
-            "    Waiting for rawr's shared extraction directory, used by process 4242 for /work/app"
+            "    Waiting for rawr's shared check directory, used by process 4242 for /work/app"
         );
         assert_eq!(
             shared.waiting(Some(&builder)),
-            "rawr's shared extraction directory, used by process 4242 for /work/app"
+            "rawr's shared check directory, used by process 4242 for /work/app"
         );
         let cargo = super::Wording::Cargo("build directory");
         assert_eq!(

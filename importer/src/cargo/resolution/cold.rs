@@ -148,7 +148,7 @@ impl Request {
             .workspace
             .require(&mut crate::input::workspace::Account::bounded(limits))?;
         let (bytes, environment) = build(&native, self, layout, environment, limits)?;
-        crate::progress::phase("reading the nightly check's outputs");
+        crate::progress::phase("reading type-check output");
         let (build, initial) = self.check_build(
             &bytes,
             environment,

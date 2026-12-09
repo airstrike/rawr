@@ -532,10 +532,10 @@ impl CommandKind {
             Self::Cargo(CargoAction::AuthoritativeBuild(_)) => {
                 Some((2, crate::progress::NIGHTLY_CHECK))
             }
-            Self::Cargo(CargoAction::Clean) => Some((2, "cleaning the dependencies' build")),
-            Self::Cargo(CargoAction::RunnerBuild(_)) => Some((3, "building your program")),
-            Self::Cargo(CargoAction::Metadata) => Some((1, "resolving dependencies with Cargo")),
-            Self::Cargo(CargoAction::UnitBuild(_)) => Some((1, "planning the dependencies' build")),
+            Self::Cargo(CargoAction::Clean) => Some((2, "cleaning stale packages")),
+            Self::Cargo(CargoAction::RunnerBuild(_)) => Some((3, "building the program")),
+            Self::Cargo(CargoAction::Metadata) => Some((1, "running cargo metadata")),
+            Self::Cargo(CargoAction::UnitBuild(_)) => Some((1, "planning the build")),
             _ => None,
         }
     }
@@ -545,11 +545,11 @@ impl CommandKind {
     /// API, rustc expanding a crate's macros.
     const fn progress_step(self) -> Option<&'static str> {
         match self {
-            Self::Preflight(_) => Some("identifying the toolchain"),
+            Self::Preflight(_) => Some("detecting the toolchain"),
             #[cfg(feature = "rustc-driver")]
-            Self::Probe => Some("probing the dependencies' API"),
+            Self::Probe => Some("extracting dependency APIs"),
             #[cfg(feature = "rustc-driver")]
-            Self::Expand => Some("expanding crate macros with rustc"),
+            Self::Expand => Some("expanding macros"),
             _ => None,
         }
     }
@@ -1118,7 +1118,7 @@ fn execute<O: Observation>(
         #[cfg(feature = "rustc-driver")]
         CommandKind::Probe => crate::progress::probe_ran(took),
         CommandKind::Cargo(CargoAction::RunnerBuild(_)) => {
-            crate::progress::stage(4, "starting your program");
+            crate::progress::stage(4, "starting the program");
         }
         _ => {}
     }

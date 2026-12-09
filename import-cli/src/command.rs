@@ -235,7 +235,7 @@ fn program(
         let cargo = rawr_cli::cargo::begin(&graph);
         rawr_import::progress::begin_phases();
         let checked = owner::check(&target, Some(graph), &Plain::PROGRAM);
-        rawr_import::progress::phase("waiting for Cargo's check of your crate");
+        rawr_import::progress::phase("waiting for cargo check");
         let cargo = cargo.map(rawr_cli::cargo::Pending::finish);
         rawr_import::progress::finish(checked.is_ok());
         if rawr_cli::cells::verbose() {

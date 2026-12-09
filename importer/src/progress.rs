@@ -303,17 +303,18 @@ impl Task {
 /// name; a check's short phase names read as words here.
 fn step_name(step: &'static str) -> &'static str {
     match step {
-        "reading API" => "loading the dependencies' API",
-        "classifying" => "classifying the API",
+        "reading API" => "reading dependency APIs",
+        "classifying" => "classifying API items",
         "generating" => "generating bindings",
-        "checking" => "checking your code",
+        "checking" => "checking the program",
+        EXTRACTING => NIGHTLY_CHECK,
         other => other,
     }
 }
 
 /// The step of a launch's own sequence that the nightly's check of the
 /// dependencies is, whose unit graph counts its total ([`plan`]).
-pub(crate) const NIGHTLY_CHECK: &str = "checking the dependencies with the nightly";
+pub(crate) const NIGHTLY_CHECK: &str = "type-checking dependencies";
 
 /// The phase whose line counts Cargo's finished units.
 const EXTRACTING: &str = "extracting";
@@ -2318,11 +2319,11 @@ struct Member {
 
 /// The group of the program's check: its own step, and the steps the
 /// check names `checking › …`.
-const CHECKING: &str = "checking your code";
+const CHECKING: &str = "checking the program";
 /// The group of the steps that resolve the dependencies.
-const RESOLVING: &str = "resolving your dependencies";
+const RESOLVING: &str = "resolving dependencies";
 /// The group of the steps that read the dependencies' API.
-const IMPORTING: &str = "importing the dependencies' API";
+const IMPORTING: &str = "importing dependencies";
 
 /// The group the launch's own step `step` nests under, if any.
 fn member(step: &'static str) -> Option<Member> {
@@ -2339,29 +2340,29 @@ fn member(step: &'static str) -> Option<Member> {
         });
     }
     let group = match step {
-        "identifying the toolchain"
-        | "capturing the resolution's context"
-        | "opening the resolution's store"
-        | "capturing the request's authority"
-        | "recalling the remembered resolution"
-        | "looking up the stored resolution"
-        | "replaying the stored resolution"
-        | "resolving dependencies with Cargo"
-        | "planning the dependencies' build"
-        | "cleaning the dependencies' build"
-        | "preparing the resolution's harness"
-        | "sealing the resolution's bundle"
-        | "reading the resolution's records" => RESOLVING,
+        "detecting the toolchain"
+        | "reading Cargo configuration"
+        | "opening the cache"
+        | "reading the build environment"
+        | "checking for changes"
+        | "searching the cache"
+        | "restoring the cached resolution"
+        | "running cargo metadata"
+        | "planning the build"
+        | "cleaning stale packages"
+        | "preparing the workspace"
+        | "saving the resolution"
+        | "reading the resolution" => RESOLVING,
         NIGHTLY_CHECK
-        | "replaying the crates' shared bindings"
-        | "preparing the dependencies' nightly check"
-        | "reading the nightly check's outputs"
-        | "probing the dependencies' API"
-        | "expanding crate macros with rustc"
-        | "loading the dependencies' API"
-        | "acquiring the crates' facts"
-        | "classifying the API"
-        | "replaying the classification"
+        | "loading cached bindings"
+        | "preparing the type-check"
+        | "reading type-check output"
+        | "extracting dependency APIs"
+        | "expanding macros"
+        | "reading dependency APIs"
+        | "indexing crate items"
+        | "classifying API items"
+        | "reusing the classification"
         | "generating bindings" => IMPORTING,
         _ => return None,
     };
@@ -2955,7 +2956,7 @@ impl Printer {
             return;
         }
         let count = (phase == EXTRACTING).then_some((self.line.extracted, self.line.units));
-        let line = render_phase(phase, count, &Style::terminal());
+        let line = render_phase(step_name(phase), count, &Style::terminal());
         self.write(&format!("\r\x1b[2K{line}"));
         self.line.drawn = 1;
     }
@@ -3405,16 +3406,16 @@ mod tests {
     fn a_check_phase_line_names_the_phase_and_its_finished_units() {
         assert_eq!(render_phase("resolving", None, &WIDE), "rawr > resolving");
         assert_eq!(
-            render_phase(EXTRACTING, Some((12, Some(340))), &WIDE),
-            "rawr > extracting  12 of 340"
+            render_phase(step_name(EXTRACTING), Some((12, Some(340))), &WIDE),
+            "rawr > type-checking dependencies  12 of 340"
         );
         assert_eq!(
-            render_phase(EXTRACTING, Some((400, Some(340))), &WIDE),
-            "rawr > extracting  340 of 340"
+            render_phase(step_name(EXTRACTING), Some((400, Some(340))), &WIDE),
+            "rawr > type-checking dependencies  340 of 340"
         );
         assert_eq!(
-            render_phase(EXTRACTING, Some((7, None)), &WIDE),
-            "rawr > extracting  7"
+            render_phase(step_name(EXTRACTING), Some((7, None)), &WIDE),
+            "rawr > type-checking dependencies  7"
         );
         let narrow = Style {
             width: Some(12),
@@ -3458,11 +3459,11 @@ mod tests {
         }
     }
 
-    const LOADING: &str = "loading your program";
-    const RESOLVING: &str = "resolving dependencies with Cargo";
+    const LOADING: &str = "loading the program";
+    const RESOLVING: &str = "running cargo metadata";
     const RESOLVING_GROUP: &str = super::RESOLVING;
-    const BUILDING: &str = "building your program";
-    const STARTING: &str = "starting your program";
+    const BUILDING: &str = "building the program";
+    const STARTING: &str = "starting the program";
 
     fn launch(previous: Option<[usize; 4]>) -> (State, Instant) {
         let now = Instant::now();
@@ -3554,12 +3555,12 @@ mod tests {
         // compiled longest of the rest.
         assert_eq!(
             line(&state),
-            "rawr ⠹ building your program · 3 of about 340 crates · iced_wgpu · 3m12.0s"
+            "rawr ⠹ building the program · 3 of about 340 crates · iced_wgpu · 3m12.0s"
         );
         hear(&mut state, &[], &[DEP_ONE], at);
         assert_eq!(
             line(&state),
-            "rawr ⠹ building your program · 4 of about 340 crates · iced_wgpu · 3m12.0s"
+            "rawr ⠹ building the program · 4 of about 340 crates · iced_wgpu · 3m12.0s"
         );
 
         // The unit graph's count is the total, said as it is.
@@ -3572,12 +3573,12 @@ mod tests {
             state
                 .status(now + Duration::from_secs(9), Clock::Seconds)
                 .plain(" · "),
-            "checking the dependencies with the nightly · 212 of 340 crates · iced_wgpu · 9.0s"
+            "type-checking dependencies · 212 of 340 crates · iced_wgpu · 9.0s"
         );
         let plain = render(&state.status(now, Clock::Seconds), 0, &Style::PLAIN);
         assert_eq!(
             plain,
-            "rawr > checking the dependencies with the nightly - 212 of 340 crates - iced_wgpu - 0.0s"
+            "rawr > type-checking dependencies - 212 of 340 crates - iced_wgpu - 0.0s"
         );
     }
 
@@ -3598,16 +3599,16 @@ mod tests {
         };
         assert_eq!(
             at(2, Clock::Seconds),
-            "building your program · 1 of about 340 crates · iced_wgpu · 2m30.0s"
+            "building the program · 1 of about 340 crates · iced_wgpu · 2m30.0s"
         );
         assert_eq!(
             at(22, Clock::Seconds),
-            "building your program · 1 of about 340 crates · iced_wgpu · 22m30.0s"
+            "building the program · 1 of about 340 crates · iced_wgpu · 22m30.0s"
         );
         // An observer hears the same text, once a minute while it stalls.
         assert_eq!(
             at(22, Clock::Minutes),
-            "building your program · 1 of about 340 crates · iced_wgpu · 22m"
+            "building the program · 1 of about 340 crates · iced_wgpu · 22m"
         );
         assert_eq!(
             state
@@ -3619,7 +3620,7 @@ mod tests {
             state
                 .status(now + Duration::from_secs(20), Clock::Minutes)
                 .plain(" · "),
-            "building your program · 1 of about 340 crates · iced_wgpu"
+            "building the program · 1 of about 340 crates · iced_wgpu"
         );
     }
 
@@ -3640,24 +3641,24 @@ mod tests {
         let later = blocked + Duration::from_secs(240);
         assert_eq!(
             render(&state.status(later, Clock::Seconds), 0, &WIDE),
-            "rawr ⠋ building your program · waiting for another cargo to release target-textfix · 4m00.0s"
+            "rawr ⠋ building the program · waiting for another cargo to release target-textfix · 4m00.0s"
         );
         assert_eq!(
             state.status(later, Clock::Minutes).plain(" · "),
-            "building your program · waiting for another cargo to release target-textfix · 4m"
+            "building the program · waiting for another cargo to release target-textfix · 4m"
         );
         // Once Cargo has the lock, it compiles, and the line says so.
         hear(&mut state, &[COMPILING_WGPU], &[], later);
         assert_eq!(
             state.status(later, Clock::Seconds).plain(" · "),
-            "building your program · 0 of about 340 crates · iced_wgpu · 4m30.0s"
+            "building the program · 0 of about 340 crates · iced_wgpu · 4m30.0s"
         );
         // A wait that ends with the child, every unit fresh, is over too.
         hear(&mut state, &[BLOCKING], &[], later);
         state.hear(Said::Ended, later);
         assert_eq!(
             state.status(later, Clock::Seconds).plain(" · "),
-            "building your program · 4m30.0s"
+            "building the program · 4m30.0s"
         );
     }
 
@@ -3717,7 +3718,7 @@ mod tests {
 
     #[test]
     fn each_task_has_a_row_with_its_own_time_and_crates_and_a_done_group_has_one() {
-        const RUNTIME: &str = "compiling rawr's runtime";
+        const RUNTIME: &str = "compiling the runtime";
         let (mut state, now) = launch(None);
         state.project = "try".into();
         let at = |secs| now + Duration::from_secs(secs);
@@ -3743,7 +3744,7 @@ mod tests {
             .map(|row| (row.depth, row.mark == Mark::Running, row.parts.plain(" · ")))
             .collect::<Vec<_>>();
         // The width counts the groups' sub-steps, shown or not.
-        let name = |name: &str| format!("{name:<44}");
+        let name = |name: &str| format!("{name:<28}");
         assert_eq!(block.header.plain(" · "), "preparing try · 1m12.0s");
         assert_eq!(
             lines,
@@ -3765,7 +3766,7 @@ mod tests {
         );
         assert_eq!(
             state.status(at(72), Clock::Seconds).plain(" · "),
-            "checking your code · 1m12.0s"
+            "checking the program · 1m12.0s"
         );
         state.end_alongside(RUNTIME, at(80));
         // A launch that prepares again goes on with the steps it ran.
@@ -3773,26 +3774,26 @@ mod tests {
         state.advance(4, STARTING, at(86));
         assert_eq!(
             state.report(at(90)).line(),
-            "rawr: ready in 1m30.0s: loading your program 4.0s, \
-             importing the dependencies' API 58.0s, checking your code 23.0s, \
-             resolving your dependencies 1.0s, starting your program 4.0s; \
-             alongside, compiling rawr's runtime 1m19.0s"
+            "rawr: ready in 1m30.0s: loading the program 4.0s, \
+             importing dependencies 58.0s, checking the program 23.0s, \
+             resolving dependencies 1.0s, starting the program 4.0s; \
+             alongside, compiling the runtime 1m19.0s"
         );
     }
 
     #[test]
     fn a_running_group_shows_its_sub_steps_and_the_report_is_the_finished_tree() {
-        const RUNTIME: &str = "compiling rawr's runtime";
+        const RUNTIME: &str = "compiling the runtime";
         let (mut state, now) = launch(None);
         state.project = "rawr-try".into();
         let at = |millis| now + Duration::from_millis(millis);
         state.begin_alongside(RUNTIME, RUNTIME, at(0));
         for (millis, step) in [
-            (100, "reading what your program demands"),
-            (300, "building the import request"),
-            (400, "capturing the resolution's context"),
-            (500, "opening the resolution's store"),
-            (600, "looking up the stored resolution"),
+            (100, "collecting imports"),
+            (300, "planning imports"),
+            (400, "reading Cargo configuration"),
+            (500, "opening the cache"),
+            (600, "searching the cache"),
         ] {
             state.name_step(step, at(millis));
         }
@@ -3809,31 +3810,31 @@ mod tests {
             frame(&state, 2_000),
             [
                 "rawr ⠏ preparing rawr-try · 2.0s",
-                "  ✓ loading your program                 ·     0.1s",
-                "  ⠏ compiling rawr's runtime             ·     2.0s · 3 crates · syn",
-                "  ✓ reading what your program demands    ·     0.2s",
-                "  ✓ building the import request          ·     0.1s",
-                "  ⠏ resolving your dependencies          ·     1.6s",
-                "    ⠏ looking up the stored resolution   ·     1.4s",
+                "  ✓ loading the program           ·     0.1s",
+                "  ⠏ compiling the runtime         ·     2.0s · 3 crates · syn",
+                "  ✓ collecting imports            ·     0.2s",
+                "  ✓ planning imports              ·     0.1s",
+                "  ⠏ resolving dependencies        ·     1.6s",
+                "    ⠏ searching the cache         ·     1.4s",
             ]
         );
-        state.name_step("replaying the crates' shared bindings", at(2_600));
+        state.name_step("loading cached bindings", at(2_600));
         // Done, the group is one row with its total; the next one runs.
         assert_eq!(
             frame(&state, 5_000),
             [
                 "rawr ⠏ preparing rawr-try · 5.0s",
-                "  ✓ loading your program                    ·     0.1s",
-                "  ⠏ compiling rawr's runtime                ·     5.0s · 3 crates · syn",
-                "  ✓ reading what your program demands       ·     0.2s",
-                "  ✓ building the import request             ·     0.1s",
-                "  ✓ resolving your dependencies             ·     2.2s",
-                "  ⠏ importing the dependencies' API         ·     2.4s",
-                "    ⠏ replaying the crates' shared bindings ·     2.4s",
+                "  ✓ loading the program           ·     0.1s",
+                "  ⠏ compiling the runtime         ·     5.0s · 3 crates · syn",
+                "  ✓ collecting imports            ·     0.2s",
+                "  ✓ planning imports              ·     0.1s",
+                "  ✓ resolving dependencies        ·     2.2s",
+                "  ⠏ importing dependencies        ·     2.4s",
+                "    ⠏ loading cached bindings     ·     2.4s",
             ]
         );
         state.end_alongside(RUNTIME, at(10_000));
-        state.advance(3, "generating your program's runner", at(12_000));
+        state.advance(3, "generating the runner", at(12_000));
         state.advance(3, BUILDING, at(15_000));
         hear(&mut state, &[], &[SERDE, DEP_ONE], at(16_000));
         state.advance(4, STARTING, at(20_000));
@@ -3842,20 +3843,20 @@ mod tests {
             render_report(&report, &WIDE),
             [
                 "rawr ready in 21.0s",
-                "  ✓ resolving your dependencies      ·     2.2s",
-                "  ✓ importing the dependencies' API  ·     9.4s",
-                "  ✓ generating your program's runner ·     3.0s",
-                "  ✓ building your program            ·     5.0s · 2 crates",
-                "  ✓ starting your program            ·     1.0s",
-                "  ✓ compiling rawr's runtime         ·    10.0s · 3 crates",
+                "  ✓ resolving dependencies ·     2.2s",
+                "  ✓ importing dependencies ·     9.4s",
+                "  ✓ generating the runner  ·     3.0s",
+                "  ✓ building the program   ·     5.0s · 2 crates",
+                "  ✓ starting the program   ·     1.0s",
+                "  ✓ compiling the runtime  ·    10.0s · 3 crates",
             ]
         );
         assert_eq!(
             report.line(),
-            "rawr: ready in 21.0s: resolving your dependencies 2.2s, \
-             importing the dependencies' API 9.4s, generating your program's runner 3.0s, \
-             building your program 5.0s, starting your program 1.0s; \
-             alongside, compiling rawr's runtime 10.0s"
+            "rawr: ready in 21.0s: resolving dependencies 2.2s, \
+             importing dependencies 9.4s, generating the runner 3.0s, \
+             building the program 5.0s, starting the program 1.0s; \
+             alongside, compiling the runtime 10.0s"
         );
     }
 
@@ -3874,14 +3875,14 @@ mod tests {
         };
         let after = |millis| at + Duration::from_millis(millis);
         for (millis, step) in [
-            (100, "reading what your program demands"),
-            (300, "building the import request"),
-            (400, "looking up the stored resolution"),
+            (100, "collecting imports"),
+            (300, "planning imports"),
+            (400, "searching the cache"),
         ] {
             state.name_step(step, after(millis));
         }
         let wait = Said::Waits {
-            what: "the store".into(),
+            what: "the cache".into(),
             place: Some(PathBuf::from(STORE)),
         };
         state.hear(wait, after(500));
@@ -3893,7 +3894,7 @@ mod tests {
         let now = Instant::now();
         let mut state = blocked_on_the_store(now);
         let at = |millis| now + Duration::from_millis(millis);
-        let name = |depth: usize, name: &str| format!("{name:<width$}", width = 34 - depth * 2);
+        let name = |depth: usize, name: &str| format!("{name:<width$}", width = 22 - depth * 2);
         // The step worked 0.1 s and has waited 70 s: its row and its group's
         // say 0.1 s, the wait apart, and only the header's clock counts it.
         assert_eq!(
@@ -3901,49 +3902,46 @@ mod tests {
             [
                 "rawr ⠏ preparing rawr-try · 1m10.5s".to_owned(),
                 format!("  ✓ {} ·     0.1s", name(0, LOADING)),
-                format!(
-                    "  ✓ {} ·     0.2s",
-                    name(0, "reading what your program demands")
-                ),
-                format!("  ✓ {} ·     0.1s", name(0, "building the import request")),
+                format!("  ✓ {} ·     0.2s", name(0, "collecting imports")),
+                format!("  ✓ {} ·     0.1s", name(0, "planning imports")),
                 format!("  ⠏ {} ·     0.1s", name(0, RESOLVING_GROUP)),
                 format!(
-                    "    ⠏ {} ·     0.1s · waiting 1m10.0s for the store",
-                    name(1, "looking up the stored resolution")
+                    "    ⠏ {} ·     0.1s · waiting 1m10.0s for the cache",
+                    name(1, "searching the cache")
                 ),
             ]
         );
         assert_eq!(
             state.status(at(70_500), Clock::Seconds).plain(" · "),
-            "looking up the stored resolution · waiting for the store · 1m10.0s"
+            "searching the cache · waiting for the cache · 1m10.0s"
         );
         // Another project's store is named, from the home directory.
         let other = Wait {
-            what: "the store".into(),
+            what: "the cache".into(),
             place: Some(PathBuf::from("/Users/a/other/target/rawr/store")),
             since: now,
         };
         assert_eq!(
             state.places.said(&other),
-            "the store at ~/other/target/rawr/store"
+            "the cache at ~/other/target/rawr/store"
         );
         // The wait ends; the step works 0.1 s more and the next 0.4 s.
         state.hear(Said::Moved, at(70_500));
-        state.name_step("replaying the stored resolution", at(70_600));
+        state.name_step("restoring the cached resolution", at(70_600));
         state.advance(4, STARTING, at(71_000));
         let report = state.report(at(71_500));
         assert_eq!(
             render_report(&report, &WIDE),
             [
                 "rawr ready in 1.5s · waited 1m10.0s".to_owned(),
-                format!("  ✓ {} ·     0.6s", "resolving your dependencies"),
-                format!("  ✓ {}       ·     0.5s", STARTING),
+                format!("  ✓ {} ·     0.6s", "resolving dependencies"),
+                format!("  ✓ {}   ·     0.5s", STARTING),
             ]
         );
         assert_eq!(
             report.line(),
-            "rawr: ready in 1.5s, waited 1m10.0s: resolving your dependencies 0.6s, \
-             starting your program 0.5s"
+            "rawr: ready in 1.5s, waited 1m10.0s: resolving dependencies 0.6s, \
+             starting the program 0.5s"
         );
     }
 
@@ -3980,19 +3978,16 @@ mod tests {
         printer.draw();
         assert!(printer.line.drawn > 1, "the block is up");
         printer.leave(Ending::Interrupted, began + Duration::from_millis(71_700));
-        let name = |depth: usize, name: &str| format!("{name:<width$}", width = 34 - depth * 2);
+        let name = |depth: usize, name: &str| format!("{name:<width$}", width = 22 - depth * 2);
         let frame = [
             "rawr ✗ preparing rawr-try · 1m11.7s".to_owned(),
             format!("  ✓ {} ·     0.1s", name(0, LOADING)),
-            format!(
-                "  ✓ {} ·     0.2s",
-                name(0, "reading what your program demands")
-            ),
-            format!("  ✓ {} ·     0.1s", name(0, "building the import request")),
+            format!("  ✓ {} ·     0.2s", name(0, "collecting imports")),
+            format!("  ✓ {} ·     0.1s", name(0, "planning imports")),
             format!("  ✗ {} ·     0.1s", name(0, RESOLVING_GROUP)),
             format!(
-                "    ✗ {} ·     0.1s · waiting 1m11.2s for the store · interrupted",
-                name(1, "looking up the stored resolution")
+                "    ✗ {} ·     0.1s · waiting 1m11.2s for the cache · interrupted",
+                name(1, "searching the cache")
             ),
         ];
         // The frame drawn last is cleared once, and the stopped frame takes
@@ -4014,10 +4009,10 @@ mod tests {
     #[test]
     fn the_checks_own_steps_nest_under_it() {
         assert_eq!(
-            member("checking › lowering your program"),
+            member("checking › lowering the program"),
             Some(Member {
                 group: CHECKING,
-                sub: Some("lowering your program"),
+                sub: Some("lowering the program"),
             })
         );
         assert_eq!(
@@ -4035,7 +4030,7 @@ mod tests {
         let (mut state, now) = launch(None);
         assert_eq!(state.label(), Some(LOADING));
         state.name_step("reading API", now);
-        assert_eq!(state.label(), Some("loading the dependencies' API"));
+        assert_eq!(state.label(), Some("reading dependency APIs"));
         state.advance(3, BUILDING, now);
         assert_eq!(state.label(), Some(BUILDING));
         // An earlier stage's work names its own step in the stage the
@@ -4049,7 +4044,7 @@ mod tests {
             names,
             [
                 LOADING,
-                "loading the dependencies' API",
+                "reading dependency APIs",
                 BUILDING,
                 RESOLVING,
                 STARTING

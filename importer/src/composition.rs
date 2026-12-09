@@ -427,7 +427,7 @@ where
                 let (facade_recipe, facade_outcome, parts) = match facade {
                     Some(prepared) => prepared,
                     None => {
-                        crate::progress::phase("replaying the classification");
+                        crate::progress::phase("reusing the classification");
                         let parts = match replay(
                             classification.as_deref_mut(),
                             &generic,
@@ -474,7 +474,7 @@ where
                 let (checked_recipe, checked_outcome, profile_parts) = match prepared_checked {
                     Some(prepared) => prepared,
                     None => {
-                        crate::progress::phase("looking up the program's check");
+                        crate::progress::phase("looking up the cached check");
                         let profile_parts = profile
                             .value()
                             .owned(adapter.identity(), adapter.version(), graph.graph())

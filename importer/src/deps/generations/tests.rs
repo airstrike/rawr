@@ -131,7 +131,7 @@ fn a_wait_names_the_env_build_directory_and_its_holder() {
     assert_eq!(
         message,
         format!(
-            "    Waiting for rawr's env build directory {}, used by process {} for {}",
+            "    Waiting for rawr's shared build directory {}, used by process {} for {}",
             build.as_path().display(),
             std::process::id(),
             root.join("first").display()

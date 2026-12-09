@@ -258,7 +258,7 @@ impl super::Compiler<'_> {
             steps.push((name, step.elapsed()));
             step = rawr_runtime::Instant::now();
         };
-        begin_step("checking › loading your program");
+        begin_step("checking › loading sources");
         snapshot
             .revalidate()
             .map_err(Error::from)
@@ -285,7 +285,7 @@ impl super::Compiler<'_> {
             return Err(super::Error::import(Error::RecordsChanged));
         }
         took("loading");
-        begin_step("checking › installing the crates' facades");
+        begin_step("checking › loading dependency APIs");
         // The program's own items as loaded, before any expansion, and what
         // each source's failures are kept by, whose records keep what its
         // rounds find (D1120.2, D1140).
@@ -322,7 +322,7 @@ impl super::Compiler<'_> {
             .installed(contract, applications, &mut allocation, kept.as_deref_mut())
             .map_err(super::Error::import)?;
         took("installing");
-        begin_step("checking › resolving your program");
+        begin_step("checking › resolving names");
         // A dependency's macro called where an item goes expands first,
         // its items laid out after their source's text.
         let expanded = graph.expand_crate_macros(&registry);
@@ -552,7 +552,7 @@ impl super::Compiler<'_> {
             }
         };
         took("resolving");
-        begin_step("checking › lowering your program");
+        begin_step("checking › lowering the program");
         // rustc resolves each macro a `use` binds by name with the calls the
         // pass finds, in one driver run (#2155).
         let unresolved =
@@ -804,7 +804,7 @@ impl super::Compiler<'_> {
             }
         };
         took("lowering");
-        begin_step("checking › requiring its crate uses");
+        begin_step("checking › recording crate uses");
         // Each prepared binding that bound nothing is kept beside the
         // configuration's refusals, with why (#2698): its item is in no
         // runner, and a save that misses it can say so.
