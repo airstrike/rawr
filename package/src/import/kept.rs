@@ -24,6 +24,9 @@ pub struct Kept {
     /// The files its checks keep each install in, for a check in a later
     /// process against the same API (#2735).
     saved: Option<super::saved::Saved>,
+    /// The project's directory its checks keep what they lower and read
+    /// in, for a check in a later process (#2736).
+    lowered_in: Option<std::path::PathBuf>,
 }
 
 /// One registry with a contract's facades installed.
@@ -110,6 +113,22 @@ impl Kept {
         {
             self.saved = Some(super::saved::Saved::new(directory));
         }
+    }
+
+    /// Keep what its checks lower and read in `directory`, the project's:
+    /// each body's lowering, each reading and the interfaces they were
+    /// made in, where a check in a later process reuses each whose key and
+    /// reads are as they were, so a launch after an edit reads again only
+    /// what the edit changed (#2736).
+    #[doc(hidden)]
+    pub fn keep_lowerings_in(&mut self, directory: std::path::PathBuf) {
+        if self.lowered_in.as_ref() == Some(&directory) {
+            return;
+        }
+        let mut disk = rawr_lower::Disk::new(directory.clone(), super::BUILD);
+        disk.collect_later();
+        self.lowerings.store(disk);
+        self.lowered_in = Some(directory);
     }
 
     /// The files its checks keep each install in, once it keeps them.

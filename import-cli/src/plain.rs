@@ -1268,6 +1268,13 @@ fn prepare_round(
                     &rawr,
                     rawr_import::bindings::format::Kept::Installs,
                 ));
+                // So is what its checks lowered and read, which a launch
+                // after an edit reuses for what the edit didn't change
+                // (#2736).
+                checked.keep_lowerings_in(rawr_import::bindings::format::project(
+                    &rawr,
+                    rawr_import::bindings::format::Kept::Checked,
+                ));
                 // A crate generic use the session's runner doesn't hold
                 // runs from source rather than building another (D1120.2).
                 checked.hold_runner(running.clone());

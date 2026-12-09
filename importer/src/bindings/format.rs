@@ -59,10 +59,13 @@ pub enum Kept {
     /// The crates' facades a check installed, each by the contract it
     /// installed (#2735).
     Installs,
+    /// What the program's checks lowered and read: each body's lowering,
+    /// each reading and the interfaces they were made in (#2736).
+    Checked,
 }
 
 impl Kept {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Bindings,
         Self::Staged,
         Self::Inventories,
@@ -70,6 +73,7 @@ impl Kept {
         Self::Memo,
         Self::Classified,
         Self::Installs,
+        Self::Checked,
     ];
 
     const fn name(self) -> &'static str {
@@ -81,6 +85,7 @@ impl Kept {
             Self::Memo => "api-memo",
             Self::Classified => CLASSIFIED,
             Self::Installs => "installs",
+            Self::Checked => "checked",
         }
     }
 }
@@ -529,6 +534,7 @@ mod tests {
             (Kept::Extraction, "extraction"),
             (Kept::Memo, "api-memo"),
             (Kept::Installs, "installs"),
+            (Kept::Checked, "checked"),
         ] {
             assert_eq!(super::project(&rawr, kept), root.join(name));
         }
