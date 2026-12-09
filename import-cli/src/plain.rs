@@ -196,6 +196,8 @@ fn demand_more(
     let probing = misses
         .iter()
         .any(|(_, _, owner)| owner.is_some_and(|owner| !missed_type(owner)));
+    // The source's method names, read once for every miss of the pass.
+    let mut methods = None;
     for &(path, through_alias, owner) in &misses {
         if owner.is_some_and(missed_type) && !probing {
             continue;
@@ -211,8 +213,8 @@ fn demand_more(
             && crate::from_demand(owner, through_alias, request_demand, graph)
         {
             crate_demand.extend(
-                graph
-                    .rust_method_names()
+                methods
+                    .get_or_insert_with(|| graph.rust_method_names())
                     .iter()
                     .map(|name| &**name)
                     .chain(["deref", "deref_mut"])
