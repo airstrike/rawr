@@ -69,6 +69,11 @@ pub struct Disk {
     /// The identity of the native carrier of the compile these files
     /// serve, `None` for a compile with no carrier: a file may name it.
     carrier: Option<[u8; 32]>,
+    /// The registry the compile these files serve runs against, when it
+    /// isn't its engine's: a check installs the crates' facades in a
+    /// registry of its own, whose facades and types a file may name
+    /// (#2736).
+    host: Option<rawr_runtime::Shared<rawr_runtime::host::Registry>>,
     /// What writes the files a compile hands off (`Disk::write_later`),
     /// once one is handed off.
     writer: Option<Writer>,
@@ -151,6 +156,7 @@ impl Disk {
             stamp: stamp.finalize().into(),
             known: None,
             carrier: None,
+            host: None,
             writer: None,
             listed: std::collections::HashSet::new(),
         }
@@ -215,6 +221,19 @@ impl Disk {
     pub(super) fn serve(&mut self, carrier: Option<[u8; 32]>) {
         if self.carrier != carrier {
             self.carrier = carrier;
+            self.known = None;
+        }
+    }
+
+    /// Serve a compile against `host`, the registry its facades are
+    /// installed in: what a file may name is found in it from now on.
+    pub(super) fn serve_over(&mut self, host: &rawr_runtime::Shared<rawr_runtime::host::Registry>) {
+        if self
+            .host
+            .as_ref()
+            .is_none_or(|held| !rawr_runtime::Shared::ptr_eq(held, host))
+        {
+            self.host = Some(rawr_runtime::Shared::clone(host));
             self.known = None;
         }
     }
@@ -353,9 +372,13 @@ impl Disk {
         {
             return known.clone();
         }
+        let registry = self
+            .host
+            .as_deref()
+            .unwrap_or_else(|| engine.host_registry());
         let known = Known::new(
-            super::ty::Ty::native_type_ids().chain(engine.host_registry().linked()),
-            engine.host_registry().facades(),
+            super::ty::Ty::native_type_ids().chain(registry.linked()),
+            registry.facades(),
             self.carrier,
         );
         self.known = Some((registered, known.clone()));
@@ -363,15 +386,16 @@ impl Disk {
     }
 
     /// Run `read`, which writes or reads a kept value in memory, naming
-    /// what a file of a compile against `carrier` names (`known`).
+    /// what a file of a compile against `registry` and `carrier` names
+    /// (`known`).
     pub(super) fn in_memory<T>(
-        engine: &Engine,
+        registry: &rawr_runtime::host::Registry,
         carrier: Option<[u8; 32]>,
         read: impl FnOnce() -> T,
     ) -> T {
         Known::new(
-            super::ty::Ty::native_type_ids().chain(engine.host_registry().linked()),
-            engine.host_registry().facades(),
+            super::ty::Ty::native_type_ids().chain(registry.linked()),
+            registry.facades(),
             carrier,
         )
         .within(|| written::whole(read))

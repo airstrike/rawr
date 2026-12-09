@@ -28,7 +28,7 @@ use crate::models::Models;
 use rawr_resolve::Program;
 use rawr_runtime::program::source;
 use rawr_runtime::types::position::{self, Edited};
-use rawr_runtime::{host, resolved, Engine, Position, Span};
+use rawr_runtime::{host, resolved, Position, Span};
 use sha2::{Digest as _, Sha256};
 
 /// How a compile's reveal found what it found (#2698).
@@ -277,7 +277,7 @@ impl Replay {
         &self,
         (was, outside): &(Found, Outside),
         (source, lines): (source::Id, Option<(u16, u16)>),
-        (engine, carrier): (&Engine, Option<[u8; 32]>),
+        (registry, carrier): (&host::Registry, Option<[u8; 32]>),
     ) -> Option<Found> {
         let (first, last) = lines?;
         let edits = self
@@ -291,7 +291,7 @@ impl Replay {
             return None;
         }
         let bytes = rawr_import_vocabulary::written::whole(|| rmp_serde::to_vec(was)).ok()?;
-        let (moved, outside) = crate::disk::Disk::in_memory(engine, carrier, || {
+        let (moved, outside) = crate::disk::Disk::in_memory(registry, carrier, || {
             position::edited(first..=last, &edits, || {
                 rmp_serde::from_slice::<Found>(&bytes).ok()
             })

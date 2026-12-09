@@ -1383,7 +1383,9 @@ fn a_body_that_grows_by_a_line_keeps_the_bodies_after_it_at_their_new_lines() {
 /// What a check of `snapshot`'s program on `engine` finds, lent `kept`,
 /// as an owner's check lends its compiler's lowerings (`import::Kept`):
 /// the instances its reveal finds, then the crates' uses its bodies make
-/// and those the prepared set gives.
+/// and those the prepared set gives. It lowers on an engine of its own
+/// against `engine`'s registry, as a check lowers against the registry it
+/// installed the crates' facades in, apart from its engine's.
 fn checked(
     engine: &Engine,
     kept: Option<&mut rawr_lower::Lowerings>,
@@ -1400,6 +1402,8 @@ fn checked(
     let program =
         crate::resolution::resolve_captured(graph, engine.host_registry(), native).unwrap();
     let host = engine.host_registry().share();
+    let checker = Engine::new();
+    let engine = &checker;
     let mut kept = kept.map(|kept| kept.lend(None));
     let revealed = rawr_lower::Revealed::sourcing(
         engine,

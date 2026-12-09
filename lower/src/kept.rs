@@ -498,7 +498,7 @@ impl Kept {
     /// have moved otherwise.
     fn moved(
         &self,
-        (engine, carrier): (&Engine, Option<[u8; 32]>),
+        (registry, carrier): (&host::Registry, Option<[u8; 32]>),
         lines: (u16, u16),
     ) -> Result<Self, &'static str> {
         let Some(was) = self.lines else {
@@ -520,7 +520,7 @@ impl Kept {
         // and read back.
         let mut shell = self.copied();
         shell.reached = Lookups::default();
-        let (moved, outside) = Disk::in_memory(engine, carrier, || {
+        let (moved, outside) = Disk::in_memory(registry, carrier, || {
             let bytes = rmp_serde::to_vec(&shell).ok()?;
             Some(rawr_runtime::types::position::shifted(
                 was.0..=was.1,
@@ -775,7 +775,7 @@ impl Scanned {
     /// place outside the body, which the save may have moved otherwise.
     fn moved(
         &self,
-        (engine, carrier): (&Engine, Option<[u8; 32]>),
+        (registry, carrier): (&host::Registry, Option<[u8; 32]>),
         lines: Option<(u16, u16)>,
     ) -> Result<Self, &'static str> {
         let (Some(was), Some(lines)) = (self.lines, lines) else {
@@ -793,7 +793,7 @@ impl Scanned {
             return Err("an opaque output's place its code writes");
         }
         let by = i32::from(lines.0) - i32::from(was.0);
-        let (moved, outside) = Disk::in_memory(engine, carrier, || {
+        let (moved, outside) = Disk::in_memory(registry, carrier, || {
             let bytes = rmp_serde::to_vec(self).ok()?;
             Some(rawr_runtime::types::position::shifted(
                 was.0..=was.1,
@@ -867,6 +867,9 @@ pub struct Lowerings {
     /// The identity of the native carrier of the compile they are lent
     /// to, `None` for a compile with no carrier, as a check's.
     carrier: Option<[u8; 32]>,
+    /// The registry the compile they are lent to runs against, when it
+    /// isn't its engine's, as a check's (`over`).
+    host: Option<rawr_runtime::Shared<host::Registry>>,
     /// How many sources this compiler's compiles lowered rather than
     /// reusing what an earlier compile lowered.
     lowered: usize,
@@ -956,6 +959,7 @@ impl Lowerings {
             native: None,
             base: None,
             carrier: None,
+            host: None,
             lowered: 0,
             bodies: BTreeMap::new(),
             body_parts: BTreeMap::new(),
@@ -1048,6 +1052,26 @@ impl Lowerings {
             disk.serve(carrier);
         }
         self
+    }
+
+    /// Lend them to a compile against `host`, the registry its program's
+    /// facades are installed in: what their disks keep may name its
+    /// facades and types, as a check's that installs the crates' facades
+    /// in a registry of its own does (#2736).
+    pub(super) fn over(&mut self, host: &rawr_runtime::Shared<host::Registry>) {
+        self.host = Some(rawr_runtime::Shared::clone(host));
+        let disks = [self.disk.as_mut(), self.checks_disk.as_mut()];
+        for disk in disks.into_iter().flatten() {
+            disk.serve_over(host);
+        }
+    }
+
+    /// The registry the compile they are lent to runs against: `engine`'s
+    /// unless they were lent over another (`over`).
+    pub(super) fn registry(&self, engine: &Engine) -> rawr_runtime::Shared<host::Registry> {
+        self.host
+            .clone()
+            .unwrap_or_else(|| engine.host_registry().share())
     }
 
     /// Keep each lowering and reading in `disk` as well, where this
@@ -1479,7 +1503,8 @@ impl<'e> Readings<'e> {
                         Ok((found, outside)) => {
                             // What it found then, where a save that made
                             // a line of it longer or shorter put it.
-                            let place = (self.engine, self.lowerings.carrier);
+                            let registry = self.lowerings.registry(self.engine);
+                            let place = (&*registry, self.lowerings.carrier);
                             let lines = body.body.and_then(|read| read.lines());
                             let same = step.found().is_some_and(|was| {
                                 replay::same(&was.0, &found)
@@ -1571,7 +1596,8 @@ impl<'e> Readings<'e> {
                 }
             }
         }
-        let place = (self.engine, self.lowerings.carrier);
+        let registry = self.lowerings.registry(self.engine);
+        let place = (&*registry, self.lowerings.carrier);
         let found = self
             .kept
             .get_mut(&key)
@@ -2642,7 +2668,10 @@ impl<'e> Session<'e> {
             } else {
                 key.lines
                     .ok_or("where it is")
-                    .and_then(|lines| kept.moved((self.engine, self.lowerings.carrier), lines))
+                    .and_then(|lines| {
+                        let registry = self.lowerings.registry(self.engine);
+                        kept.moved((&*registry, self.lowerings.carrier), lines)
+                    })
                     .map(Some)
                     .map_err(str::to_owned)
             };
@@ -3987,15 +4016,15 @@ mod tests {
         let engine = rawr_runtime::Engine::new();
         let at = |line| Span::new(Position::new(line, 5), Position::new(line, 14));
         let moved = placed(at(5), Vec::new())
-            .moved((&engine, None), (6, 8))
+            .moved((engine.host_registry(), None), (6, 8))
             .unwrap_or_else(|why| panic!("the body moves: {why}"));
         assert_eq!(moved.lowered[0].locations[0].original, at(7));
         assert_eq!(moved.lines, Some((6, 8)));
         assert!(placed(at(2), Vec::new())
-            .moved((&engine, None), (6, 8))
+            .moved((engine.host_registry(), None), (6, 8))
             .is_err());
         assert!(placed(at(5), vec![super::Read::Place])
-            .moved((&engine, None), (6, 8))
+            .moved((engine.host_registry(), None), (6, 8))
             .is_err());
     }
 
