@@ -450,55 +450,31 @@ impl super::Compiler<'_> {
                 ) {
                     return Err(refused);
                 }
-                // An item of a module run from source that no seed
-                // includes and that fails to resolve is left out of the
-                // module's next text (D1152.4).
+                // What every failure of the pass grows of the crate code
+                // run from source, in one round, when the first grows: an
+                // item no seed includes left out (D1152.4), refused
+                // instances and unincluded items run from source (D1120.2,
+                // D1137.2) (D1156.4, D1189).
                 #[cfg(not(target_arch = "wasm32"))]
-                if let Some((module, name)) = unreached_item(
-                    &crate_source_records.origins,
-                    &crate_reached,
-                    &sources,
-                    failure.primary.index(),
-                    &failure.error,
-                ) && let Some(grew) = failed_item(&project, &crate_source_records, module, name)
-                {
-                    return Err(grew);
-                }
+                let growth = Growth {
+                    project: &project,
+                    records: &crate_source_records,
+                    sources: &sources,
+                    reached: &crate_reached,
+                    unincluded: &crate_unincluded,
+                    natives: &crate_natives,
+                    instances: crate_program
+                        .as_ref()
+                        .map(|program| (program, crate_indexes, &paths)),
+                };
                 #[cfg(not(target_arch = "wasm32"))]
-                if let Some(crate_program) = &crate_program {
-                    let refused = refused_instances(
-                        crate_program,
-                        crate_indexes,
-                        &failure.error,
-                        &paths,
-                        rawr_runtime::program::source::Id::from_index(failure.primary.index()),
-                    );
-                    if let Some(grew) =
-                        next_round(&project, &crate_source_records, &sources, &refused)
-                    {
-                        return Err(grew);
-                    }
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                if !at_resident_type(&failure.error)
-                    && let Some(grew) = unincluded_miss(&crate_unincluded, &failure.error)
-                        .or_else(|| {
-                            failed_natives(
-                                &crate_natives,
-                                &sources,
-                                failure.primary.index(),
-                                &failure.error,
-                            )
-                        })
-                        .and_then(|failed| {
-                            let cause = crate_source_records.cause(
-                                &sources,
-                                failure.primary.index(),
-                                failure.error.primary_span(),
-                            )?;
-                            grown(&project, &crate_source_records, &cause, &failed)
-                        })
-                {
+                if let Some(grew) = growth.round(
+                    (failure.primary.index(), &failure.error),
+                    others
+                        .borrow()
+                        .iter()
+                        .map(|other| (other.primary.index(), &other.error)),
+                ) {
                     return Err(grew);
                 }
                 if let Some(report) =
@@ -586,6 +562,25 @@ impl super::Compiler<'_> {
                     None => hidden,
                 };
                 said_misses("resolve", demand.iter().chain(&hidden));
+                // A round that goes again for its demand grows what the
+                // failures past its first grow too, and asks for both.
+                #[cfg(not(target_arch = "wasm32"))]
+                if demand.is_some()
+                    && let Some(grew) = growth.beside(
+                        others
+                            .borrow()
+                            .iter()
+                            .map(|other| (other.primary.index(), &other.error)),
+                    )
+                {
+                    return Err(match &demand {
+                        Some((path, through_alias, member)) => {
+                            grew.with_rust_demand(path, *through_alias, *member)
+                        }
+                        None => grew,
+                    }
+                    .with_rust_misses(hidden));
+                }
                 let error = super::Error::resolution(sources.clone(), failure);
                 return Err(match demand {
                     Some((path, through_alias, member)) => {
@@ -763,6 +758,15 @@ impl super::Compiler<'_> {
                         | rawr_resolve::LoweringEvidence::Generated { source, .. } => Some(*source),
                         rawr_resolve::LoweringEvidence::Unmapped(_) => None,
                     };
+                    let growth = Growth {
+                        project: &project,
+                        records: &crate_source_records,
+                        sources: &sources,
+                        reached: &crate_reached,
+                        unincluded: &crate_unincluded,
+                        natives: &crate_natives,
+                        instances: Some((crate_program, crate_indexes, &paths)),
+                    };
                     if let Some(source) = source
                         && let Some(refused) = refused_bindings(
                             "lowering",
@@ -776,55 +780,41 @@ impl super::Compiler<'_> {
                     {
                         return Err(expanding(proving(refused)));
                     }
-                    // An item no seed includes that fails is left out
-                    // of its module's next text (D1152.4).
+                    // What every failure of the pass grows of the crate
+                    // code run from source, in one round, when the first
+                    // grows (D1156.4, D1189).
                     if let Some(source) = source
-                        && let Some((module, name)) = unreached_item(
-                            &crate_source_records.origins,
-                            &crate_reached,
-                            &sources,
-                            source.index(),
-                            resolution,
+                        && let Some(grew) = growth.round(
+                            (source.index(), resolution),
+                            others.iter().map(|(source, error)| (source.index(), error)),
                         )
-                        && let Some(grew) =
-                            failed_item(&project, &crate_source_records, module, name)
                     {
-                        return Err(expanding(proving(grew)));
+                        return Err(expanding(proving(
+                            match &demand {
+                                Some((path, through_alias, member)) => {
+                                    grew.with_rust_demand(path, *through_alias, *member)
+                                }
+                                None => grew,
+                            }
+                            .with_rust_misses(misses),
+                        )));
                     }
-                    if let Some(source) = source {
-                        let refused = refused_instances(
-                            crate_program,
-                            crate_indexes,
-                            resolution,
-                            &paths,
-                            source,
-                        );
-                        if let Some(grew) =
-                            next_round(&project, &crate_source_records, &sources, &refused)
-                        {
-                            return Err(expanding(proving(grew)));
-                        }
-                        if !at_resident_type(resolution)
-                            && let Some(grew) = unincluded_miss(&crate_unincluded, resolution)
-                                .or_else(|| {
-                                    failed_natives(
-                                        &crate_natives,
-                                        &sources,
-                                        source.index(),
-                                        resolution,
-                                    )
-                                })
-                                .and_then(|failed| {
-                                    let cause = crate_source_records.cause(
-                                        &sources,
-                                        source.index(),
-                                        resolution.primary_span(),
-                                    )?;
-                                    grown(&project, &crate_source_records, &cause, &failed)
-                                })
-                        {
-                            return Err(expanding(proving(grew)));
-                        }
+                    // A round that goes again for what it missed grows what
+                    // the failures past its first grow too, and asks for
+                    // both.
+                    if (demand.is_some() || !misses.is_empty())
+                        && let Some(grew) = growth
+                            .beside(others.iter().map(|(source, error)| (source.index(), error)))
+                    {
+                        return Err(expanding(proving(
+                            match &demand {
+                                Some((path, through_alias, member)) => {
+                                    grew.with_rust_demand(path, *through_alias, *member)
+                                }
+                                None => grew,
+                            }
+                            .with_rust_misses(misses),
+                        )));
                     }
                 }
                 if let Some(report) =
@@ -1597,6 +1587,126 @@ fn grown(
     Some(super::Error::import(Error::CrateSourcesGrew {
         count: seeds.len(),
     }))
+}
+
+/// What a check's pass grows of the crate code its program runs from
+/// source, read from every failure the pass found (D1156.4, D1189): each
+/// failure grows as the round's first one would, so failures that grow
+/// independently grow in one round, where each took a round of its own.
+#[cfg(not(target_arch = "wasm32"))]
+struct Growth<'g> {
+    project: &'g std::path::Path,
+    records: &'g Records,
+    sources: &'g [diagnostic::Source],
+    /// What seeds include of each module run from source.
+    reached:
+        &'g std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,
+    unincluded: &'g super::crate_source::Unincluded,
+    natives: &'g [(usize, Vec<super::crate_source::Native>)],
+    /// The program as the crate index reads it, with where the crate
+    /// indexes are kept, and the paths the contract classifies.
+    instances: Option<Instancing<'g>>,
+}
+
+/// What reads the instances a check refused ([`refused_instances`]): the
+/// program as the crate index reads it, where the crate indexes are kept,
+/// and the paths the contract classifies.
+#[cfg(not(target_arch = "wasm32"))]
+type Instancing<'g> = (
+    &'g super::crate_source::interpreted::Program,
+    Option<fn() -> Option<std::path::PathBuf>>,
+    &'g ImportedPaths<'g>,
+);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Growth<'_> {
+    /// What a pass's failures grow together when its `first`, at `source`,
+    /// grows: `others`, each at its source, grow with it, and the failure
+    /// that starts the next round counts every record kept. `None` when
+    /// the first grows nothing.
+    fn round<'e>(
+        &self,
+        (source, first): (usize, &'e rawr_resolve::Error),
+        others: impl IntoIterator<Item = (usize, &'e rawr_resolve::Error)>,
+    ) -> Option<super::Error> {
+        let first = self.failure(source, first)?;
+        self.summed(Some(first), others)
+    }
+
+    /// What `others`, the failures a pass found past its first, grow
+    /// together, in a round that goes again for its first failure's demand
+    /// rather than for growth: the round grows them too, so the next one
+    /// doesn't find them by failing again.
+    fn beside<'e>(
+        &self,
+        others: impl IntoIterator<Item = (usize, &'e rawr_resolve::Error)>,
+    ) -> Option<super::Error> {
+        self.summed(None, others)
+    }
+
+    /// The failure that starts the next round for `count` records kept
+    /// already and those `failures` keep, or `None` when none was kept.
+    fn summed<'e>(
+        &self,
+        mut count: Option<usize>,
+        failures: impl IntoIterator<Item = (usize, &'e rawr_resolve::Error)>,
+    ) -> Option<super::Error> {
+        for (source, error) in failures {
+            if let Some(grew) = self.failure(source, error) {
+                *count.get_or_insert(0) += grew;
+            }
+        }
+        if count.is_some_and(|count| count > 1)
+            && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
+        {
+            eprintln!(
+                "rawr: one round grew what runs from source for every failure it found ({} \
+                 records)",
+                count.unwrap_or_default()
+            );
+        }
+        count.map(|count| super::Error::import(Error::CrateSourcesGrew { count }))
+    }
+
+    /// How many records `error`, at `source`, keeps for the next round, in
+    /// the order a round's first failure grows: an item no seed includes
+    /// left out (D1152.4), instances the check refused run from source
+    /// (D1120.2), then a from-source item no seed included or the failing
+    /// body's native callees (D1137.2). `None` when it grows nothing.
+    fn failure(&self, source: usize, error: &rawr_resolve::Error) -> Option<usize> {
+        let counted = |grew: super::Error| grew.grown_count().unwrap_or(1);
+        if let Some((module, name)) = unreached_item(
+            &self.records.origins,
+            self.reached,
+            self.sources,
+            source,
+            error,
+        ) && let Some(grew) = failed_item(self.project, self.records, module, name)
+        {
+            return Some(counted(grew));
+        }
+        if let Some((program, indexes, paths)) = self.instances {
+            let refused = refused_instances(
+                program,
+                indexes,
+                error,
+                paths,
+                rawr_runtime::program::source::Id::from_index(source),
+            );
+            if let Some(grew) = next_round(self.project, self.records, self.sources, &refused) {
+                return Some(counted(grew));
+            }
+        }
+        if at_resident_type(error) {
+            return None;
+        }
+        let failed = unincluded_miss(self.unincluded, error)
+            .or_else(|| failed_natives(self.natives, self.sources, source, error))?;
+        let cause = self
+            .records
+            .cause(self.sources, source, error.primary_span())?;
+        grown(self.project, self.records, &cause, &failed).map(counted)
+    }
 }
 
 /// The from-source item `error` misses in a program module of a crate
@@ -7385,6 +7495,105 @@ mod tests {
             super::unreached_item(&origins, &reached, &sources, 1, &error),
             None
         );
+    }
+
+    /// Two failures one pass found in two modules run from source, each at
+    /// an item no seed includes, grow in one round: the round keeps both
+    /// records where each took a round of its own, and the records it
+    /// leaves are those the two rounds left. The round after grows nothing
+    /// (D1156.4, D1189, #2733).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_passs_independent_growths_take_one_round() {
+        let text = "pub fn shown() -> u8 {\n    Missing::new()\n}\n";
+        let at = rawr_runtime::Span::new(
+            rawr_runtime::Position::new(2, 5),
+            rawr_runtime::Position::new(2, 12),
+        );
+        let error = rawr_resolve::Error::UnknownType {
+            name: "Missing".into(),
+            reference: at,
+            path: false,
+            imports: Default::default(),
+        };
+        let left: Box<[rawr_runtime::ImmutableString]> = Box::new(["events".into(), "left".into()]);
+        let right: Box<[rawr_runtime::ImmutableString]> =
+            Box::new(["events".into(), "right".into()]);
+        let records = super::Records {
+            items: std::collections::BTreeSet::new(),
+            origins: vec![
+                crate::crate_source::Origin::Other,
+                crate::crate_source::Origin::Module(left.clone()),
+                crate::crate_source::Origin::Module(right.clone()),
+            ],
+        };
+        let sources = [
+            rawr_runtime::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            rawr_runtime::diagnostic::Source::new("left.rs", text).expect("source"),
+            rawr_runtime::diagnostic::Source::new("right.rs", text).expect("source"),
+        ];
+        let reached = std::collections::BTreeMap::from([
+            (
+                left,
+                std::collections::BTreeSet::from(["Framed".to_owned()]),
+            ),
+            (
+                right,
+                std::collections::BTreeSet::from(["Framed".to_owned()]),
+            ),
+        ]);
+        let unincluded = crate::crate_source::Unincluded::default();
+        let project = |name: &str| {
+            let root =
+                std::env::temp_dir().join(format!("rawr-growth-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).expect("the project directory");
+            root
+        };
+        let round = |project: &std::path::Path, failures: &[usize]| {
+            let growth = super::Growth {
+                project,
+                records: &records,
+                sources: &sources,
+                reached: &reached,
+                unincluded: &unincluded,
+                natives: &[],
+                instances: None,
+            };
+            let (first, others) = failures.split_first()?;
+            growth
+                .round(
+                    (*first, &error),
+                    others.iter().map(|source| (*source, &error)),
+                )
+                .and_then(|grew| grew.grown_count())
+        };
+        let kept = |project: &std::path::Path| {
+            let rawr = rawr_location::rawr_directory_here(project);
+            std::fs::read_to_string(rawr.join("crate-source-modules/records.2"))
+                .expect("the round kept records")
+        };
+        let together = project("together");
+        assert_eq!(
+            round(&together, &[1, 2]),
+            Some(2),
+            "one round grows for both failures"
+        );
+        assert_eq!(
+            round(&together, &[1, 2]),
+            None,
+            "the round after grows nothing"
+        );
+        let apart = project("apart");
+        assert_eq!(round(&apart, &[1]), Some(1));
+        assert_eq!(
+            round(&apart, &[2]),
+            Some(1),
+            "alone, each failure takes a round"
+        );
+        assert_eq!(kept(&together), kept(&apart));
+        let _ = std::fs::remove_dir_all(&together);
+        let _ = std::fs::remove_dir_all(&apart);
     }
 
     /// A runner's compile that fails at a group's name of a module that

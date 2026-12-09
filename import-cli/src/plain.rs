@@ -1421,6 +1421,20 @@ fn prepare_round(
                         if error.crate_sources_grew() =>
                     {
                         expand_calls(&graph, &error, basis.clone(), cargo, &limits)?;
+                        // What the same pass missed is asked for with what
+                        // it grew, never in a round of its own (D1189).
+                        if crate::new_demand(&error, &request_demand, Level::Selected, &graph)
+                            .is_some()
+                        {
+                            demand_more(
+                                &error,
+                                &request_demand,
+                                Level::Selected,
+                                &mut crate_demand,
+                                &graph,
+                            );
+                            rawr_import::crate_demand::store_in(&rawr, &crate_demand);
+                        }
                         again(&error);
                         return Ok(Round::Again(Resolve::Last));
                     }

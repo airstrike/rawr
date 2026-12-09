@@ -245,6 +245,16 @@ impl Error {
         )
     }
 
+    /// How many crate generic instances a round found that the program
+    /// runs from source, when it is a `CrateSourcesGrew` round.
+    #[cfg(feature = "rust-import")]
+    pub(crate) const fn grown_count(&self) -> Option<usize> {
+        match &self.kind {
+            Kind::Import(super::import::Error::CrateSourcesGrew { count }) => Some(*count),
+            _ => None,
+        }
+    }
+
     /// Whether a round found crate generic instances the program runs from
     /// source in modules no round loaded yet (D1120.2), so preparing the
     /// program again loads them.
