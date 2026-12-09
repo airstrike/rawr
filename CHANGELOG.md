@@ -14,6 +14,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A warm `rawr run` no longer rebuilds the checker's dependency tables: the first check of a set of dependencies keeps what it installed in the project's `target/rawr`, and later launches load it. A file from another rawr build or dependency set, or a damaged one, is ignored. (#2735)
 - A launch after an edit checks again only what the edit changed: the check keeps with the project what it lowered, what it found of each body and each module's name resolution, and a later launch reuses everything the edit didn't touch. (#2736)
 - A cold check asks for everything one body misses in one round, past each `?`, and refuses the rows it must refuse in the same round as the program's own misses. (#2749; part of #2733)
+- A cold check asks for more in each round: when resolution misses a crate path in one module it still reads the modules that resolved, when revealing an `impl Trait` output misses it still reads the bodies that don't need it, and a program that runs crate code from source grows everything one pass shows it must. A missing type a `use` imports is asked for at its crate path. (#2733)
 
 ## 0.5.26 (2026-12-08)
 

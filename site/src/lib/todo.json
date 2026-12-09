@@ -20,7 +20,8 @@
         {"text":"A cold `rawr run` generates and builds the runner faster: the facade plan is decoded once, and each generated crate depends only on the crates it uses, so independent ones compile in parallel.","issues":[2653,2650]},
         {"text":"A warm `rawr run` no longer rebuilds the checker's dependency tables: the first check of a set of dependencies keeps what it installed in the project's `target/rawr`, and later launches load it. A file from another rawr build or dependency set, or a damaged one, is ignored.","issues":[2735]},
         {"text":"A launch after an edit checks again only what the edit changed: the check keeps with the project what it lowered, what it found of each body and each module's name resolution, and a later launch reuses everything the edit didn't touch.","issues":[2736]},
-        {"text":"A cold check asks for everything one body misses in one round, past each `?`, and refuses the rows it must refuse in the same round as the program's own misses.","issues":[2749],"refs":[2733]}
+        {"text":"A cold check asks for everything one body misses in one round, past each `?`, and refuses the rows it must refuse in the same round as the program's own misses.","issues":[2749],"refs":[2733]},
+        {"text":"A cold check asks for more in each round: when resolution misses a crate path in one module it still reads the modules that resolved, when revealing an `impl Trait` output misses it still reads the bodies that don't need it, and a program that runs crate code from source grows everything one pass shows it must. A missing type a `use` imports is asked for at its crate path.","issues":[2733]}
       ]
     },
     "releases": [
@@ -6685,7 +6686,7 @@
     {"issue":2730,"title":"Crossing: a generic helper of an unopened module misses Label's construction","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2731,"title":"A joining piece's fresh walks share closures; kept walks remap cheaply","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2732,"title":"A crate type's first use builds its whole lowered template (D1188.4)","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2733,"title":"A cold check of the playground universe climbs eight passes","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2733,"title":"A cold check of the playground universe climbs eight passes","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2734,"title":"The check's install converts facade items on one core","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2735,"title":"A warm launch installs the dependencies' API into the checker again","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2736,"title":"A launch checks the whole program again when one item changed","state":"closed","category":"Hot reload of a marked `main` (D555)"},
@@ -8825,6 +8826,7 @@
             {"number":2723,"title":"Crate template facts kept per crate","state":"closed"},
             {"number":2724,"title":"A runner's start no longer spins on large crate types","state":"closed"},
             {"number":2725,"title":"RAWR_VERBOSE names the pieces a save joins","state":"closed"},
+            {"number":2733,"title":"A cold check of the playground universe climbs eight passes","state":"closed"},
             {"number":2737,"title":"A first container save from a base that never imported it fails, then crashes on the next click","state":"closed"}
           ],
           "milestone": "0.5"
@@ -8882,7 +8884,6 @@
             {"number":2730,"title":"Crossing: a generic helper of an unopened module misses Label's construction","state":"open"},
             {"number":2731,"title":"A joining piece's fresh walks share closures; kept walks remap cheaply","state":"open"},
             {"number":2732,"title":"A crate type's first use builds its whole lowered template (D1188.4)","state":"open"},
-            {"number":2733,"title":"A cold check of the playground universe climbs eight passes","state":"open"},
             {"number":2748,"title":"A save that adds an iced subscription to a running base has no native code for `futures::StreamExt`","state":"open"}
           ],
           "milestone": "0.6"
