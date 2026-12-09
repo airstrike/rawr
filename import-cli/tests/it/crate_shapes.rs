@@ -1135,3 +1135,13 @@ fn a_sized_only_by_value_method_is_in_a_programs_boxed_objects_impl() {
 fn a_type_paths_explicit_argument_reaches_an_associated_function_that_names_none() {
     runs_as_cargo_does("stored", "25\n");
 }
+
+/// A `&mut self` method whose output keeps the `&mut Vec<u8>` it is lent,
+/// as weezl's `Decoder::into_vec(&mut out).decode(data)`: the runner's
+/// adapter for a receiver native code lent gives the vector's copy back
+/// once the lend's accessor returns, outside its `FnMut` closure, which
+/// can't move it (E0507), and the program reads what the call wrote.
+#[test]
+fn a_lent_vector_an_output_keeps_comes_back_changed() {
+    runs_as_cargo_does("decoder", "3 [0, 3, 2]\n");
+}

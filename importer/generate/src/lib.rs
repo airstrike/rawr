@@ -43,7 +43,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        544,
+        545,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -16208,6 +16208,7 @@ fn render_opening(
         back,
         with,
         closed,
+        ..
     } = frame_copies(signature, substitutions)?;
     // A frame is a script value, so what it holds is `Send` and `Sync`. A
     // native input stays in its arena slot by its handle until the frame
@@ -16831,6 +16832,11 @@ struct FrameCopies {
     rebound: String,
     before: String,
     back: String,
+    /// `back` without the region's drop: what gives each `&mut` array back
+    /// once the region has dropped, written where the frame's call ends
+    /// outside the closure an accessor of a lent receiver calls, which is
+    /// `FnMut` and can't move the copies (`lent_opening`).
+    given: String,
     with: String,
     /// What closes `rebound`'s nesting, at the frame's end.
     closed: String,
@@ -16879,6 +16885,7 @@ fn frame_copies(
             rebound,
             before: set_aside,
             back: String::new(),
+            given: String::new(),
             with: String::new(),
             closed,
         });
@@ -16890,15 +16897,17 @@ fn frame_copies(
             given_back(*position, element, !LENT_ARGUMENTS.get())?
         ));
     }
+    let given = format!(
+        "\n        let given = with_arena(|arena| {{ let mut values: [&mut Dynamic; 0] = []; #[allow(unused_variables)] let arguments = &mut Arguments {{ values: &mut values, arena }}; Ok::<_, Error>(vec![{}]) }}).map_err(runtime_error)?;\n        frame_copies.set(given);",
+        given.join(", ")
+    );
     Ok(FrameCopies {
         rebound,
         before: format!(
             "{set_aside}let copies = __rawr_runtime::scope::Copies::new();\n    let frame_copies = copies.clone();\n    "
         ),
-        back: format!(
-            "\n        drop(region);\n        let given = with_arena(|arena| {{ let mut values: [&mut Dynamic; 0] = []; #[allow(unused_variables)] let arguments = &mut Arguments {{ values: &mut values, arena }}; Ok::<_, Error>(vec![{}]) }}).map_err(runtime_error)?;\n        frame_copies.set(given);",
-            given.join(", ")
-        ),
+        back: format!("\n        drop(region);{given}"),
+        given,
         with: ".with_copies(copies)".to_owned(),
         closed,
     })
@@ -17230,13 +17239,16 @@ fn render_method_opening(
         rebound,
         before,
         back,
+        given,
         with,
         closed,
     } = frame_copies(signature, substitutions)?;
     let name = format!("{}::{}", rust_path(plan), plan.name());
-    // The frame itself, once the call has made its output.
-    let frame = format!(
-        "let mut region = __rawr_runtime::scope::Region::new();
+    // The frame itself, once the call has made its output, ending with
+    // `back`.
+    let frame_ending = |back: &str| {
+        format!(
+            "let mut region = __rawr_runtime::scope::Region::new();
             let value = with_arena(|arena| {{
                 let mut values: [&mut Dynamic; 0] = [];
                 #[allow(unused_variables)]
@@ -17246,7 +17258,9 @@ fn render_method_opening(
             .map_err(runtime_error)?;
             let result = __rawr_runtime::scope::open(&mut region, || rest(value));{back}
             result"
-    );
+        )
+    };
+    let frame = frame_ending(&back);
     if signature.scope() == Some(rawr_identity::signature::Scope::Borrows) {
         // The output borrows the receiver: the frame holds it borrowed in
         // its region, shared for `&self`, or leased from its arena slot,
@@ -17270,19 +17284,28 @@ fn render_method_opening(
         // Each `&'a mut T` the output keeps with the receiver is reached
         // where it is for the rest of the scope, as the frame holds the
         // receiver (`kept_mutable_inputs`).
-        let made = kept_mutable_inputs(signature, substitutions)?
-            .iter()
-            .rev()
-            .fold(
+        let kept_mutable = kept_mutable_inputs(signature, substitutions)?;
+        let made_in = |frame: &str| {
+            kept_mutable.iter().rev().fold(
                 format!("let made = {call};\n            {frame}"),
                 |made, KeptInput { position, rust }| {
                     format!(
-                    "reach_lender_mut::<{rust}>(&argument_{position}, &mut |argument_{position}| {{
+                        "reach_lender_mut::<{rust}>(&argument_{position}, &mut |argument_{position}| {{
             {made}
         }})"
-                )
+                    )
                 },
-            );
+            )
+        };
+        let made = made_in(&frame);
+        // A lent receiver's call runs in its accessor's `FnMut` closure,
+        // which ends the region; each `&mut` array goes back once the
+        // accessor returns (`lent_opening`).
+        let lent_made = if given.is_empty() {
+            made.clone()
+        } else {
+            made_in(&frame_ending("\n        drop(region);"))
+        };
         let scoped = match container_family(path, &container) {
             Some(family) => format!(
                 "Some(scoped) => __rawr_runtime::scope::{claim}::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
@@ -17351,7 +17374,15 @@ fn render_method_opening(
             .iter()
             .any(|input| object::lent_slice_element(input).is_some());
         let lent = lent_opening(
-            receiver, signature, &container, &call, &converted, &made, &kept, &texts, &reached,
+            receiver,
+            signature,
+            &container,
+            &call,
+            &converted,
+            (&lent_made, &given),
+            &kept,
+            &texts,
+            &reached,
             holds,
         )?;
         let anchored = arena_anchored(receiver, holds, &kept, &container, &call, &converted);
@@ -17418,7 +17449,9 @@ fn render_method_opening(
 /// result is borrowed in that call's region, where the output stays, so the
 /// result may keep it. Any other is reached through its accessor while the
 /// rest of the scope runs, as a frame holds a receiver of the arena, and
-/// `made` makes the output and runs the frame. Each of `keeps`
+/// `made` makes the output and runs the frame, and `given` gives back
+/// each `&mut` array the call changed once the accessor returned, outside
+/// its `FnMut` closure, which can't move them. Each of `keeps`
 /// (`kept_inputs`) is reached beside a kept receiver in its
 /// region, and by `reached` beside another. Each `&'a str` input at
 /// `texts` is pinned in a kept receiver's region, which outlives the
@@ -17431,7 +17464,7 @@ fn lent_opening(
     container: &str,
     call: &str,
     converted: &str,
-    made: &str,
+    (made, given): (&str, &str),
     keeps: &[KeptInput],
     texts: &[usize],
     reached: &str,
@@ -17504,7 +17537,8 @@ fn lent_opening(
                 }}
             }})
             .map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))?;
-            return result.ok_or_else(|| failed(__rawr_runtime::scope::Error::Busy))?;"
+            let result = result.ok_or_else(|| failed(__rawr_runtime::scope::Error::Busy))?;{given}
+            return result;"
     ))
 }
 

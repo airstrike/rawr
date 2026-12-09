@@ -2861,3 +2861,36 @@ pub mod stored {
         }
     }
 }
+
+/// A decoder whose `&mut self` method lends a `&mut Vec<u8>` to an output
+/// that keeps both, as weezl's `Decoder::into_vec(&'d mut self, vec: &'d
+/// mut Vec<u8>) -> IntoVec<'d>`.
+pub mod decoder {
+    pub struct Decoder {
+        key: u8,
+    }
+
+    pub struct IntoVec<'d> {
+        decoder: &'d mut Decoder,
+        vec: &'d mut Vec<u8>,
+    }
+
+    impl Decoder {
+        pub fn new(key: u8) -> Self {
+            Self { key }
+        }
+
+        pub fn into_vec<'d>(&'d mut self, vec: &'d mut Vec<u8>) -> IntoVec<'d> {
+            IntoVec { decoder: self, vec }
+        }
+    }
+
+    impl IntoVec<'_> {
+        /// Each byte of `input` keyed into the vector, and how many.
+        pub fn decode(self, input: &[u8]) -> usize {
+            self.vec
+                .extend(input.iter().map(|byte| byte ^ self.decoder.key));
+            input.len()
+        }
+    }
+}
