@@ -2244,7 +2244,10 @@ pub(super) fn compatible_overload(
     existing: &host::item::Definition,
     item: &host::item::Definition,
 ) -> bool {
-    debug_assert!(same_namespace(existing, item));
+    assert!(
+        same_namespace(existing, item),
+        "overloads are compared within one namespace"
+    );
     use host::item::Kind;
     let value = |item: &host::item::Definition| item.kind() == Kind::Value;
     let function = |item: &host::item::Definition| item.kind() == Kind::Function;

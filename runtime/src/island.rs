@@ -1953,7 +1953,7 @@ fn crate_frame_changed(
         // No instance switches between native and interpreted within a
         // runner (D1141.2, check 4): a crate frame's function is a crate
         // module's in the next generation too, where it has one.
-        debug_assert!(
+        assert!(
             to.get_script_fn(name, *arity)
                 .is_none_or(|function| function.crate_frame),
             "`{}` switched from interpreted to native within a runner",

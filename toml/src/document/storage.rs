@@ -278,7 +278,10 @@ impl<'i> Text<'i> {
         }
         match self {
             Self::Owned { value, .. } => value.push_str(append),
-            Self::Borrowed(_) => debug_assert!(append.is_empty()),
+            Self::Borrowed(_) => assert!(
+                append.is_empty(),
+                "a value stays borrowed only when it and the append are both empty"
+            ),
         }
         true
     }

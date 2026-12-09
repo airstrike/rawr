@@ -16,7 +16,10 @@ impl Engine {
         global: &GlobalRuntimeState,
         namespace: &crate::ast::Namespace,
     ) -> Option<crate::SharedModule> {
-        debug_assert!(!namespace.is_empty());
+        assert!(
+            !namespace.is_empty(),
+            "only a qualified name searches the imports"
+        );
 
         let root = namespace.root();
 
@@ -121,7 +124,7 @@ impl Engine {
 
             Expr::Variable(_, Some(i), ..) => i.get() as usize,
             Expr::Variable(v, None, ..) => {
-                debug_assert!(v.2.is_empty(), "variable should not be namespace-qualified");
+                assert!(v.2.is_empty(), "the parser gives a variable no namespace");
 
                 v.0.map_or(0, NonZeroUsize::get)
             }

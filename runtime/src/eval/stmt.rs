@@ -1108,7 +1108,10 @@ impl Engine {
 
                     // First check hashes
                     if let Some(case_blocks_list) = cases.get(&hash) {
-                        debug_assert!(!case_blocks_list.is_empty());
+                        assert!(
+                            !case_blocks_list.is_empty(),
+                            "the switch's table keeps a hash only with its cases"
+                        );
 
                         for &index in case_blocks_list {
                             let block = &expressions[index];
@@ -1182,8 +1185,10 @@ impl Engine {
                                 }
                             }
                             // Or-pattern alternatives bind the same names in
-                            // their own order.
-                            debug_assert_eq!(
+                            // their own order. The check sorts both lists on
+                            // every match, so only the test builds run it.
+                            #[cfg(any(test, feature = "checks"))]
+                            assert_eq!(
                                 {
                                     let mut names = case
                                         .bindings
@@ -1202,6 +1207,7 @@ impl Engine {
                                     names.sort_unstable();
                                     names
                                 },
+                                "an or-pattern whose alternatives bind different names is refused before it runs (E0408)"
                             );
                             bindings
                         } else {

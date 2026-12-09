@@ -1214,7 +1214,11 @@ impl Engine {
             Ok(false) => return Ok(false),
             Err(message) => return Err(ERR::ErrorRuntime(message.into(), case.pos).into()),
         }
-        debug_assert_eq!(bindings.len(), case.names.len());
+        assert_eq!(
+            bindings.len(),
+            case.names.len(),
+            "a matched pattern binds each of its case's names once"
+        );
         for name in &case.names {
             let value = bindings
                 .iter_mut()

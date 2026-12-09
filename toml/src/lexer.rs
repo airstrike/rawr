@@ -102,7 +102,10 @@ fn process_token(peek_byte: u8, stream: &mut Stream<'_>) -> Token {
 /// - `stream` must be non-empty
 /// - `stream[0]` must be ASCII
 fn lex_ascii_char(stream: &mut Stream<'_>, kind: TokenKind) -> Token {
-    debug_assert!(!stream.is_empty());
+    assert!(
+        !stream.is_empty(),
+        "the lexer peeked this token's first byte"
+    );
     let start = stream.current_token_start();
 
     let offset = 1; // an ascii character
@@ -133,7 +136,10 @@ fn lex_ascii_char(stream: &mut Stream<'_>, kind: TokenKind) -> Token {
 /// - `stream` must be UTF-8
 /// - `stream` must be non-empty
 fn lex_whitespace(stream: &mut Stream<'_>) -> Token {
-    debug_assert!(!stream.is_empty());
+    assert!(
+        !stream.is_empty(),
+        "the lexer peeked this token's first byte"
+    );
     let start = stream.current_token_start();
 
     let offset = stream

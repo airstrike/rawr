@@ -116,7 +116,11 @@ impl Source {
         maps: Box<[source::Map]>,
         evidence: Box<[diagnostic::Source]>,
     ) -> Self {
-        debug_assert_eq!(maps.len(), evidence.len());
+        assert_eq!(
+            maps.len(),
+            evidence.len(),
+            "the graph gives each source its map and its evidence"
+        );
         Self {
             entry,
             maps,
@@ -240,7 +244,10 @@ impl Table {
     }
 
     pub fn key(&self, index: usize) -> Key {
-        debug_assert!(index < self.0.sources.len());
+        assert!(
+            index < self.0.sources.len(),
+            "a key names a source of its own table"
+        );
         Key {
             table: self.0.id,
             index,

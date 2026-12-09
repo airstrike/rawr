@@ -30,7 +30,11 @@ impl Engine {
         rewind_scope: bool,
         pos: Position,
     ) -> RawrResult {
-        debug_assert_eq!(fn_def.params.len(), args.len());
+        assert_eq!(
+            fn_def.params.len(),
+            args.len(),
+            "a call resolves to the function of its arity"
+        );
 
         self.track_operation(global, pos)?;
 
@@ -225,7 +229,11 @@ impl Engine {
         args: &mut FnCallArgs,
         pos: Position,
     ) -> RawrResult {
-        debug_assert_eq!(fn_def.params.len(), args.len());
+        assert_eq!(
+            fn_def.params.len(),
+            args.len(),
+            "a call resolves to the function of its arity"
+        );
         self.track_operation(global, pos)?;
         if global.level > self.max_call_levels() {
             return Err(ERR::ErrorStackOverflow(pos).into());

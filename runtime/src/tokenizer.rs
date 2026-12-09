@@ -1148,7 +1148,7 @@ pub fn parse_string_literal(
     }
 
     loop {
-        debug_assert!(
+        assert!(
             !verbatim || escape.is_empty(),
             "verbatim strings should not have any escapes"
         );
@@ -1159,12 +1159,12 @@ pub fn parse_string_literal(
                 ch
             }
             None if verbatim => {
-                debug_assert_eq!(escape, "", "verbatim strings should not have any escapes");
+                assert_eq!(escape, "", "verbatim strings should not have any escapes");
                 pos.advance();
                 break;
             }
             None if multi_line && !escape.is_empty() => {
-                debug_assert_eq!(escape, "\\", "unexpected escape {escape} at end of line");
+                assert_eq!(escape, "\\", "unexpected escape {escape} at end of line");
                 pos.advance();
                 break;
             }
@@ -1311,14 +1311,14 @@ pub fn parse_string_literal(
 
             // LF - Verbatim
             '\n' if verbatim => {
-                debug_assert_eq!(escape, "", "verbatim strings should not have any escapes");
+                assert_eq!(escape, "", "verbatim strings should not have any escapes");
                 pos.new_line();
                 result.push_str("\n");
             }
 
             // LF - Line continuation
             '\n' if multi_line && !escape.is_empty() => {
-                debug_assert_eq!(escape, "\\", "unexpected escape {escape} at end of line");
+                assert_eq!(escape, "\\", "unexpected escape {escape} at end of line");
                 escape.clear();
                 pos.new_line();
                 continued = true;

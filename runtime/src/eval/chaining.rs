@@ -1005,9 +1005,9 @@ impl Engine {
 
         match (expr, ChainType::from(parent)) {
             (Expr::MethodCall(x, ..), ChainType::Dotting) => {
-                debug_assert!(
+                assert!(
                     !x.is_qualified(),
-                    "method call in dot chain should not be namespace-qualified"
+                    "the parser builds a dot chain's method calls without a namespace"
                 );
 
                 for expr in &*x.args {
@@ -1030,9 +1030,9 @@ impl Engine {
                     (Expr::Property(..), ChainType::Dotting) => (),
 
                     (Expr::MethodCall(x, ..), ChainType::Dotting) => {
-                        debug_assert!(
+                        assert!(
                             !x.is_qualified(),
-                            "method call in dot chain should not be namespace-qualified"
+                            "the parser builds a dot chain's method calls without a namespace"
                         );
 
                         for expr in &*x.args {
@@ -1419,9 +1419,9 @@ impl Engine {
                     }
                     // xxx.fn_name(arg_expr_list)
                     (Expr::MethodCall(x, pos), None, ..) => {
-                        debug_assert!(
+                        assert!(
                             !x.is_qualified(),
-                            "method call in dot chain should not be namespace-qualified"
+                            "the parser builds a dot chain's method calls without a namespace"
                         );
 
                         #[cfg(feature = "debugging")]
@@ -1671,9 +1671,9 @@ impl Engine {
                             }
                             // {xxx:map}.fn_name(arg_expr_list)[expr] | {xxx:map}.fn_name(arg_expr_list).expr
                             Expr::MethodCall(ref x, pos) => {
-                                debug_assert!(
+                                assert!(
                                     !x.is_qualified(),
-                                    "method call in dot chain should not be namespace-qualified"
+                                    "the parser builds a dot chain's method calls without a namespace"
                                 );
 
                                 #[cfg(feature = "debugging")]
@@ -1813,9 +1813,9 @@ impl Engine {
                             }
                             // xxx.fn_name(arg_expr_list)[expr] | xxx.fn_name(arg_expr_list).expr
                             Expr::MethodCall(ref f, pos) => {
-                                debug_assert!(
+                                assert!(
                                     !f.is_qualified(),
-                                    "method call in dot chain should not be namespace-qualified"
+                                    "the parser builds a dot chain's method calls without a namespace"
                                 );
 
                                 let val = {

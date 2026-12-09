@@ -488,9 +488,14 @@ impl FuncRegistration {
         arg_types: impl AsRef<[TypeId]>,
         func: RawrFunc,
     ) -> &FuncMetadata {
-        // Make sure that conflicting flags should not be set.
-        debug_assert!(self.purity.is_none());
-        debug_assert!(self.volatility.is_none());
+        assert!(
+            self.purity.is_none(),
+            "a raw registration takes its purity from its function"
+        );
+        assert!(
+            self.volatility.is_none(),
+            "a raw registration takes its volatility from its function"
+        );
 
         let mut f = self.metadata;
 

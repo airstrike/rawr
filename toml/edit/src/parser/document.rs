@@ -395,7 +395,10 @@ impl State {
                 array.span = span;
             } else {
                 let existing = parent_table.items.insert(key, Item::Table(prev_table));
-                debug_assert!(existing.is_none());
+                assert!(
+                    existing.is_none(),
+                    "a header that redefines a table was refused when it was read"
+                );
             }
         } else {
             prev_table.span = Some(Default::default());
@@ -504,7 +507,7 @@ fn descend_path<'t>(
             crate::Entry::Occupied(entry) => {
                 match entry.into_mut() {
                     Item::ArrayOfTables(array) => {
-                        debug_assert!(!array.is_empty());
+                        assert!(!array.is_empty(), "an array of tables holds the table just pushed");
 
                         let index = array.len() - 1;
                         let last_child = array.get_mut(index).unwrap();

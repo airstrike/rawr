@@ -387,7 +387,11 @@ impl Engine {
         match name {
             // index getter function not found?
             crate::engine::FN_IDX_GET => {
-                debug_assert_eq!(args.len(), 2);
+                assert_eq!(
+                    args.len(),
+                    2,
+                    "an index getter takes the target and the index"
+                );
 
                 let t0 = self.map_type_name(args[0].type_name());
                 let t1 = self.map_type_name(args[1].type_name());
@@ -397,7 +401,11 @@ impl Engine {
 
             // index setter function not found?
             crate::engine::FN_IDX_SET => {
-                debug_assert_eq!(args.len(), 3);
+                assert_eq!(
+                    args.len(),
+                    3,
+                    "an index setter takes the target, the index and the value"
+                );
 
                 let t0 = self.map_type_name(args[0].type_name());
                 let t1 = self.map_type_name(args[1].type_name());
@@ -408,7 +416,7 @@ impl Engine {
 
             // Getter function not found?
             _ if name.starts_with(crate::engine::FN_GET) => {
-                debug_assert_eq!(args.len(), 1);
+                assert_eq!(args.len(), 1, "a property getter takes the target");
 
                 let prop = &name[crate::engine::FN_GET.len()..];
                 let t0 = self.map_type_name(args[0].type_name());
@@ -424,7 +432,11 @@ impl Engine {
 
             // Setter function not found?
             _ if name.starts_with(crate::engine::FN_SET) => {
-                debug_assert_eq!(args.len(), 2);
+                assert_eq!(
+                    args.len(),
+                    2,
+                    "a property setter takes the target and the value"
+                );
 
                 let prop = &name[crate::engine::FN_SET.len()..];
                 let t0 = self.map_type_name(args[0].type_name());
@@ -463,7 +475,7 @@ impl Engine {
         pos: Position,
     ) -> RawrResultOf<(Dynamic, bool)> {
         let FnResolutionCacheEntry { func, source } = entry;
-        debug_assert!(func.is_native());
+        assert!(func.is_native(), "the caller resolved a native function");
 
         if non_volatile_only && func.is_volatile() {
             let gen_fn_call_signature = self.gen_fn_call_signature(name, args);

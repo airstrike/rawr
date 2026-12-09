@@ -999,10 +999,12 @@ impl Model {
         if let Some(definition) = self.by_schema.get(&schema.address()) {
             // A schema's parts name its type, so the model's own schema is
             // its own type's.
-            debug_assert!(self
-                .definitions
-                .get(identity)
-                .is_some_and(|known| crate::Shared::ptr_eq(known, definition)));
+            assert!(
+                self.definitions
+                    .get(identity)
+                    .is_some_and(|known| crate::Shared::ptr_eq(known, definition)),
+                "a schema's parts name its type, so its definition is the type's"
+            );
             return Ok(definition);
         }
         let Some(definition) = self.definitions.get(identity) else {

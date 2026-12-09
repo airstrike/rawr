@@ -347,7 +347,7 @@ fn ensure_not_assignment(input: &mut TokenStream) -> ParseResult<()> {
 fn eat_token(input: &mut TokenStream, expected_token: &Token) -> Position {
     let (t, pos) = input.next().unwrap();
 
-    debug_assert_eq!(
+    assert_eq!(
         &t,
         expected_token,
         "{} expected but gets {} at {}",
@@ -2813,7 +2813,7 @@ impl Engine {
                     comments_pos = *pos;
                 }
 
-                debug_assert!(
+                assert!(
                     crate::tokenizer::is_doc_comment(comment),
                     "doc-comment expected but gets {:?}",
                     comment

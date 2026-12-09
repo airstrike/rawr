@@ -52,7 +52,7 @@ pub(super) fn lower(fn_def: &ScriptFuncDef) -> Result<Code, Refusal> {
         pending: None,
     };
     lower.block(&fn_def.body)?;
-    debug_assert_eq!(lower.values, 1);
+    assert_eq!(lower.values, 1, "a lowered body leaves its one value");
     Ok(Code {
         ops: lower.ops,
         #[cfg(feature = "debugging")]
@@ -1110,7 +1110,11 @@ impl Lower {
             (Expr::MethodCall(m, ..), Expr::Dot(..)) if m.args.is_empty() => Vec::new(),
             _ => self.operands(expr, rhs, &mut evaluated)?,
         };
-        debug_assert_eq!(self.values - before, layout.len());
+        assert_eq!(
+            self.values - before,
+            layout.len(),
+            "each operand of the layout pushes one value"
+        );
         let start = match (root, assign) {
             (Some(..), _) => false,
             (None, Some(..)) => return Err("an assignment to an expression".into()),

@@ -221,7 +221,11 @@ fn decode_zero_prefix<'i>(
     output: &mut dyn StringBuilder<'i>,
     error: &mut dyn ErrorSink,
 ) -> ScalarKind {
-    debug_assert_eq!(value.as_bytes()[0], b'0');
+    assert_eq!(
+        value.as_bytes()[0],
+        b'0',
+        "the caller dispatches here on a leading zero"
+    );
     if value.len() == 1 {
         let kind = ScalarKind::Integer(IntegerRadix::Dec);
         // No extra validation needed

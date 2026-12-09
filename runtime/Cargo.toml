@@ -71,8 +71,12 @@ rust-import = ["dep:thiserror", "dep:rawr_identity", "dep:serde", "serde?/std", 
 syntax = ["dep:syn", "dep:proc-macro2"]
 
 ## The runtime's test helpers, as plain public items, for the tests of the
-## crates above it (D1176.5).
-test-fixtures = []
+## crates above it (D1176.5). They run the runtime's checks too.
+test-fixtures = ["checks"]
+## The runtime's own checks too costly for an installed build, such as one
+## that sorts a match's bindings on every match. Tests turn them on through
+## `test-fixtures`; installs leave them off.
+checks = []
 
 #! ### Enable Special Functionalities
 

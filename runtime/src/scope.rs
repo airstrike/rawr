@@ -988,11 +988,11 @@ pub fn field<P: 'static, F: 'static>(
             return Err(Error::Mismatch);
         }
         let place = frames[at].place.wrapping_byte_add(field.offset);
-        debug_assert!(
+        assert!(
             field.offset + size_of::<F>() <= size_of::<P>(),
             "`field!` gives the offset of a field inside its struct"
         );
-        debug_assert!(
+        assert!(
             place.cast::<F>().is_aligned(),
             "`field!` refuses a misaligned field, and a `P` is aligned"
         );
