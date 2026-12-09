@@ -13,10 +13,12 @@
 //! and a wait names both, so a user sees which build blocks them.
 //!
 //! A wait is also said on the status line, to its end, for what it is:
-//! "rawr's runtime, used by process 4242". The nightly's extraction
-//! directory, which every project on the machine shares (D700), is no
-//! Cargo build directory of the user's, so its wait says so above the line
-//! too, in rawr's own words ([`Exclusive::extracting`]).
+//! "rawr's runtime, used by process 4242". A launch's block says it on the
+//! waiting row alone, so the line above it is for a log
+//! ([`crate::progress::blocked`]). The nightly's extraction directory,
+//! which every project on the machine shares (D700), is no Cargo build
+//! directory of the user's, so its wait is said in rawr's own words
+//! ([`Exclusive::extracting`]).
 //!
 //! A lock whose file's bytes are fixed, such as a store's leases, records
 //! nothing: a [`Fixed`] hold says the wait naming what the lock covers.
@@ -46,7 +48,7 @@ impl Exclusive {
     /// Hold `file`, the lock at `path` on `what`, waiting for its holder
     /// first and saying so on the status line.
     pub(crate) fn new(file: File, path: &Path, what: &str) -> io::Result<Self> {
-        wait(&file, path, what, Mode::Exclusive, crate::progress::say)?;
+        wait(&file, path, what, Mode::Exclusive, crate::progress::blocked)?;
         Ok(Self(file))
     }
 
@@ -59,7 +61,7 @@ impl Exclusive {
         what: &str,
         project: &Path,
     ) -> io::Result<Self> {
-        Self::in_rawr_words(file, path, what, project, crate::progress::say)
+        Self::in_rawr_words(file, path, what, project, crate::progress::blocked)
     }
 
     /// Hold `file`, the lock at `path` on `what`, a directory of rawr's
@@ -85,7 +87,7 @@ impl Exclusive {
         what: &str,
         project: &Path,
     ) -> io::Result<Self> {
-        wait(&file, path, what, Mode::Exclusive, crate::progress::say)?;
+        wait(&file, path, what, Mode::Exclusive, crate::progress::blocked)?;
         Self::record(file, project)
     }
 
@@ -119,19 +121,29 @@ impl Drop for Exclusive {
 pub(crate) struct Fixed(File);
 
 impl Fixed {
-    /// Hold `file`, the lock on `what`, waiting for its holder first and
-    /// saying so on the status line.
-    pub(crate) fn new(file: File, what: &str) -> io::Result<Self> {
-        Self::new_saying(file, what, crate::progress::say)
+    /// Hold `file`, the lock on `what` at the directory `place`, waiting
+    /// for its holder first and saying so on the status line.
+    pub(crate) fn new(file: File, what: &str, place: &Path) -> io::Result<Self> {
+        Self::new_saying(file, what, Some(place), crate::progress::blocked)
     }
 
-    /// [`new`](Self::new), saying the wait through `say`.
-    pub(crate) fn new_saying(file: File, what: &str, say: impl FnOnce(&str)) -> io::Result<Self> {
+    /// [`new`](Self::new), saying the wait through `say`: a lock on `what`,
+    /// at `place` when it covers a directory.
+    pub(crate) fn new_saying(
+        file: File,
+        what: &str,
+        place: Option<&Path>,
+        say: impl FnOnce(&str),
+    ) -> io::Result<Self> {
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
-                say(&Wording::Cargo(what).message(None));
-                crate::progress::waiting(what.to_owned());
+                let named = match place {
+                    Some(place) => format!("{what} at {}", place.display()),
+                    None => what.to_owned(),
+                };
+                say(&Wording::Cargo(&named).message(None));
+                crate::progress::waiting(what.to_owned(), place);
                 let locked = file.lock();
                 crate::progress::waited();
                 locked?;
@@ -183,7 +195,7 @@ fn take(
         Err(TryLockError::WouldBlock) => {
             let builder = builder(file, path, mode)?;
             say(&wording.message(builder.as_ref()));
-            crate::progress::waiting(wording.waiting(builder.as_ref()));
+            crate::progress::waiting(wording.waiting(builder.as_ref()), None);
             let locked = match mode {
                 Mode::Shared => file.lock_shared(),
                 Mode::Exclusive => file.lock(),
@@ -366,7 +378,7 @@ mod tests {
     fn a_fixed_lock_records_nothing_and_its_wait_names_what_it_covers() {
         let directory = scratch("blocking-fixed");
         let path = directory.join(".lock");
-        let held = super::Fixed::new_saying(open(&path), "the store", |_| {
+        let held = super::Fixed::new_saying(open(&path), "the store", None, |_| {
             panic!("nothing else holds the lock")
         })
         .expect("the lock is free");
@@ -375,7 +387,7 @@ mod tests {
         let waiting = path.clone();
         let waiter = std::thread::spawn(move || {
             drop(
-                super::Fixed::new_saying(open(&waiting), "the store", |line| {
+                super::Fixed::new_saying(open(&waiting), "the store", None, |line| {
                     said.send(line.to_owned()).expect("the test listens");
                 })
                 .expect("the lock is taken once its holder lets go"),

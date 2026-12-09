@@ -23,7 +23,7 @@ const RETIRED: &str = ".retired-";
 /// holds it and the project it builds (D664). A retirement that removed
 /// the directory while this waited sends it to a new one.
 pub(crate) fn lock(build: &BuildDir, project: &Path) -> io::Result<crate::blocking::Exclusive> {
-    lock_saying(build, project, crate::progress::say)
+    lock_saying(build, project, crate::progress::blocked)
 }
 
 /// [`lock`], saying a wait through `say`.

@@ -1083,7 +1083,7 @@ fn lease(
             source,
         }
     };
-    let wait = |mode| crate::blocking::wait(lock, path, RUNTIME, mode, crate::progress::say);
+    let wait = |mode| crate::blocking::wait(lock, path, RUNTIME, mode, crate::progress::blocked);
     wait(Mode::Shared).map_err(io("lease rawr's runtime"))?;
     if current() {
         return Ok(false);

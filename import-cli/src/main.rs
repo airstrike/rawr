@@ -48,7 +48,9 @@ fn main() -> ExitCode {
         }
     }));
     let code = rawr_import_cli::command::main(std::env::args_os().skip(1).collect());
-    rawr_import::progress::flush();
+    // A command that returns before its launch finished leaves the
+    // launch's last frame.
+    rawr_import::progress::stop();
     code
 }
 
@@ -79,6 +81,9 @@ fn retire_on_termination() -> std::io::Result<()> {
                     break signal;
                 }
             };
+            // The launch's last frame stays, marked interrupted, before
+            // the builds it ran go and say anything.
+            rawr_import::progress::stop();
             rawr_cli::cargo::retire();
             let _owned = rawr_import::process::retire_owned();
             rawr_import::process::settle();

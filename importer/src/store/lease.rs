@@ -578,12 +578,12 @@ fn with_file<T>(
             path: path.to_path_buf(),
             source,
         })?;
-    let what = format!("the store at {}", root.display());
-    let guard = crate::blocking::Fixed::new(file, &what).map_err(|source| Error::Io {
-        operation: label,
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let guard =
+        crate::blocking::Fixed::new(file, "the store", root).map_err(|source| Error::Io {
+            operation: label,
+            path: path.to_path_buf(),
+            source,
+        })?;
     #[cfg(unix)]
     {
         let opened = guard.file().metadata().map_err(|source| Error::Io {

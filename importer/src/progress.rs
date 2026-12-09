@@ -28,13 +28,19 @@
 //! time since the launch began, and a last line that says the same report.
 //!
 //! A Cargo child that waits for a lock another Cargo holds says so on its
-//! stderr. Its task's line then says that it waits, for which directory,
-//! and for how long, as long as Cargo says nothing else. The wait's own
-//! line is also printed above the block, marked as Cargo's.
+//! stderr, and rawr says so of its own locks, such as the store's. The
+//! task's row then says that it waits, for what, and for how long, as long
+//! as nothing else is said. A wait is no work: a row's time, a group's and
+//! the report's leave it out, and only the header's clock, the launch's
+//! whole time, counts it. A log, which has no row, keeps the wait's own
+//! line, Cargo's marked as Cargo's.
 //!
 //! A launch whose first step settles within [`QUIET`] prints nothing, so
 //! warm launches stay silent; once shown, the block stays up to the moment
-//! the window appears or the launch fails. A step begins where its work
+//! the window appears. A launch that fails, or a process told to stop, as
+//! Ctrl+C tells it, leaves the block's last frame on the screen, what it
+//! was doing marked so, with the cursor on the line below ([`stop`]). A
+//! step begins where its work
 //! does: a Cargo child of its kind, the runner's generation (building your
 //! program) and the runner's build, a hit included (starting your
 //! program).
@@ -78,10 +84,12 @@ struct Package {
 }
 
 /// A wait for a lock another process holds: what the line says it waits
-/// for, and since when the wait was heard.
+/// for, the directory the lock covers when it names one, and since when
+/// the wait was heard.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Wait {
     what: String,
+    place: Option<PathBuf>,
     since: Instant,
 }
 
@@ -95,8 +103,12 @@ enum Said {
     /// Cargo started compiling a package.
     Compiling(Package),
     /// The launch waits for `what` another process holds, such as
-    /// "another cargo to release target-textfix".
-    Waits { what: String },
+    /// "another cargo to release target-textfix", a lock on `place` when
+    /// it names the directory apart.
+    Waits {
+        what: String,
+        place: Option<PathBuf>,
+    },
     /// Any other line on Cargo's stderr, or a wait of rawr's own that
     /// ended: the launch is past any wait.
     Moved,
@@ -108,6 +120,9 @@ struct State {
     launch: Option<Instant>,
     /// What the launch prepares, as its header names it.
     project: String,
+    /// The places a wait's row names in short: the project's own store,
+    /// which it leaves unnamed, and the home directory, said as `~`.
+    places: Places,
     stage: usize,
     /// When the launch's own task began.
     since: Option<Instant>,
@@ -155,32 +170,38 @@ struct Counts {
 }
 
 impl Counts {
-    /// Take what a Cargo child said `at`.
-    fn hear(&mut self, said: Said, at: Instant) {
+    /// Take what a Cargo child said `at`, and give back the wait it ended:
+    /// anything but the same wait said again ends the one before.
+    fn hear(&mut self, said: Said, at: Instant) -> Option<Wait> {
         match said {
             Said::Finished(package) => {
                 self.finished += 1;
-                self.waiting = None;
                 if let Some(package) = package {
                     self.building.retain(|building| *building != package);
                 }
             }
             Said::Compiling(package) => {
                 self.compiling += 1;
-                self.waiting = None;
                 self.building.push(package);
             }
-            Said::Waits { what } => {
-                if self.waiting.as_ref().is_none_or(|wait| wait.what != what) {
-                    self.waiting = Some(Wait { what, since: at });
+            Said::Waits { what, place } => {
+                if self
+                    .waiting
+                    .as_ref()
+                    .is_some_and(|wait| wait.what == what && wait.place == place)
+                {
+                    return None;
                 }
+                return self.waiting.replace(Wait {
+                    what,
+                    place,
+                    since: at,
+                });
             }
-            Said::Moved => self.waiting = None,
-            Said::Ended => {
-                self.building.clear();
-                self.waiting = None;
-            }
+            Said::Moved => {}
+            Said::Ended => self.building.clear(),
         }
+        self.waiting.take()
     }
 }
 
@@ -197,6 +218,9 @@ struct Task {
     spent: Duration,
     /// When its current pass began, while it runs.
     running: Option<Instant>,
+    /// The time its ended waits for other processes' locks took, in every
+    /// pass: time it spent, but no work of its own.
+    waited: Duration,
     counts: Counts,
     /// The most units it finished in any pass.
     crates: usize,
@@ -209,6 +233,7 @@ impl Task {
             lane,
             spent: Duration::ZERO,
             running: Some(at),
+            waited: Duration::ZERO,
             counts: Counts {
                 finished: 0,
                 compiling: 0,
@@ -219,22 +244,42 @@ impl Task {
         }
     }
 
-    /// Its time to `now`.
+    /// Its own time to `now`: the time it ran, less its waits for other
+    /// processes' locks, which are no work of its own.
     fn took(&self, now: Instant) -> Duration {
-        self.spent
+        let ran = self.spent
             + self
                 .running
-                .map_or(Duration::ZERO, |since| now.saturating_duration_since(since))
+                .map_or(Duration::ZERO, |since| now.saturating_duration_since(since));
+        ran.saturating_sub(self.waited(now))
     }
 
-    /// End its current pass `at`.
+    /// The time its waits for other processes' locks took to `now`, the
+    /// one it waits in counted.
+    fn waited(&self, now: Instant) -> Duration {
+        self.waited
+            + self.counts.waiting.as_ref().map_or(Duration::ZERO, |wait| {
+                now.saturating_duration_since(wait.since)
+            })
+    }
+
+    /// Take what its Cargo child, or a wait of rawr's own, said `at`.
+    fn hear(&mut self, said: Said, at: Instant) {
+        if let Some(wait) = self.counts.hear(said, at) {
+            self.waited += at.saturating_duration_since(wait.since);
+        }
+    }
+
+    /// End its current pass `at`, and any wait with it.
     fn end(&mut self, at: Instant) {
         if let Some(since) = self.running.take() {
             self.spent += at.saturating_duration_since(since);
         }
         self.crates = self.crates.max(self.counts.finished);
         self.counts.building.clear();
-        self.counts.waiting = None;
+        if let Some(wait) = self.counts.waiting.take() {
+            self.waited += at.saturating_duration_since(wait.since);
+        }
     }
 
     /// The group its row nests under: only the launch's own steps group.
@@ -244,6 +289,9 @@ impl Task {
 
     /// Begin another pass `at`, its counts anew.
     fn resume(&mut self, at: Instant) {
+        if let Some(wait) = self.counts.waiting.take() {
+            self.waited += at.saturating_duration_since(wait.since);
+        }
         self.running = Some(at);
         self.counts = Counts::default();
     }
@@ -296,7 +344,9 @@ enum Event {
         at: Instant,
         step: &'static str,
         project: String,
-        file: PathBuf,
+        /// The project's rawr directory, which holds its progress record
+        /// and its store.
+        rawr: PathBuf,
         previous: Option<[usize; 4]>,
     },
     Finish {
@@ -343,6 +393,12 @@ enum Event {
         line: String,
         done: mpsc::Sender<()>,
     },
+    /// A line that says the launch waits for a lock, which a launch's
+    /// block says on the waiting row instead ([`blocked`]).
+    Blocked {
+        line: String,
+        done: mpsc::Sender<()>,
+    },
     Note {
         key: String,
         line: String,
@@ -351,6 +407,9 @@ enum Event {
     /// A runner that had the terminal ended and its modes are back.
     Restored(mpsc::Sender<()>),
     Flush(mpsc::Sender<()>),
+    /// The process ends, its launch unfinished or not: as [`Event::Flush`],
+    /// but a launch's block stays on the screen as its last frame.
+    Stop(mpsc::Sender<()>),
     BeginRound,
     Count {
         stage: fn(&mut Round) -> &mut usize,
@@ -376,6 +435,9 @@ struct Printer {
     out: Box<dyn Write + Send>,
     /// Whether `out` is a terminal, where the line is drawn in place.
     terminal: bool,
+    /// How `out` is drawn: the terminal's style, read as it draws, or a
+    /// log's.
+    styled: fn() -> Style,
 }
 
 /// Tell `observer` each launch's stage and what its line says, whenever
@@ -445,8 +507,8 @@ fn write_here(line: &str) {
 /// Start showing progress for one launch of the project at `project`, to
 /// its [`finish`], with `step`, the work the launch begins with.
 pub fn begin(project: &Path, step: &'static str) {
-    let file = rawr_location::rawr_directory_here(project).join("cache/progress");
-    let previous = std::fs::read_to_string(&file)
+    let rawr = rawr_location::rawr_directory_here(project);
+    let previous = std::fs::read_to_string(rawr.join(PROGRESS))
         .ok()
         .and_then(|text| parse(&text));
     LAUNCHING.store(true, Ordering::Relaxed);
@@ -456,9 +518,19 @@ pub fn begin(project: &Path, step: &'static str) {
         project: project
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
-        file,
+        rawr,
         previous,
     });
+}
+
+/// Where a project's rawr directory keeps the previous cold launch's
+/// counts.
+const PROGRESS: &str = "cache/progress";
+
+/// `path` with its links resolved, so two names of one directory compare
+/// equal; as it is when it can't be resolved.
+fn canonical(path: PathBuf) -> PathBuf {
+    std::fs::canonicalize(&path).unwrap_or(path)
 }
 
 /// Whether a launch shows its progress now ([`begin`] to [`finish`]).
@@ -585,10 +657,19 @@ pub(crate) fn restored() {
 
 /// Write everything sent to the printer before this call, clear the status
 /// line and print the held lines unless a program still has the terminal
-/// raw. It returns once they are written. A process calls it before it
-/// exits and before a panic's message.
+/// raw. It returns once they are written. A process calls it before a
+/// panic's message, which a caught panic may outlive.
 pub fn flush() {
     let _ = ask(Event::Flush);
+}
+
+/// [`flush`] as the process ends, told to stop or before its launch
+/// finished: the launch's block stops moving and stays on the screen as
+/// its last frame, what it was doing marked interrupted, with the cursor
+/// on the line below, as Cargo leaves its last line.
+pub fn stop() {
+    LAUNCHING.store(false, Ordering::Relaxed);
+    let _ = ask(Event::Stop);
 }
 
 /// How many times this process ran Cargo's resolution of the program's
@@ -1477,6 +1558,37 @@ impl Directories {
     }
 }
 
+/// The places a launch's rows name in short ([`Places::said`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Places {
+    /// The project's own store.
+    store: Option<PathBuf>,
+    /// The user's home directory.
+    home: Option<PathBuf>,
+}
+
+impl Places {
+    /// What `wait` waits for, as a row says it: a lock on the project's
+    /// own store needs no path, and another under the home directory
+    /// starts at `~`.
+    fn said(&self, wait: &Wait) -> String {
+        let Some(place) = &wait.place else {
+            return wait.what.clone();
+        };
+        if self.store.as_ref() == Some(place) {
+            return wait.what.clone();
+        }
+        let under = self
+            .home
+            .as_ref()
+            .and_then(|home| place.strip_prefix(home).ok());
+        match under {
+            Some(rest) => format!("{} at ~/{}", wait.what, rest.display()),
+            None => format!("{} at {}", wait.what, place.display()),
+        }
+    }
+}
+
 /// Reads one stream of a building Cargo child, line by line, and tells the
 /// status line what each says. When the stderr watch goes, the child has
 /// ended.
@@ -1532,10 +1644,10 @@ impl Watch {
             Stream::Stderr(directories) => {
                 let text = String::from_utf8_lossy(line);
                 let said = stderr_said(&text, directories);
-                // rawr keeps Cargo's stderr, so its wait is said above
-                // the line too, where a log keeps it.
+                // rawr keeps Cargo's stderr, so a log keeps its wait as a
+                // line of its own; a launch's block says it on the row.
                 if matches!(said, Some(Said::Waits { .. })) {
-                    say(&cargos_own(&text));
+                    blocked(&cargos_own(&text));
                 }
                 said
             }
@@ -1620,6 +1732,7 @@ fn stderr_said(line: &str, directories: &Directories) -> Option<Said> {
         let what = what.trim_start().strip_prefix("on ").unwrap_or(what).trim();
         return Some(Said::Waits {
             what: format!("another cargo to release {}", directories.place(what)),
+            place: None,
         });
     }
     if let Some(rest) = line.strip_prefix("Compiling ") {
@@ -1636,13 +1749,31 @@ fn stderr_said(line: &str, directories: &Directories) -> Option<Said> {
 
 /// Say on the status line that the launch waits for `what`, a lock of
 /// rawr's own another process holds, such as "rawr's runtime, used by
-/// process 4242", to its [`waited`].
-pub(crate) fn waiting(what: String) {
+/// process 4242", to its [`waited`]. A lock on the directory `place`, such
+/// as a store, names it apart, so the row can say it in short.
+pub(crate) fn waiting(what: String, place: Option<&Path>) {
     let _ = send(Event::Said {
         lane: LANE.get(),
-        said: Said::Waits { what },
+        said: Said::Waits {
+            what,
+            place: place.map(|place| canonical(place.to_path_buf())),
+        },
         at: Instant::now(),
     });
+}
+
+/// Print `line`, that the launch waits for a lock another process holds,
+/// where no row of a launch's block says it: in a log, or outside a
+/// launch. It returns once the line is written, held or left to the row.
+pub(crate) fn blocked(line: &str) {
+    SAID.fetch_add(1, Ordering::Relaxed);
+    let heard = ask(|done| Event::Blocked {
+        line: line.to_owned(),
+        done,
+    });
+    if heard.is_none() {
+        write_here(line);
+    }
 }
 
 /// The wait [`waiting`] said is over.
@@ -1680,6 +1811,10 @@ impl State {
         Self {
             launch: None,
             project: String::new(),
+            places: Places {
+                store: None,
+                home: None,
+            },
             stage: 0,
             since: None,
             tasks: Vec::new(),
@@ -1844,7 +1979,7 @@ impl State {
                 .find(|task| task.lane == Some(lane) && task.running.is_some()),
         };
         if let Some(task) = task {
-            task.counts.hear(said, at);
+            task.hear(said, at);
         }
     }
 
@@ -1866,7 +2001,10 @@ impl State {
         let counts = self.own().map(|task| &task.counts);
         let since = match counts.and_then(|counts| counts.waiting.as_ref()) {
             Some(wait) => {
-                parts.push((format!("waiting for {}", wait.what), Tone::Label));
+                parts.push((
+                    format!("waiting for {}", self.places.said(wait)),
+                    Tone::Label,
+                ));
                 Some(wait.since)
             }
             None => {
@@ -1951,7 +2089,7 @@ impl State {
                     }
                     rows.push(Row {
                         depth: 0,
-                        running,
+                        mark: Mark::of(running),
                         parts: Status(parts),
                     });
                     if !running {
@@ -1979,7 +2117,11 @@ impl State {
             .max()
             .unwrap_or(0);
         align(&mut rows, least);
-        Block { header, rows }
+        Block {
+            header,
+            rows,
+            ended: None,
+        }
     }
 
     /// The row of the task at `index`, named `name`, `depth` levels in:
@@ -1997,7 +2139,7 @@ impl State {
                     format!(
                         "waiting {} for {}",
                         Elapsed(now.saturating_duration_since(wait.since)),
-                        wait.what
+                        self.places.said(wait)
                     ),
                     Tone::Label,
                 )),
@@ -2008,7 +2150,7 @@ impl State {
         }
         Row {
             depth,
-            running: task.running.is_some(),
+            mark: Mark::of(task.running.is_some()),
             parts: Status(parts),
         }
     }
@@ -2057,13 +2199,23 @@ impl State {
         members.iter().map(|index| self.tasks[*index].crates).sum()
     }
 
-    /// Where the launch's time went, once its window is up: its whole
-    /// time, then each task or group that took a moment, the launch's own
-    /// first and the work done alongside it after.
+    /// Where the launch's time went, once its window is up: its own time,
+    /// less what its own sequence waited for other processes' locks, then
+    /// each task or group that took a moment, the launch's own first and
+    /// the work done alongside it after.
     fn report(&self, now: Instant) -> Report {
-        let total = self.launch.map_or(Duration::ZERO, |launch| {
-            now.saturating_duration_since(launch)
-        });
+        let waited = self
+            .tasks
+            .iter()
+            .filter(|task| task.lane.is_none())
+            .map(|task| task.waited(now))
+            .sum::<Duration>();
+        let total = self
+            .launch
+            .map_or(Duration::ZERO, |launch| {
+                now.saturating_duration_since(launch)
+            })
+            .saturating_sub(waited);
         let mut entries = self
             .tops()
             .into_iter()
@@ -2087,7 +2239,11 @@ impl State {
             .filter(|entry| entry.took >= MOMENT)
             .collect::<Vec<_>>();
         entries.sort_by_key(|entry| entry.alongside);
-        Report { total, entries }
+        Report {
+            total,
+            waited,
+            entries,
+        }
     }
 }
 
@@ -2215,17 +2371,58 @@ fn member(step: &'static str) -> Option<Member> {
     })
 }
 
-/// What a terminal shows of a launch: its header and its rows.
+/// What a terminal shows of a launch: its header and its rows, and how
+/// the launch ended when it ended before its window was up.
 struct Block {
     header: Status,
     rows: Vec<Row>,
+    ended: Option<Ending>,
+}
+
+impl Block {
+    /// The block as the launch's last frame, which `ending` stopped: each
+    /// row that ran is marked stopped, and the deepest of them says how.
+    fn end(mut self, ending: Ending) -> Self {
+        let depths = self.rows.iter().map(|row| row.depth).collect::<Vec<_>>();
+        for (index, row) in self.rows.iter_mut().enumerate() {
+            if row.mark != Mark::Running {
+                continue;
+            }
+            row.mark = Mark::Stopped;
+            let nests = depths.get(index + 1).is_some_and(|next| *next > row.depth);
+            if !nests {
+                row.parts.0.push((ending.to_string(), Tone::Label));
+            }
+        }
+        self.ended = Some(ending);
+        self
+    }
+}
+
+/// How a launch ended before its window was up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    /// The process was told to stop, as Ctrl+C tells it, or exits before
+    /// the launch finished.
+    Interrupted,
+    /// The launch failed.
+    Failed,
+}
+
+impl std::fmt::Display for Ending {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Interrupted => "interrupted",
+            Self::Failed => "failed",
+        })
+    }
 }
 
 /// One row of a launch's block or report: `depth` levels under the top,
-/// marked by the spinner while it runs and by a check once done.
+/// with its mark.
 struct Row {
     depth: usize,
-    running: bool,
+    mark: Mark,
     /// Its name first, then its time and what else it says.
     parts: Status,
 }
@@ -2236,9 +2433,32 @@ impl Row {
     }
 }
 
+/// What marks a row: the spinner while it runs, a check once done, and a
+/// cross when the launch stopped while it ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    Running,
+    Done,
+    Stopped,
+}
+
+impl Mark {
+    /// The mark of a row that runs or is done, as `running` says.
+    const fn of(running: bool) -> Self {
+        if running {
+            Self::Running
+        } else {
+            Self::Done
+        }
+    }
+}
+
 /// Where a launch's time went ([`State::report`]).
 struct Report {
+    /// The launch's own time, its waits not counted.
     total: Duration,
+    /// What the launch's own sequence waited for other processes' locks.
+    waited: Duration,
     entries: Vec<Entry>,
 }
 
@@ -2262,6 +2482,9 @@ impl Report {
                 .collect::<Vec<_>>()
         };
         let mut line = format!("rawr: ready in {}", Elapsed(self.total));
+        if !self.waited.is_zero() {
+            line.push_str(&format!(", waited {}", Elapsed(self.waited)));
+        }
         let own = said(false);
         if !own.is_empty() {
             line.push_str(": ");
@@ -2291,7 +2514,7 @@ impl Report {
                 }
                 Row {
                     depth: 0,
-                    running: false,
+                    mark: Mark::Done,
                     parts: Status(parts),
                 }
             })
@@ -2371,6 +2594,11 @@ impl Printer {
             next_draw: Instant::now(),
             out,
             terminal,
+            styled: if terminal {
+                Style::terminal
+            } else {
+                || Style::PLAIN
+            },
         }
     }
 
@@ -2407,7 +2635,7 @@ impl Printer {
                 at,
                 step,
                 project,
-                file,
+                rawr,
                 previous,
             } => {
                 self.clear();
@@ -2415,6 +2643,13 @@ impl Printer {
                 self.line = State::new();
                 self.line.notes = notes;
                 self.line.project = project;
+                self.line.places = Places {
+                    store: Some(canonical(rawr.join("store"))),
+                    home: std::env::var_os("HOME")
+                        .filter(|home| !home.is_empty())
+                        .map(PathBuf::from),
+                };
+                let file = rawr.join(PROGRESS);
                 self.line.start(at, step, Some(file), previous);
                 self.next_draw = at + TICK;
             }
@@ -2464,6 +2699,12 @@ impl Printer {
                 self.above(line);
                 let _ = done.send(());
             }
+            Event::Blocked { line, done } => {
+                if !(self.terminal && self.line.launch.is_some()) {
+                    self.above(line);
+                }
+                let _ = done.send(());
+            }
             Event::Note { key, line, done } => {
                 if !self.line.notes.contains(&key) {
                     self.line.notes.push(key);
@@ -2480,6 +2721,13 @@ impl Printer {
                 let _ = done.send(());
             }
             Event::Flush(done) => {
+                self.clear();
+                self.release();
+                let _ = done.send(());
+            }
+            Event::Stop(done) => {
+                self.leave(Ending::Interrupted, Instant::now());
+                self.line.launch = None;
                 self.clear();
                 self.release();
                 let _ = done.send(());
@@ -2512,6 +2760,9 @@ impl Printer {
             }
             // A launch that was shown says where its time went.
             report = (success && state.shown).then(|| state.report(Instant::now()));
+        }
+        if !success {
+            self.leave(Ending::Failed, Instant::now());
         }
         self.clear();
         self.line.launch = None;
@@ -2659,13 +2910,30 @@ impl Printer {
         }
     }
 
+    /// Leave a launch's block on the screen as its last frame at `at`,
+    /// what it was doing marked as `ending` stopped it, with the cursor on
+    /// the line below, and draw it no more. A block never drawn, or a
+    /// screen a program has, is left alone.
+    fn leave(&mut self, ending: Ending, at: Instant) {
+        if !self.terminal
+            || self.line.launch.is_none()
+            || self.line.drawn == 0
+            || crate::process::terminal::raw()
+        {
+            return;
+        }
+        let block = self.line.block(at).end(ending);
+        let lines = render_block(&block, self.line.tick, &self.style());
+        let mut text = self.clearing();
+        text.push_str(&lines.join("\n"));
+        text.push('\n');
+        self.line.drawn = 0;
+        self.write(&text);
+    }
+
     /// The style of the terminal, or of a log.
     fn style(&self) -> Style {
-        if self.terminal {
-            Style::terminal()
-        } else {
-            Style::PLAIN
-        }
+        (self.styled)()
     }
 
     /// What clears the lines drawn and leaves the cursor where they began.
@@ -2805,18 +3073,32 @@ pub mod palette {
 /// line says, cut to the terminal's width. A line with no width is a plain
 /// line for a log.
 fn render(status: &Status, tick: usize, style: &Style) -> String {
-    use palette::{DARK_GRAY, LIGHT_GRAY, LIGHT_RED, MID_GRAY, RED};
+    render_marked(status, &spinner(tick, style), style)
+}
+
+/// The spinner at `tick`, as `style` draws it.
+fn spinner(tick: usize, style: &Style) -> String {
     const SPIN: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-    let separator = if style.unicode { " · " } else { " - " };
-    let Some(width) = style.width else {
-        return format!("rawr > {}", status.plain(separator));
-    };
-    let spin = if style.unicode {
+    if style.unicode {
         SPIN[tick % SPIN.len()]
     } else {
         ['|', '/', '-', '\\'][tick % 4]
     }
-    .to_string();
+    .to_string()
+}
+
+/// The cross that marks what a launch that stopped was doing.
+fn cross(style: &Style) -> String {
+    if style.unicode { "✗" } else { "x" }.to_owned()
+}
+
+/// [`render`] with `spin` in the spinner's place.
+fn render_marked(status: &Status, spin: &str, style: &Style) -> String {
+    use palette::{DARK_GRAY, LIGHT_GRAY, LIGHT_RED, MID_GRAY, RED};
+    let separator = if style.unicode { " · " } else { " - " };
+    let Some(width) = style.width else {
+        return format!("rawr > {}", status.plain(separator));
+    };
     let line = format!("rawr {spin} {}", status.plain(separator));
     if line.chars().count() >= width {
         return line.chars().take(width.saturating_sub(1)).collect();
@@ -2840,7 +3122,7 @@ fn render(status: &Status, tick: usize, style: &Style) -> String {
     format!(
         "{} {} {}",
         LIGHT_RED.paint("rawr", true, tc),
-        RED.paint(&spin, false, tc),
+        RED.paint(spin, false, tc),
         parts.join(&DARK_GRAY.paint(separator, false, tc)),
     )
 }
@@ -2848,7 +3130,11 @@ fn render(status: &Status, tick: usize, style: &Style) -> String {
 /// A launch's block on a terminal: its header as a launch's line draws it,
 /// then its rows.
 fn render_block(block: &Block, tick: usize, style: &Style) -> Vec<String> {
-    let mut lines = vec![render(&block.header, tick, style)];
+    let mark = match block.ended {
+        Some(_) => cross(style),
+        None => spinner(tick, style),
+    };
+    let mut lines = vec![render_marked(&block.header, &mark, style)];
     lines.extend(render_rows(&block.rows, tick, style));
     lines
 }
@@ -2856,20 +3142,31 @@ fn render_block(block: &Block, tick: usize, style: &Style) -> Vec<String> {
 /// A launch's report on a terminal: `rawr ready in` its whole time, then
 /// its rows as a finished block draws them.
 fn render_report(report: &Report, style: &Style) -> Vec<String> {
-    use palette::{LIGHT_GRAY, LIGHT_RED, MID_GRAY};
+    use palette::{DARK_GRAY, LIGHT_GRAY, LIGHT_RED, MID_GRAY};
     let total = Elapsed(report.total).to_string();
-    let header = format!("rawr ready in {total}");
+    let separator = if style.unicode { " · " } else { " - " };
+    let waited = (!report.waited.is_zero()).then(|| format!("waited {}", Elapsed(report.waited)));
+    let mut header = format!("rawr ready in {total}");
+    if let Some(waited) = &waited {
+        header.push_str(separator);
+        header.push_str(waited);
+    }
     let width = style.width.unwrap_or(usize::MAX);
     let header = if header.chars().count() >= width {
         header.chars().take(width.saturating_sub(1)).collect()
     } else if style.color {
         let tc = style.truecolor;
-        format!(
+        let mut painted = format!(
             "{} {} {}",
             LIGHT_RED.paint("rawr", true, tc),
             LIGHT_GRAY.paint("ready in", false, tc),
             MID_GRAY.paint(&total, false, tc),
-        )
+        );
+        if let Some(waited) = &waited {
+            painted.push_str(&DARK_GRAY.paint(separator, false, tc));
+            painted.push_str(&MID_GRAY.paint(waited, false, tc));
+        }
+        painted
     } else {
         header
     };
@@ -2879,22 +3176,21 @@ fn render_report(report: &Report, style: &Style) -> Vec<String> {
 }
 
 /// Each of `rows` on a line of its own, indented by its depth, marked by
-/// the spinner at `tick` while it runs and by a check once done, cut to
-/// the terminal's width.
+/// the spinner at `tick` while it runs, by a check once done and by a
+/// cross once stopped, cut to the terminal's width.
 fn render_rows(rows: &[Row], tick: usize, style: &Style) -> Vec<String> {
     use palette::{DARK_GRAY, LIGHT_GRAY, LIGHT_RED, MID_GRAY, RED};
-    const SPIN: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
     let separator = if style.unicode { " · " } else { " - " };
     let width = style.width.unwrap_or(usize::MAX);
     let tc = style.truecolor;
     let mut lines = Vec::with_capacity(rows.len());
     for row in rows {
-        let running = row.running;
-        let mark = match (running, style.unicode) {
-            (true, true) => SPIN[tick % SPIN.len()].to_string(),
-            (true, false) => ['|', '/', '-', '\\'][tick % 4].to_string(),
-            (false, true) => "✓".to_owned(),
-            (false, false) => "+".to_owned(),
+        let running = row.mark == Mark::Running;
+        let mark = match (row.mark, style.unicode) {
+            (Mark::Running, _) => spinner(tick, style),
+            (Mark::Done, true) => "✓".to_owned(),
+            (Mark::Done, false) => "+".to_owned(),
+            (Mark::Stopped, _) => cross(style),
         };
         let indent = " ".repeat(INDENT + row.depth * INDENT);
         let line = format!("{indent}{mark} {}", row.parts.plain(separator));
@@ -2919,10 +3215,10 @@ fn render_rows(rows: &[Row], tick: usize, style: &Style) -> Vec<String> {
                 color.paint(part, false, tc)
             })
             .collect::<Vec<_>>();
-        let mark = if running {
-            RED.paint(&mark, false, tc)
-        } else {
+        let mark = if row.mark == Mark::Done {
             MID_GRAY.paint(&mark, false, tc)
+        } else {
+            RED.paint(&mark, false, tc)
         };
         lines.push(format!(
             "{indent}{mark} {}",
@@ -3214,7 +3510,8 @@ mod tests {
         assert_eq!(
             stderr_said(BLOCKING, &directories),
             Some(Said::Waits {
-                what: "another cargo to release target-textfix".into()
+                what: "another cargo to release target-textfix".into(),
+                place: None,
             })
         );
         assert_eq!(
@@ -3223,7 +3520,8 @@ mod tests {
                 &directories
             ),
             Some(Said::Waits {
-                what: "another cargo to release Cargo's package cache".into()
+                what: "another cargo to release Cargo's package cache".into(),
+                place: None,
             })
         );
         assert_eq!(stderr_said(FINISHED, &directories), Some(Said::Moved));
@@ -3442,7 +3740,7 @@ mod tests {
         let lines = block
             .rows
             .iter()
-            .map(|row| (row.depth, row.running, row.parts.plain(" · ")))
+            .map(|row| (row.depth, row.mark == Mark::Running, row.parts.plain(" · ")))
             .collect::<Vec<_>>();
         // The width counts the groups' sub-steps, shown or not.
         let name = |name: &str| format!("{name:<44}");
@@ -3559,6 +3857,158 @@ mod tests {
              building your program 5.0s, starting your program 1.0s; \
              alongside, compiling rawr's runtime 10.0s"
         );
+    }
+
+    const STORE: &str = "/Users/a/rawr-try/target/rawr/store";
+
+    /// A launch of rawr-try begun `at`, whose sequence is looking up the
+    /// stored resolution from 0.4 s on and waits for its own store, held by
+    /// another rawr, from 0.5 s on.
+    fn blocked_on_the_store(at: Instant) -> State {
+        let mut state = State::new();
+        state.start(at, LOADING, None, None);
+        state.project = "rawr-try".into();
+        state.places = Places {
+            store: Some(PathBuf::from(STORE)),
+            home: Some(PathBuf::from("/Users/a")),
+        };
+        let after = |millis| at + Duration::from_millis(millis);
+        for (millis, step) in [
+            (100, "reading what your program demands"),
+            (300, "building the import request"),
+            (400, "looking up the stored resolution"),
+        ] {
+            state.name_step(step, after(millis));
+        }
+        let wait = Said::Waits {
+            what: "the store".into(),
+            place: Some(PathBuf::from(STORE)),
+        };
+        state.hear(wait, after(500));
+        state
+    }
+
+    #[test]
+    fn a_wait_shows_apart_from_its_steps_time_and_no_total_counts_it() {
+        let now = Instant::now();
+        let mut state = blocked_on_the_store(now);
+        let at = |millis| now + Duration::from_millis(millis);
+        let name = |depth: usize, name: &str| format!("{name:<width$}", width = 34 - depth * 2);
+        // The step worked 0.1 s and has waited 70 s: its row and its group's
+        // say 0.1 s, the wait apart, and only the header's clock counts it.
+        assert_eq!(
+            render_block(&state.block(at(70_500)), 9, &WIDE),
+            [
+                "rawr ⠏ preparing rawr-try · 1m10.5s".to_owned(),
+                format!("  ✓ {} ·     0.1s", name(0, LOADING)),
+                format!(
+                    "  ✓ {} ·     0.2s",
+                    name(0, "reading what your program demands")
+                ),
+                format!("  ✓ {} ·     0.1s", name(0, "building the import request")),
+                format!("  ⠏ {} ·     0.1s", name(0, RESOLVING_GROUP)),
+                format!(
+                    "    ⠏ {} ·     0.1s · waiting 1m10.0s for the store",
+                    name(1, "looking up the stored resolution")
+                ),
+            ]
+        );
+        assert_eq!(
+            state.status(at(70_500), Clock::Seconds).plain(" · "),
+            "looking up the stored resolution · waiting for the store · 1m10.0s"
+        );
+        // Another project's store is named, from the home directory.
+        let other = Wait {
+            what: "the store".into(),
+            place: Some(PathBuf::from("/Users/a/other/target/rawr/store")),
+            since: now,
+        };
+        assert_eq!(
+            state.places.said(&other),
+            "the store at ~/other/target/rawr/store"
+        );
+        // The wait ends; the step works 0.1 s more and the next 0.4 s.
+        state.hear(Said::Moved, at(70_500));
+        state.name_step("replaying the stored resolution", at(70_600));
+        state.advance(4, STARTING, at(71_000));
+        let report = state.report(at(71_500));
+        assert_eq!(
+            render_report(&report, &WIDE),
+            [
+                "rawr ready in 1.5s · waited 1m10.0s".to_owned(),
+                format!("  ✓ {} ·     0.6s", "resolving your dependencies"),
+                format!("  ✓ {}       ·     0.5s", STARTING),
+            ]
+        );
+        assert_eq!(
+            report.line(),
+            "rawr: ready in 1.5s, waited 1m10.0s: resolving your dependencies 0.6s, \
+             starting your program 0.5s"
+        );
+    }
+
+    #[test]
+    fn a_waits_own_line_is_for_a_log_or_outside_a_launch() {
+        const LINE: &str = "    Blocking waiting for file lock on the store at /p/store";
+        let blocked = |terminal: bool, launch: bool| {
+            let (written, kept) = mpsc::channel();
+            let mut printer = Printer::new(Box::new(Kept(written)), terminal);
+            printer.styled = || WIDE;
+            printer.line.launch = launch.then(Instant::now);
+            let (done, answered) = mpsc::channel();
+            printer.hear(Event::Blocked {
+                line: LINE.into(),
+                done,
+            });
+            assert_eq!(answered.try_recv(), Ok(()));
+            text(&kept)
+        };
+        assert_eq!(blocked(true, true), "", "the waiting row says it");
+        assert_eq!(blocked(false, true), format!("{LINE}\n"));
+        assert_eq!(blocked(true, false), format!("{LINE}\n"));
+    }
+
+    #[test]
+    fn an_interrupt_leaves_the_last_frame_with_the_cursor_below_it() {
+        let began = Instant::now()
+            .checked_sub(Duration::from_secs(10))
+            .expect("the clock has run ten seconds");
+        let (written, kept) = mpsc::channel();
+        let mut printer = Printer::new(Box::new(Kept(written)), true);
+        printer.styled = || WIDE;
+        printer.line = blocked_on_the_store(began);
+        printer.draw();
+        assert!(printer.line.drawn > 1, "the block is up");
+        printer.leave(Ending::Interrupted, began + Duration::from_millis(71_700));
+        let name = |depth: usize, name: &str| format!("{name:<width$}", width = 34 - depth * 2);
+        let frame = [
+            "rawr ✗ preparing rawr-try · 1m11.7s".to_owned(),
+            format!("  ✓ {} ·     0.1s", name(0, LOADING)),
+            format!(
+                "  ✓ {} ·     0.2s",
+                name(0, "reading what your program demands")
+            ),
+            format!("  ✓ {} ·     0.1s", name(0, "building the import request")),
+            format!("  ✗ {} ·     0.1s", name(0, RESOLVING_GROUP)),
+            format!(
+                "    ✗ {} ·     0.1s · waiting 1m11.2s for the store · interrupted",
+                name(1, "looking up the stored resolution")
+            ),
+        ];
+        // The frame drawn last is cleared once, and the stopped frame takes
+        // its place, ending its last line.
+        let written = text(&kept);
+        let (_, last) = written
+            .rsplit_once("\x1b[J")
+            .expect("the drawn block is cleared once");
+        assert_eq!(last, format!("{}\n", frame.join("\n")));
+        // The process stops: nothing more is cleared or drawn.
+        let (done, stopped) = mpsc::channel();
+        printer.hear(Event::Stop(done));
+        assert_eq!(stopped.try_recv(), Ok(()));
+        assert!(printer.line.launch.is_none());
+        printer.draw();
+        assert_eq!(text(&kept), "");
     }
 
     #[test]
