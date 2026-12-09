@@ -640,10 +640,10 @@ impl Revealed {
     ) -> Result<Self, rawr_resolve::ImportedFailure> {
         // What the kept lowerings keep on disk names what `host` holds,
         // which a check's registry holds apart from its engine's (#2736).
-        let kept = kept.map(|kept| {
+        let mut kept = kept;
+        if let Some(kept) = kept.as_deref_mut() {
             kept.over(host);
-            kept
-        });
+        }
         let mut program = program;
         let mut instances = Instances {
             purpose,
