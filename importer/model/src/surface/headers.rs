@@ -58,6 +58,7 @@ pub type AssociatedBounds = Box<[(Box<str>, Box<[Box<str>]>)]>;
 /// where W: Widget<M, T, R>`: its own type parameters, the trait's identity
 /// and type arguments other than `Self`, the self type, the where-clause
 /// bounds that name a trait, and those that fix an associated type.
+#[derive(Debug, PartialEq)]
 pub struct ImplHeader {
     pub parameters: Box<[signature::Parameter]>,
     pub trait_identity: [u8; 32],
@@ -81,6 +82,7 @@ pub struct ImplHeader {
 /// type `ty` may be, with the associated type rustc's impls give it there,
 /// so the bound fixes `value` once `ty` is known, as rustc's projection
 /// does.
+#[derive(Debug, PartialEq)]
 pub struct ImplProjection {
     pub ty: convert::Type,
     pub value: convert::Type,
@@ -88,39 +90,136 @@ pub struct ImplProjection {
 }
 
 /// A where-clause bound of an [`ImplHeader`]: `ty: Trait<arguments>`.
+#[derive(Debug, PartialEq)]
 pub struct ImplBound {
     pub ty: convert::Type,
     pub trait_identity: [u8; 32],
     pub arguments: Box<[convert::Type]>,
 }
 
-/// The headers of `traits`, each a path relative to the root and the
-/// trait's identity, and of every trait impl in `graph` whose types the
-/// facade declaring `declared` can write. `opaque` gives the number of
-/// parameters the facade declares each opaque type with: an opaque type's
-/// impl by its bounds is kept only where it writes the type at as many.
-pub fn headers(
-    graph: &api::Graph,
-    declared: &BTreeSet<[u8; 32]>,
-    opaque: &BTreeMap<[u8; 32], usize>,
-    traits: &[(Box<str>, [u8; 32])],
-) -> (Vec<TraitHeader>, Vec<ImplHeader>) {
-    let models = Models::new(graph);
-    let headers = models.facade(declared, opaque);
-    let mut trait_headers = traits
-        .iter()
-        .filter_map(|(path, identity)| headers.trait_header(path, identity))
-        .collect::<Vec<_>>();
-    trait_headers.sort_by(|left, right| left.path.cmp(&right.path));
-    trait_headers.dedup_by(|left, right| left.path == right.path);
-    let mut impls = graph
-        .implementations()
-        .filter_map(|implementation| headers.impl_header(implementation))
-        .collect::<Vec<_>>();
-    for definition in graph.definitions() {
-        impls.extend(headers.opaque_headers(definition));
+/// What every facade's headers read of one graph, read once for all of
+/// them: its definitions by identity, its trait impls by the crate type
+/// each is for, and the functions that give an opaque type.
+pub struct Index<'g> {
+    models: Models<'g>,
+    /// The graph's positive impls of a trait, in graph order.
+    implementations: Box<[&'g model::Implementation]>,
+    /// The impls whose self type any facade may write: one that is no
+    /// crate type, or a std type Rawr holds as its own.
+    open: Box<[usize]>,
+    /// The other impls, by the identity of the crate type each is for:
+    /// only a facade that declares that type, or an alias of it, writes
+    /// one (`Headers::ty`).
+    by_type: BTreeMap<[u8; 32], Vec<usize>>,
+    /// The functions that give an opaque type, in graph order.
+    opaque: Box<[&'g model::Definition]>,
+}
+
+impl<'g> Index<'g> {
+    /// What `graph` gives every facade's headers.
+    pub fn new(graph: &'g api::Graph) -> Self {
+        let models = Models::new(graph);
+        let (implementations, open, by_type, opaque) = api::reads::paused(|| {
+            let empty = BTreeSet::new();
+            let none = BTreeMap::new();
+            // Whether a type is a std type Rawr holds as its own reads
+            // nothing a facade declares.
+            let headers = models.facade(&empty, &none);
+            let implementations = graph
+                .implementations()
+                .filter(|implementation| {
+                    implementation.polarity() == model::Polarity::Positive
+                        && matches!(implementation.trait_ref(), model::Trait::Trait { .. })
+                })
+                .collect::<Box<[_]>>();
+            let mut open = Vec::new();
+            let mut by_type = BTreeMap::<[u8; 32], Vec<usize>>::new();
+            for (index, implementation) in implementations.iter().enumerate() {
+                match implementation.self_type() {
+                    model::Type::Definition { id, arguments } => {
+                        let definition = identity(id);
+                        let held = headers
+                            .model(&definition)
+                            .is_some_and(|model| headers.std_type(model, arguments).is_some());
+                        if held {
+                            open.push(index);
+                        } else {
+                            by_type.entry(definition).or_default().push(index);
+                        }
+                    }
+                    _ => open.push(index),
+                }
+            }
+            let opaque = graph
+                .definitions()
+                .filter(|definition| gives_opaque(definition))
+                .collect::<Box<[_]>>();
+            (implementations, open.into_boxed_slice(), by_type, opaque)
+        });
+        Self {
+            models,
+            implementations,
+            open,
+            by_type,
+            opaque,
+        }
     }
-    (trait_headers, impls)
+
+    /// The headers of `traits`, each a path relative to the root and the
+    /// trait's identity, and of every trait impl whose types the facade
+    /// declaring `declared` can write. `opaque` gives the number of
+    /// parameters the facade declares each opaque type with: an opaque
+    /// type's impl by its bounds is kept only where it writes the type at
+    /// as many.
+    pub fn headers(
+        &self,
+        declared: &BTreeSet<[u8; 32]>,
+        opaque: &BTreeMap<[u8; 32], usize>,
+        traits: &[(Box<str>, [u8; 32])],
+    ) -> (Vec<TraitHeader>, Vec<ImplHeader>) {
+        let headers = self.models.facade(declared, opaque);
+        let mut trait_headers = traits
+            .iter()
+            .filter_map(|(path, identity)| headers.trait_header(path, identity))
+            .collect::<Vec<_>>();
+        trait_headers.sort_by(|left, right| left.path.cmp(&right.path));
+        trait_headers.dedup_by(|left, right| left.path == right.path);
+        // An impl for a crate type is written where the facade declares
+        // the type or an alias whose target is the type at some arguments.
+        let aliased = headers
+            .aliases
+            .iter()
+            .filter_map(|(target, _)| match target {
+                model::Type::Definition { id, .. } => Some(identity(id)),
+                _ => None,
+            });
+        let mut candidates = self.open.to_vec();
+        for definition in declared.iter().copied().chain(aliased) {
+            if let Some(impls) = self.by_type.get(&definition) {
+                candidates.extend_from_slice(impls);
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        let mut impls = candidates
+            .into_iter()
+            .filter_map(|index| headers.impl_header(self.implementations[index]))
+            .collect::<Vec<_>>();
+        for definition in &self.opaque {
+            impls.extend(headers.opaque_headers(definition));
+        }
+        (trait_headers, impls)
+    }
+}
+
+/// Whether `definition` is a function whose output names an opaque type.
+fn gives_opaque(definition: &model::Definition) -> bool {
+    let model::Kind::Function { signature, .. } = definition.kind() else {
+        return false;
+    };
+    let mut opaques = Vec::new();
+    crate::classify::impl_traits(signature.output(), &mut opaques);
+    !opaques.is_empty()
 }
 
 /// One read of a header's work beyond the graph's accessors: what the
@@ -1329,5 +1428,56 @@ fn parameter_indices(ty: &convert::Type, found: &mut BTreeSet<u32>) {
         | convert::Type::Builtin(_)
         | convert::Type::Constant(_)
         | convert::Type::Inferred => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::{Index, Models};
+
+    /// An [`Index`] gives a facade the headers a scan of every impl and
+    /// every function of the graph gives it, whatever the facade declares.
+    #[test]
+    fn an_index_writes_the_headers_a_scan_of_the_whole_graph_does() {
+        let graph = crate::test_fixture::iced_profile();
+        let identities = graph
+            .surface_definitions()
+            .iter()
+            .map(|identity| *identity.as_bytes())
+            .collect::<Vec<_>>();
+        let every = identities.iter().copied().collect::<BTreeSet<_>>();
+        let half = identities
+            .iter()
+            .copied()
+            .step_by(2)
+            .collect::<BTreeSet<_>>();
+        let opaque = crate::api::opaque::identities(&graph)
+            .into_iter()
+            .map(|identity| (identity, 0))
+            .collect::<BTreeMap<_, _>>();
+        let index = Index::new(&graph);
+        let models = Models::new(&graph);
+        let mut written = 0;
+        for declared in [BTreeSet::new(), half, every] {
+            for opaque in [BTreeMap::new(), opaque.clone()] {
+                let (_, indexed) = index.headers(&declared, &opaque, &[]);
+                let headers = models.facade(&declared, &opaque);
+                let mut scanned = graph
+                    .implementations()
+                    .filter_map(|implementation| headers.impl_header(implementation))
+                    .collect::<Vec<_>>();
+                for definition in graph.definitions() {
+                    scanned.extend(headers.opaque_headers(definition));
+                }
+                assert_eq!(indexed, scanned);
+                written += scanned.len();
+            }
+        }
+        assert!(
+            written > 0,
+            "the iced profile's facades write some impl headers"
+        );
     }
 }
