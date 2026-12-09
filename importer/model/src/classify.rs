@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 354;
+const CLASSIFIER_VERSION: u32 = 355;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -13325,6 +13325,7 @@ impl<'graph> Context<'graph> {
         if lends_slice(&output) {
             return None;
         }
+        let (lifetimes, clauses) = self.object_method_generics(trait_id, item, generics);
         Some(
             representability::object::Method::new(
                 item.display_path().last()?.into(),
@@ -13333,8 +13334,76 @@ impl<'graph> Context<'graph> {
                 output,
                 provided,
             )
-            .with_kept(kept),
+            .with_kept(kept)
+            .with_generics(lifetimes, clauses),
         )
+    }
+
+    /// The early-bound lifetime parameters `item`, a method of the trait
+    /// `trait_id`, declares, and its `where` clauses on `Self` and on them,
+    /// which the stand-in's impl writes as the trait does: iced's
+    /// `Widget::_boxed<'a>(self) where Self: Sized + 'a` binds `'a` early,
+    /// and an impl that declares no `'a` is E0195. A clause naming a
+    /// lifetime that is no parameter of the method's, nor `'static`, binds
+    /// nothing early here and is left out, as an impl may.
+    fn object_method_generics(
+        &self,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
+        item: &model::Definition,
+        generics: &model::Generics,
+    ) -> (Box<[Box<str>]>, Box<[representability::object::Clause]>) {
+        use representability::object::Clause;
+        let own = generics
+            .parameters()
+            .filter(|parameter| {
+                parameter.owner() == item.id()
+                    && matches!(parameter.kind(), model::ParameterKind::Lifetime { .. })
+            })
+            .collect::<Vec<_>>();
+        let name = |lifetime: &model::Lifetime| -> Option<Box<str>> {
+            match lifetime {
+                model::Lifetime::Static => Some("static".into()),
+                model::Lifetime::Early { owner, index } => own
+                    .iter()
+                    .find(|parameter| parameter.owner() == owner && parameter.index() == *index)
+                    .map(|parameter| parameter.name().trim_start_matches('\'').into()),
+                _ => None,
+            }
+        };
+        let names_self = |ty: &model::Type| {
+            matches!(ty, model::Type::SelfType(_)) && names_trait_self(ty, trait_id)
+        };
+        let mut clauses = Vec::new();
+        for predicate in generics.predicates() {
+            let clause = match predicate {
+                model::Predicate::Bound {
+                    ty,
+                    bound:
+                        model::Bound::Trait {
+                            trait_id: bound, ..
+                        },
+                } if names_self(ty) && self.is_core_trait(bound, "Sized") => {
+                    Some(Clause::SelfSized)
+                }
+                model::Predicate::TypeOutlives { ty, lifetime } if names_self(ty) => {
+                    name(lifetime).map(Clause::SelfOutlives)
+                }
+                model::Predicate::LifetimeOutlives { longer, shorter } => name(longer)
+                    .zip(name(shorter))
+                    .map(|(longer, shorter)| Clause::Outlives { longer, shorter }),
+                _ => None,
+            };
+            if let Some(clause) = clause
+                && !clauses.contains(&clause)
+            {
+                clauses.push(clause);
+            }
+        }
+        let lifetimes = own
+            .iter()
+            .map(|parameter| parameter.name().trim_start_matches('\'').into())
+            .collect();
+        (lifetimes, clauses.into_boxed_slice())
     }
 
     /// Whether `id` is core's `Option`.

@@ -75,6 +75,28 @@ pub struct Method {
     /// as it borrows the receiver.
     #[serde(default, skip_serializing_if = "crate::written::empty")]
     kept: Box<[u32]>,
+    /// The method's own early-bound lifetime parameters, by name, as
+    /// iced's `Widget::_boxed<'a>(self) where Self: Sized + 'a` declares
+    /// `'a`: the impl's method declares them too, or rustc says E0195.
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
+    lifetimes: Box<[Box<str>]>,
+    /// The method's own `where` clauses that bind those lifetimes early
+    /// or bound `Self`, which the impl's method writes as the trait does.
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
+    clauses: Box<[Clause]>,
+}
+
+/// One `where` clause of a trait's method a stand-in's impl writes as the
+/// trait does (`Method::clauses`). A lifetime is its name, `static` for
+/// `'static`.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub enum Clause {
+    /// `Self: Sized`.
+    SelfSized,
+    /// `Self: 'lifetime`.
+    SelfOutlives(Box<str>),
+    /// `'longer: 'shorter`.
+    Outlives { longer: Box<str>, shorter: Box<str> },
 }
 
 impl Method {
@@ -93,7 +115,32 @@ impl Method {
             output,
             provided,
             kept: Box::new([]),
+            lifetimes: Box::new([]),
+            clauses: Box::new([]),
         }
+    }
+
+    /// The method, declaring its own early-bound `lifetimes` and writing
+    /// its `clauses` as the trait does.
+    #[must_use]
+    pub fn with_generics(self, lifetimes: Box<[Box<str>]>, clauses: Box<[Clause]>) -> Self {
+        Self {
+            lifetimes,
+            clauses,
+            ..self
+        }
+    }
+
+    /// Its own early-bound lifetime parameters, by name.
+    #[must_use]
+    pub fn lifetimes(&self) -> &[Box<str>] {
+        &self.lifetimes
+    }
+
+    /// Its own `where` clauses, as the trait writes them.
+    #[must_use]
+    pub fn clauses(&self) -> &[Clause] {
+        &self.clauses
     }
 
     /// The method, whose output borrows the inputs at `kept` as long as it

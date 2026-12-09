@@ -207,13 +207,18 @@ fn render_stand_in(
     // body, over a second handle to the value whose impl writes only the
     // required methods. One whose output borrows its `&mut self` receiver
     // borrows that handle, which the value keeps for as long (#2698). One
-    // whose output borrows a `&self` receiver can't come back from that
-    // handle, and calls the impl's alone.
+    // that takes `self`, as iced's `Widget::_boxed<'a>(self)`, moves the
+    // handle in, and its output borrows nothing of the stand-in, which is
+    // `'static`. One whose output borrows a `&self` receiver can't come
+    // back from that handle, and calls the impl's alone.
     let defaulted = |method: &Method| {
+        use rawr_import_vocabulary::surface::instance::ImplReceiver;
         method.provided()
             && (!super::carries_lifetime(method.output())
-                || method.receiver()
-                    == rawr_import_vocabulary::surface::instance::ImplReceiver::Mutable)
+                || matches!(
+                    method.receiver(),
+                    ImplReceiver::Mutable | ImplReceiver::Owned
+                ))
     };
     let defaults = format!("{name}Defaults");
     let mut impls = String::new();
@@ -297,6 +302,7 @@ fn render_stand_in_methods(
             Err(request::Error::Unwritten(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
+        let rendered = with_generics(&rendered, method)?;
         if !method.provided() {
             required.push_str(&rendered);
         }
@@ -309,7 +315,8 @@ fn render_stand_in_methods(
         };
         // An output that borrows the receiver borrows the defaults' value,
         // which the value keeps for as long (`Object::defaulted`).
-        let borrows = super::carries_lifetime(method.output());
+        let borrows =
+            super::carries_lifetime(method.output()) && method.receiver() == ImplReceiver::Mutable;
         let receiver = match method.receiver() {
             ImplReceiver::Mutable if borrows => "defaults",
             ImplReceiver::Mutable => "&mut defaults",
@@ -334,6 +341,52 @@ fn render_stand_in_methods(
         .map_err(request::unwritable)?;
     }
     Ok(Some((body, required)))
+}
+
+/// `rendered`, a stand-in's method, declaring the trait method's own
+/// early-bound lifetimes and writing its `where` clauses as the trait does
+/// (`Method::clauses`), as iced's `Widget::_boxed<'a>(self) where Self:
+/// Sized + 'a` is: without them rustc says E0195.
+fn with_generics(rendered: &str, method: &Method) -> Result<String, request::Error> {
+    use rawr_import_vocabulary::classify::representability::object::Clause;
+    if method.lifetimes().is_empty() && method.clauses().is_empty() {
+        return Ok(rendered.to_owned());
+    }
+    let (header, rest) = rendered
+        .split_once(" {\n")
+        .ok_or_else(|| request::drift("a stand-in's method header"))?;
+    let named = format!("fn {}", method.name());
+    let at = header
+        .find(&named)
+        .map(|at| at + named.len())
+        .ok_or_else(|| request::drift("a stand-in's method name"))?;
+    let lifetimes = method
+        .lifetimes()
+        .iter()
+        .map(|name| format!("'{name}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let (head, tail) = header.split_at(at);
+    let header = match tail.strip_prefix('<') {
+        Some(tail) if !lifetimes.is_empty() => format!("{head}<{lifetimes}, {tail}"),
+        Some(_) | None if lifetimes.is_empty() => header.to_owned(),
+        _ => format!("{head}<{lifetimes}>{tail}"),
+    };
+    let clauses = method
+        .clauses()
+        .iter()
+        .map(|clause| match clause {
+            Clause::SelfSized => "Self: Sized".to_owned(),
+            Clause::SelfOutlives(lifetime) => format!("Self: '{lifetime}"),
+            Clause::Outlives { longer, shorter } => format!("'{longer}: '{shorter}"),
+        })
+        .collect::<Vec<_>>();
+    let clauses = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" where {}", clauses.join(", "))
+    };
+    Ok(format!("{header}{clauses} {{\n{rest}"))
 }
 
 /// Each stand-in an arm made, declared with its impl.
@@ -1112,4 +1165,37 @@ fn held_object(object: &Object, value: &str, output: &mut String) -> Result<(), 
         "{{ let value = {value}; match __rawr_runtime::object::Coerced::of(&value) {{ Some((inner, tag)) => match tag.as_str() {{ {arms}_ => Err(Error::TypeMismatch) }}, None => value.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| arguments.arena.take::<{lasting}>(handle)).map({held}::Lasting) }} }}"
     )
     .map_err(request::unwritable)
+}
+
+#[cfg(test)]
+mod tests {
+    use rawr_import_vocabulary::classify::representability::convert;
+    use rawr_import_vocabulary::classify::representability::object::{Clause, Method};
+    use rawr_import_vocabulary::surface::instance::ImplReceiver;
+
+    /// A stand-in's method of a trait method with an early-bound lifetime
+    /// declares it and writes its `where` clauses, as rustc asks (E0195).
+    #[test]
+    fn a_stand_in_method_declares_the_trait_methods_lifetimes_and_clauses() {
+        let method = Method::new(
+            "boxed".into(),
+            ImplReceiver::Owned,
+            Box::default(),
+            convert::Type::Unit,
+            true,
+        )
+        .with_generics(
+            Box::from([Box::from("a")]),
+            Box::from([Clause::SelfSized, Clause::SelfOutlives("a".into())]),
+        );
+        let rendered = "    fn boxed(self) -> Boxed<'static> {\n        body\n    }\n";
+        assert_eq!(
+            super::with_generics(rendered, &method).unwrap(),
+            "    fn boxed<'a>(self) -> Boxed<'static> where Self: Sized, Self: 'a {\n        body\n    }\n"
+        );
+        let rendered = "    fn boxed<'rawr>(self) -> Boxed<'rawr> {\n        body\n    }\n";
+        assert!(super::with_generics(rendered, &method)
+            .unwrap()
+            .starts_with("    fn boxed<'a, 'rawr>(self)"));
+    }
 }
