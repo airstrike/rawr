@@ -43,7 +43,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        546,
+        547,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -9471,7 +9471,15 @@ fn render_source(
                         continue;
                     }
                     if !hidden.iter().any(|known| known.segment == segment) {
-                        let Some(found) = hidden_crate(lock, paths, &segment) else {
+                        // A trait in scope only, which no adapter needs of
+                        // a crate the target never builds: one of two
+                        // locked versions may be a crate only another
+                        // target builds, as swash's read-fonts 0.31 is
+                        // only the host's, so it joins the runner only
+                        // where an adapter names it (`hidden_segments`).
+                        let Some(found) = hidden_crate(lock, paths, &segment)
+                            .filter(|found| single_locked(lock, &found.package))
+                        else {
                             continue;
                         };
                         hidden.push(found);
