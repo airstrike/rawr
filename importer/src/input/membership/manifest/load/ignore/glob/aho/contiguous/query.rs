@@ -39,7 +39,7 @@ impl Nfa {
         if packed & (1 << 31) == 0 {
             state[start + 1 + index]
         } else {
-            debug_assert_eq!(index, 0);
+            assert_eq!(index, 0, "a state packed with one match has only match 0");
             packed & !(1 << 31)
         }
     }

@@ -258,7 +258,11 @@ impl Record {
         for reference in &self.root.references {
             reference.encode(&mut bytes);
         }
-        debug_assert_eq!(bytes.len(), length);
+        assert_eq!(
+            bytes.len(),
+            length,
+            "the length was summed from the root's references"
+        );
         Ok(bytes.into_boxed_slice())
     }
 

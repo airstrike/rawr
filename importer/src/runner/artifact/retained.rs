@@ -285,7 +285,11 @@ impl Stored {
             bytes.extend_from_slice(&record.bytes.to_le_bytes());
             bytes.extend_from_slice(&record.digest);
         }
-        debug_assert_eq!(bytes.len(), length);
+        assert_eq!(
+            bytes.len(),
+            length,
+            "the length was summed from the same records"
+        );
         Ok(Self {
             digest: Sha256::digest(&bytes).into(),
             canonical: bytes.into_boxed_slice(),

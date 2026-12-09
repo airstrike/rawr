@@ -1535,7 +1535,10 @@ fn parse_config(path: &Path, bytes: &[u8]) -> Result<DocumentMut> {
 /// disappears and `config.toml` takes over.
 fn prefer_extensionless(candidates: &mut Vec<Candidate>, start: usize) {
     let pair = &candidates[start..];
-    debug_assert!(pair.len() == 2 && pair[0].path.extension().is_some());
+    assert!(
+        pair.len() == 2 && pair[0].path.extension().is_some(),
+        "the caller pushed `config.toml`, then `config`"
+    );
     if pair
         .iter()
         .all(|candidate| matches!(&candidate.state, State::Present(_)))

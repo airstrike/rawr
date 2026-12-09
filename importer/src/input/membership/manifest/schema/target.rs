@@ -93,7 +93,7 @@ impl<'d> Target<'d> {
             }
             _ => return session.reject(Diagnostic::at(Tag::Type, input.span)),
         }
-        debug_assert_eq!(root, 0);
+        assert_eq!(root, 0, "a target's table is the projection's first value");
         Ok(Self { values, unused })
     }
 

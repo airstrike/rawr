@@ -1677,7 +1677,7 @@ impl PendingUnits {
                     operation: "protected Cargo projection",
                     source,
                 })?;
-            debug_assert!(pending.capacity() >= bound);
+            assert!(pending.capacity() >= bound, "the queue reserved its bound");
             Ok(Self {
                 pending,
                 discovered: BTreeSet::new(),
@@ -1703,11 +1703,14 @@ impl PendingUnits {
             if queue.pending.len() >= queue.bound {
                 return Err(json_schema("Cargo unit pending queue exceeded its bound"));
             }
-            debug_assert!(queue.pending.len() < queue.pending.capacity());
+            assert!(
+                queue.pending.len() < queue.pending.capacity(),
+                "the queue reserved its bound and holds fewer than it"
+            );
             let discovered = JsonOwnership::nodes(1);
             allocation.acquire(discovered)?;
             let inserted = queue.discovered.insert(index);
-            debug_assert!(inserted, "the discovery check precedes the only insertion");
+            assert!(inserted, "the discovery check precedes the only insertion");
             queue.pending.push(index);
             #[cfg(test)]
             {
@@ -1929,7 +1932,11 @@ fn replace_json_key_token(
     for byte in token {
         string.push(char::from(byte));
     }
-    debug_assert_eq!(string.len(), TOKEN_BYTES);
+    assert_eq!(
+        string.len(),
+        TOKEN_BYTES,
+        "a token is TOKEN_BYTES ASCII bytes"
+    );
 
     allocation.release(JsonOwnership::string_bytes(
         old_bytes.saturating_sub(TOKEN_BYTES),

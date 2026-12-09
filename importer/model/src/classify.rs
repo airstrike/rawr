@@ -4981,7 +4981,10 @@ impl<'a> Iterator for SupportOutcomes<'a> {
             if self.group.is_some_and(|group| edge.group != group) {
                 continue;
             }
-            debug_assert!(self.remaining > 0);
+            assert!(
+                self.remaining > 0,
+                "the count was taken over the same edges and group"
+            );
             self.remaining -= 1;
             return self.ledger.outcome(edge);
         }
@@ -6946,7 +6949,11 @@ impl OutcomeRecord {
         match &self.evidence {
             OutcomeEvidence::Plan { definition, index } => {
                 let plan = &definitions[*index as usize];
-                debug_assert_eq!(plan.definition(), *definition);
+                assert_eq!(
+                    plan.definition(),
+                    *definition,
+                    "an outcome's plan index was recorded with its definition"
+                );
                 plan.representability()
             }
             OutcomeEvidence::Inline(representability) => representability,

@@ -6,6 +6,12 @@
 #[cfg(test)]
 extern crate alloc;
 
+/// Whether this build runs the checks only test builds run (the `checks`
+/// feature, which `test-fixtures` turns on). With them, a classification
+/// that lacks a prepared item's path stops the run, where an installed
+/// build demands the path and goes on.
+pub const CHECKS: bool = cfg!(feature = "checks");
+
 // The host's sides of the model's modules (`rawr_import_model`), whose
 // values they cache, store and build from.
 pub mod api;

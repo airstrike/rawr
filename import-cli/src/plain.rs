@@ -1376,7 +1376,7 @@ fn prepare_round(
                                     "rawr-import: a prepared item's path the classification lacked: {missed}"
                                 );
                             }
-                            if cfg!(debug_assertions) {
+                            if rawr_import::CHECKS {
                                 panic!("the classification lacks a prepared item's path: {missed}");
                             }
                             let known = crate_demand.clone();

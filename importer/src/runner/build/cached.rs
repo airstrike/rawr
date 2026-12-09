@@ -1089,7 +1089,11 @@ impl Product {
         bytes.extend_from_slice(&artifact);
         bytes.extend_from_slice(&retained.digest());
         bytes.extend_from_slice(&retained.native_identity(artifact));
-        debug_assert_eq!(bytes.len(), PRODUCT_BYTES);
+        assert_eq!(
+            bytes.len(),
+            PRODUCT_BYTES,
+            "a product encodes to its fixed width"
+        );
         Self::decode_canonical(bytes.into_boxed_slice())
     }
 
@@ -1352,7 +1356,11 @@ fn bundle_seal(
     bytes.extend_from_slice(&retained.digest());
     bytes.extend_from_slice(&retained.native_identity(artifact));
     bytes.extend_from_slice(&(retained.bytes().len() as u64).to_le_bytes());
-    debug_assert_eq!(bytes.len(), BUNDLE_HEADER_BYTES);
+    assert_eq!(
+        bytes.len(),
+        BUNDLE_HEADER_BYTES,
+        "a bundle's header encodes to its fixed width"
+    );
     bytes.extend_from_slice(retained.bytes());
     Ok(bytes.into_boxed_slice())
 }

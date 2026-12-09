@@ -471,7 +471,11 @@ impl Ledger {
                 reference.encode(&mut bytes);
             }
         }
-        debug_assert_eq!(bytes.len(), length);
+        assert_eq!(
+            bytes.len(),
+            length,
+            "the length was summed from the same roots"
+        );
         Ok(bytes.into_boxed_slice())
     }
 

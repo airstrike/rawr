@@ -380,7 +380,11 @@ impl Writer {
             words.extend(key_words(&key[..4]));
             words.push(*value);
         }
-        debug_assert_eq!(words.len(), entries.len() * stride::KEYED);
+        assert_eq!(
+            words.len(),
+            entries.len() * stride::KEYED,
+            "each entry writes its key's words and its value"
+        );
         Ok((self.table(&words), word(entries.len())?))
     }
 }

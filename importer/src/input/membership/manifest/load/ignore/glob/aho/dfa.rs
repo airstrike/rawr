@@ -219,11 +219,17 @@ impl Dfa {
         self.maximum
     }
     pub(super) fn match_len(&self, state: u32) -> usize {
-        debug_assert!(self.is_match(state));
+        assert!(
+            self.is_match(state),
+            "callers ask a match state for its matches"
+        );
         self.matches.0[((state as usize) >> self.stride2) - 2].len()
     }
     pub(super) fn match_pattern(&self, state: u32, index: usize) -> u32 {
-        debug_assert!(self.is_match(state));
+        assert!(
+            self.is_match(state),
+            "callers ask a match state for its matches"
+        );
         self.matches.0[((state as usize) >> self.stride2) - 2].slice()[index]
     }
     pub(super) fn prefilter(&self) -> Option<&prefilter::Prefilter> {

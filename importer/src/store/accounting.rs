@@ -670,10 +670,18 @@ impl Record {
         bytes.extend_from_slice(&self.charge.allocations.to_le_bytes());
         bytes.extend_from_slice(&self.charge.members.to_le_bytes());
         bytes.extend_from_slice(&self.identity.publisher.as_bytes());
-        debug_assert_eq!(bytes.len(), RECORD_BYTES);
+        assert_eq!(
+            bytes.len(),
+            RECORD_BYTES,
+            "a record encodes to its fixed width"
+        );
         if let Some(geometry) = self.geometry {
             bytes.extend_from_slice(&geometry);
-            debug_assert_eq!(bytes.len(), BUNDLE_RECORD_BYTES);
+            assert_eq!(
+                bytes.len(),
+                BUNDLE_RECORD_BYTES,
+                "a bundle's record adds its fixed-width geometry"
+            );
         }
         bytes.into_boxed_slice()
     }
@@ -1234,7 +1242,11 @@ impl Ledger {
         for registered in &self.evictions {
             encode_registered(*registered, &publishers, &sequences, &mut bytes)?;
         }
-        debug_assert_eq!(bytes.len(), length);
+        assert_eq!(
+            bytes.len(),
+            length,
+            "the length was summed from the same entries"
+        );
         Ok(bytes.into_boxed_slice())
     }
 
