@@ -57,23 +57,12 @@ impl Names {
         names
     }
 
-    /// These names and the identifiers of `sources`.
+    /// These names and the identifiers of `sources`, outside their
+    /// comments and literals, which name no crate a build needs.
     pub(super) fn extend<'source>(&mut self, sources: impl IntoIterator<Item = &'source [u8]>) {
         for source in sources {
-            let Ok(text) = std::str::from_utf8(source) else {
-                continue;
-            };
-            let words = text
-                .split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'));
-            for word in words {
-                if word
-                    .chars()
-                    .next()
-                    .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-                    && !self.names.contains(word)
-                {
-                    self.names.insert(word.into());
-                }
+            for word in Code::new(source) {
+                self.insert(word);
             }
         }
     }
@@ -139,6 +128,149 @@ impl Names {
             .into_iter()
             .filter_map(|(package, named)| (!named).then_some(package))
             .collect()
+    }
+}
+
+/// The identifiers of one Rust source, in order, outside its comments and
+/// its string, byte and character literals. A raw identifier (`r#type`)
+/// gives its name.
+struct Code<'source> {
+    bytes: &'source [u8],
+    at: usize,
+}
+
+impl<'source> Code<'source> {
+    fn new(bytes: &'source [u8]) -> Self {
+        Self { bytes, at: 0 }
+    }
+
+    fn peek(&self, offset: usize) -> Option<u8> {
+        self.bytes.get(self.at + offset).copied()
+    }
+
+    /// Past a quoted literal whose opening quote is at `self.at`, with
+    /// backslash escapes.
+    fn skip_quoted(&mut self) {
+        self.at += 1;
+        while let Some(byte) = self.peek(0) {
+            self.at += 1;
+            match byte {
+                b'\\' => self.at += 1,
+                b'"' => return,
+                _ => {}
+            }
+        }
+    }
+
+    /// Past a raw string whose `#`s or opening quote are at `self.at`, when
+    /// they open one, as `r#"..."#` does.
+    fn skip_raw(&mut self) -> bool {
+        let hashes = self.bytes[self.at..]
+            .iter()
+            .take_while(|&&byte| byte == b'#')
+            .count();
+        if self.peek(hashes) != Some(b'"') {
+            return false;
+        }
+        self.at += hashes + 1;
+        while let Some(byte) = self.peek(0) {
+            self.at += 1;
+            if byte == b'"'
+                && self.bytes[self.at..]
+                    .iter()
+                    .take(hashes)
+                    .filter(|&&byte| byte == b'#')
+                    .count()
+                    == hashes
+            {
+                self.at += hashes;
+                return true;
+            }
+        }
+        true
+    }
+
+    /// Past a character literal at `self.at`, or past the quote of a
+    /// lifetime, which is no literal.
+    fn skip_character(&mut self) {
+        if self.peek(1) == Some(b'\\') {
+            self.at += 2;
+            while self.peek(0).is_some_and(|byte| byte != b'\'') {
+                self.at += 1;
+            }
+            self.at += 1;
+            return;
+        }
+        let width = self.peek(1).map_or(1, |first| match first.leading_ones() {
+            0 => 1,
+            ones => ones as usize,
+        });
+        if self.peek(1 + width) == Some(b'\'') {
+            self.at += width + 2;
+        } else {
+            self.at += 1;
+        }
+    }
+}
+
+impl<'source> Iterator for Code<'source> {
+    type Item = &'source str;
+
+    fn next(&mut self) -> Option<&'source str> {
+        let ident = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+        while let Some(byte) = self.peek(0) {
+            match byte {
+                b'/' if self.peek(1) == Some(b'/') => {
+                    while self.peek(0).is_some_and(|byte| byte != b'\n') {
+                        self.at += 1;
+                    }
+                }
+                b'/' if self.peek(1) == Some(b'*') => {
+                    let mut depth = 0_usize;
+                    while let Some(byte) = self.peek(0) {
+                        match (byte, self.peek(1)) {
+                            (b'/', Some(b'*')) => {
+                                depth += 1;
+                                self.at += 2;
+                            }
+                            (b'*', Some(b'/')) => {
+                                depth -= 1;
+                                self.at += 2;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => self.at += 1,
+                        }
+                    }
+                }
+                b'"' => self.skip_quoted(),
+                b'\'' => self.skip_character(),
+                byte if byte.is_ascii_alphabetic() || byte == b'_' => {
+                    let start = self.at;
+                    while self.peek(0).is_some_and(ident) {
+                        self.at += 1;
+                    }
+                    let word = &self.bytes[start..self.at];
+                    if matches!(word, b"r" | b"br" | b"cr") && self.skip_raw() {
+                        continue;
+                    }
+                    if word == b"r" && self.peek(0) == Some(b'#') && self.peek(1).is_some_and(ident)
+                    {
+                        self.at += 1;
+                        continue;
+                    }
+                    return std::str::from_utf8(word).ok();
+                }
+                byte if ident(byte) => {
+                    while self.peek(0).is_some_and(ident) {
+                        self.at += 1;
+                    }
+                }
+                _ => self.at += 1,
+            }
+        }
+        None
     }
 }
 
@@ -227,6 +359,28 @@ mod tests {
                 .is_none_or(|table| table.is_empty()),
             "{manifest}"
         );
+    }
+
+    /// A crate a comment or a literal names is no crate the code names.
+    #[test]
+    fn comments_and_literals_name_no_crate() {
+        let source = br##"
+// iced's view
+/* iced /* nested */ slotmap */
+/// as iced's `Container::diff`
+static ROOT: &str = "iced";
+static RAW: &[u8] = br#"slotmap "quoted" iced"#;
+static CHARACTER: char = '"';
+static ESCAPED: char = '\'';
+fn lent<'a>(value: &'a u8) -> &'a u8 { let r#type = __rawr_source_slotmap::r#Key::new(); value }
+"##;
+        let names = Names::of([source.as_slice()]);
+        for named in ["__rawr_source_slotmap", "Key", "type", "lent", "ROOT"] {
+            assert!(names.contains(named), "{named}");
+        }
+        for unnamed in ["iced", "slotmap", "view", "nested", "quoted"] {
+            assert!(!names.contains(unnamed), "{unnamed}");
+        }
     }
 
     /// A root the program reaches that no key spells is a library whose
