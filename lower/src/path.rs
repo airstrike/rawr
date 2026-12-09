@@ -1470,6 +1470,12 @@ impl<'a> Parser<'a> {
                 } else {
                     self.imports(&owner, Wanted::Path)
                 };
+                // A type a `use` imports from a crate, as `Button` after
+                // `use app::widget::Button;`, is missed at its crate path,
+                // which a demand gives, and so is each member asked of it
+                // (#2733).
+                #[cfg(feature = "rust-import")]
+                let owner = self.imported_spelling(&segments[0].0, owner, owner_span);
                 Error::UnknownType {
                     name: owner,
                     reference: owner_span,
@@ -2440,6 +2446,72 @@ impl<'a> Parser<'a> {
             evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
         .retain_origin())
+    }
+
+    /// `owner`, a type's path whose first segment is `root`, at the crate
+    /// path a `use` in scope at `at` binds `root` to: `Button` after
+    /// `use app::widget::Button;` is `app::widget::Button`, whether the
+    /// facade holds the type yet or not. Any other path is as written.
+    #[cfg(feature = "rust-import")]
+    fn imported_spelling(&self, root: &str, owner: ImmutableString, at: Span) -> ImmutableString {
+        let Some(rest) = owner
+            .strip_prefix(root)
+            .filter(|rest| rest.is_empty() || rest.starts_with("::"))
+        else {
+            return owner;
+        };
+        let typed = owner
+            .rsplit("::")
+            .next()
+            .and_then(|name| name.chars().next())
+            .is_some_and(char::is_uppercase);
+        if !typed {
+            return owner;
+        }
+        if let Some(binding) = self.models.import(root)
+            && matches!(
+                binding.target,
+                item::Import::Module | item::Import::ModuleItem { .. }
+            )
+            && binding.qualified.contains("::")
+        {
+            return format!("{}{rest}", binding.qualified).into();
+        }
+        // A `use` whose item the facade doesn't hold yet binds nothing:
+        // the path it writes, from a crate's root, names it.
+        let written = self
+            .models
+            .lexical
+            .get(&self.models.context)
+            .into_iter()
+            .flatten()
+            .filter(|used| {
+                used.scope
+                    .is_none_or(|scope| scope.start() <= at.start() && at.end() <= scope.end())
+            })
+            .flat_map(rawr_runtime::item::Use::bindings)
+            .find(|(name, path)| {
+                name.text.as_str() == root
+                    && path.len() > 1
+                    && matches!(
+                        self.models.host.entry(&path[0]),
+                        Some(
+                            rawr_runtime::host::Entry::Module
+                                | rawr_runtime::host::Entry::ModuleItem(_)
+                        )
+                    )
+            });
+        match written {
+            Some((_, path)) => format!(
+                "{}{rest}",
+                path.iter()
+                    .map(ImmutableString::as_str)
+                    .collect::<Vec<_>>()
+                    .join("::")
+            )
+            .into(),
+            None => owner,
+        }
     }
 }
 

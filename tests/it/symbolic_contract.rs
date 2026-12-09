@@ -379,6 +379,22 @@ fn a_resolution_that_misses_still_asks_for_the_resolved_units_misses() {
     }
 }
 
+/// A member missed on a type a bare `use` imports, as `Button::new(4)
+/// .label` under `use app::widget::Button;`, is asked for at the type's
+/// crate path, never at the name the module writes: `Button::label` names
+/// no crate, and the request that demands it fails (#2733).
+#[test]
+fn a_member_of_a_type_a_use_imports_is_asked_for_at_its_crate_path() {
+    let source = Fixture::crate_with(
+        "// rawr\nmod opener;\n\nfn main() {\n    let _ = opener::size();\n}\n",
+        ("opener.rs", "// rawr\nuse app::widget::Button;\n\npub fn size() -> i64 {\n    Button::new(4).label\n}\n"),
+    );
+    let asked = rounds_to_pass(&source, &["app::fallible::Backend"]);
+    let all = asked.iter().flatten().collect::<Vec<_>>();
+    assert!(all.iter().all(|path| path.starts_with("app::")), "every path asked for is a crate's: {asked:?}");
+    assert!(all.iter().any(|path| path.starts_with("app::widget::Button")), "the type is asked for: {asked:?}");
+}
+
 /// What each failing round of `source`'s check asks for, starting from
 /// `demand`: each round demands what the last one missed, as a cold check
 /// does, till a compile passes. The check takes one round more than it
