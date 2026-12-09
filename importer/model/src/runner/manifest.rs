@@ -247,7 +247,6 @@ impl GeneratedManifest {
             .and_then(|size| size.checked_add(self.entries.len().checked_mul(68)?))
             .and_then(|size| size.checked_add(8 + self.coverage.bytes().len()))
             .and_then(|size| size.checked_add(8 + 5 * 4))
-            .filter(|size| *size <= crate::protocol::DIAGNOSTIC_BYTES)
             .ok_or(Error::Carrier)?;
         bytes
             .try_reserve_exact(estimated)
@@ -383,10 +382,13 @@ pub fn carrier_identity(bytes: &[u8]) -> [u8; 32] {
 }
 
 impl Carrier {
-    /// Authenticate the bounded canonical manifest carrier compiled into a runner.
+    /// Authenticate the canonical manifest carrier compiled into a runner.
+    /// It is a file the runner includes, never an IPC frame, so its counts
+    /// are bound by its own bytes alone: the native universe's carrier
+    /// passes the 16 MiB a frame holds.
     pub fn transform(mut bytes: &[u8]) -> Result<Self, Error> {
         let original = bytes;
-        if bytes.len() > crate::protocol::DIAGNOSTIC_BYTES || take(&mut bytes, 8)? != b"RAWRGM01" {
+        if take(&mut bytes, 8)? != b"RAWRGM01" {
             return Err(Error::Carrier);
         }
         // The versions end the carrier: one in another model's format says
@@ -406,7 +408,7 @@ impl Carrier {
         }
         let _build = take(&mut bytes, 32)?;
         let files = take_length(&mut bytes)?;
-        if files > crate::protocol::DIAGNOSTIC_BYTES {
+        if files > bytes.len() {
             return Err(Error::Carrier);
         }
         for _ in 0..files {
@@ -416,7 +418,7 @@ impl Carrier {
             let _digest = take(&mut bytes, 32)?;
         }
         let entry_count = take_length(&mut bytes)?;
-        if entry_count > crate::protocol::DIAGNOSTIC_BYTES / 68 {
+        if entry_count > bytes.len() / 68 {
             return Err(Error::Carrier);
         }
         let mut entries = Vec::new();
