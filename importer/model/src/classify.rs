@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 355;
+const CLASSIFIER_VERSION: u32 = 356;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -12275,6 +12275,19 @@ impl<'graph> Context<'graph> {
                     .collect();
                 None
             } else if self.lends_shared(signature) {
+                // A tuple, or a slice or array of them, the output keeps,
+                // as ratatui's `Dataset::data(self, &'a [(f64, f64)]) ->
+                // Dataset<'a>`: the runner makes it from Rawr's value for
+                // the call alone, and nothing holds it as long as the
+                // output, which may move on into another crate value, as
+                // `Chart::new(datasets)` takes it.
+                if signature
+                    .inputs()
+                    .filter(|input| borrows_at_early_lifetime(input))
+                    .any(keeps_made_tuples)
+                {
+                    return Err(representability::reject::Kind::KeptMadeTuple.into());
+                }
                 lends = signature
                     .inputs()
                     .enumerate()
@@ -19191,6 +19204,22 @@ fn static_inputs(signature: &model::Signature) -> Box<[u32]> {
         })
         .filter_map(|(index, _)| u32::try_from(index).ok())
         .collect()
+}
+
+/// Whether `ty` is a shared borrow of a tuple, or of a slice or array of
+/// tuples, which the runner makes from Rawr's value for a call
+/// (`lends_shared`).
+fn keeps_made_tuples(ty: &model::Type) -> bool {
+    let model::Type::Reference { ty, .. } = ty else {
+        return false;
+    };
+    match &**ty {
+        model::Type::Tuple(members) => !members.is_empty(),
+        model::Type::Slice(element) | model::Type::Array { element, .. } => {
+            matches!(&**element, model::Type::Tuple(members) if !members.is_empty())
+        }
+        _ => false,
+    }
 }
 
 fn borrows_at_early_lifetime(ty: &model::Type) -> bool {

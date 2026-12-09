@@ -2894,3 +2894,27 @@ pub mod decoder {
         }
     }
 }
+
+/// A series that keeps the points it is lent, as ratatui's `Dataset::data(self,
+/// &'a [(f64, f64)]) -> Dataset<'a>`, and a function that only reads them for
+/// the call.
+pub mod series {
+    #[derive(Default)]
+    pub struct Series<'a> {
+        points: &'a [(f64, f64)],
+    }
+
+    impl<'a> Series<'a> {
+        pub fn data(self, points: &'a [(f64, f64)]) -> Series<'a> {
+            Series { points, ..self }
+        }
+
+        pub fn len(&self) -> usize {
+            self.points.len()
+        }
+    }
+
+    pub fn total(points: &[(f64, f64)]) -> f64 {
+        points.iter().map(|(x, y)| x + y).sum()
+    }
+}

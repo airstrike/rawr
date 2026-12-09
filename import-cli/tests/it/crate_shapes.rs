@@ -1145,3 +1145,37 @@ fn a_type_paths_explicit_argument_reaches_an_associated_function_that_names_none
 fn a_lent_vector_an_output_keeps_comes_back_changed() {
     runs_as_cargo_does("decoder", "3 [0, 3, 2]\n");
 }
+
+/// A slice of tuples a crate function reads for the call alone is made
+/// from Rawr's array for it, as ever.
+#[test]
+fn a_slice_of_tuples_lent_for_the_call_alone_is_made_for_it() {
+    runs_as_cargo_does("series", "10\n");
+}
+
+/// A builder whose output keeps the slice of tuples it is lent, as
+/// ratatui's `Dataset::data(self, &'a [(f64, f64)]) -> Dataset<'a>`, is
+/// refused before the runner is built: rawr makes the slice for the call
+/// alone and nothing holds it as long as the output yet. The runner never
+/// meets an adapter that fails rustc's E0597.
+#[test]
+fn a_builder_that_keeps_a_slice_of_tuples_is_refused_before_the_runner() {
+    let program = "// rawr\nuse natives::series::Series;\n\nfn main() {\n    let points = [(1.0, 2.0)];\n    let series = Series::default().data(&points);\n    println!(\"{}\", series.len());\n}\n";
+    let root = SHAPES.lease(&[("src/main.rs", program)]);
+    let run = crate::support::rawr_import()
+        .arg("run")
+        .arg(&*root)
+        .env("RAWR_HOME", crate::support::runtime_home())
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("RUSTFLAGS")
+        .env_remove("RAWR_VERBOSE")
+        .output()
+        .unwrap();
+    let stderr = text(&run.stderr);
+    assert!(!run.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("keeps a borrowed tuple, or a slice of tuples"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("E0597"), "{stderr}");
+}
