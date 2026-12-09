@@ -18,7 +18,9 @@
         {"text":"The progress display reads like gcc and Cargo: \"loading dependency APIs\", \"type-checking dependencies\", \"resolving names\", \"building the program\", and no internal terms.","issues":[2740]},
         {"text":"A cold check installs the dependencies' API faster: contract-wide facts are computed once, and each crate's items convert on several cores with the same result.","issues":[2734]},
         {"text":"A cold `rawr run` generates and builds the runner faster: the facade plan is decoded once, and each generated crate depends only on the crates it uses, so independent ones compile in parallel.","issues":[2653,2650]},
-        {"text":"A warm `rawr run` no longer rebuilds the checker's dependency tables: the first check of a set of dependencies keeps what it installed in the project's `target/rawr`, and later launches load it. A file from another rawr build or dependency set, or a damaged one, is ignored.","issues":[2735]}
+        {"text":"A warm `rawr run` no longer rebuilds the checker's dependency tables: the first check of a set of dependencies keeps what it installed in the project's `target/rawr`, and later launches load it. A file from another rawr build or dependency set, or a damaged one, is ignored.","issues":[2735]},
+        {"text":"A launch after an edit checks again only what the edit changed: the check keeps with the project what it lowered, what it found of each body and each module's name resolution, and a later launch reuses everything the edit didn't touch.","issues":[2736]},
+        {"text":"A cold check asks for everything one body misses in one round, past each `?`, and refuses the rows it must refuse in the same round as the program's own misses.","issues":[2749],"refs":[2733]}
       ]
     },
     "releases": [
@@ -6686,7 +6688,7 @@
     {"issue":2733,"title":"A cold check of the playground universe climbs eight passes","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2734,"title":"The check's install converts facade items on one core","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2735,"title":"A warm launch installs the dependencies' API into the checker again","state":"closed","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2736,"title":"A launch checks the whole program again when one item changed","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2736,"title":"A launch checks the whole program again when one item changed","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2737,"title":"A first container save from a base that never imported it fails, then crashes on the next click","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2738,"title":"A crate's function given by its path can't fill a crate function's function-pointer parameter","state":"closed","category":"No glue (D593)"},
     {"issue":2739,"title":"A projection of a crate function's opaque output isn't normalised through the opaque's binding","state":"closed","category":"Divergences from rustc"},
@@ -6698,7 +6700,8 @@
     {"issue":2745,"title":"The iced test fixture can't be installed: install panics at a crate type's use with no declared parameters","state":"open","category":"Health"},
     {"issue":2746,"title":"A type mismatch names the internal opaque type `__rawr_opaque_*`","state":"open","category":"Divergences from rustc"},
     {"issue":2747,"title":"A failure in crate source a save appended prints no expected and found types","state":"open","category":"Divergences from rustc"},
-    {"issue":2748,"title":"A save that adds an iced subscription to a running base has no native code for `futures::StreamExt`","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2748,"title":"A save that adds an iced subscription to a running base has no native code for `futures::StreamExt`","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2749,"title":"A cold check asks for a body's misses one `?` at a time","state":"closed","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8453,7 +8456,7 @@
           "id": "check-after-install-0-3",
           "name": "Check after an install",
           "start": 80,
-          "size": 1.3,
+          "size": 1.2,
           "state": "done",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8470,11 +8473,13 @@
           "id": "check-after-install-0-5",
           "name": "Check after an install",
           "start": 80,
-          "size": 0.5,
+          "size": 0.6,
           "state": "done",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
-            {"number":2735,"title":"A warm launch installs the dependencies' API into the checker again","state":"closed"}
+            {"number":2735,"title":"A warm launch installs the dependencies' API into the checker again","state":"closed"},
+            {"number":2736,"title":"A launch checks the whole program again when one item changed","state":"closed"},
+            {"number":2749,"title":"A cold check asks for a body's misses one `?` at a time","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8486,8 +8491,7 @@
           "state": "now",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
-            {"number":1701,"title":"An install with a different driver binds a new harness and rebuilds and copies a project's own bundle","state":"open"},
-            {"number":2736,"title":"A launch checks the whole program again when one item changed","state":"open"}
+            {"number":1701,"title":"An install with a different driver binds a new harness and rebuilds and copies a project's own bundle","state":"open"}
           ],
           "milestone": "0.6"
         },
