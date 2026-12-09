@@ -675,6 +675,13 @@ impl Resolutions {
             .count()
     }
 
+    /// How many units the last compile resolved afresh, rather than
+    /// reusing what an earlier compile kept of them.
+    #[cfg(test)]
+    pub(crate) fn afresh(&self) -> usize {
+        self.fresh.len()
+    }
+
     /// How many units hold a kept resolution.
     pub(crate) fn kept(&self) -> usize {
         self.units

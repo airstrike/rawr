@@ -390,7 +390,11 @@ pub(crate) fn resolve(graph: Graph, host: &host::Registry) -> Result<Program, Fa
 /// [`resolve`], going on past each unit whose failure `tolerated` takes, as
 /// a crate-source binding's that refuses its item (D1120.4): the pass
 /// fails at its first such failure, and keeps each later one in `others`,
-/// so one check finds every unit that fails so.
+/// so one check finds every unit that fails so. Lent `kept`, an owner's
+/// check's, it reuses each unit's resolution `kept` holds while what it
+/// reads is as it was, and keeps each it resolves again, so a check's
+/// later round or the next check resolves again only what changed
+/// (#1876, #2736).
 #[cfg_attr(
     not(all(feature = "rust-import", not(target_arch = "wasm32"))),
     allow(dead_code)
@@ -398,18 +402,29 @@ pub(crate) fn resolve(graph: Graph, host: &host::Registry) -> Result<Program, Fa
 pub(crate) fn resolve_tolerating(
     graph: Graph,
     host: &host::Registry,
+    mut kept: Option<&mut Resolutions>,
     tolerated: &dyn Fn(source::Id, &Error, Passing) -> bool,
     others: &RefCell<Vec<Failure>>,
 ) -> Result<Program, Failure> {
-    let mut resolver = Resolver::new(
+    let cell = kept
+        .as_deref_mut()
+        .map(|kept| RefCell::new(std::mem::take(kept)));
+    let resolved = Resolver::new(
         graph,
         host,
         #[cfg(feature = "rust-import")]
         None,
-        None,
-    )?;
-    resolver.tolerated = Some((tolerated, others));
-    resolver.resolve()
+        cell.as_ref(),
+    )
+    .and_then(|mut resolver| {
+        resolver.tolerated = Some((tolerated, others));
+        resolver.resolve()
+    });
+    if let (Some(cell), Some(kept)) = (cell, kept) {
+        *kept = cell.into_inner();
+        kept.said();
+    }
+    resolved
 }
 
 /// The resolution of `graph`, which records misses against native code in
@@ -7272,6 +7287,69 @@ impl Failure {
 mod tests {
     use std::cell::RefCell;
 
+    /// The program of the package `pair` whose `left` module's function
+    /// has the body `left`, resolved by a check's tolerating pass lent
+    /// `kept`, written out.
+    fn checked_pair(
+        engine: &rawr_runtime::Engine,
+        kept: Option<&mut super::Resolutions>,
+        left: &str,
+    ) -> String {
+        let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let files = vec![
+            ("/pair/Cargo.toml".into(), manifest.into()),
+            (
+                "/pair/src/main.rs".into(),
+                "// rawr\nmod left;\nmod right;\n\nfn main() {\n    left::left();\n    right::right();\n}\n".into(),
+            ),
+            (
+                "/pair/src/left.rs".into(),
+                format!("// rawr\npub fn left() {left}\n").into(),
+            ),
+            (
+                "/pair/src/right.rs".into(),
+                "// rawr\npub fn right() -> i64 {\n    2\n}\n".into(),
+            ),
+        ];
+        let snapshot = crate::snapshot::Snapshot::new("/pair/src/main.rs".into(), files).unwrap();
+        let graph = crate::Graph::load_snapshot(
+            engine,
+            &snapshot,
+            &mut rawr_resolve::project::cargo::Answers::new(),
+        )
+        .unwrap();
+        let others = RefCell::new(Vec::new());
+        let program = super::resolve_tolerating(
+            graph,
+            engine.host_registry(),
+            kept,
+            &|_, _, _| false,
+            &others,
+        )
+        .unwrap_or_else(|failure| panic!("the pair resolves: {:?}", failure.error));
+        rawr_resolve::Program::written(&program)
+    }
+
+    /// A check lent its owner's kept resolutions resolves again, after an
+    /// edit to one module's function, only that module's unit, and gives
+    /// what a fresh resolution gives (#2736).
+    #[test]
+    fn a_checks_kept_resolutions_resolve_again_only_the_edited_unit() {
+        let engine = rawr_runtime::Engine::new();
+        let mut kept = super::Resolutions::new();
+        assert_eq!(
+            checked_pair(&engine, Some(&mut kept), "{}"),
+            checked_pair(&engine, None, "{}")
+        );
+        assert_eq!(kept.afresh(), 3, "nothing kept yet");
+        let edited = "{\n    let _ = 3;\n}";
+        assert_eq!(
+            checked_pair(&engine, Some(&mut kept), edited),
+            checked_pair(&engine, None, edited)
+        );
+        assert_eq!(kept.afresh(), 1, "the edited module alone");
+    }
+
     /// A pass that goes on past the units it tolerates fails at the first
     /// and keeps each later one, so one check finds every unit that fails
     /// so (D1120.4).
@@ -7314,7 +7392,7 @@ mod tests {
             modules.contains(&source.index())
         };
         let Err(first) =
-            super::resolve_tolerating(graph, engine.host_registry(), &tolerated, &others)
+            super::resolve_tolerating(graph, engine.host_registry(), None, &tolerated, &others)
         else {
             panic!("both modules fail");
         };
@@ -7452,7 +7530,7 @@ mod tests {
         let tolerated =
             |source: super::source::Id, _: &super::Error, _: super::Passing| source.index() == left;
         let Err(first) =
-            super::resolve_tolerating(graph, engine.host_registry(), &tolerated, &others)
+            super::resolve_tolerating(graph, engine.host_registry(), None, &tolerated, &others)
         else {
             panic!("`left.rs` fails");
         };
@@ -7503,7 +7581,7 @@ mod tests {
             passing == super::Passing::Path
         };
         let Err(first) =
-            super::resolve_tolerating(graph, engine.host_registry(), &tolerated, &others)
+            super::resolve_tolerating(graph, engine.host_registry(), None, &tolerated, &others)
         else {
             panic!("both re-exports miss");
         };
@@ -7551,7 +7629,7 @@ mod tests {
             passing == super::Passing::Path
         };
         let Err(first) =
-            super::resolve_tolerating(graph, engine.host_registry(), &tolerated, &others)
+            super::resolve_tolerating(graph, engine.host_registry(), None, &tolerated, &others)
         else {
             panic!("both calls miss");
         };
@@ -7600,7 +7678,7 @@ mod tests {
             matches!(error, super::Error::UnknownMember { .. })
         };
         let Err(first) =
-            super::resolve_tolerating(graph, engine.host_registry(), &tolerated, &others)
+            super::resolve_tolerating(graph, engine.host_registry(), None, &tolerated, &others)
         else {
             panic!("each function misses `Prim`");
         };

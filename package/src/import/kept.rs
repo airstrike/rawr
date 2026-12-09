@@ -27,6 +27,10 @@ pub struct Kept {
     /// The project's directory its checks keep what they lower and read
     /// in, for a check in a later process (#2736).
     lowered_in: Option<std::path::PathBuf>,
+    /// Each unit's resolution its checks made, which a later round of a
+    /// check and the next check reuse while what it reads is as it was
+    /// (#1876, #2736).
+    resolutions: crate::resolution::Resolutions,
 }
 
 /// One registry with a contract's facades installed.
@@ -134,6 +138,11 @@ impl Kept {
     /// The files its checks keep each install in, once it keeps them.
     pub(super) fn saved(&mut self) -> Option<&mut super::saved::Saved> {
         self.saved.as_mut()
+    }
+
+    /// What its checks keep of each unit's resolution.
+    pub(super) fn resolutions(&mut self) -> &mut crate::resolution::Resolutions {
+        &mut self.resolutions
     }
 
     /// What its checks keep of each source's check, which the next check

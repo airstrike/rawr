@@ -385,7 +385,13 @@ impl super::Compiler<'_> {
                         && bound_items(bindings, &sources, source.index(), error).is_some()
                 }) || demanded_miss(contract, error).is_some())
             };
-            crate::resolution::resolve_tolerating(graph, &registry, &tolerated, &others)
+            crate::resolution::resolve_tolerating(
+                graph,
+                &registry,
+                kept.as_deref_mut().map(Kept::resolutions),
+                &tolerated,
+                &others,
+            )
         });
         #[cfg(target_arch = "wasm32")]
         let resolved = expanded.and_then(|()| crate::resolution::resolve(graph, &registry));
