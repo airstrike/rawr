@@ -227,6 +227,20 @@ enum Written {
     Other,
 }
 
+impl Written {
+    /// Whether it names a parameter at any depth, as a recorded row writes
+    /// one: a path of one segment that is no primitive.
+    fn names_parameter(&self) -> bool {
+        match self {
+            Self::Path(segments, arguments) => {
+                matches!(&segments[..], [only] if only != UNIT && !PRIMITIVES.contains(&only.as_str()))
+                    || arguments.iter().any(Self::names_parameter)
+            }
+            Self::Other => false,
+        }
+    }
+}
+
 /// A type resolved: a primitive, or an item at its arguments, fixed or
 /// not.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -350,8 +364,7 @@ impl Walk<'_> {
                     .iter()
                     .filter(|argument| !argument.starts_with('\''))
                     .map(|argument| {
-                        let tokens = polyglot::placed(argument);
-                        self.resolved(root, &written(argument, &tokens), DEPTH)
+                        self.recorded(root, argument)
                             .map(|ty| self.canonical_type(&ty))
                     })
                     .collect::<Option<Vec<_>>>()
@@ -468,10 +481,7 @@ impl Walk<'_> {
                 .arguments
                 .iter()
                 .filter(|argument| !argument.starts_with('\''))
-                .map(|argument| {
-                    let tokens = polyglot::placed(argument);
-                    self.resolved(root, &written(argument, &tokens), DEPTH)
-                })
+                .map(|argument| self.recorded(root, argument))
                 .collect::<Option<Vec<_>>>()
             else {
                 continue;
@@ -730,6 +740,21 @@ impl Walk<'_> {
             fixed.push(Type::Item(item, own));
         }
         fixed
+    }
+
+    /// The type a recorded row's `argument` fixes, read from its caller's
+    /// crate root at `root`. rustc writes every item by its full path from
+    /// a crate, so a bare name that is no primitive is the caller's own
+    /// parameter, which fixes none, even where the root has an item of
+    /// that name: lyon_path's `FromPolyline::<Iter>::new` in its impl over
+    /// `Iter` is no call at its root's `Iter`.
+    fn recorded(&self, root: ModuleId, argument: &str) -> Option<Type> {
+        let tokens = polyglot::placed(argument);
+        let written = written(argument, &tokens);
+        if written.names_parameter() {
+            return None;
+        }
+        self.resolved(root, &written, DEPTH)
     }
 
     /// `written`, read in `module`, when every argument it holds is
@@ -1002,8 +1027,7 @@ impl Walk<'_> {
                     .filter(|argument| !argument.starts_with('\''))
                     .skip(1 + own)
                     .map(|argument| {
-                        let tokens = polyglot::placed(argument);
-                        self.resolved(root, &written(argument, &tokens), DEPTH)
+                        self.recorded(root, argument)
                             .map(|ty| self.canonical_type(&ty))
                     })
                     .collect::<Option<Vec<_>>>();
@@ -1307,6 +1331,26 @@ mod tests {
             assert!(
                 matches!(written(other, &polyglot::placed(other)), Written::Other),
                 "{other}"
+            );
+        }
+    }
+
+    /// A recorded row writes every item by its full path, so a bare name
+    /// that is no primitive, at any depth, is its caller's parameter, as
+    /// lyon_path's `Iter` of `impl<Iter> FromPolyline<Iter>` is, though its
+    /// root has an `Iter` of its own.
+    #[test]
+    fn a_recorded_bare_name_is_a_callers_parameter() {
+        for parameter in ["Iter", "std::vec::Vec<T>", "crate::Pair<u8, Iter>"] {
+            assert!(
+                written(parameter, &polyglot::placed(parameter)).names_parameter(),
+                "{parameter}"
+            );
+        }
+        for fixed in ["u8", "()", "crate::path::Iter<'_>", "std::vec::Vec<f32>"] {
+            assert!(
+                !written(fixed, &polyglot::placed(fixed)).names_parameter(),
+                "{fixed}"
             );
         }
     }
