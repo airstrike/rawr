@@ -362,6 +362,10 @@ fn compile<B>(
         // Artifacts as JSON name every unit this build used; rustc's
         // diagnostics still render on stderr.
         OsString::from("--message-format=json-render-diagnostics"),
+        // A crate of adapters that fails stops none beside it, so one
+        // build reports every crate's errors; a failed base still stops
+        // the crates on it.
+        OsString::from("--keep-going"),
         OsString::from("--locked"),
         OsString::from("--manifest-path"),
         work.join("Cargo.toml").into_os_string(),
