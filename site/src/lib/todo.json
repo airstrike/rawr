@@ -6702,7 +6702,8 @@
     {"issue":2746,"title":"A type mismatch names the internal opaque type `__rawr_opaque_*`","state":"open","category":"Divergences from rustc"},
     {"issue":2747,"title":"A failure in crate source a save appended prints no expected and found types","state":"open","category":"Divergences from rustc"},
     {"issue":2748,"title":"A save that adds an iced subscription to a running base has no native code for `futures::StreamExt`","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2749,"title":"A cold check asks for a body's misses one `?` at a time","state":"closed","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2749,"title":"A cold check asks for a body's misses one `?` at a time","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2750,"title":"A launch of an iced program stalls for over 30 minutes before its first compile","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8457,7 +8458,7 @@
           "id": "check-after-install-0-3",
           "name": "Check after an install",
           "start": 80,
-          "size": 1.2,
+          "size": 1.1,
           "state": "done",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8474,7 +8475,7 @@
           "id": "check-after-install-0-5",
           "name": "Check after an install",
           "start": 80,
-          "size": 0.6,
+          "size": 0.5,
           "state": "done",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8492,7 +8493,8 @@
           "state": "now",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
-            {"number":1701,"title":"An install with a different driver binds a new harness and rebuilds and copies a project's own bundle","state":"open"}
+            {"number":1701,"title":"An install with a different driver binds a new harness and rebuilds and copies a project's own bundle","state":"open"},
+            {"number":2750,"title":"A launch of an iced program stalls for over 30 minutes before its first compile","state":"open"}
           ],
           "milestone": "0.6"
         },
