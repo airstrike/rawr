@@ -1680,6 +1680,50 @@ fn an_import_of_a_from_source_function_beside_a_crate_macro_binds_both() {
     assert_eq!(fresh, saved);
 }
 
+/// A save that imports a crate's generic function the base never named,
+/// beside a module of its name the build's facade holds, as M1's edit1
+/// imports `iced::widget::container` (iced_widget's module `container`
+/// and `helpers`'s function `container`) on a base that never imported
+/// it (#2698). The import binds the module and the function: the save's
+/// call runs the function from source in its first compile, and the
+/// program is the one a fresh runner compiles (D1186.1, D1186.2).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_import_of_an_unheld_crate_generic_beside_a_held_module_of_its_name_binds_both() {
+    let growing = Growing::new(
+        "beside",
+        "// rawr\nfn main() { let _ = parts::shapes::twice(1i64); }\n",
+    );
+    std::fs::write(
+        growing.root.join("parts/src/lib.rs"),
+        "pub mod boxes;\npub mod shapes;\npub fn shapes<T>(value: T) -> T { value }\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine(),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let runner = owner();
+    let mut cache = Cache::new();
+    let _ = grown(&runner, &mut cache, &growing);
+    std::fs::write(
+        growing.root.join("src/main.rs"),
+        "// rawr\nuse parts::shapes;\n\
+         fn main() { let _ = shapes::twice(1i64); let _ = shapes(2i64); }\n",
+    )
+    .unwrap();
+    let (saved, records) = grown(&runner, &mut cache, &growing);
+    assert_eq!(records, "", "the save grows nothing (D1187.3)");
+    assert!(
+        saved.contains("rawr.function.app::__rawr_crate__parts::shapes"),
+        "the call runs the function's piece: {saved}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, saved);
+}
+
 /// A generic of a crate module the running build holds natively stays
 /// native once the module opens from source for another of its items
 /// (D1156.1, D1136.2, #2698), reached by name or as a method:

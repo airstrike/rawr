@@ -2096,6 +2096,25 @@ impl<'a> Resolver<'a> {
     /// module's declarations, so a kept resolution that bound it so is
     /// read again once one declares it.
     fn crate_source_function(&self, context: &Context, path: &[ImmutableString]) -> bool {
+        self.host.entry(&path.join("::")).is_none() && self.indexed_function(context, path)
+    }
+
+    /// Whether `path`, of the unit `context`, names a module a facade
+    /// holds and nothing else there, beside a crate's generic function of
+    /// the module's name that the crates' index holds (D1186.2): an import
+    /// of it binds both, as rustc's binds each namespace. A base that never
+    /// named iced's function `container` holds its module `container` for
+    /// the style functions a theme reaches, and `use iced::widget::container`
+    /// is that module and `helpers`'s generic `container` (#2698).
+    fn crate_source_function_beside(&self, context: &Context, path: &[ImmutableString]) -> bool {
+        matches!(self.host.entry(&path.join("::")), Some(host::Entry::Module))
+            && self.indexed_function(context, path)
+    }
+
+    /// Whether `path`, of the unit `context`, names a crate's generic
+    /// function the crates' index holds, which no program module of its
+    /// crate module declares, whatever a facade holds at the path.
+    fn indexed_function(&self, context: &Context, path: &[ImmutableString]) -> bool {
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
         {
             // A program module its load opened for other items, as for a
@@ -2104,7 +2123,6 @@ impl<'a> Resolver<'a> {
                 .is_none_or(|redirected| !self.declares_redirected(context, &redirected))
                 && path.len() > 1
                 && self.tables.reaches(&path[0])
-                && self.host.entry(&path.join("::")).is_none()
                 && self
                     .index
                     .as_ref()
@@ -3475,6 +3493,16 @@ impl<'a> Resolver<'a> {
                         .or_else(|| self.function_beside(context, &path)),
                     _ => None,
                 };
+                // A module a facade holds beside a crate's generic function
+                // of its name that no facade holds, which the crates' index
+                // names: the import binds the function too, which runs from
+                // its source (D1186.2).
+                let source_beside = variant.is_none()
+                    && beside.is_none()
+                    && !module_only
+                    && matches!(target, Target::Module)
+                    && self.crate_source_item(context, &path).is_none()
+                    && self.crate_source_function_beside(context, spelled);
                 let import = match target {
                     _ if let Some(variant) = variant.clone() => variant,
                     Target::Module | Target::HostModuleItem { .. } if beside.is_some() => {
@@ -3613,6 +3641,22 @@ impl<'a> Resolver<'a> {
                         name: name.clone(),
                         qualified: beside,
                         target: item::Import::ScriptItem { key },
+                    });
+                }
+                if source_beside {
+                    let written = rawr_resolve::Import {
+                        written: parsed.written(&name),
+                        rename: parsed.rename(&name),
+                        kind: "function",
+                    };
+                    bound.insert(
+                        (name.text.clone(), item::Namespace::Value),
+                        (context.source, name.span, Some(written)),
+                    );
+                    bindings.push(item::Binding {
+                        name: name.clone(),
+                        qualified: qualified.clone(),
+                        target: item::Import::CrateSource,
                     });
                 }
                 // A from-source function the import binds, beside the

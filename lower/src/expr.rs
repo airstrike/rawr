@@ -2477,7 +2477,7 @@ impl<'a> Parser<'a> {
             {
                 return self.parse_std_trait_call("cmp", member, name_span.start());
             }
-            if let Some(binding) = self.models.import(&name).cloned() {
+            if let Some(binding) = self.models.called_import(&name).cloned() {
                 // A crate's generic function no facade holds, which the
                 // crates' index names: no declaration of it joined this
                 // compile, so its source must, with every other such

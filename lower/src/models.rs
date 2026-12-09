@@ -101,6 +101,14 @@ pub(super) struct Tables {
     /// reads them.
     pub(super) macro_imports:
         BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), rawr_resolve::item::Binding>,
+    /// Each source's module imports of a crate's generic function no
+    /// facade holds (`Import::CrateSource`) beside a module of its name
+    /// the same `use` binds, as `use iced::widget::container` binds the
+    /// module and `helpers`'s `container` on a build that never named the
+    /// function (#2698): a call by the name reads it, and a path through
+    /// the name the module.
+    pub(super) source_functions:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), rawr_resolve::item::Binding>,
     /// Each source's original imports and their lexical scopes (D652).
     pub(super) lexical: BTreeMap<rawr_runtime::program::source::Id, Box<[rawr_runtime::item::Use]>>,
     /// The crate traits each source's `use`s put in scope, each with the
@@ -626,6 +634,7 @@ impl Models {
         let mut functions_by_key = BTreeMap::new();
         let mut imports = BTreeMap::<_, item::Binding>::new();
         let mut macro_imports = BTreeMap::<_, item::Binding>::new();
+        let mut source_functions = BTreeMap::<_, item::Binding>::new();
         let mut block_nominals = Blocks::new();
         let mut block_functions = Blocks::new();
         let mut block_imports = Blocks::<item::Binding>::new();
@@ -761,7 +770,13 @@ impl Models {
                             }
                             previous => previous,
                         };
-                        let joined = join(previous);
+                        let joined = match beside_module(previous, binding) {
+                            Ok((module, function)) => {
+                                source_functions.insert(key.clone(), function);
+                                module
+                            }
+                            Err(previous) => join(previous),
+                        };
                         imports.insert(key.clone(), joined);
                     }
                 }
@@ -984,6 +999,7 @@ impl Models {
             workspace: program.workspace().cloned(),
             imports,
             macro_imports,
+            source_functions,
             lexical: program.lexical().clone(),
             trait_imports: trait_imports(program.items()),
             placements: program.placements().clone(),
@@ -1977,6 +1993,12 @@ impl Models {
             .take_while(|((source, _), _)| *source == self.context)
             .map(|(_, binding)| binding)
             .filter(|binding| binding.target == item::Import::CrateSource)
+            .chain(
+                self.source_functions
+                    .range((self.context, ImmutableString::new())..)
+                    .take_while(|((source, _), _)| *source == self.context)
+                    .map(|(_, binding)| binding),
+            )
             .collect::<Vec<_>>();
         imports.sort_by_key(|binding| binding.name.span.start());
         imports
@@ -2027,6 +2049,19 @@ impl Models {
         self.macro_imports
             .get(&(self.context, name.into()))
             .or_else(|| self.import(name))
+    }
+
+    /// The binding a call by `name` reads: the crate's generic function
+    /// the module's import binds beside a module of its name
+    /// (`source_functions`), else its import.
+    pub(super) fn called_import(&self, name: &str) -> Option<&rawr_resolve::item::Binding> {
+        let import = self.import(name)?;
+        Some(
+            self.source_functions
+                .get(&(self.context, name.into()))
+                .filter(|_| import.target == item::Import::Module)
+                .unwrap_or(import),
+        )
     }
 
     /// Whether the crate trait `name` is in scope at the lowering's place
@@ -2346,11 +2381,17 @@ impl Tables {
                     }
                     previous => previous,
                 };
-                let joined = match previous {
-                    Some(previous) if previous.target.namespace() != binding.target.namespace() => {
+                let joined = match beside_module(previous, binding) {
+                    Ok((module, function)) => {
+                        self.source_functions.insert(key.clone(), function);
+                        module
+                    }
+                    Err(Some(previous))
+                        if previous.target.namespace() != binding.target.namespace() =>
+                    {
                         item::Binding::join(previous, binding.clone())
                     }
-                    _ => binding.clone(),
+                    Err(_) => binding.clone(),
                 };
                 self.imports.insert(key.clone(), joined);
                 // A program type or function a piece imports, as the
@@ -2536,6 +2577,7 @@ impl Tables {
                 self.imports.extend(imported);
                 let module_level = |name: &ImmutableString| module_level(from, name);
                 inherit(&mut self.macro_imports, from, source, module_level);
+                inherit(&mut self.source_functions, from, source, module_level);
                 inherit(&mut self.variants, from, source, module_level);
                 inherit(&mut self.host_variants, from, source, module_level);
                 inherit(&mut self.trait_names, from, source, module_level);
@@ -3289,6 +3331,7 @@ impl Tables {
         );
         line("imports", format!("{:?}", self.imports));
         line("macro_imports", format!("{:?}", self.macro_imports));
+        line("source_functions", format!("{:?}", self.source_functions));
         line("trait_imports", format!("{:?}", self.trait_imports));
         line("placements", format!("{:?}", self.placements));
         line("block_scopes", format!("{:?}", self.block_scopes));
@@ -3870,4 +3913,29 @@ fn native_projected<'i>(
     found.sort();
     found.dedup();
     found.into_boxed_slice()
+}
+
+/// `binding` and `previous`, the module-level imports of one name, as the
+/// module and the crate's generic function no facade holds that one `use`
+/// binds beside it (`Tables::source_functions`), or `previous` back when
+/// they aren't.
+fn beside_module(
+    previous: Option<item::Binding>,
+    binding: &item::Binding,
+) -> Result<(item::Binding, item::Binding), Option<item::Binding>> {
+    match previous {
+        Some(previous)
+            if previous.target == item::Import::Module
+                && binding.target == item::Import::CrateSource =>
+        {
+            Ok((previous, binding.clone()))
+        }
+        Some(previous)
+            if previous.target == item::Import::CrateSource
+                && binding.target == item::Import::Module =>
+        {
+            Ok((binding.clone(), previous))
+        }
+        previous => Err(previous),
+    }
 }
