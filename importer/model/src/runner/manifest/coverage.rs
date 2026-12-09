@@ -303,13 +303,9 @@ impl<P: Serialize> Serialize for Function<'_, P> {
     }
 }
 
-/// The crate a `__rawr_crate_<name>_<16 hex digits>` segment names.
+/// The crate a hidden crate segment names (`segment::named`).
 fn hidden_crate(segment: &str) -> Option<&str> {
-    let (name, id) = segment
-        .strip_prefix(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)?
-        .rsplit_once('_')?;
-    (!name.is_empty() && id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .then_some(name)
+    rawr_import_vocabulary::api::segment::named(segment).map(|named| named.name)
 }
 
 /// Whether `selector` names no item, so that a use's path tells it apart.
@@ -1520,6 +1516,10 @@ mod tests {
     fn a_hidden_crate_segment_names_its_crate() {
         assert_eq!(
             super::hidden_crate("__rawr_crate_iced_widget_845f34e290b9c9a5"),
+            Some("iced_widget")
+        );
+        assert_eq!(
+            super::hidden_crate("__rawr_crate_iced_widget__0_14_0_845f34e290b9c9a5"),
             Some("iced_widget")
         );
         assert_eq!(super::hidden_crate("__rawr_crate_iced_widget_84"), None);

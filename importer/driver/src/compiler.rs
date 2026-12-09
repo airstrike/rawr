@@ -151,7 +151,7 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // the importer's `src/cargo/toolchain.rs` and `src/extract.rs` (`PROTOCOL`)
 // hold the same number and move with it. Schema 122 writes each elaborated supertrait of a crate's
 // trait by its crate and definition path, whichever crate extracts it.
-const PROTOCOL_SCHEMA: u32 = 123;
+const PROTOCOL_SCHEMA: u32 = 124;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -166,8 +166,8 @@ pub(super) struct Invocation {
     pub(super) dependencies: Vec<String>,
     /// The artifacts of every crate the unit reaches through its
     /// dependencies: what its API can name, whatever else the session
-    /// loaded (#672).
-    pub(super) closure: Vec<String>,
+    /// loaded (#672), each with its package's version.
+    pub(super) closure: Vec<ClosureArtifact>,
     pub(super) target: String,
     pub(super) target_kind: String,
     pub(super) target_kinds: Vec<String>,
@@ -183,6 +183,15 @@ pub(super) struct Invocation {
     pub(super) compiler_commit: String,
     pub(super) protocol_directory: PathBuf,
     pub(super) artifact: Artifact,
+}
+
+/// An artifact of a crate a unit reaches, and the version of the package
+/// that built it, which names the crate's segment (`crate_segment`).
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ClosureArtifact {
+    pub(super) path: String,
+    pub(super) version: String,
 }
 
 impl Invocation {
@@ -267,6 +276,8 @@ struct Builder<'tcx, 'invocation, 'budget, 'diagnostic> {
     /// Each sysroot crate's traits by their shortest public path in it,
     /// found once per crate (`sysroot_trait_path`).
     sysroot_paths: HashMap<CrateNum, HashMap<DefId, Vec<String>>>,
+    /// Each crate's segment (`crate_segment`), found once per crate.
+    segments: HashMap<CrateNum, String>,
     budget: &'budget mut Budget,
     diagnostic: &'diagnostic mut Option<Diagnostic>,
 }
@@ -1374,7 +1385,7 @@ fn extract<'tcx>(
             aliases.clone(),
             session.to_owned(),
         )
-        .own_segment(crate_segment(tcx, selected))
+        .own_segment(crate_segment(tcx, invocation, selected, selected))
         .run(invocation.seed())
         .map_err(units::fault)?
     };
@@ -3591,10 +3602,15 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
     /// the crates it reached; the session keeps each crate's artifacts once.
     fn register_external(&mut self, crate_num: CrateNum) -> Result<(), String> {
         if let Some(external) = self.external.get(&crate_num) {
+            let (crate_name, stable_crate_id) = (
+                external.crate_name.clone(),
+                external.stable_crate_id.clone(),
+            );
             let emission = Emission::Register {
                 sysroot: false,
-                crate_name: external.crate_name.clone(),
-                stable_crate_id: external.stable_crate_id.clone(),
+                crate_name,
+                stable_crate_id,
+                segment: self.crate_segment(crate_num),
             };
             self.emissions.push(emission);
             return Ok(());
@@ -3770,7 +3786,10 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         }
         Ok(Some(Shape::MacroRules {
             source: self.budget.owned(source)?,
-            krate: self.budget.owned(&crate_segment(self.tcx, def_id.krate))?,
+            krate: {
+                let segment = self.crate_segment(def_id.krate);
+                self.budget.owned(&segment)?
+            },
         }))
     }
 
@@ -5590,10 +5609,13 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
 
     fn register_sysroot(&mut self, crate_num: CrateNum) -> Result<(), String> {
         if let Some(sysroot) = self.sysroot.get(&crate_num) {
+            let (crate_name, stable_crate_id) =
+                (sysroot.crate_name.clone(), sysroot.stable_crate_id.clone());
             let emission = Emission::Register {
                 sysroot: true,
-                crate_name: sysroot.crate_name.clone(),
-                stable_crate_id: sysroot.stable_crate_id.clone(),
+                crate_name,
+                stable_crate_id,
+                segment: self.crate_segment(crate_num),
             };
             self.emissions.push(emission);
             return Ok(());
@@ -5813,18 +5835,41 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
 }
 
 /// The path segment a `$crate` of a macro defined in `krate` reads as,
-/// after the root of the dependency the macro was imported through:
-/// `__rawr_crate_<name>_<stable crate id>`, which `select_path` resolves to
-/// that crate's root whether or not the dependency re-exports it.
-fn crate_segment(tcx: TyCtxt<'_>, krate: CrateNum) -> String {
-    format!(
-        "{CRATE_SEGMENT}{}_{:016x}",
-        tcx.crate_name(krate),
-        tcx.stable_crate_id(krate).as_u64()
+/// after the root of the dependency the macro was imported through, which
+/// `select_path` resolves to that crate's root whether or not the
+/// dependency re-exports it: the crate's name, its package's version and
+/// its stable crate id (`segment`). The selected crate's version is its
+/// package's; another crate's is that of the artifact of `invocation`'s
+/// closure the session loaded it from, and a sysroot crate or the probe's
+/// own has none.
+fn crate_segment(
+    tcx: TyCtxt<'_>,
+    invocation: &Invocation,
+    selected: CrateNum,
+    krate: CrateNum,
+) -> String {
+    let version = if krate == selected {
+        Some(invocation.package.version.as_str())
+    } else if krate == rustc_span::def_id::LOCAL_CRATE {
+        // The probe's own crate, which no artifact holds.
+        None
+    } else {
+        tcx.used_crate_source(krate).paths().find_map(|path| {
+            let path = fs::canonicalize(path).ok()?;
+            let path = path.to_str()?;
+            invocation
+                .closure
+                .iter()
+                .find(|reached| reached.path == path)
+                .map(|reached| reached.version.as_str())
+        })
+    };
+    crate::segment::crate_segment(
+        tcx.crate_name(krate).as_str(),
+        version,
+        &format!("{:016x}", tcx.stable_crate_id(krate).as_u64()),
     )
 }
-
-const CRATE_SEGMENT: &str = "__rawr_crate_";
 
 /// An integer literal `text` without the type rustc writes after it, as
 /// `2` of `2_u8` and `-1` of `-1_i32`. Any other literal is as written.

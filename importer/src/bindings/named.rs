@@ -130,7 +130,7 @@ mod tests {
 
     #[test]
     fn a_table_names_each_crate_an_object_in_it_carries_with_its_stable_id() {
-        let table = br#"{"schema":9,"units":[[{"key":1},[{"Register":{"sysroot":false,"crate_name":"meters","stable_crate_id":"aa"}}]]],"modules":[{"children":[{"export":{"hops":[{"sysroot":true,"crate_name":"core","stable_crate_id":"bb"}],"target":{"id":{"authority":{"kind":"compiler","crate_name":"meters","stable_crate_id":"aa"}}}}}]}],"crate_name":"alone"}"#;
+        let table = br#"{"schema":9,"units":[[{"key":1},[{"Register":{"sysroot":false,"crate_name":"meters","stable_crate_id":"aa","segment":"__rawr_crate_meters_aa"}}]]],"modules":[{"children":[{"export":{"hops":[{"sysroot":true,"crate_name":"core","stable_crate_id":"bb","segment":"__rawr_crate_core_bb"}],"target":{"id":{"authority":{"kind":"compiler","crate_name":"meters","stable_crate_id":"aa"}}}}}]}],"crate_name":"alone"}"#;
         let named = crate::extract::sidecar::read::<Named>(table).unwrap();
         let crates = named
             .crates

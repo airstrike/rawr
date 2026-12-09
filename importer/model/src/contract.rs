@@ -282,12 +282,7 @@ impl Contract<Classified> {
                 .find(|definition| definition.id() == target)
         {
             let unit = target.unit();
-            let segment = format!(
-                "{}{}_{}",
-                rawr_import_vocabulary::api::ledger::CRATE_SEGMENT,
-                unit.crate_name(),
-                unit.stable_crate_id()
-            );
+            let segment = unit.crate_segment();
             let below = definition.display_path().collect::<Vec<_>>().join("::");
             for (alias, first) in self.segments() {
                 if **alias != *root && **first == *segment {
@@ -300,14 +295,9 @@ impl Contract<Classified> {
         // each root whose table reaches that crate's segment, the type at
         // the same path there.
         if reach.own.is_empty() {
-            let prefix = format!(
-                "{}{root}_",
-                rawr_import_vocabulary::api::ledger::CRATE_SEGMENT
-            );
             for (alias, segment) in self.segments() {
-                if segment
-                    .strip_prefix(prefix.as_str())
-                    .is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+                if rawr_import_vocabulary::api::segment::named(segment)
+                    .is_some_and(|named| named.name == root)
                 {
                     hidden.push(
                         std::iter::once(&**alias)

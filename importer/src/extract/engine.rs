@@ -35,8 +35,9 @@ use model::{
 /// read; it is extracted again. A table of 7 could name implementations of
 /// crates outside its key (#1097). A table of 8 records whether the
 /// crate's whole walk failed; no walk is whole unless nothing is demanded
-/// (#1665).
-pub(crate) const TABLE_SCHEMA: u32 = 9;
+/// (#1665). A table of 9 names a crate's segment without its package's
+/// version, so two locked versions of one crate were one.
+pub(crate) const TABLE_SCHEMA: u32 = 10;
 
 /// The compiler kind of a derive macro's public path, as serde's
 /// `Serialize`: its export is unsupported with this kind, and the facade
@@ -152,6 +153,9 @@ pub(crate) enum Emission {
         sysroot: bool,
         crate_name: String,
         stable_crate_id: String,
+        /// The segment a path through the crate's root is named by where no
+        /// root re-exports it (`segment::crate_segment`).
+        segment: String,
     },
     /// An implementation's fixed fields; a reservation implementation has
     /// none.
@@ -387,6 +391,10 @@ pub(crate) struct Crate {
     pub(crate) sysroot: bool,
     pub(crate) crate_name: String,
     pub(crate) stable_crate_id: String,
+    /// The segment a path through the crate's root is named by where no
+    /// root re-exports it, its package's version among its parts
+    /// (`segment::crate_segment`).
+    pub(crate) segment: String,
 }
 
 /// A crate's root as a macro's `$crate` names it.
@@ -938,12 +946,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     self.crates
                         .iter()
                         .filter(|krate| !krate.sysroot)
-                        .map(|krate| {
-                            format!(
-                                "{CRATE_SEGMENT}{}_{}",
-                                krate.crate_name, krate.stable_crate_id
-                            )
-                        }),
+                        .map(|krate| krate.segment.clone()),
                 )
                 .collect::<Vec<_>>();
             for name in segments {
@@ -1155,10 +1158,12 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     sysroot,
                     crate_name,
                     stable_crate_id,
+                    segment,
                 } => self.register(Crate {
                     sysroot: *sysroot,
                     crate_name: crate_name.clone(),
                     stable_crate_id: stable_crate_id.clone(),
+                    segment: segment.clone(),
                 })?,
                 Emission::Relevance { ids: values } | Emission::Associated { ids: values } => {
                     ids.extend(values.iter().cloned());
@@ -1829,20 +1834,14 @@ impl<'o, O: Oracle> Engine<'o, O> {
             })
             .filter_map(|(key, definition)| {
                 let model::Authority::Compiler {
-                    crate_name,
-                    stable_crate_id,
+                    stable_crate_id, ..
                 } = &definition.id.authority;
-                let sysroot = self
+                let krate = self
                     .crates
                     .iter()
                     .find(|krate| krate.stable_crate_id == *stable_crate_id)
-                    .is_none_or(|krate| krate.sysroot);
-                (!sysroot).then(|| {
-                    (
-                        format!("{CRATE_SEGMENT}{crate_name}_{stable_crate_id}"),
-                        *key,
-                    )
-                })
+                    .filter(|krate| !krate.sysroot)?;
+                Some((krate.segment.clone(), *key))
             })
             .collect::<Vec<_>>();
         unnamed.sort_unstable();
@@ -2721,11 +2720,13 @@ mod tests {
                         sysroot: false,
                         crate_name: "fixture_derive".to_owned(),
                         stable_crate_id: "fedcba9876543210".to_owned(),
+                        segment: format!("{}fixture_derive_fedcba9876543210", super::CRATE_SEGMENT),
                     },
                     super::Crate {
                         sysroot: true,
                         crate_name: "alloc".to_owned(),
                         stable_crate_id: "0123456789abcdef".to_owned(),
+                        segment: format!("{}alloc_0123456789abcdef", super::CRATE_SEGMENT),
                     },
                 ],
                 target: ChildTarget::Derive,
@@ -2838,6 +2839,7 @@ mod tests {
                     sysroot: false,
                     crate_name: "core".to_owned(),
                     stable_crate_id: "fedcba9876543210".to_owned(),
+                    segment: format!("{}core_fedcba9876543210", super::CRATE_SEGMENT),
                 },
                 request(2, Level::Shape),
                 request(4, Level::Shape),

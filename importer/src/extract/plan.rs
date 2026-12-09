@@ -23,7 +23,7 @@ use crate::cargo::{self, resolution, toolchain, unit};
 use crate::process::{self, Program};
 use crate::{Error, Result};
 
-const PLAN_SCHEMA: u32 = 10;
+const PLAN_SCHEMA: u32 = 11;
 const DIRECTORY: &str = "extraction";
 pub(crate) const PLAN_FILE: &str = "plan.json";
 const PROTOCOL_DIRECTORY: &str = "protocol";
@@ -291,8 +291,8 @@ struct Sealed {
     artifact: Artifact,
     /// The artifacts of every crate the unit reaches through its
     /// dependencies, the crates whose traits and impls its API names
-    /// whatever else is selected (#672).
-    closure: Box<[Box<str>]>,
+    /// whatever else is selected (#672), each with its package's version.
+    closure: Box<[crate::input::Reached]>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -2589,7 +2589,7 @@ fn clone_strings(values: &[Box<str>], allocation: &mut Allocation) -> Result<Box
 }
 
 impl Entry<Prepared> {
-    fn seal(self, artifact: Artifact, closure: Box<[Box<str>]>) -> Entry<Sealed> {
+    fn seal(self, artifact: Artifact, closure: Box<[crate::input::Reached]>) -> Entry<Sealed> {
         Entry {
             package: self.package,
             root: self.root,

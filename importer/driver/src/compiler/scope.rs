@@ -39,10 +39,13 @@ impl Scope {
     pub(super) fn new(
         tcx: TyCtxt<'_>,
         selected: CrateNum,
-        closure: &[String],
+        closure: &[super::ClosureArtifact],
         budget: &mut Budget,
     ) -> Result<Self, String> {
-        let closure = closure.iter().map(String::as_str).collect::<BTreeSet<_>>();
+        let closure = closure
+            .iter()
+            .map(|artifact| artifact.path.as_str())
+            .collect::<BTreeSet<_>>();
         let sysroot = tcx.sess.opts.sysroot.path();
         let mut crates = BTreeSet::from([LOCAL_CRATE, selected]);
         for loaded in tcx.crates(()) {

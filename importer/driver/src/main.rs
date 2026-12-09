@@ -67,6 +67,14 @@ mod uses;
 
 mod wrapper;
 
+/// A crate's hidden segment, as the importer's model reads it.
+#[path = "../../vocabulary/src/api/segment.rs"]
+#[allow(
+    dead_code,
+    reason = "shared with the vocabulary, which reads segments; this binary only writes them"
+)]
+mod segment;
+
 #[path = "../../src/extract/protocol/attempt.rs"]
 #[cfg_attr(
     not(test),
@@ -77,11 +85,11 @@ mod wrapper;
 )]
 mod attempt_protocol;
 
-const PLAN_SCHEMA: u32 = 10;
+const PLAN_SCHEMA: u32 = 11;
 // One number in four places: `compiler.rs`, the importer's
 // `src/cargo/toolchain.rs` (`SUPPORTED_PROBE_PROTOCOL`) and
 // `src/extract.rs` (`PROTOCOL`) move with it.
-const PROTOCOL_SCHEMA: u32 = 123;
+const PROTOCOL_SCHEMA: u32 = 124;
 /// The commit of the nightly this driver was built with, which it reads
 /// metadata of and names in its version.
 const COMPILER_COMMIT: &str = env!("RAWR_RUSTC_COMMIT");
@@ -118,7 +126,7 @@ struct Entry {
     root: Root,
     unit_key: String,
     dependencies: Vec<String>,
-    closure: Vec<String>,
+    closure: Vec<compiler::ClosureArtifact>,
     target: String,
     target_kind: String,
     target_kinds: Vec<String>,
@@ -908,7 +916,7 @@ mod tests {
                 "root": {"kind": "selected", "aliases": aliases},
                 "unit_key": "unit",
                 "dependencies": ["dependency"],
-                "closure": ["dependency.rmeta"],
+                "closure": [{"path": "dependency.rmeta", "version": "0.1.0"}],
                 "target": "src/lib.rs",
                 "target_kind": "lib",
                 "target_kinds": ["lib"],

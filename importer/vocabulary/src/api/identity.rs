@@ -309,6 +309,18 @@ impl Unit {
     pub fn stable_crate_id(&self) -> &str {
         &self.stable_crate_id
     }
+
+    /// The segment a path through this crate's root is named by where no
+    /// root re-exports it, as the driver names it (`segment`): its name,
+    /// its package's version and its stable crate id.
+    #[must_use]
+    pub fn crate_segment(&self) -> String {
+        super::segment::crate_segment(
+            &self.crate_name,
+            self.package().map(Package::version),
+            &self.stable_crate_id,
+        )
+    }
 }
 
 impl Authority {

@@ -43,7 +43,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        545,
+        546,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -8857,19 +8857,23 @@ struct HiddenCrate {
 }
 
 /// The crate `segment` names, when the lock holds exactly one package of
-/// its name from a source a manifest can name: a registry, a git
-/// repository, or a path, which the lock leaves out and `paths` (each path
-/// package's name and directory) gives.
+/// its name at the version the segment names (`segment::named`), from a
+/// source a manifest can name: a registry, a git repository, or a path,
+/// which the lock leaves out and `paths` (each path package's name and
+/// directory) gives. Two locked versions of one crate, as hashbrown 0.16
+/// and 0.17, are told apart by the version.
 fn hidden_crate(
     lock: &locked::Locked,
     paths: &[(String, String)],
     segment: &str,
 ) -> Option<HiddenCrate> {
-    let name = segment
-        .strip_prefix(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)?
-        .rsplit_once('_')?
-        .0;
-    let mut found = lock.of_crate(name);
+    use rawr_import_vocabulary::api::segment;
+    let named = segment::named(segment)?;
+    let mut found = lock.of_crate(named.name).filter(|package| {
+        named
+            .version
+            .is_none_or(|version| segment::segment_version(package.version()) == version)
+    });
     let package = found.next()?;
     if found.next().is_some() {
         return None;
@@ -8991,6 +8995,18 @@ fn single_locked(lock: &locked::Locked, name: &str) -> bool {
     lock.single(name)
 }
 
+/// Whether the locked package `harness` depends on `package` at `version`,
+/// as a lock that holds two versions of it writes the edge
+/// (`hashbrown 0.17.1`).
+fn depends_at(lock: &locked::Locked, harness: &str, package: &str, version: &str) -> bool {
+    let edge = format!("{package} {version}");
+    lock.packages()
+        .iter()
+        .filter(|locked| locked.name() == harness)
+        .flat_map(locked::Package::dependencies)
+        .any(|dependency| dependency == edge || dependency.starts_with(&format!("{edge} ")))
+}
+
 /// Make each extra name the runner needs for a crate the project already
 /// depends on: `extern crate` at the crate root puts the project's crate in
 /// the extern prelude under that name too, as Cargo allows one name per
@@ -9090,6 +9106,11 @@ fn runner_manifest_aliased(
         .get_mut("package")
         .and_then(Item::as_table_like_mut)
         .ok_or_else(|| request::misread("final-form harness has no package table"))?;
+    let harness = package
+        .get("name")
+        .and_then(Item::as_str)
+        .unwrap_or_default()
+        .to_owned();
     package.insert("name", value("rawr-generated-runner"));
     package.insert("version", value("0.0.0"));
     package.insert("edition", value("2024"));
@@ -9152,12 +9173,17 @@ fn runner_manifest_aliased(
             .ok_or_else(|| request::misread("final-form harness has no dependencies table"))?;
         let mut excluded = Vec::new();
         for hidden in hidden {
-            // `hidden_crate` found exactly one locked package of this name,
-            // so a project dependency on it is the same package.
+            // A project dependency on the package is the one the segment
+            // names when the lock holds one package of its name, or when
+            // the harness depends on it at the segment's version, as the
+            // lock writes a dependency on one of two versions.
+            let same = single_locked(lock, &hidden.package)
+                || depends_at(lock, &harness, &hidden.package, &hidden.version);
             let existing = dependencies
                 .iter()
                 .find(|(key, item)| {
-                    dependency_package(key, item) == hidden.package && *key != hidden.segment
+                    same && dependency_package(key, item) == hidden.package
+                        && *key != hidden.segment
                 })
                 .map(|(key, _)| key.to_owned());
             if let Some(existing) = existing {
@@ -32877,6 +32903,47 @@ mod tests {
             dependencies["__rawr_package"]["path"].as_str(),
             Some("/rawr/package")
         );
+    }
+
+    /// A crate the lock holds at two versions, as hashbrown 0.16.1 and
+    /// 0.17.1, is named by a segment that carries its version: the runner
+    /// depends on the version the segment names under the segment, and a
+    /// project dependency serves only a segment at its own version.
+    #[test]
+    fn a_hidden_crate_of_two_locked_versions_is_the_segments_version() {
+        let harness = b"[workspace]\n\n[package]\nname = \"rawr-resolution-harness\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[lib]\npath = \"src/lib.rs\"\n\n[dependencies]\nhashbrown = \"0.17\"\nold = \"1\"\n";
+        let lock = b"version = 4\n\n[[package]]\nname = \"rawr-resolution-harness\"\nversion = \"0.0.0\"\ndependencies = [\n \"hashbrown 0.17.1\",\n \"old\",\n]\n\n[[package]]\nname = \"hashbrown\"\nversion = \"0.16.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n[[package]]\nname = \"hashbrown\"\nversion = \"0.17.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n[[package]]\nname = \"old\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\ndependencies = [\n \"hashbrown 0.16.1\",\n]\n";
+        let locked = super::locked::Locked::read(lock).unwrap();
+        let segment = |version| {
+            rawr_import_vocabulary::api::segment::crate_segment(
+                "hashbrown",
+                Some(version),
+                "0123456789abcdef",
+            )
+        };
+        let older = super::hidden_crate(&locked, &[], &segment("0.16.1")).unwrap();
+        let newer = super::hidden_crate(&locked, &[], &segment("0.17.1")).unwrap();
+        assert_eq!(older.version, "0.16.1");
+        assert_eq!(newer.version, "0.17.1");
+        assert!(
+            super::hidden_crate(&locked, &[], "__rawr_crate_hashbrown_0123456789abcdef").is_none(),
+            "a segment with no version can't tell the two apart"
+        );
+        let (manifest, aliases) =
+            super::runner_manifest_aliased(harness, &[older, newer], &locked).unwrap();
+        let document = std::str::from_utf8(&manifest)
+            .unwrap()
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        assert_eq!(
+            document["dependencies"][segment("0.16.1").as_str()]["version"].as_str(),
+            Some("=0.16.1")
+        );
+        assert!(!document["dependencies"]
+            .as_table()
+            .unwrap()
+            .contains_key(&segment("0.17.1")));
+        assert_eq!(aliases, [("hashbrown".to_owned(), segment("0.17.1"))]);
     }
 
     /// A path crate a macro's `$crate` names, which the project reaches only

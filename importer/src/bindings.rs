@@ -2195,7 +2195,7 @@ mod tests {
         let table = root.join("table");
         fs::write(
             &table,
-            br#"{"units":[[{"hash":"01"},[{"Register":{"sysroot":false,"crate_name":"reached","stable_crate_id":"0"}}]]]}"#,
+            br#"{"units":[[{"hash":"01"},[{"Register":{"sysroot":false,"crate_name":"reached","stable_crate_id":"0","segment":"__rawr_crate_reached_0"}}]]]}"#,
         )
         .unwrap();
         let rawr = runner(

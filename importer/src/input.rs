@@ -262,6 +262,18 @@ impl Allocation {
     }
 }
 
+/// An artifact of a crate an extracted unit reaches (`closure_artifacts`):
+/// its canonical path and the version of the package that built it, which
+/// the driver names a crate's hidden segment with, so two locked versions of
+/// one crate are two crates (`__rawr_crate_<name>__<version>_<id>`).
+#[cfg(feature = "rustc-driver")]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Reached {
+    pub(crate) path: Box<str>,
+    pub(crate) version: Box<str>,
+}
+
 #[cfg(feature = "rustc-driver")]
 #[derive(Clone, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct ArtifactAuthority {
@@ -360,15 +372,16 @@ impl Evidence {
 
     /// The canonical paths of every artifact of the units `unit_key`
     /// reaches through its dependencies, its own excluded: the crates whose
-    /// traits and impls its API can name (#672). A build bound to the
-    /// graph walks its closure index instead ([`Build::bind_closure`]).
+    /// traits and impls its API can name (#672), each with its package's
+    /// version. A build bound to the graph walks its closure index instead
+    /// ([`Build::bind_closure`]).
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn closure_artifacts(
         &self,
         graph: &cargo::unit::BuildGraph,
         unit_key: &str,
         allocation: &mut crate::extract::Allocation,
-    ) -> Result<Box<[Box<str>]>> {
+    ) -> Result<Box<[Reached]>> {
         let mut seen = std::collections::BTreeSet::from([unit_key]);
         let mut queue = vec![unit_key];
         let mut paths = Vec::new();
@@ -390,13 +403,17 @@ impl Evidence {
                     if compare_artifact(output, artifact) != Ordering::Equal {
                         continue;
                     }
+                    let version = closure::package_version(&artifact.package_id);
                     for path in &artifact.outputs {
                         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
                         let Some(text) = path.to_str() else {
                             continue;
                         };
                         allocation.reserve(&mut paths, 1)?;
-                        paths.push(allocation.owned(text)?);
+                        paths.push(Reached {
+                            path: allocation.owned(text)?,
+                            version: allocation.owned(version)?,
+                        });
                     }
                 }
             }
@@ -999,14 +1016,17 @@ impl Build {
         graph: &cargo::unit::BuildGraph,
         unit_key: &str,
         allocation: &mut crate::extract::Allocation,
-    ) -> Result<Box<[Box<str>]>> {
+    ) -> Result<Box<[Reached]>> {
         let Some(index) = self.closure.as_ref().filter(|index| index.is_of(graph)) else {
             return self.evidence.closure_artifacts(graph, unit_key, allocation);
         };
         let mut paths = Vec::new();
-        for path in index.closure(unit_key) {
+        for (path, version) in index.closure(unit_key) {
             allocation.reserve(&mut paths, 1)?;
-            paths.push(allocation.owned(path)?);
+            paths.push(Reached {
+                path: allocation.owned(path)?,
+                version: allocation.owned(version)?,
+            });
         }
         paths.sort_unstable();
         paths.dedup();

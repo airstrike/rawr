@@ -20,11 +20,11 @@ use sha2::{Digest as _, Sha256};
 use super::engine::{self, Emission, Fault, Hash, Key, Level, Unit};
 use super::scope::{Reached, Scope};
 use super::{
-    associated_path_kind, crate_segment, defaulted_instance, hex, implementation_crate_authority,
-    name_index, namespace, projected_alias_instance, safety, AssociatedDemandKind,
-    AssociatedObligation, AssociatedPathKind, Binding, Budget, Builder, Definition, Diagnostic,
-    Explicit, ExternalCrate, Generics, Id, ImplementationCrateAuthority, Invocation, Namespace,
-    Owner, Polarity, Reading, Shape, Sysroot, Trait, TraitObligation, Visibility,
+    associated_path_kind, defaulted_instance, hex, implementation_crate_authority, name_index,
+    namespace, projected_alias_instance, safety, AssociatedDemandKind, AssociatedObligation,
+    AssociatedPathKind, Binding, Budget, Builder, Definition, Diagnostic, Explicit, ExternalCrate,
+    Generics, Id, ImplementationCrateAuthority, Invocation, Namespace, Owner, Polarity, Reading,
+    Shape, Sysroot, Trait, TraitObligation, Visibility,
 };
 
 /// A value as the protocol writes it, kept verbatim.
@@ -102,6 +102,7 @@ impl<'tcx, 'invocation, 'budget, 'diagnostic> Builder<'tcx, 'invocation, 'budget
             passing_aliases: std::collections::HashMap::new(),
             scope: None,
             sysroot_paths: std::collections::HashMap::new(),
+            segments: std::collections::HashMap::new(),
             budget,
             diagnostic,
         }
@@ -493,7 +494,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             selected: target.krate == self.selected,
             sysroot: self.is_sysroot_crate(target.krate)?,
             root: self.hash(target.krate.as_def_id()),
-            segment: crate_segment(self.tcx, target.krate),
+            segment: self.crate_segment(target.krate),
         })
     }
 
@@ -1641,6 +1642,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                     sysroot: self.is_sysroot_crate(hop.krate)?,
                     crate_name: tcx.crate_name(hop.krate).as_str().to_owned(),
                     stable_crate_id: format!("{:016x}", tcx.stable_crate_id(hop.krate)),
+                    segment: self.crate_segment(hop.krate),
                 });
             }
             reexports.push(self.reexport(*reexport)?);
@@ -1742,17 +1744,16 @@ impl engine::Oracle for Builder<'_, '_, '_, '_> {
     }
 
     fn segment(&mut self, name: &str) -> Result<Option<engine::Segment>, Fault> {
-        let tcx = self.tcx;
-        let Some(krate) = self
-            .scope()?
-            .crates()
-            .find(|krate| crate_segment(tcx, *krate) == name)
+        let crates = self.scope()?.crates().collect::<Vec<_>>();
+        let Some(krate) = crates
+            .into_iter()
+            .find(|krate| self.crate_segment(*krate) == name)
         else {
             return Ok(None);
         };
         Ok(Some(engine::Segment {
             root: self.hash(krate.as_def_id()),
-            krate: format!("{:016x}", tcx.stable_crate_id(krate)),
+            krate: format!("{:016x}", self.tcx.stable_crate_id(krate)),
         }))
     }
 
@@ -1763,5 +1764,18 @@ impl engine::Oracle for Builder<'_, '_, '_, '_> {
             values.push(raw(name)?);
         }
         Ok(Rc::from(values))
+    }
+}
+
+impl Builder<'_, '_, '_, '_> {
+    /// The segment `krate` is named by (`super::crate_segment`), found once
+    /// per crate.
+    pub(super) fn crate_segment(&mut self, krate: CrateNum) -> String {
+        if let Some(segment) = self.segments.get(&krate) {
+            return segment.clone();
+        }
+        let segment = super::crate_segment(self.tcx, self.invocation, self.selected, krate);
+        self.segments.insert(krate, segment.clone());
+        segment
     }
 }

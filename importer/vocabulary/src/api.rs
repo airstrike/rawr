@@ -6,6 +6,7 @@ pub mod identity;
 pub mod keyed;
 pub mod ledger;
 pub mod model;
+pub mod segment;
 pub mod units;
 mod usage;
 

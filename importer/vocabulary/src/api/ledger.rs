@@ -551,9 +551,9 @@ pub struct Index {
 }
 
 /// The first segment of a path through a macro's `$crate`, after the root
-/// of the dependency the macro came from: `__rawr_crate_<name>_<id>`, the
-/// root of the crate defining the macro, which the driver finds.
-pub const CRATE_SEGMENT: &str = "__rawr_crate_";
+/// of the dependency the macro came from: the root of the crate defining
+/// the macro, which the driver finds (`segment`).
+pub use super::segment::CRATE_SEGMENT;
 
 /// The module at the root of rawr's canonical copy of a crate that names
 /// the forwarders of its modules' private items (rawr's D1120.3), which

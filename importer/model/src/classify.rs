@@ -13154,15 +13154,10 @@ impl<'graph> Context<'graph> {
             let display = supertrait
                 .display_path()
                 .skip_while(|segment| *segment == unit.crate_name());
-            let path = std::iter::once(format!(
-                "::{}{}_{}",
-                rawr_import_vocabulary::api::ledger::CRATE_SEGMENT,
-                unit.crate_name(),
-                unit.stable_crate_id()
-            ))
-            .chain(display.map(str::to_owned))
-            .collect::<Vec<_>>()
-            .join("::");
+            let path = std::iter::once(format!("::{}", unit.crate_segment()))
+                .chain(display.map(str::to_owned))
+                .collect::<Vec<_>>()
+                .join("::");
             for found in std::iter::once(representability::object::Supertrait::new(
                 identity,
                 path.into(),

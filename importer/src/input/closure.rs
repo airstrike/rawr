@@ -15,8 +15,9 @@ struct Unit {
     /// The semantic keys of its dependencies, as its outputs name them.
     dependencies: Vec<Box<str>>,
     /// The canonical path of each output of each message its outputs
-    /// match, once per match, as a closure collects them.
-    paths: Vec<Box<str>>,
+    /// match, once per match, as a closure collects them, with the version
+    /// of the package that built it.
+    paths: Vec<(Box<str>, Box<str>)>,
 }
 
 /// The closure index of the graph whose content is `graph`.
@@ -29,7 +30,7 @@ impl Index {
     pub(super) fn of(graph: &BuildGraph, artifacts: &[Artifact]) -> Self {
         let messages = Messages::of(artifacts);
         // A message matched by many units is resolved once.
-        let mut canonical = BTreeMap::<*const Artifact, Vec<Box<str>>>::new();
+        let mut canonical = BTreeMap::<*const Artifact, Vec<(Box<str>, Box<str>)>>::new();
         let mut units = BTreeMap::<Box<str>, Unit>::new();
         for output in graph.artifacts() {
             let unit = units.entry(output.semantic_key().into()).or_default();
@@ -39,13 +40,15 @@ impl Index {
                 let paths = canonical
                     .entry(std::ptr::from_ref(*artifact))
                     .or_insert_with(|| {
+                        let version = package_version(&artifact.package_id);
                         artifact
                             .outputs
                             .iter()
                             .filter_map(|path| {
                                 let path =
                                     std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-                                path.to_str().map(Box::from)
+                                path.to_str()
+                                    .map(|path| (Box::from(path), Box::from(version)))
                             })
                             .collect()
                     });
@@ -64,9 +67,10 @@ impl Index {
     }
 
     /// The canonical artifact paths of every unit `unit_key` reaches
-    /// through its dependencies, its own excluded, each once per match and
-    /// in no order: the caller sorts and charges them.
-    pub(super) fn closure<'a>(&'a self, unit_key: &'a str) -> Vec<&'a str> {
+    /// through its dependencies, its own excluded, each with its package's
+    /// version, once per match and in no order: the caller sorts and
+    /// charges them.
+    pub(super) fn closure<'a>(&'a self, unit_key: &'a str) -> Vec<(&'a str, &'a str)> {
         let mut seen = std::collections::BTreeSet::from([unit_key]);
         let mut queue = vec![unit_key];
         let mut paths = Vec::new();
@@ -80,9 +84,41 @@ impl Index {
                 }
             }
             if key != unit_key {
-                paths.extend(unit.paths.iter().map(AsRef::as_ref));
+                paths.extend(
+                    unit.paths
+                        .iter()
+                        .map(|(path, version)| (&**path, &**version)),
+                );
             }
         }
         paths
+    }
+}
+
+/// The version Cargo's package id `id` names: `0.16.1` of
+/// `registry+https://github.com/rust-lang/crates.io-index#hashbrown@0.16.1`
+/// and of `path+file:///work/hashbrown#0.16.1`, or of the older
+/// `hashbrown 0.16.1 (registry+..)`. Empty for an id of no known shape.
+pub(super) fn package_version(id: &str) -> &str {
+    match id.rsplit_once('#') {
+        Some((_, fragment)) => fragment
+            .rsplit_once('@')
+            .map_or(fragment, |(_, version)| version),
+        None => id.split_whitespace().nth(1).unwrap_or_default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_package_id_names_its_version() {
+        for id in [
+            "registry+https://github.com/rust-lang/crates.io-index#hashbrown@0.16.1",
+            "path+file:///work/hashbrown#0.16.1",
+            "git+https://example.com/hashbrown?rev=abc#hashbrown@0.16.1",
+            "hashbrown 0.16.1 (registry+https://github.com/rust-lang/crates.io-index)",
+        ] {
+            assert_eq!(super::package_version(id), "0.16.1", "{id}");
+        }
     }
 }
