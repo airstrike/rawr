@@ -4387,6 +4387,58 @@ fn a_save_that_styles_a_container_by_a_crate_function_takes_effect() {
     assert!(status.success(), "{}", run.seen.join("\n"));
 }
 
+/// M1's edit1 on a base that never imports the container, as a project
+/// written from scratch: the save imports `container` and uses it first,
+/// styled by `container::rounded_box`, inside the boxed `column![..]`. The
+/// running build was made from a program that named no container, so
+/// nothing of it is native, and the save still takes effect in place with
+/// what a fresh compile of it prints (D1186.1, #2698).
+#[test]
+fn a_save_that_imports_a_container_the_base_never_named_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let imports = "use events::via::{button, column, container, text, Widget};";
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(imports) && text.contains(shown), "{text}");
+    let base = text.replace(imports, "use events::via::{button, column, text, Widget};");
+    let root = CROSSING.lease(&[("src/main.rs", &base)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!(
+            "{shown}\n            container(text(\"framed\"))\n                .padding(20)\n                \
+             .style(container::rounded_box),"
+        ),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("container 20 shade 9"),
+        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("preparing again")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's edit1 at its next step in the fixture: a save first uses a widget
 /// whose from-source `Widget` impl diffs its content through a generic
 /// method of a type the running build holds natively, lending the content
