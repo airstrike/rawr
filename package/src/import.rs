@@ -1654,6 +1654,12 @@ fn failed_natives(
 /// it read, demands them. It refuses their items (`refuse_missed`) only
 /// when none of the paths is new, so an item is refused only once it still
 /// fails after its demand is read.
+///
+/// When `first` is no binding's failure, as a program's own miss, the
+/// round is that failure's, and `None` is returned. A later failure that
+/// is a proven refusal, a structural row's member its held type's shape
+/// lacks, is still refused in this round, so the round after it never
+/// finds that row by failing again (D1156.4, #2733).
 #[cfg(not(target_arch = "wasm32"))]
 fn refused_bindings<'e>(
     phase: &str,
@@ -1667,7 +1673,7 @@ fn refused_bindings<'e>(
     type Items<'b> =
         std::collections::BTreeMap<&'b [ImmutableString], std::collections::BTreeSet<String>>;
     let bindings = bindings?;
-    bound_items(bindings, sources, first.0, first.1)?;
+    let leads = bound_items(bindings, sources, first.0, first.1).is_some();
     let mut refused = Items::new();
     let mut deferred = Items::new();
     let mut misses = Vec::<(String, bool, bool)>::new();
@@ -1690,6 +1696,11 @@ fn refused_bindings<'e>(
         };
         if structural && owner.is_some_and(&held) {
             refused.entry(module).or_default().extend(items);
+            continue;
+        }
+        // A binding's other failure may yet pass once the program's own
+        // miss is answered: it waits for a round a binding leads.
+        if !leads {
             continue;
         }
         match demandable(error) {
@@ -1717,6 +1728,15 @@ fn refused_bindings<'e>(
         if super::crate_source::prepared::refuse(&bindings.file, module, &items) {
             count += items.len();
         }
+    }
+    if !leads {
+        if count > 0 && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+            eprintln!(
+                "rawr: rawr's check refused {count} rows of prepared items beside the \
+                 program's own failure ({phase}), which the next check binds no more"
+            );
+        }
+        return None;
     }
     if !misses.is_empty() {
         if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
@@ -7525,6 +7545,72 @@ mod tests {
             "rawr's check refused 1 prepared items; check it again"
         );
         let kept = std::fs::read_to_string(&file).expect("the refusal is kept");
+        assert_eq!(kept.lines().collect::<Vec<_>>(), ["demo::pair\tPair.left"]);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A round whose first failure is the program's own miss still refuses
+    /// a later failure's row its held type's shape lacks, so the round
+    /// after it never finds the row by failing again. A binding's other
+    /// failure waits, as it may pass once the program's miss is answered,
+    /// and the round stays the program's (#2733).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_rows_proven_refusal_rides_a_round_the_programs_miss_leads() {
+        let text = "pub struct Pair { pub left: u8 }\n\
+                    impl Pair {\n\
+                    pub fn sum(&self) -> u8 { self.left }\n\
+                    }\n";
+        let written =
+            crate::crate_source::bound::functions(text, &[], &|_| true, &Default::default());
+        let span = |needle: &str, skip: usize| {
+            let at = written.find(needle).expect(&written) + skip;
+            let line = written[..at].matches('\n').count() + 1;
+            let column = at - written[..at].rfind('\n').map_or(0, |end| end + 1) + 1;
+            let position = rawr_runtime::Position::new(
+                u16::try_from(line).expect("a short text"),
+                u16::try_from(column).expect("a short text"),
+            );
+            rawr_runtime::Span::new(position, position)
+        };
+        let row = rawr_resolve::Error::UnknownMember {
+            owner: "demo::Pair".into(),
+            member: "left".into(),
+            reference: span("__a0.left", "__a0.".len()),
+        };
+        let method = rawr_resolve::Error::InvalidConstruction {
+            owner: "demo::Pair".into(),
+            reason: "a resident type".into(),
+            construction: span("Pair::sum(", 0),
+        };
+        let program = rawr_resolve::Error::UnknownMember {
+            owner: "app::Backend".into(),
+            member: "on_key_event".into(),
+            reference: rawr_runtime::Span::NONE,
+        };
+        let directory = std::env::temp_dir().join(format!("rawr-row-rides-{}", std::process::id()));
+        let file = directory.join("set.refused");
+        let _ = std::fs::remove_file(&file);
+        let bindings = crate::crate_source::Bindings {
+            unbound: Vec::new(),
+            file: file.clone(),
+            modules: vec![(1, Box::new(["demo".into(), "pair".into()]))],
+        };
+        let sources = [
+            rawr_runtime::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            rawr_runtime::diagnostic::Source::new("pair.rs", written.as_str()).expect("source"),
+        ];
+        let led = super::refused_bindings(
+            "lowering",
+            |_| None,
+            |owner| owner == "demo::Pair",
+            Some(&bindings),
+            &sources,
+            (0, &program),
+            [(1, &row), (1, &method)],
+        );
+        assert!(led.is_none(), "the round stays the program's miss's");
+        let kept = std::fs::read_to_string(&file).expect("the row's refusal is kept");
         assert_eq!(kept.lines().collect::<Vec<_>>(), ["demo::pair\tPair.left"]);
         let _ = std::fs::remove_dir_all(&directory);
     }
