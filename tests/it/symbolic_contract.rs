@@ -327,39 +327,63 @@ fn every_miss_is_demanded_at_once() {
 /// that asks and one that passes.
 #[test]
 fn a_bodys_misses_past_its_question_marks_are_demanded_at_once() {
-    let mut lane = rawr_import::store::test_lane();
-    let limits = Limits::standard();
-    let native = Native::pinned().expect("the pinned driver toolchain is installed");
-    let engine = Engine::new();
     let source = Fixture::new(
         "use app::fallible::{Backend, Fault, Listen};\n\
          fn run() -> Result<i64, Fault> {\n    let mut backend = Backend::open(1)?;\n    backend.listen(2)?;\n    Ok(backend.heard())\n}\n\
          match run() { Ok(value) => value, Err(_) => 0 }\n",
     );
-    // Each round demands what the last one missed, as a cold check does,
-    // till a compile passes.
-    let mut demand = vec!["app::fallible::Backend".to_owned(), "app::fallible::Fault".to_owned(), "app::fallible::Listen".to_owned()];
-    let mut asked = Vec::new();
-    let rounds = (1..=4)
-        .find(|_| {
-            let paths = demand.iter().map(String::as_str).collect::<Vec<_>>();
-            let contract = demand_contract(&mut lane, &source.root, &native, &limits, &paths);
-            match rawr_package::Compiler::new(&engine).compile_imported(&contract, snapshot(&engine, &source.source)) {
-                Ok(_) => true,
-                Err(error) => {
-                    let missed = error.rust_misses().into_iter().map(|(path, ..)| path.to_owned()).collect::<Vec<_>>();
-                    assert!(!missed.is_empty(), "a failing round misses something: {error}");
-                    demand.extend(missed.iter().cloned());
-                    asked.push(missed);
-                    false
-                }
-            }
-        })
-        .expect("the compile passes within four rounds");
-    assert_eq!(rounds, 2, "one round asks for every member, one passes: {asked:?}");
+    let asked = rounds_to_pass(&source, &["app::fallible::Backend", "app::fallible::Fault", "app::fallible::Listen"]);
+    assert_eq!(asked.len(), 1, "one round asks for every member, one passes: {asked:?}");
     for member in ["app::fallible::Fault::from", "app::fallible::Backend::listen", "app::fallible::Backend::heard"] {
         assert!(asked[0].iter().any(|path| path == member), "{member} is asked for in the first round: {asked:?}");
     }
+}
+
+/// A reveal round that reveals nothing for a miss still lowers the bodies
+/// that read no unrevealed output, so `run`'s misses are asked for with
+/// `opened`'s, where they waited a round for the reveal (D1189.2, #2733).
+/// The script's statements read `opened`'s output, so they wait: they ask
+/// for nothing the revealed program doesn't.
+#[test]
+fn a_reveal_that_misses_still_asks_for_the_other_bodies_misses() {
+    let source = Fixture::new(
+        "use app::fallible::{Backend, Fault, Listen};\n\
+         fn opened(backend: Backend) -> impl Listen {\n    let _ = backend.heard();\n    backend\n}\n\
+         fn run() -> Result<i64, Fault> {\n    let mut backend = Backend::open(1)?;\n    backend.listen(2)?;\n    Ok(1)\n}\n\
+         match run() { Ok(value) => value + opened(Backend(3)).heard(), Err(_) => 0 }\n",
+    );
+    let asked = rounds_to_pass(&source, &["app::fallible::Backend", "app::fallible::Fault", "app::fallible::Listen"]);
+    assert_eq!(asked.len(), 1, "one round asks for every member, one passes: {asked:?}");
+    for member in ["app::fallible::Fault::from", "app::fallible::Backend::listen", "app::fallible::Backend::heard"] {
+        assert!(asked[0].iter().any(|path| path == member), "{member} is asked for in the first round: {asked:?}");
+    }
+}
+
+/// What each failing round of `source`'s check asks for, starting from
+/// `demand`: each round demands what the last one missed, as a cold check
+/// does, till a compile passes. The check takes one round more than it
+/// returns.
+fn rounds_to_pass(source: &Fixture, demand: &[&str]) -> Vec<Vec<String>> {
+    let mut lane = rawr_import::store::test_lane();
+    let limits = Limits::standard();
+    let native = Native::pinned().expect("the pinned driver toolchain is installed");
+    let engine = Engine::new();
+    let mut demand = demand.iter().map(|path| (*path).to_owned()).collect::<Vec<_>>();
+    let mut asked = Vec::new();
+    for _ in 0..4 {
+        let paths = demand.iter().map(String::as_str).collect::<Vec<_>>();
+        let contract = demand_contract(&mut lane, &source.root, &native, &limits, &paths);
+        match rawr_package::Compiler::new(&engine).compile_imported(&contract, snapshot(&engine, &source.source)) {
+            Ok(_) => return asked,
+            Err(error) => {
+                let missed = error.rust_misses().into_iter().map(|(path, ..)| path.to_owned()).collect::<Vec<_>>();
+                assert!(!missed.is_empty(), "a failing round misses something: {error}");
+                demand.extend(missed.iter().cloned());
+                asked.push(missed);
+            }
+        }
+    }
+    panic!("the compile passes within four rounds: {asked:?}");
 }
 
 fn demand_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Native, limits: &Limits, demand: &[&str]) -> rawr_import_model::Contract<rawr_import_model::Classified> {

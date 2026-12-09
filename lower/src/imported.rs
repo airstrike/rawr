@@ -438,9 +438,9 @@ struct Finding {
 
 /// One body the check of the program lowers (`imported`).
 #[cfg(feature = "rust-import")]
-struct CheckedBody<'p> {
-    body: Body<'p>,
-    source: rawr_runtime::program::source::Id,
+pub(super) struct CheckedBody<'p> {
+    pub(super) body: Body<'p>,
+    pub(super) source: rawr_runtime::program::source::Id,
     /// Its item's key; `None` for the entry's statements outside its items.
     key: Option<&'p rawr_runtime::item::Key>,
 }
@@ -450,7 +450,10 @@ struct CheckedBody<'p> {
 /// first failure reported is the first rustc reports. A template compiled
 /// per instantiation is lowered as its instances only (D629).
 #[cfg(feature = "rust-import")]
-fn checked_bodies<'p>(program: &'p Program, instances: &Instances) -> Vec<CheckedBody<'p>> {
+pub(super) fn checked_bodies<'p>(
+    program: &'p Program,
+    instances: &Instances,
+) -> Vec<CheckedBody<'p>> {
     let functions = program.items().iter().filter_map(|shell| {
         let item::Kind::Function(definition) = &shell.kind else {
             return None;
@@ -502,7 +505,7 @@ impl CheckedBody<'_> {
     /// Its text is built here, for a source the check lowers again, and
     /// never for its key (#1850). Each instance its calls looked up goes
     /// into `looked`, whether it lowers or not (D1167.2).
-    fn lower(
+    pub(super) fn lower(
         &self,
         (engine, program): (&Engine, &Program),
         models: &Models,
@@ -1016,16 +1019,27 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
         // once the next round reads it with the piece's declaration
         // (D1187.3, #2698).
         if revealed.is_empty() && added.is_empty() && !std::mem::take(&mut instances.appended) {
-            return Err(rawr_resolve::ImportedFailure::Lowering(
-                match (first_unknown, first_failure) {
-                    (Some(mut unknown), Some(failure)) => {
-                        unknown.also(failure);
-                        Some(unknown)
-                    }
-                    (unknown, failure) => unknown.or(failure),
+            // A check's round that missed what a crate may give still
+            // lowers the bodies that read no unrevealed output, for what
+            // they miss, so the next round asks for it all (D1189.2).
+            let mut failure = match (first_unknown, first_failure) {
+                (Some(mut unknown), Some(failure)) => {
+                    unknown.also(failure);
+                    Some(unknown)
                 }
-                .expect("an unrevealed round keeps its failure"),
-            ));
+                (unknown, failure) => unknown.or(failure),
+            }
+            .expect("an unrevealed round keeps its failure");
+            if failure.missed() && instances.purpose == Purpose::Plan {
+                failure.keep(super::gather::unrevealed_misses(
+                    engine,
+                    (&*program, &*instances),
+                    &*models,
+                    &mut *allocation,
+                    &waiting,
+                ));
+            }
+            return Err(rawr_resolve::ImportedFailure::Lowering(failure));
         }
         let members = revealed.iter().map(|(next, _)| *next).collect::<Vec<_>>();
         for (next, output) in revealed {

@@ -78,6 +78,8 @@ mod expr;
 mod fmt_write;
 mod format;
 mod from_str;
+#[cfg(feature = "rust-import")]
+mod gather;
 mod generics;
 mod host_call;
 mod host_signature;
