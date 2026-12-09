@@ -1116,3 +1116,22 @@ fn a_universe_runner_loads_a_marked_file_against_the_crates_bindings() {
 fn a_const_generic_type_is_reached_at_each_value_named() {
     runs_as_cargo_does("dial", "1 2 0\n4 1 Dial { at: 4 }\n");
 }
+
+/// A program type boxed as a crate trait's object whose trait has a `where
+/// Self: Sized` method taking `self`, as ratatui's `Widget::render`: the
+/// runner's stand-in for the object is a sized type, so its impl writes
+/// the method, which calls the program's impl by value. The program calls
+/// that method on its own type.
+#[test]
+fn a_sized_only_by_value_method_is_in_a_programs_boxed_objects_impl() {
+    runs_as_cargo_does("stamps", "[tag 2]\nstamped 3\n");
+}
+
+/// A crate type's associated function called at a type argument the path
+/// writes, which its signature never names, as png's
+/// `StoredOnlyCompressor::<()>::compressed_size(..)`: the runner calls it
+/// at that argument, as rustc takes it.
+#[test]
+fn a_type_paths_explicit_argument_reaches_an_associated_function_that_names_none() {
+    runs_as_cargo_does("stored", "25\n");
+}

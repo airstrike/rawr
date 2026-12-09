@@ -452,8 +452,10 @@ impl<'a> Parser<'a> {
             }
         }
         self.host_turbofish = self.pending_turbofish.take();
+        self.host_owner = self.written_owners.get(&call.start()).cloned();
         let selected = self.select_host_signature(items, None, &mut arguments, false, call);
         self.host_turbofish = None;
+        self.host_owner = None;
         let (item, signature) = selected?;
         if signature.inputs.len() != arguments.len() {
             return Err(Error::argument_count(

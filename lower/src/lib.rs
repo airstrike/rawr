@@ -879,6 +879,10 @@ struct Parser<'a> {
     /// The turbofish of the host function call whose signature is being
     /// instantiated (`rand::random::<f64>()`).
     host_turbofish: Option<Vec<Ty>>,
+    /// The type the path of the host associated function call whose
+    /// signature is being instantiated writes before its name, with its
+    /// arguments (`StoredOnlyCompressor::<()>::compressed_size(n)`).
+    host_owner: Option<Ty>,
     /// The trait arguments a qualified call wrote (`<C as Convert<i64>>::f`,
     /// `Convert::<i64>::f`), for the trait call it makes.
     explicit_trait_arguments: Option<Vec<Ty>>,
@@ -1438,6 +1442,7 @@ impl<'a> Parser<'a> {
             boxed_receivers: BTreeMap::new(),
             boxed_calls: BTreeSet::new(),
             host_turbofish: None,
+            host_owner: None,
             explicit_trait_arguments: None,
             binding_mode: std::cell::Cell::new(None),
             or_binding_types: std::cell::RefCell::new(Vec::new()),

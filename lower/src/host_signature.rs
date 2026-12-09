@@ -793,6 +793,30 @@ impl<'a> Parser<'a> {
             }
             parameters.extend(names.into_iter().zip(types));
         }
+        // `StoredOnlyCompressor::<()>::compressed_size(n)`: the arguments
+        // the path writes for the function's type are its impl's, which
+        // its signature may never name, as rustc takes them.
+        #[cfg(feature = "rust-import")]
+        if receiver.is_none()
+            && item.signature().instance().is_none()
+            && let Some(Ty::Host { proof, arguments }) = self
+                .host_owner
+                .as_ref()
+                .map(|owner| self.inference.resolve(owner))
+            && item
+                .path()
+                .rsplit_once("::")
+                .is_some_and(|(owner, _)| owner == proof.definition.path())
+        {
+            let names = item
+                .receiver_parameters()
+                .unwrap_or_else(|| proof.definition.parameters());
+            for (name, argument) in names.iter().zip(arguments.iter()) {
+                parameters
+                    .entry(name.clone())
+                    .or_insert_with(|| argument.clone());
+            }
+        }
         let resolved_receiver = receiver.map(|ty| self.inference.resolve(ty));
         // Through each borrow, as autoderef reaches the type of a closure's
         // `&&T` item.

@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 353;
+const CLASSIFIER_VERSION: u32 = 354;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -13082,7 +13082,6 @@ impl<'graph> Context<'graph> {
         Box<[representability::object::Method]>,
         Vec<representability::object::Supertrait>,
     )> {
-        use rawr_import_vocabulary::surface::instance::ImplReceiver;
         let trait_id = definition.id();
         let model::Kind::Trait {
             supertraits,
@@ -13166,7 +13165,6 @@ impl<'graph> Context<'graph> {
                 }
             }
         }
-        let at = |ty: &model::Type| Some(substitute_bindings(ty, by_position));
         let names_self = |ty: &model::Type| names_trait_self(ty, trait_id);
         let mut methods = Vec::new();
         for id in associated.iter() {
@@ -13174,140 +13172,169 @@ impl<'graph> Context<'graph> {
                 .graph
                 .definition_index(id)
                 .and_then(|index| self.graph.definition_at(index))?;
-            let model::Kind::Function {
-                signature,
-                generics,
-            } = item.kind()
-            else {
+            let model::Kind::Function { generics, .. } = item.kind() else {
                 return None;
             };
-            // A method bounded `where Self: Sized` is no vtable's.
+            // A method bounded `where Self: Sized` is in the stand-in's
+            // impl as any other is, since the stand-in is a sized type, as
+            // ratatui's `Widget::render(self, ..)` is: rustc asks the impl
+            // for it. No `dyn` call reaches it.
             let sized = generics.predicates().any(|predicate| {
                 matches!(predicate, model::Predicate::Bound {
                     ty,
                     bound: model::Bound::Trait { trait_id: bound, .. },
                 } if self.is_core_trait(bound, "Sized") && names_self(ty))
             });
-            if sized {
-                continue;
-            }
-            if generics.parameters().any(|parameter| {
-                parameter.owner() == item.id()
-                    && !matches!(parameter.kind(), model::ParameterKind::Lifetime { .. })
-            }) {
-                return None;
-            }
-            // Each input borrowed at the receiver's lifetime where the
-            // output names it, as iced's `overlay<'b>(&'b mut self, tree:
-            // &'b mut Tree, ..)` takes its tree.
-            let kept = match signature.receiver() {
-                model::Receiver::Reference { lifetime, .. }
-                    if names_lifetime(signature.output(), lifetime) =>
-                {
-                    signature
-                        .inputs()
-                        .enumerate()
-                        .filter(|(_, input)| {
-                            matches!(input, model::Type::Reference { lifetime: named, .. } if named == lifetime)
-                        })
-                        .filter_map(|(position, _)| u32::try_from(position).ok())
-                        .collect()
-                }
-                _ => Box::default(),
-            };
-            let mut inputs = signature.inputs();
-            let receiver = match signature.receiver() {
-                model::Receiver::Reference { mutability, .. } => match mutability {
-                    model::Mutability::Shared => ImplReceiver::Shared,
-                    model::Mutability::Mutable => ImplReceiver::Mutable,
-                },
-                model::Receiver::None => match inputs.next() {
-                    Some(model::Type::Reference { mutability, ty, .. }) if names_self(ty) => {
-                        match mutability {
-                            model::Mutability::Shared => ImplReceiver::Shared,
-                            model::Mutability::Mutable => ImplReceiver::Mutable,
-                        }
-                    }
-                    _ => return None,
-                },
-                model::Receiver::Value { .. } | model::Receiver::Explicit { .. } => return None,
-            };
-            let inputs = inputs
-                .map(|input| {
-                    if names_self(input) {
-                        return None;
-                    }
-                    // A `&str`, as a widget's `press(&self, label: &str)`
-                    // takes: the program's method takes Rawr's string of
-                    // its text, a copy made at the call.
-                    if is_str_reference(input) {
-                        return Some(representability::convert::Type::Borrowed {
-                            mutable: false,
-                            ty: Box::new(representability::convert::Type::Builtin(
-                                representability::convert::Builtin::Str,
-                            )),
-                        });
-                    }
-                    let input = at(input)?;
-                    // A `&mut` of a trait parameter, as `draw(&self,
-                    // renderer: &mut Renderer, ..)` takes: the stand-in's
-                    // impl writes it at the object's arguments, a crate
-                    // value it lends the program's method for the call.
-                    if let model::Type::Reference {
-                        mutability: model::Mutability::Mutable,
-                        ty,
-                        ..
-                    } = &input
-                        && let Ok(parameter @ representability::convert::Type::Parameter(_)) =
-                            self.convert_value(ty)
-                    {
-                        return Some(representability::convert::Type::Borrowed {
-                            mutable: true,
-                            ty: Box::new(parameter),
-                        });
-                    }
-                    let converted = self.convert_closure_input(&input)?;
-                    // A crate value whose type borrows, taken by value, as
-                    // skrifa's `ColorPainter::fill(&mut self, brush:
-                    // Brush<'_>)` takes it: the stand-in would put it in
-                    // the arena past the call, which holds only `'static`
-                    // values.
-                    if !matches!(input, model::Type::Reference { .. })
-                        && holds_nominal(&converted)
-                        && (type_has_late_lifetime(&input) || names_early_lifetime(&input))
-                    {
-                        return None;
-                    }
-                    Some(converted)
-                })
-                .collect::<Option<Box<[_]>>>()?;
-            if names_self(signature.output()) {
-                return None;
-            }
-            let output = self
-                .convert_value(&late_as_static(&at(signature.output())?))
-                .ok()?;
-            // An output that lends a slice, as read-fonts'
-            // `CharstringContext::subr(&self, ..) -> Result<&[u8],
-            // CffError>` gives: it borrows the receiver, and a program's
-            // value has no Rust memory to lend it from.
-            if lends_slice(&output) {
-                return None;
-            }
             // A method with the trait's body, which an impl may leave out.
             let provided = provided.contains(id);
-            methods.push(
-                representability::object::Method::new(
-                    item.display_path().last()?.into(),
-                    receiver,
-                    inputs,
-                    output,
-                    provided,
-                )
-                .with_kept(kept),
-            );
+            match self.object_method(trait_id, by_position, item, provided) {
+                Some(method) => methods.push(method),
+                // One that only a `Sized` type has and whose types can't
+                // cross, as a generic adapter of an iterator: the
+                // stand-in's impl keeps the trait's body.
+                None if sized && provided => {}
+                None => return None,
+            }
         }
         Some((methods.into_boxed_slice(), above))
+    }
+
+    /// The method `item` of the trait `trait_id`'s vtable, as the stand-in
+    /// implements it (`object_methods`), `provided` where the trait gives
+    /// it a body. `None` when its types can't cross.
+    fn object_method(
+        &self,
+        trait_id: &rawr_import_vocabulary::api::identity::Definition,
+        by_position: &BTreeMap<u32, model::Type>,
+        item: &model::Definition,
+        provided: bool,
+    ) -> Option<representability::object::Method> {
+        use rawr_import_vocabulary::surface::instance::ImplReceiver;
+        let at = |ty: &model::Type| Some(substitute_bindings(ty, by_position));
+        let names_self = |ty: &model::Type| names_trait_self(ty, trait_id);
+        let model::Kind::Function {
+            signature,
+            generics,
+        } = item.kind()
+        else {
+            return None;
+        };
+        if generics.parameters().any(|parameter| {
+            parameter.owner() == item.id()
+                && !matches!(parameter.kind(), model::ParameterKind::Lifetime { .. })
+        }) {
+            return None;
+        }
+        // Each input borrowed at the receiver's lifetime where the
+        // output names it, as iced's `overlay<'b>(&'b mut self, tree:
+        // &'b mut Tree, ..)` takes its tree.
+        let kept = match signature.receiver() {
+            model::Receiver::Reference { lifetime, .. }
+                if names_lifetime(signature.output(), lifetime) =>
+            {
+                signature
+                    .inputs()
+                    .enumerate()
+                    .filter(|(_, input)| {
+                        matches!(input, model::Type::Reference { lifetime: named, .. } if named == lifetime)
+                    })
+                    .filter_map(|(position, _)| u32::try_from(position).ok())
+                    .collect()
+            }
+            _ => Box::default(),
+        };
+        let mut inputs = signature.inputs();
+        let receiver = match signature.receiver() {
+            model::Receiver::Reference { mutability, .. } => match mutability {
+                model::Mutability::Shared => ImplReceiver::Shared,
+                model::Mutability::Mutable => ImplReceiver::Mutable,
+            },
+            model::Receiver::None => match inputs.next() {
+                Some(model::Type::Reference { mutability, ty, .. }) if names_self(ty) => {
+                    match mutability {
+                        model::Mutability::Shared => ImplReceiver::Shared,
+                        model::Mutability::Mutable => ImplReceiver::Mutable,
+                    }
+                }
+                _ => return None,
+            },
+            // `self`, which the program's method takes as it takes any
+            // value its impl's by-value method does.
+            model::Receiver::Value { .. } => ImplReceiver::Owned,
+            model::Receiver::Explicit { .. } => return None,
+        };
+        let inputs = inputs
+            .map(|input| {
+                if names_self(input) {
+                    return None;
+                }
+                // A `&str`, as a widget's `press(&self, label: &str)`
+                // takes: the program's method takes Rawr's string of
+                // its text, a copy made at the call.
+                if is_str_reference(input) {
+                    return Some(representability::convert::Type::Borrowed {
+                        mutable: false,
+                        ty: Box::new(representability::convert::Type::Builtin(
+                            representability::convert::Builtin::Str,
+                        )),
+                    });
+                }
+                let input = at(input)?;
+                // A `&mut` of a trait parameter, as `draw(&self,
+                // renderer: &mut Renderer, ..)` takes: the stand-in's
+                // impl writes it at the object's arguments, a crate
+                // value it lends the program's method for the call.
+                if let model::Type::Reference {
+                    mutability: model::Mutability::Mutable,
+                    ty,
+                    ..
+                } = &input
+                    && let Ok(parameter @ representability::convert::Type::Parameter(_)) =
+                        self.convert_value(ty)
+                {
+                    return Some(representability::convert::Type::Borrowed {
+                        mutable: true,
+                        ty: Box::new(parameter),
+                    });
+                }
+                let converted = self.convert_closure_input(&input)?;
+                // A crate value whose type borrows, taken by value, as
+                // skrifa's `ColorPainter::fill(&mut self, brush:
+                // Brush<'_>)` takes it: the stand-in would put it in
+                // the arena past the call, which holds only `'static`
+                // values.
+                if !matches!(input, model::Type::Reference { .. })
+                    && holds_nominal(&converted)
+                    && (type_has_late_lifetime(&input) || names_early_lifetime(&input))
+                {
+                    return None;
+                }
+                Some(converted)
+            })
+            .collect::<Option<Box<[_]>>>()?;
+        if names_self(signature.output()) {
+            return None;
+        }
+        let output = self
+            .convert_value(&late_as_static(&at(signature.output())?))
+            .ok()?;
+        // An output that lends a slice, as read-fonts'
+        // `CharstringContext::subr(&self, ..) -> Result<&[u8],
+        // CffError>` gives: it borrows the receiver, and a program's
+        // value has no Rust memory to lend it from.
+        if lends_slice(&output) {
+            return None;
+        }
+        Some(
+            representability::object::Method::new(
+                item.display_path().last()?.into(),
+                receiver,
+                inputs,
+                output,
+                provided,
+            )
+            .with_kept(kept),
+        )
     }
 
     /// Whether `id` is core's `Option`.

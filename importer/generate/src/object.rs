@@ -313,7 +313,8 @@ fn render_stand_in_methods(
         let receiver = match method.receiver() {
             ImplReceiver::Mutable if borrows => "defaults",
             ImplReceiver::Mutable => "&mut defaults",
-            ImplReceiver::Shared | ImplReceiver::None | ImplReceiver::Owned => "&defaults",
+            ImplReceiver::Owned => "defaults",
+            ImplReceiver::Shared | ImplReceiver::None => "&defaults",
         };
         let inputs = std::iter::once(receiver.to_owned())
             .chain((0..method.inputs().len()).map(|position| format!("input_{position}")))

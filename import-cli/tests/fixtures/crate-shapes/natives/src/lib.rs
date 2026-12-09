@@ -2832,3 +2832,32 @@ pub mod dial {
         (STEPS - dial.at) % STEPS
     }
 }
+
+/// A trait with a method only a sized type has, which takes its receiver
+/// by value, as ratatui's `Widget::render(self, ..)`, and a function that
+/// takes a boxed object of it.
+pub mod stamps {
+    pub trait Stamp {
+        fn label(&self) -> String;
+
+        fn stamp(self) -> String
+        where
+            Self: Sized;
+    }
+
+    pub fn label_of(stamp: Box<dyn Stamp>) -> String {
+        format!("[{}]", stamp.label())
+    }
+}
+
+/// A generic type whose associated function names no parameter of its
+/// type, as fdeflate's `StoredOnlyCompressor::<W>::compressed_size`.
+pub mod stored {
+    pub struct Stored<W>(std::marker::PhantomData<W>);
+
+    impl<W> Stored<W> {
+        pub fn compressed_size(raw: usize) -> usize {
+            raw + raw.div_ceil(4) * 5
+        }
+    }
+}
