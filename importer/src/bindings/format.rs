@@ -56,16 +56,20 @@ pub enum Kept {
     Memo,
     /// The classification records of the items no shared crate holds.
     Classified,
+    /// The crates' facades a check installed, each by the contract it
+    /// installed (#2735).
+    Installs,
 }
 
 impl Kept {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Bindings,
         Self::Staged,
         Self::Inventories,
         Self::Extraction,
         Self::Memo,
         Self::Classified,
+        Self::Installs,
     ];
 
     const fn name(self) -> &'static str {
@@ -76,6 +80,7 @@ impl Kept {
             Self::Extraction => "extraction",
             Self::Memo => "api-memo",
             Self::Classified => CLASSIFIED,
+            Self::Installs => "installs",
         }
     }
 }
@@ -523,6 +528,7 @@ mod tests {
             (Kept::Inventories, "inventories"),
             (Kept::Extraction, "extraction"),
             (Kept::Memo, "api-memo"),
+            (Kept::Installs, "installs"),
         ] {
             assert_eq!(super::project(&rawr, kept), root.join(name));
         }

@@ -1262,6 +1262,12 @@ fn prepare_round(
                 if let Some(checks) = rawr_import::bindings::format::checks_here() {
                     checked.keep_checks_in(checks);
                 }
+                // The crates' facades a check installed are kept with the
+                // project, by the contract they were installed for (#2735).
+                checked.keep_installs_in(rawr_import::bindings::format::project(
+                    &rawr,
+                    rawr_import::bindings::format::Kept::Installs,
+                ));
                 // A crate generic use the session's runner doesn't hold
                 // runs from source rather than building another (D1120.2).
                 checked.hold_runner(running.clone());

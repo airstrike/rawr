@@ -11,6 +11,7 @@ mod converted;
 mod copied;
 mod kept;
 mod moved_self;
+mod saved;
 mod unresolved;
 
 pub use kept::Kept;
@@ -3308,7 +3309,7 @@ impl super::Compiler<'_> {
         contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
         applications: &[rawr_import_vocabulary::surface::application::Application],
         allocation: &mut rawr_import_model::contract::Allocation,
-        kept: Option<&mut Kept>,
+        mut kept: Option<&mut Kept>,
     ) -> Result<rawr_runtime::Shared<host::Registry>, Error> {
         let own = self.engine().host_registry().share();
         let shared = match kept
@@ -3321,9 +3322,25 @@ impl super::Compiler<'_> {
             }
             None => {
                 let (items, bytes) = allocation.retained_usage();
-                let mut registry =
-                    own.clone_for_import(&mut runner::account::Contract::new(allocation))?;
-                install(contract, &mut registry, allocation, converted::workers())?;
+                let (mut registry, reports) = match kept.as_deref_mut().and_then(Kept::saved) {
+                    Some(saved) => {
+                        let installed = saved.installed(&own, contract, allocation)?;
+                        (installed.registry, installed.reports)
+                    }
+                    None => {
+                        let mut registry =
+                            own.clone_for_import(&mut runner::account::Contract::new(allocation))?;
+                        let reports = install(
+                            contract,
+                            &mut registry,
+                            allocation,
+                            converted::workers(),
+                            &mut |_| {},
+                        )?;
+                        (registry, reports)
+                    }
+                };
+                report(&reports);
                 let Some(kept) = kept else {
                     admit_applications(&mut registry, applications)?;
                     return Ok(rawr_runtime::Shared::new(registry));
@@ -3350,13 +3367,16 @@ impl super::Compiler<'_> {
 
 /// Install `contract`'s facades into `registry`, each facade's items
 /// converted on at most `workers` threads, with the same result however
-/// many (`converted`).
+/// many (`converted`), each facade shown to `keep` just before it is
+/// installed. Gives the lines the install reports under `RAWR_VERBOSE=1`
+/// (`Reports`).
 fn install(
     contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
     registry: &mut host::Registry,
     allocation: &mut rawr_import_model::contract::Allocation,
     workers: usize,
-) -> Result<(), Error> {
+    keep: &mut dyn FnMut(&host::facade::Definition),
+) -> Result<Box<[Box<str>]>, Error> {
     let retained = contract
         .outcomes()
         .filter(|outcome| {
@@ -3743,6 +3763,7 @@ fn install(
     }
     let mut facades = facades.into_iter().map(Some).collect::<Vec<_>>();
     let mut exports = vec![std::collections::BTreeMap::new(); facades.len()];
+    let reports = Reports::default();
     for &index in resolution.order() {
         let facade = facades[index]
             .take()
@@ -3783,6 +3804,7 @@ fn install(
             foreign,
             &mut shapes,
             allocation,
+            &reports,
         )?;
         let (items, bytes) = definition.registry_usage();
         allocation.retain_checked(items, bytes)?;
@@ -3793,10 +3815,11 @@ fn install(
                 Some((identity, export))
             })
             .collect();
+        keep(&definition);
         registry.install(definition)?;
         registry.defer_imported(families)?;
     }
-    Ok(())
+    Ok(reports.into_lines())
 }
 
 /// Each crate type a facade's items name, as `names_declared` reads them,
@@ -3902,6 +3925,7 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
     named
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build<'contract>(
     surface: &Surface<'_>,
     mut facade: Facade<'contract>,
@@ -3913,6 +3937,7 @@ fn build<'contract>(
         rawr_runtime::Shared<host::type_def::Shape>,
     )>,
     allocation: &mut rawr_import_model::contract::Allocation,
+    reports: &Reports,
 ) -> Result<(host::facade::Definition, Vec<host::family::Pending>), Error> {
     facade.entries.sort_unstable_by(|left, right| {
         left.relative
@@ -3957,7 +3982,7 @@ fn build<'contract>(
     let left_out = |path: &str, outcome: rawr_import_model::classify::Outcome<'_>| {
         let undeclared = undeclared(outcome);
         if let Some(undeclared) = &undeclared {
-            report_undeclared(facade.root, path, undeclared, &type_paths);
+            reports.undeclared(facade.root, path, undeclared, &type_paths);
         }
         undeclared.is_some()
     };
@@ -4589,7 +4614,7 @@ fn build<'contract>(
         if let Some(undeclared) =
             Undeclared::first(header.defaults.iter().flatten(), &header.parameters)
         {
-            report_undeclared(facade.root, &header.path, &undeclared, &type_paths);
+            reports.undeclared(facade.root, &header.path, &undeclared, &type_paths);
             continue;
         }
         let defaults = header
@@ -4677,7 +4702,7 @@ fn build<'contract>(
                 "impl for {}",
                 written(&header.self_type, &header.parameters, &type_paths)
             );
-            report_undeclared(facade.root, &path, &undeclared, &type_paths);
+            reports.undeclared(facade.root, &path, &undeclared, &type_paths);
         }
         let mut convert = |ty: &representability::convert::Type| {
             undeclared_parameter(ty, &header.parameters)
@@ -5326,28 +5351,49 @@ fn undeclared(outcome: rawr_import_model::classify::Outcome<'_>) -> Option<Undec
     }
 }
 
-/// Under `RAWR_VERBOSE=1`, one line on stderr saying why `path` of `krate`
-/// is left out: the parameter index its type names, how many parameters its
-/// declaration has, and the type as Rust writes it (#1278).
-fn report_undeclared(
-    krate: &str,
-    path: &str,
-    undeclared: &Undeclared<'_>,
-    names: &dyn Fn(&rawr_identity::Definition) -> Option<String>,
-) {
+/// The lines an install reports under `RAWR_VERBOSE=1`, in the order it
+/// made them. A kept install keeps them, so a check that loads it reports
+/// what the install did (#2735).
+#[derive(Default)]
+struct Reports(std::cell::RefCell<Vec<Box<str>>>);
+
+impl Reports {
+    /// Say why `path` of `krate` is left out: the parameter index its type
+    /// names, how many parameters its declaration has, and the type as
+    /// Rust writes it (#1278).
+    fn undeclared(
+        &self,
+        krate: &str,
+        path: &str,
+        undeclared: &Undeclared<'_>,
+        names: &dyn Fn(&rawr_identity::Definition) -> Option<String>,
+    ) {
+        let line = format!(
+            "rawr: {krate}: `{path}` left out: it names type parameter {} and declares {} \
+             parameters, in `{}`",
+            undeclared.index,
+            undeclared.parameters.len(),
+            written(undeclared.ty, undeclared.parameters, names),
+        );
+        self.0.borrow_mut().push(line.into_boxed_str());
+    }
+
+    fn into_lines(self) -> Box<[Box<str>]> {
+        self.0.into_inner().into_boxed_slice()
+    }
+}
+
+/// Under `RAWR_VERBOSE=1`, each of an install's `lines` on stderr.
+fn report(lines: &[Box<str>]) {
     if std::env::var_os("RAWR_VERBOSE").is_none_or(|verbose| verbose != "1") {
         return;
     }
-    eprintln!(
-        "rawr: {krate}: `{path}` left out: it names type parameter {} and declares {} \
-         parameters, in `{}`",
-        undeclared.index,
-        undeclared.parameters.len(),
-        written(undeclared.ty, undeclared.parameters, names),
-    );
+    for line in lines {
+        eprintln!("{line}");
+    }
 }
 
-/// `ty` as Rust writes it, for `report_undeclared`: a parameter the
+/// `ty` as Rust writes it, for `Reports::undeclared`: a parameter the
 /// declaration lacks is `?index`, and a crate type `names` has no path for
 /// is `#` and its definition's first bytes.
 fn written(
@@ -6988,8 +7034,14 @@ mod tests {
                 let mut allocation = contract
                     .allocation(&limits)
                     .expect("the contract's allocation");
-                super::install(&contract, &mut registry, &mut allocation, workers)
-                    .expect("the fixture installs");
+                super::install(
+                    &contract,
+                    &mut registry,
+                    &mut allocation,
+                    workers,
+                    &mut |_| {},
+                )
+                .expect("the fixture installs");
                 (registry.facades().to_vec(), allocation.retained_usage())
             };
             let alone = install(1);

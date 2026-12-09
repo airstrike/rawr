@@ -1,0 +1,518 @@
+//! The installs a check keeps on disk, under its project's `target/rawr`,
+//! so a check in a later process against the same API loads the crates'
+//! facades rather than converting every item again (#2735), as Cargo
+//! loads a dependency's `.rmeta` as it is.
+//!
+//! An install is a function of the contract, the API it classifies, the
+//! registry it is installed over and the build of rawr that installs it,
+//! and its file is named for their digest (`Key`). The file holds each
+//! facade as it was installed, in order, with the digest its proof seals
+//! (`host::facade::Stored`), what installing them charged the check, and
+//! what the install reported. A load builds each facade again from what
+//! the file holds and installs it as the install did, so the registry is
+//! the one the install made. A file that is missing, of another format or
+//! key, cut short or whose facade seals another digest is a miss, and the
+//! check installs afresh.
+//!
+//! A file is retired by the install made in its place: each fresh install
+//! removes the project's other files, but for those its owner's checks
+//! read or wrote, so the last process's installs are the ones kept.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use rawr_import_model::contract::Allocation;
+use rawr_import_vocabulary::written;
+use rawr_runtime::{host, stored, Shared};
+use sha2::{Digest as _, Sha256};
+
+use super::{runner, Error};
+
+const MAGIC: &[u8; 4] = b"RINS";
+
+/// Bumped when what a file holds changes in a way the build doesn't show.
+const FORMAT: u32 = 1;
+
+const EXTENSION: &str = "install";
+
+/// The installs one project's checks keep.
+pub struct Saved {
+    directory: PathBuf,
+    /// The installs its owner's checks read or wrote, which a fresh
+    /// install keeps.
+    reached: BTreeSet<Key>,
+}
+
+/// What an install is made of: the build of rawr, the contract and the API
+/// it classifies, and the registry it is installed over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Key([u8; 32]);
+
+impl Key {
+    fn new(
+        host: &host::Registry,
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
+    ) -> Self {
+        let mut digest = Sha256::new();
+        let mut field = |bytes: &[u8]| {
+            digest.update((bytes.len() as u64).to_le_bytes());
+            digest.update(bytes);
+        };
+        field(b"rawr.install");
+        field(&FORMAT.to_le_bytes());
+        field(super::BUILD.as_bytes());
+        field(contract.fingerprint().as_bytes());
+        field(contract.raw_fingerprint().as_bytes());
+        field(&host.declared());
+        Self(digest.finalize().into())
+    }
+
+    fn file_name(self) -> String {
+        let mut name = String::with_capacity(72);
+        for byte in self.0 {
+            name.push_str(&format!("{byte:02x}"));
+        }
+        name.push('.');
+        name.push_str(EXTENSION);
+        name
+    }
+}
+
+/// A registry with a contract's facades installed, and the lines its
+/// install reports under `RAWR_VERBOSE=1`.
+pub(super) struct Installed {
+    pub(super) registry: host::Registry,
+    pub(super) reports: Box<[Box<str>]>,
+}
+
+/// One install as its file holds it: what it charged, what it reported,
+/// and each facade, encoded apart, in the order it was installed.
+#[derive(Debug, PartialEq)]
+struct File {
+    charged: (u64, u64),
+    reports: Box<[Box<str>]>,
+    facades: Box<[Box<[u8]>]>,
+}
+
+impl Saved {
+    /// The installs kept in `directory`.
+    pub(super) fn new(directory: PathBuf) -> Self {
+        Self {
+            directory,
+            reached: BTreeSet::new(),
+        }
+    }
+
+    /// Whether these are the installs kept in `directory`.
+    pub(super) fn is_in(&self, directory: &Path) -> bool {
+        self.directory == directory
+    }
+
+    /// `contract`'s facades installed over `host`, and what the install
+    /// reported: loaded from the install kept for them, else installed
+    /// afresh and kept. Only a fresh install's failure is an error.
+    pub(super) fn installed(
+        &mut self,
+        host: &Shared<host::Registry>,
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
+        allocation: &mut Allocation,
+    ) -> Result<Installed, Error> {
+        let key = Key::new(host, contract);
+        self.reached.insert(key);
+        if let Some(file) = File::read(&self.directory.join(key.file_name()), key) {
+            let mut loading = allocation.fork();
+            if let Some(registry) = file.registry(host, &mut loading) {
+                allocation.join(loading)?;
+                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                    eprintln!(
+                        "rawr: the dependency APIs are loaded as an earlier check installed them"
+                    );
+                }
+                return Ok(Installed {
+                    registry,
+                    reports: file.reports,
+                });
+            }
+        }
+        let mut registry =
+            host.clone_for_import(&mut runner::account::Contract::new(allocation))?;
+        let before = allocation.retained_usage();
+        // Each facade is encoded before it moves into the registry, which
+        // a copy kept for the write would make copy it whole.
+        let known = stored::Known::new(host.linked(), std::iter::empty(), None);
+        let mut facades = Some(Vec::new());
+        let reports = super::install(
+            contract,
+            &mut registry,
+            allocation,
+            super::converted::workers(),
+            &mut |facade| {
+                let encoded = facades.as_mut().and_then(|facades| {
+                    let storing = facade.storing()?;
+                    let bytes = known
+                        .within(|| written::whole(|| rmp_serde::to_vec(&storing)))
+                        .ok()?;
+                    facades.push(bytes.into_boxed_slice());
+                    Some(())
+                });
+                if encoded.is_none() {
+                    facades = None;
+                }
+            },
+        )?;
+        let after = allocation.retained_usage();
+        if let Some(facades) = facades {
+            let file = File {
+                charged: ((after.0 - before.0) as u64, (after.1 - before.1) as u64),
+                reports: reports.clone(),
+                facades: facades.into_boxed_slice(),
+            };
+            file.write(&self.directory, key);
+            self.retire();
+        }
+        Ok(Installed { registry, reports })
+    }
+
+    /// Remove each kept install but those its owner's checks reached.
+    fn retire(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.directory) else {
+            return;
+        };
+        let reached = self
+            .reached
+            .iter()
+            .map(|key| key.file_name())
+            .collect::<BTreeSet<_>>();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if name.ends_with(EXTENSION) && !reached.contains(name) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// Each partial file this process writes, numbered: two checks writing one
+/// file at once never write the same partial file.
+static PARTIALS: AtomicU64 = AtomicU64::new(0);
+
+impl File {
+    /// The bytes of the file at `key`.
+    fn encode(&self, key: Key) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(MAGIC);
+        bytes.extend_from_slice(&FORMAT.to_le_bytes());
+        bytes.extend_from_slice(&key.0);
+        bytes.extend_from_slice(&self.charged.0.to_le_bytes());
+        bytes.extend_from_slice(&self.charged.1.to_le_bytes());
+        bytes.extend_from_slice(&(self.reports.len() as u64).to_le_bytes());
+        for report in &self.reports {
+            bytes.extend_from_slice(&(report.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(report.as_bytes());
+        }
+        bytes.extend_from_slice(&(self.facades.len() as u64).to_le_bytes());
+        for facade in &self.facades {
+            bytes.extend_from_slice(&(facade.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(facade);
+        }
+        bytes
+    }
+
+    /// What `bytes` hold, when they are a whole file of this format at
+    /// `key`.
+    fn decode(bytes: &[u8], key: Key) -> Option<Self> {
+        let mut reader = Reader(bytes);
+        if reader.take(MAGIC.len())? != MAGIC
+            || reader.take(4)? != FORMAT.to_le_bytes()
+            || reader.take(32)? != key.0
+        {
+            return None;
+        }
+        let charged = (reader.number()?, reader.number()?);
+        let count = |reader: &mut Reader<'_>| usize::try_from(reader.number()?).ok();
+        let reports = (0..count(&mut reader)?)
+            .map(|_| Some(Box::from(std::str::from_utf8(reader.part()?).ok()?)))
+            .collect::<Option<_>>()?;
+        let facades = (0..count(&mut reader)?)
+            .map(|_| Some(Box::from(reader.part()?)))
+            .collect::<Option<_>>()?;
+        reader.0.is_empty().then_some(Self {
+            charged,
+            reports,
+            facades,
+        })
+    }
+
+    /// The file at `path`, when it is a whole file of this format at
+    /// `key`.
+    fn read(path: &Path, key: Key) -> Option<Self> {
+        Self::decode(&std::fs::read(path).ok()?, key)
+    }
+
+    /// Write the file at `key` in `directory` whole: to a partial file
+    /// renamed over it, so a reader never finds part of it. A failure only
+    /// costs the next check a fresh install.
+    fn write(&self, directory: &Path, key: Key) {
+        let path = directory.join(key.file_name());
+        let partial = path.with_extension(format!(
+            "{}-{}.partial",
+            std::process::id(),
+            PARTIALS.fetch_add(1, Ordering::Relaxed)
+        ));
+        let written = std::fs::create_dir_all(directory)
+            .and_then(|()| std::fs::write(&partial, self.encode(key)))
+            .and_then(|()| std::fs::rename(&partial, &path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+    }
+
+    /// The registry the install made over `host`: each facade built again
+    /// and installed in the order it was, charged to `allocation` as the
+    /// install was. `None` when a facade doesn't decode or seals another
+    /// digest, or the registry refuses it.
+    fn registry(
+        &self,
+        host: &Shared<host::Registry>,
+        allocation: &mut Allocation,
+    ) -> Option<host::Registry> {
+        // A facade names the facades installed before it, so each decodes
+        // knowing those.
+        let mut known = stored::Known::new(host.linked(), host.facades(), None);
+        let mut facades = Vec::new();
+        facades.try_reserve_exact(self.facades.len()).ok()?;
+        for bytes in &self.facades {
+            let stored = known
+                .within(|| rmp_serde::from_slice::<host::facade::Stored>(bytes))
+                .ok()?;
+            let (definition, families) = stored.into_definition().ok()?;
+            known = known.with_facade(&host::facade::Dependency::new(
+                definition.root_path(),
+                definition.fingerprint().clone(),
+            ));
+            facades.push((definition, families));
+        }
+        let mut registry = host
+            .clone_for_import(&mut runner::account::Contract::new(allocation))
+            .ok()?;
+        for (definition, families) in facades {
+            registry.install(definition).ok()?;
+            registry.defer_imported(families).ok()?;
+        }
+        let items = usize::try_from(self.charged.0).ok()?;
+        let bytes = usize::try_from(self.charged.1).ok()?;
+        allocation.retain(items, bytes).ok()?;
+        Some(registry)
+    }
+}
+
+/// What is left of a file's bytes to read.
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
+        let (taken, rest) = self.0.split_at_checked(count)?;
+        self.0 = rest;
+        Some(taken)
+    }
+
+    fn number(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+
+    /// The next part, its length first.
+    fn part(&mut self) -> Option<&'a [u8]> {
+        let length = usize::try_from(self.number()?).ok()?;
+        self.take(length)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{File, Installed, Key, Saved};
+    use rawr_import_model::test_fixture;
+    use rawr_runtime::{host, Shared};
+    use std::path::PathBuf;
+
+    fn contract(
+        graph: rawr_import_model::api::Graph,
+    ) -> rawr_import_model::Contract<rawr_import_model::Classified> {
+        graph
+            .classify(
+                &rawr_import_model::classify::Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
+            .expect("the fixture classifies")
+    }
+
+    fn allocation(
+        contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
+    ) -> rawr_import_model::contract::Allocation {
+        contract
+            .allocation(&rawr_import_vocabulary::limits::Limits::standard())
+            .expect("the contract's allocation")
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/tmp/i2735")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        directory
+    }
+
+    /// What an install gives that a check reads: the registry, what it
+    /// declares, what installing it charged and what it reported.
+    fn read(installed: Installed, allocation: &rawr_import_model::contract::Allocation) -> Read {
+        Read {
+            registry: format!("{:?}", installed.registry),
+            declared: installed.registry.declared(),
+            charged: allocation.retained_usage(),
+            reports: installed.reports,
+        }
+    }
+
+    /// What `read` gives.
+    #[derive(Debug, PartialEq)]
+    struct Read {
+        registry: String,
+        declared: [u8; 32],
+        charged: (usize, usize),
+        reports: Box<[Box<str>]>,
+    }
+
+    /// The fixtures' facades installed, kept and loaded in a later process
+    /// are the registry a fresh install makes, charged as much and
+    /// reporting the same.
+    #[test]
+    fn a_kept_install_loads_as_a_fresh_one() {
+        for (index, graph) in [
+            test_fixture::graph(),
+            test_fixture::support_outcomes(),
+            test_fixture::captured_support_outcomes(),
+            test_fixture::future_closure_functions(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let directory = scratch(&format!("loads-{index}"));
+            let contract = contract(graph);
+            let host = Shared::new(host::Registry::default());
+            let fresh = {
+                let mut allocation = allocation(&contract);
+                let mut registry = host
+                    .clone_for_import(&mut super::runner::account::Contract::new(&mut allocation))
+                    .expect("the registry copies");
+                let reports = super::super::install(
+                    &contract,
+                    &mut registry,
+                    &mut allocation,
+                    1,
+                    &mut |_| {},
+                )
+                .expect("the fixture installs");
+                assert!(!registry.facades().is_empty(), "the fixture has a facade");
+                read(Installed { registry, reports }, &allocation)
+            };
+            let mut first = allocation(&contract);
+            let installed = Saved::new(directory.clone())
+                .installed(&host, &contract, &mut first)
+                .expect("the fixture installs");
+            assert_eq!(read(installed, &first), fresh);
+            let key = Key::new(&host, &contract);
+            let file =
+                File::read(&directory.join(key.file_name()), key).expect("the install is kept");
+            // Loaded straight from the file, never installed again.
+            let mut loaded = allocation(&contract);
+            let registry = file
+                .registry(&host, &mut loaded)
+                .expect("the kept install loads");
+            assert_eq!(
+                read(
+                    Installed {
+                        registry,
+                        reports: file.reports.clone(),
+                    },
+                    &loaded
+                ),
+                fresh
+            );
+            // And as a later process's check takes it.
+            let mut later = allocation(&contract);
+            let installed = Saved::new(directory.clone())
+                .installed(&host, &contract, &mut later)
+                .expect("the kept install loads");
+            assert_eq!(read(installed, &later), fresh);
+            let _ = std::fs::remove_dir_all(directory);
+        }
+    }
+
+    /// Another contract, or another registry to install over, is another
+    /// key, and a file read at another key than its own is a miss.
+    #[test]
+    fn a_changed_input_misses() {
+        let directory = scratch("misses");
+        let kept = contract(test_fixture::captured_support_outcomes());
+        let other = contract(test_fixture::graph());
+        let host = Shared::new(host::Registry::default());
+        let mut over = host::Registry::default();
+        super::super::install(&other, &mut over, &mut allocation(&other), 1, &mut |_| {})
+            .expect("the fixture installs");
+        let key = Key::new(&host, &kept);
+        assert_ne!(Key::new(&host, &other), key);
+        assert_ne!(Key::new(&over, &kept), key);
+        Saved::new(directory.clone())
+            .installed(&host, &kept, &mut allocation(&kept))
+            .expect("the fixture installs");
+        let path = directory.join(key.file_name());
+        assert!(File::read(&path, key).is_some(), "the install is kept");
+        assert!(File::read(&path, Key::new(&host, &other)).is_none());
+        assert!(File::read(&path, Key::new(&over, &kept)).is_none());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    /// A kept install cut short, or one whose facade no longer seals its
+    /// digest, is installed afresh and kept again whole.
+    #[test]
+    fn a_corrupt_file_installs_afresh() {
+        let directory = scratch("corrupt");
+        let contract = contract(test_fixture::captured_support_outcomes());
+        let host = Shared::new(host::Registry::default());
+        let mut allocation_fresh = allocation(&contract);
+        let fresh = Saved::new(directory.clone())
+            .installed(&host, &contract, &mut allocation_fresh)
+            .expect("the fixture installs");
+        let fresh = read(fresh, &allocation_fresh);
+        let key = Key::new(&host, &contract);
+        let path = directory.join(key.file_name());
+        let whole = std::fs::read(&path).expect("the install is kept");
+        let file = File::decode(&whole, key).expect("the file decodes");
+        // A facade's last byte changed: its content no longer reads back,
+        // or reads back as another facade.
+        let mut changed = file.facades.to_vec();
+        let facade = changed
+            .iter_mut()
+            .max_by_key(|facade| facade.len())
+            .expect("the fixture keeps a facade");
+        let last = facade.len() - 1;
+        facade[last] ^= 0xff;
+        let changed = File {
+            facades: changed.into_boxed_slice(),
+            ..file
+        };
+        for bytes in [&whole[..whole.len() / 2], &changed.encode(key)[..]] {
+            std::fs::write(&path, bytes).unwrap();
+            let mut allocation = allocation(&contract);
+            let installed = Saved::new(directory.clone())
+                .installed(&host, &contract, &mut allocation)
+                .expect("a corrupt file installs afresh");
+            assert_eq!(read(installed, &allocation), fresh);
+            assert_eq!(std::fs::read(&path).unwrap(), whole, "kept again whole");
+        }
+        let _ = std::fs::remove_dir_all(directory);
+    }
+}

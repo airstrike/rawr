@@ -21,6 +21,9 @@ pub struct Kept {
     /// wasm32 runner has no such record.
     #[cfg(not(target_arch = "wasm32"))]
     runner: Option<std::sync::Arc<rawr_import_model::surface::Kept>>,
+    /// The files its checks keep each install in, for a check in a later
+    /// process against the same API (#2735).
+    saved: Option<super::saved::Saved>,
 }
 
 /// One registry with a contract's facades installed.
@@ -93,6 +96,25 @@ impl Kept {
     pub fn keep_checks_in(&mut self, directory: std::path::PathBuf) {
         self.lowerings
             .store_checks(rawr_lower::Disk::new(directory, super::BUILD));
+    }
+
+    /// Keep each install its checks make in `directory`, the project's,
+    /// where a check in a later process against the same API loads it
+    /// rather than installing the crates' facades again (#2735).
+    #[doc(hidden)]
+    pub fn keep_installs_in(&mut self, directory: std::path::PathBuf) {
+        if self
+            .saved
+            .as_ref()
+            .is_none_or(|saved| !saved.is_in(&directory))
+        {
+            self.saved = Some(super::saved::Saved::new(directory));
+        }
+    }
+
+    /// The files its checks keep each install in, once it keeps them.
+    pub(super) fn saved(&mut self) -> Option<&mut super::saved::Saved> {
+        self.saved.as_mut()
     }
 
     /// What its checks keep of each source's check, which the next check
