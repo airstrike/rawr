@@ -10,6 +10,7 @@ use rawr_runtime::{host, macros, program, type_def, ImmutableString, Span};
 
 /// What a package's resolution gathered of its units, which the last
 /// passes finish into its [`Program`] ([`Program::assemble`]).
+#[derive(Clone)]
 pub struct Parts {
     #[cfg(feature = "rust-import")]
     pub native: Option<std::rc::Rc<super::native::Capture>>,

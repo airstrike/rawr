@@ -65,6 +65,7 @@ pub mod model;
 #[cfg(feature = "rust-import")]
 pub mod native;
 pub mod outlives;
+pub mod partial;
 /// Canonical Rawr source and project discovery.
 pub mod project;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -287,6 +288,7 @@ pub struct Program {
     keyed: append::Keyed,
 }
 
+#[derive(Clone)]
 pub struct Script {
     source: program::source::Id,
     /// The module the source is, whose descendants see its private items.

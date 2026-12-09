@@ -368,6 +368,10 @@ impl super::Compiler<'_> {
         // futures' channel types one round each.
         #[cfg(not(target_arch = "wasm32"))]
         let others = std::cell::RefCell::new(Vec::new());
+        // What resolved of a pass that goes on past a unit's failure, which
+        // the round lowers only for its misses (D1189.1).
+        #[cfg(not(target_arch = "wasm32"))]
+        let gathering = std::cell::RefCell::new(None);
         #[cfg(not(target_arch = "wasm32"))]
         let resolved = expanded.and_then(|()| {
             // A kept module's path goes on past too: its unit's types
@@ -390,7 +394,7 @@ impl super::Compiler<'_> {
                 &registry,
                 kept.as_deref_mut().map(Kept::resolutions),
                 &tolerated,
-                &others,
+                (&others, Some(&gathering)),
             )
         });
         #[cfg(target_arch = "wasm32")]
@@ -546,6 +550,40 @@ impl super::Compiler<'_> {
                                 .filter_map(|error| demanded_miss(contract, error)),
                         )
                         .collect::<Vec<_>>()
+                };
+                // What the units that resolved miss as the lowering reads
+                // them, asked for with the resolution's misses rather than
+                // in the round after (D1189.1). Nothing lowered here runs
+                // or is kept.
+                #[cfg(not(target_arch = "wasm32"))]
+                let hidden = match gathering.take().filter(|_| demand.is_some()) {
+                    Some(partial) => {
+                        let store = || crate_indexes.and_then(|find| find());
+                        let boundary = crate_program.as_ref().map(|crate_program| {
+                            super::crate_source::interpreted::Boundary::new(
+                                crate_program,
+                                &store,
+                                super::crate_source::verdict::Coverage::Plan,
+                                &registry,
+                            )
+                        });
+                        let gathered = rawr_lower::gather(
+                            self.engine(),
+                            partial,
+                            &registry,
+                            &mut runner::account::Contract::new(&mut allocation),
+                            boundary
+                                .as_ref()
+                                .map(|boundary| boundary as &dyn rawr_lower::Sourcing),
+                        );
+                        let mut hidden = hidden;
+                        for miss in &gathered {
+                            hidden.extend(demanded_miss(contract, miss));
+                            hidden.extend(hidden_member_misses(contract, miss));
+                        }
+                        hidden
+                    }
+                    None => hidden,
                 };
                 said_misses("resolve", demand.iter().chain(&hidden));
                 let error = super::Error::resolution(sources.clone(), failure);

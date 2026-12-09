@@ -214,6 +214,8 @@ pub use exact::instances_bound;
 use expr::ParsedExpr;
 use format::PANIC_MACROS;
 use from_str::{parse_text, ParseError};
+#[cfg(feature = "rust-import")]
+pub use gather::gather;
 use generics::{
     assumed_generics, bound_kinds, bounded_value, const_generics, dyn_arguments,
     generic_conversion_call, host_witnesses, instantiate, is_iterator_trait, item_generics,

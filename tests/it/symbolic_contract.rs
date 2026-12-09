@@ -359,6 +359,26 @@ fn a_reveal_that_misses_still_asks_for_the_other_bodies_misses() {
     }
 }
 
+/// A pass whose resolution misses a path in one module still lowers the
+/// units that resolved, for what they miss, so `run`'s members are asked
+/// for with `opener`'s import, where they waited a round for the
+/// resolution (D1189.1, #2733).
+#[test]
+fn a_resolution_that_misses_still_asks_for_the_resolved_units_misses() {
+    let source = Fixture::crate_with(
+        "// rawr\nmod opener;\n\
+         use app::fallible::{Backend, Fault, Listen};\n\
+         fn run() -> Result<i64, Fault> {\n    let mut backend = Backend::open(1)?;\n    backend.listen(2)?;\n    Ok(1)\n}\n\
+         fn main() {\n    let _ = run();\n}\n",
+        ("opener.rs", "// rawr\npub fn size(button: &app::widget::Button) -> i64 {\n    button.label\n}\n"),
+    );
+    let asked = rounds_to_pass(&source, &["app::fallible::Backend", "app::fallible::Fault", "app::fallible::Listen"]);
+    assert_eq!(asked.len(), 1, "one round asks for every path and member, one passes: {asked:?}");
+    for path in ["app::widget::Button", "app::fallible::Fault::from", "app::fallible::Backend::listen"] {
+        assert!(asked[0].iter().any(|asked| asked == path), "{path} is asked for in the first round: {asked:?}");
+    }
+}
+
 /// What each failing round of `source`'s check asks for, starting from
 /// `demand`: each round demands what the last one missed, as a cold check
 /// does, till a compile passes. The check takes one round more than it
@@ -498,6 +518,25 @@ impl Fixture {
         let source_path = root.join("fixture.rs");
         fs::write(&source_path, source).expect("fixture source writes");
         Self { root, source: source_path }
+    }
+
+    /// A Cargo crate whose `src/main.rs` is `main` and whose module file
+    /// `module.0` beside it is `module.1`, depending on the demand fixture
+    /// as `app`.
+    fn crate_with(main: &str, (name, module): (&str, &str)) -> Self {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("rawr-p2-symbolic-{}-{id}", std::process::id()));
+        fs::create_dir_all(root.join("src")).expect("fixture directory creates");
+        let root = fs::canonicalize(root).expect("fixture directory is canonical");
+        let manifest = format!(
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\napp = {{ package = \"demand-api\", path = {:?} }}\n",
+            rust_fixture("demand-api").display().to_string()
+        );
+        fs::write(root.join("Cargo.toml"), manifest).expect("fixture manifest writes");
+        fs::write(root.join("src").join(name), module).expect("fixture module writes");
+        let source = root.join("src/main.rs");
+        fs::write(&source, main).expect("fixture source writes");
+        Self { root, source }
     }
 }
 

@@ -282,6 +282,11 @@ struct Resolver<'a> {
     /// The unit failures the pass goes on past, and where it keeps them
     /// ([`resolve_tolerating`]).
     tolerated: Option<Tolerated<'a>>,
+    /// Where a pass that went past a unit's failure leaves the program
+    /// of what resolved, which a check lowers only for its misses
+    /// (D1189.1).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    gathering: Option<&'a RefCell<Option<rawr_resolve::partial::Partial>>>,
     /// What declaring the unit being declared did, which a compile that
     /// keeps its resolutions keeps.
     recording: declared::Recording,
@@ -411,7 +416,10 @@ pub(crate) fn resolve_tolerating(
     host: &host::Registry,
     mut kept: Option<&mut Resolutions>,
     tolerated: &dyn Fn(source::Id, &Error, Passing) -> bool,
-    others: &RefCell<Vec<Failure>>,
+    (others, gathering): (
+        &RefCell<Vec<Failure>>,
+        Option<&RefCell<Option<rawr_resolve::partial::Partial>>>,
+    ),
 ) -> Result<Program, Failure> {
     let cell = kept
         .as_deref_mut()
@@ -425,6 +433,12 @@ pub(crate) fn resolve_tolerating(
     )
     .and_then(|mut resolver| {
         resolver.tolerated = Some((tolerated, others));
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        {
+            resolver.gathering = gathering;
+        }
+        #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
+        let _ = gathering;
         resolver.resolve()
     });
     if let (Some(cell), Some(kept)) = (cell, kept) {
@@ -914,6 +928,8 @@ impl<'a> Resolver<'a> {
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             index,
             tolerated: None,
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            gathering: None,
             recording: declared::Recording::off(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             unadmitted: None,
@@ -1762,6 +1778,10 @@ impl<'a> Resolver<'a> {
         let qualified_pattern_owners = self.resolve_qualified_pattern_owners()?;
         let mut shells = Vec::new();
         let mut scripts = Vec::new();
+        // Each unit the pass went past, with its map and no statements,
+        // which the program of what resolved keeps in its place (D1189.1).
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        let mut passed = Vec::new();
         let entry = self.entry_source;
         let macros = rawr_runtime::macros::Table::new(
             self.units
@@ -1869,6 +1889,8 @@ impl<'a> Resolver<'a> {
                     },
                     Passing::Unit,
                 )?;
+                #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+                passed.push((context.clone(), source_map));
                 continue;
             }
 
@@ -1923,6 +1945,8 @@ impl<'a> Resolver<'a> {
                 Ok(resolved) => resolved,
                 Err(failure) => {
                     self.go_past(failure, Passing::Unit)?;
+                    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+                    passed.push((context.clone(), source_map));
                     continue;
                 }
             };
@@ -2074,6 +2098,64 @@ impl<'a> Resolver<'a> {
             macros,
             resolutions,
         };
+        // What resolved of a pass that went past a unit's failure, for a
+        // check to lower only for its misses (D1189.1).
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        if went_past && let Some(gathering) = self.gathering {
+            let failed = self
+                .tolerated
+                .map(|(_, others)| {
+                    others
+                        .borrow()
+                        .iter()
+                        .map(|failure| {
+                            let module = contexts
+                                .get(&failure.primary)
+                                .and_then(|context| context.namespace.modules().last().cloned())
+                                .unwrap_or_default();
+                            (
+                                program::source::Id::from_index(failure.primary.index()),
+                                module,
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut refuse = |failure| -> Result<(), _> { Err(failure) };
+            // Each unit the pass went past keeps its place with no
+            // statements, so each source has its map.
+            let mut whole = parts.clone();
+            let mut placed = whole
+                .scripts
+                .iter()
+                .cloned()
+                .zip(whole.source_maps.iter().cloned())
+                .chain(passed.into_iter().map(|(context, map)| {
+                    (
+                        rawr_resolve::Script::new(
+                            program::source::Id::from_index(context.source.index()),
+                            context.namespace,
+                            String::new(),
+                        ),
+                        map,
+                    )
+                }))
+                .collect::<Vec<_>>();
+            placed.sort_by_key(|(script, _)| script.source().index());
+            let (scripts, maps): (Vec<_>, Vec<_>) = placed.into_iter().unzip();
+            whole.scripts = scripts.into_boxed_slice();
+            whole.source_maps = maps.into_boxed_slice();
+            *gathering.borrow_mut() = rawr_resolve::partial::Partial::assemble(
+                whole,
+                &failed,
+                rawr_resolve::assembly::Passes {
+                    host: self.host,
+                    expanded: &self.expanded,
+                    went_past: false,
+                    keep: &mut refuse,
+                },
+            );
+        }
         let passes = rawr_resolve::assembly::Passes {
             host: self.host,
             expanded: &self.expanded,
@@ -7337,7 +7419,7 @@ mod tests {
             engine.host_registry(),
             kept,
             &|_, _, _| false,
-            &others,
+            (&others, None),
         )
         .unwrap_or_else(|failure| panic!("the pair resolves: {:?}", failure.error));
         rawr_resolve::Program::written(&program)
@@ -7435,9 +7517,13 @@ mod tests {
         let tolerated = |source: super::source::Id, _: &super::Error, _: super::Passing| {
             modules.contains(&source.index())
         };
-        let Err(first) =
-            super::resolve_tolerating(graph, engine.host_registry(), None, &tolerated, &others)
-        else {
+        let Err(first) = super::resolve_tolerating(
+            graph,
+            engine.host_registry(),
+            None,
+            &tolerated,
+            (&others, None),
+        ) else {
             panic!("both modules fail");
         };
         let others = others.into_inner();
@@ -7573,9 +7659,13 @@ mod tests {
         let others = RefCell::new(Vec::new());
         let tolerated =
             |source: super::source::Id, _: &super::Error, _: super::Passing| source.index() == left;
-        let Err(first) =
-            super::resolve_tolerating(graph, engine.host_registry(), None, &tolerated, &others)
-        else {
+        let Err(first) = super::resolve_tolerating(
+            graph,
+            engine.host_registry(),
+            None,
+            &tolerated,
+            (&others, None),
+        ) else {
             panic!("`left.rs` fails");
         };
         assert_eq!(first.primary.index(), left, "{:?}", first.error);
@@ -7624,9 +7714,13 @@ mod tests {
         let tolerated = |_: super::source::Id, _: &super::Error, passing: super::Passing| {
             passing == super::Passing::Path
         };
-        let Err(first) =
-            super::resolve_tolerating(graph, engine.host_registry(), None, &tolerated, &others)
-        else {
+        let Err(first) = super::resolve_tolerating(
+            graph,
+            engine.host_registry(),
+            None,
+            &tolerated,
+            (&others, None),
+        ) else {
             panic!("both re-exports miss");
         };
         let missed = std::iter::once(&first)
@@ -7672,9 +7766,13 @@ mod tests {
         let tolerated = |_: super::source::Id, _: &super::Error, passing: super::Passing| {
             passing == super::Passing::Path
         };
-        let Err(first) =
-            super::resolve_tolerating(graph, engine.host_registry(), None, &tolerated, &others)
-        else {
+        let Err(first) = super::resolve_tolerating(
+            graph,
+            engine.host_registry(),
+            None,
+            &tolerated,
+            (&others, None),
+        ) else {
             panic!("both calls miss");
         };
         let failed = std::iter::once(&first)
@@ -7721,9 +7819,13 @@ mod tests {
         let tolerated = |_: super::source::Id, error: &super::Error, _: super::Passing| {
             matches!(error, super::Error::UnknownMember { .. })
         };
-        let Err(first) =
-            super::resolve_tolerating(graph, engine.host_registry(), None, &tolerated, &others)
-        else {
+        let Err(first) = super::resolve_tolerating(
+            graph,
+            engine.host_registry(),
+            None,
+            &tolerated,
+            (&others, None),
+        ) else {
             panic!("each function misses `Prim`");
         };
         let others = others.into_inner();

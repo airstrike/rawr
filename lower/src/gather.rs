@@ -4,15 +4,56 @@
 //! kept: it is lent no kept lowerings, checks or readings.
 
 use super::entry::Body;
-use super::imported::{again, checked_bodies};
+use super::imported::{again, checked_bodies, Revealed, Sourcing};
 use super::instances::Instances;
 use super::models::Models;
 use super::ImportedContext;
 use rawr_resolve::instantiation::Member;
-use rawr_resolve::{Error, Program};
-use rawr_runtime::host::ImportAllocation;
-use rawr_runtime::Engine;
+use rawr_resolve::partial::Partial;
+use rawr_resolve::{compile, Error, ImportedFailure, LoweringFailure, Program};
+use rawr_runtime::host::{ImportAllocation, Registry};
+use rawr_runtime::{Engine, Shared};
 use std::collections::BTreeSet;
+
+/// What `partial`, the program of what resolved in a pass that went past
+/// a unit's failure, misses as a check lowers it against `host`, each
+/// crate use decided by `sourcing` (D1189.1): what its reveal misses, or
+/// what its bodies do once it reveals. Its lowering is lent nothing kept,
+/// and nothing it lowers runs.
+pub fn gather<A: ImportAllocation>(
+    engine: &Engine,
+    partial: Partial,
+    host: &Shared<Registry>,
+    allocation: &mut A,
+    sourcing: Option<&dyn Sourcing>,
+) -> Vec<Error> {
+    let revealed = Revealed::sourcing(
+        engine,
+        partial.into_gathered(),
+        host,
+        allocation,
+        None,
+        sourcing,
+    );
+    match revealed {
+        Ok(revealed) => misses(
+            engine,
+            (revealed.program(), revealed.instances()),
+            revealed.models(),
+            allocation,
+            &BTreeSet::new(),
+        ),
+        Err(ImportedFailure::Lowering(mut failure)) => {
+            let mut misses = failure.take_unknowns();
+            let (_, error) = failure.into_parts();
+            if let compile::Kind::Resolution(error) = error.kind() {
+                misses.extend(missed(error.clone()));
+            }
+            misses
+        }
+        Err(ImportedFailure::Surface(_)) => Vec::new(),
+    }
+}
 
 /// What the bodies of `program` miss that a reveal round which revealed
 /// nothing did not lower (D1189.2): every body whose output is not opaque
@@ -38,13 +79,26 @@ pub(super) fn unrevealed_misses<A: ImportAllocation>(
             Member::Method(id) => Some(program.method(id).name()),
         })
         .collect::<BTreeSet<_>>();
+    misses(engine, (program, instances), models, allocation, &names)
+}
+
+/// What the bodies of `program` miss whose output is not opaque and whose
+/// text names none of `skipped`, each lowered as the check lowers it,
+/// once more past its misses when it missed one (`again`).
+fn misses<A: ImportAllocation>(
+    engine: &Engine,
+    (program, instances): (&Program, &Instances),
+    models: &Models,
+    allocation: &mut A,
+    skipped: &BTreeSet<&str>,
+) -> Vec<Error> {
     let mut misses = Vec::new();
     for checked in checked_bodies(program, instances) {
         if opaque_output(&checked.body) {
             continue;
         }
         let text = checked.body.text(program);
-        if words(&text).any(|word| names.contains(word)) {
+        if words(&text).any(|word| skipped.contains(word)) {
             continue;
         }
         let mut lower = |recover: bool| {
@@ -71,10 +125,16 @@ pub(super) fn unrevealed_misses<A: ImportAllocation>(
         };
         let first = lower(false);
         let (lowered, more) = again(first, || lower(true));
-        misses.extend(lowered.err());
-        misses.extend(more);
+        misses.extend(lowered.err().into_iter().chain(more).filter_map(missed));
     }
     misses
+}
+
+/// The item Rawr doesn't know that `error` misses, the ordinary miss
+/// behind a call needing a proof-backed application among them
+/// (`LoweringFailure::miss_of`).
+fn missed(error: Error) -> Option<Error> {
+    LoweringFailure::miss_of(&error).cloned()
 }
 
 /// Whether `body` is a member whose output is opaque: the reveal lowers
