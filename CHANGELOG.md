@@ -5,6 +5,13 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 ## Unreleased
 
 - The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors.
+- A save that first uses a crate widget helper the running program never imported, such as iced's `container`, swaps in place. The widget's type joins before the helper so both name the same type, and the click after it keeps the widget's own `diff`. (#2737; part of #2698)
+- A crate's function can be passed by its path where a crate function takes a function pointer, as rawr-hot's documented `Subscription::run(rawr_hot::generations)` does. A generic one works at the instance the pointer's type fixes. (#2738)
+- A projection such as `P::Message` of the opaque program that iced's `application(..)` or a builder method returns resolves to the type its `impl Program<Message = ..>` names, so a program's own generic function over `P: Program` type-checks as it does under cargo. (#2739)
+- The progress display reads like gcc and Cargo: "loading dependency APIs", "type-checking dependencies", "resolving names", "building the program", and no internal terms. (#2740)
+- A cold check installs the dependencies' API faster: contract-wide facts are computed once, and each crate's items convert on several cores with the same result. (#2734)
+- A cold `rawr run` generates and builds the runner faster: the facade plan is decoded once, and each generated crate depends only on the crates it uses, so independent ones compile in parallel. (#2653, #2650)
+- A warm `rawr run` no longer rebuilds the checker's dependency tables: the first check of a set of dependencies keeps what it installed in the project's `target/rawr`, and later launches load it. A file from another rawr build or dependency set, or a damaged one, is ignored. (#2735)
 
 ## 0.5.26 (2026-12-08)
 

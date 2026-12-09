@@ -9,7 +9,18 @@
   },
   "changelog": {
     "intro": ["Each merge to main bumps the patch version. A minor version marks a milestone."],
-    "unreleased": {"notes":["The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors."],"entries":[]},
+    "unreleased": {
+      "notes": ["The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors."],
+      "entries": [
+        {"text":"A save that first uses a crate widget helper the running program never imported, such as iced's `container`, swaps in place. The widget's type joins before the helper so both name the same type, and the click after it keeps the widget's own `diff`.","issues":[2737],"refs":[2698]},
+        {"text":"A crate's function can be passed by its path where a crate function takes a function pointer, as rawr-hot's documented `Subscription::run(rawr_hot::generations)` does. A generic one works at the instance the pointer's type fixes.","issues":[2738]},
+        {"text":"A projection such as `P::Message` of the opaque program that iced's `application(..)` or a builder method returns resolves to the type its `impl Program<Message = ..>` names, so a program's own generic function over `P: Program` type-checks as it does under cargo.","issues":[2739]},
+        {"text":"The progress display reads like gcc and Cargo: \"loading dependency APIs\", \"type-checking dependencies\", \"resolving names\", \"building the program\", and no internal terms.","issues":[2740]},
+        {"text":"A cold check installs the dependencies' API faster: contract-wide facts are computed once, and each crate's items convert on several cores with the same result.","issues":[2734]},
+        {"text":"A cold `rawr run` generates and builds the runner faster: the facade plan is decoded once, and each generated crate depends only on the crates it uses, so independent ones compile in parallel.","issues":[2653,2650]},
+        {"text":"A warm `rawr run` no longer rebuilds the checker's dependency tables: the first check of a set of dependencies keeps what it installed in the project's `target/rawr`, and later launches load it. A file from another rawr build or dependency set, or a damaged one, is ignored.","issues":[2735]}
+      ]
+    },
     "releases": [
       {
         "version": "0.5.26",
@@ -6589,10 +6600,10 @@
     {"issue":2647,"title":"A printable `key` press may not reach a widget that `type` of the same character reaches","state":"open","category":"Health"},
     {"issue":2648,"title":"The generated runner copies its manifest carrier through build.rs, so a change of demand reruns the build script","state":"closed","category":"Health","release":"0.5.21"},
     {"issue":2649,"title":"The generated runner binary keeps the dev profile's default codegen units; fewer may build its edits faster","state":"open","category":"Health"},
-    {"issue":2650,"title":"Generated runner members inherit every root dependency, so an unused edge rebuilds a member on a native dependency edit","state":"open","category":"Health"},
+    {"issue":2650,"title":"Generated runner members inherit every root dependency, so an unused edge rebuilds a member on a native dependency edit","state":"closed","category":"Health"},
     {"issue":2651,"title":"A run's background cargo check hashes every build script's OUT_DIR, which only `rawr check` reads","state":"closed","category":"Health","release":"0.5.21"},
     {"issue":2652,"title":"Pruning reads the whole runner executable even when no loose object file can match","state":"closed","category":"Health","release":"0.5.21"},
-    {"issue":2653,"title":"Runner generation decodes the facade twice and round-trips its image through JSON","state":"open","category":"Health"},
+    {"issue":2653,"title":"Runner generation decodes the facade twice and round-trips its image through JSON","state":"closed","category":"Health"},
     {"issue":2654,"title":"The generated base crate's fixed support source is compiled again for each program","state":"open","category":"Health"},
     {"issue":2655,"title":"A run's diagnostic cargo check starts with the run and can hold Cargo's build-directory lock ahead of the runner build","state":"closed","category":"Health","release":"0.5.21"},
     {"issue":2656,"title":"Atomics' closure updates, get_mut, AtomicPtr and fence don't run yet","state":"open","category":"Divergences from rustc"},
@@ -6673,9 +6684,21 @@
     {"issue":2731,"title":"A joining piece's fresh walks share closures; kept walks remap cheaply","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2732,"title":"A crate type's first use builds its whole lowered template (D1188.4)","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2733,"title":"A cold check of the playground universe climbs eight passes","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2734,"title":"The check's install converts facade items on one core","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2735,"title":"A warm launch installs the dependencies' API into the checker again","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2736,"title":"A launch checks the whole program again when one item changed","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2734,"title":"The check's install converts facade items on one core","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2735,"title":"A warm launch installs the dependencies' API into the checker again","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2736,"title":"A launch checks the whole program again when one item changed","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2737,"title":"A first container save from a base that never imported it fails, then crashes on the next click","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2738,"title":"A crate's function given by its path can't fill a crate function's function-pointer parameter","state":"closed","category":"No glue (D593)"},
+    {"issue":2739,"title":"A projection of a crate function's opaque output isn't normalised through the opaque's binding","state":"closed","category":"Divergences from rustc"},
+    {"issue":2740,"title":"The progress display's labels use internal terms","state":"closed","category":"Health"},
+    {"issue":2741,"title":"at_static rebuilds its spelling list on every call and dominates runner generation","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2742,"title":"The runner base depends on most of the dependency set, so every adapters crate waits on it","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2743,"title":"A path crate that depends on an opened path crate collides in the runner's lockfile","state":"open","category":"Importer"},
+    {"issue":2744,"title":"An inline module's generic item reached through another crate's glob re-export opens the re-exporting crate's module","state":"open","category":"Importer"},
+    {"issue":2745,"title":"The iced test fixture can't be installed: install panics at a crate type's use with no declared parameters","state":"open","category":"Health"},
+    {"issue":2746,"title":"A type mismatch names the internal opaque type `__rawr_opaque_*`","state":"open","category":"Divergences from rustc"},
+    {"issue":2747,"title":"A failure in crate source a save appended prints no expected and found types","state":"open","category":"Divergences from rustc"},
+    {"issue":2748,"title":"A save that adds an iced subscription to a running base has no native code for `futures::StreamExt`","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8145,7 +8168,7 @@
           "id": "real-app-shapes-0-3",
           "name": "Real app shapes: a library and a thin main",
           "start": 78,
-          "size": 1.6,
+          "size": 1.5,
           "state": "done",
           "note": "inboard (about 1,070 crates) checks and runs with theme.rs, home.rs and sidebar.rs marked. Its speed is on the Bind, install, Build, Boot and Save rows. Left: native code can't call a marked fn that takes impl Fn or a named generic (#1539). A native root can't name a marked module's types (#1249).",
           "issues": [
@@ -8367,7 +8390,9 @@
             {"number":1472,"title":"A marked module declared inside an inline module of a native file, or in a native binary's tree…","state":"open"},
             {"number":1474,"title":"A marked type's `&self -> &str` into a native part's String comes back as interned program text…","state":"open"},
             {"number":1476,"title":"A marked fn returning a reference into a `&T` parameter's native part …","state":"open"},
-            {"number":1492,"title":"Pins kept for a marked value's borrowed results leak when the value is dropped or moved","state":"open"}
+            {"number":1492,"title":"Pins kept for a marked value's borrowed results leak when the value is dropped or moved","state":"open"},
+            {"number":2743,"title":"A path crate that depends on an opened path crate collides in the runner's lockfile","state":"open"},
+            {"number":2744,"title":"An inline module's generic item reached through another crate's glob re-export opens the re-exporting crate's module","state":"open"}
           ],
           "milestone": "0.7"
         },
@@ -8442,15 +8467,26 @@
           "milestone": "0.3"
         },
         {
+          "id": "check-after-install-0-5",
+          "name": "Check after an install",
+          "start": 80,
+          "size": 0.5,
+          "state": "done",
+          "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
+          "issues": [
+            {"number":2735,"title":"A warm launch installs the dependencies' API into the checker again","state":"closed"}
+          ],
+          "milestone": "0.5"
+        },
+        {
           "id": "check-after-install",
           "name": "Check after an install",
           "start": 80,
-          "size": 0.7,
-          "state": "next",
+          "size": 0.5,
+          "state": "now",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
             {"number":1701,"title":"An install with a different driver binds a new harness and rebuilds and copies a project's own bundle","state":"open"},
-            {"number":2735,"title":"A warm launch installs the dependencies' API into the checker again","state":"open"},
             {"number":2736,"title":"A launch checks the whole program again when one item changed","state":"open"}
           ],
           "milestone": "0.6"
@@ -8526,9 +8562,12 @@
             {"number":1838,"title":"Three owner-stage unit tests fail on main","state":"closed"},
             {"number":1858,"title":"A save reads every source's parse from disk cells again; the owner could keep the remembered cells","state":"closed"},
             {"number":2648,"title":"The generated runner copies its manifest carrier through build.rs, so a change of demand reruns the build script","state":"closed"},
+            {"number":2650,"title":"Generated runner members inherit every root dependency, so an unused edge rebuilds a member on a native dependency edit","state":"closed"},
             {"number":2651,"title":"A run's background cargo check hashes every build script's OUT_DIR, which only `rawr check` reads","state":"closed"},
             {"number":2652,"title":"Pruning reads the whole runner executable even when no loose object file can match","state":"closed"},
-            {"number":2655,"title":"A run's diagnostic cargo check starts with the run and can hold Cargo's build-directory lock ahead of the runner build","state":"closed"}
+            {"number":2653,"title":"Runner generation decodes the facade twice and round-trips its image through JSON","state":"closed"},
+            {"number":2655,"title":"A run's diagnostic cargo check starts with the run and can hold Cargo's build-directory lock ahead of the runner build","state":"closed"},
+            {"number":2734,"title":"The check's install converts facade items on one core","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8536,7 +8575,7 @@
           "id": "build-phase",
           "name": "Build: the runner on every core",
           "start": 80,
-          "size": 1.3,
+          "size": 1.2,
           "state": "next",
           "note": "The runner is a workspace of a base crate and one adapter crate per imported root (#1670). A native rebuild for a one-crate edit takes 177 s where cargo build takes 18-27 s (#1772). Left: the copy's speed (#1801), a harness per preparation (#1794), re-encoding per hit (#1851).",
           "issues": [
@@ -8580,10 +8619,7 @@
             {"number":2253,"title":"A cold iced emulator test spends about 10 minutes building the API","state":"open"},
             {"number":2277,"title":"The runtime key covers the checkout path and the whole Cargo.lock, so builds with the same sources never share it","state":"open"},
             {"number":2649,"title":"The generated runner binary keeps the dev profile's default codegen units; fewer may build its edits faster","state":"open"},
-            {"number":2650,"title":"Generated runner members inherit every root dependency, so an unused edge rebuilds a member on a native dependency edit","state":"open"},
-            {"number":2653,"title":"Runner generation decodes the facade twice and round-trips its image through JSON","state":"open"},
-            {"number":2654,"title":"The generated base crate's fixed support source is compiled again for each program","state":"open"},
-            {"number":2734,"title":"The check's install converts facade items on one core","state":"open"}
+            {"number":2654,"title":"The generated base crate's fixed support source is compiled again for each program","state":"open"}
           ],
           "milestone": "0.6"
         },
@@ -8608,7 +8644,9 @@
             {"number":1965,"title":"expand/ and the resolution cache ignore a configured target directory","state":"open"},
             {"number":1994,"title":"Runtime entries each hold full copies of the runtime's libraries (about 431 MB at opt-level 3)","state":"open"},
             {"number":1784,"title":"A runner over a program whose script types never reach native code keeps its base depending on the program's crate","state":"open"},
-            {"number":1809,"title":"rawr's copy makes public, and so builds, native items the runner never names","state":"open"}
+            {"number":1809,"title":"rawr's copy makes public, and so builds, native items the runner never names","state":"open"},
+            {"number":2741,"title":"at_static rebuilds its spelling list on every call and dominates runner generation","state":"open"},
+            {"number":2742,"title":"The runner base depends on most of the dependency set, so every adapters crate waits on it","state":"open"}
           ],
           "milestone": "0.6"
         },
@@ -8712,7 +8750,7 @@
           "id": "save-in-place-0-3",
           "name": "Save: re-lower only what changed",
           "start": 80,
-          "size": 1.1,
+          "size": 1,
           "state": "done",
           "note": "On iced's counter (M1, release, 2026-12-08): a first `container(..)` swaps in 1.5 s, a padding change in 0.6 s, a swap to a row in 0.5 s and a nested container in 0.7 s, each with state kept (D1186-D1188). On inboard (0.3.213): a body edit is on screen in 0.98 s, and a field change to a type native code holds restarts with no native build and settles in 2.5-2.9 s (#1755, #1865).",
           "issues": [
@@ -8782,7 +8820,8 @@
             {"number":2722,"title":"Saves on iced's counter swap in under 2 s","state":"closed"},
             {"number":2723,"title":"Crate template facts kept per crate","state":"closed"},
             {"number":2724,"title":"A runner's start no longer spins on large crate types","state":"closed"},
-            {"number":2725,"title":"RAWR_VERBOSE names the pieces a save joins","state":"closed"}
+            {"number":2725,"title":"RAWR_VERBOSE names the pieces a save joins","state":"closed"},
+            {"number":2737,"title":"A first container save from a base that never imported it fails, then crashes on the next click","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8839,7 +8878,8 @@
             {"number":2730,"title":"Crossing: a generic helper of an unopened module misses Label's construction","state":"open"},
             {"number":2731,"title":"A joining piece's fresh walks share closures; kept walks remap cheaply","state":"open"},
             {"number":2732,"title":"A crate type's first use builds its whole lowered template (D1188.4)","state":"open"},
-            {"number":2733,"title":"A cold check of the playground universe climbs eight passes","state":"open"}
+            {"number":2733,"title":"A cold check of the playground universe climbs eight passes","state":"open"},
+            {"number":2748,"title":"A save that adds an iced subscription to a running base has no native code for `futures::StreamExt`","state":"open"}
           ],
           "milestone": "0.6"
         },
@@ -9135,7 +9175,8 @@
           "note": "#1108 in 0.3.165; #1109 reworded about 150 messages in 0.3.166",
           "issues": [
             {"number":1108,"title":"A git dependency on a branch with a slash panics rawr-import while it reads Cargo metadata","state":"closed"},
-            {"number":1109,"title":"Error messages that don't read like a program's error messages","state":"closed"}
+            {"number":1109,"title":"Error messages that don't read like a program's error messages","state":"closed"},
+            {"number":2740,"title":"The progress display's labels use internal terms","state":"closed"}
           ],
           "milestone": "0.3"
         },
@@ -9222,7 +9263,8 @@
             {"number":1900,"title":"Each fresh test rawr home builds rawr's runtime from scratch at opt-level 3","state":"open"},
             {"number":2227,"title":"Two rawr-import classify lib tests fail on main","state":"open"},
             {"number":2281,"title":"marked::a_marked_module_of_the_library_runs_from_the_native_binary expects Shape::change to name a new item","state":"open"},
-            {"number":2302,"title":"AppKit input test each_button_keeps_its_number_and_every_pointer_event_lands_where_it_was_sent fails now and then","state":"open"}
+            {"number":2302,"title":"AppKit input test each_button_keeps_its_number_and_every_pointer_event_lands_where_it_was_sent fails now and then","state":"open"},
+            {"number":2745,"title":"The iced test fixture can't be installed: install panics at a crate type's use with no declared parameters","state":"open"}
           ],
           "milestone": "0.8"
         },
@@ -9882,7 +9924,9 @@
             {"number":2507,"title":"A method of an `I: Iterator` parameter (`i.count()`, `self.0.collect()`) is E0599","state":"closed"},
             {"number":2512,"title":"An untyped closure called where it is written fails with E0308","state":"closed"},
             {"number":2513,"title":"A program trait's generic method called through its path with a turbofish panics","state":"closed"},
-            {"number":2514,"title":"`Trait::m(\"hi\")` on a program trait implemented for `str` and `i32` is E0308","state":"closed"}
+            {"number":2514,"title":"`Trait::m(\"hi\")` on a program trait implemented for `str` and `i32` is E0308","state":"closed"},
+            {"number":2738,"title":"A crate's function given by its path can't fill a crate function's function-pointer parameter","state":"closed"},
+            {"number":2739,"title":"A projection of a crate function's opaque output isn't normalised through the opaque's binding","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -10197,7 +10241,9 @@
             {"number":2487,"title":"Report every region error rustc reports for one returned value","state":"closed"},
             {"number":2488,"title":"Mark the branch a returned if or match takes its borrow from","state":"closed"},
             {"number":2489,"title":"Suggest a named lifetime for two elided ones, as rustc does","state":"closed"},
-            {"number":2524,"title":"Diagnostics name std's range types without their path","state":"closed"}
+            {"number":2524,"title":"Diagnostics name std's range types without their path","state":"closed"},
+            {"number":2746,"title":"A type mismatch names the internal opaque type `__rawr_opaque_*`","state":"open"},
+            {"number":2747,"title":"A failure in crate source a save appended prints no expected and found types","state":"open"}
           ],
           "milestone": "0.5"
         }
