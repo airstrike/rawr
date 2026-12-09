@@ -19,7 +19,7 @@
 //! sequence share a group's row, such as "resolving your dependencies":
 //! while the group runs, its sub-steps that run or took a moment are
 //! indented under it, and once done it is one row with its total. Every
-//! time reads `0m09.5s`, and a row's sits in a column of one width, so
+//! time reads `9.5s`, and a row's sits in a column of one width, so
 //! the rows' times line up and keep their place. Once the window is up,
 //! the block gives way to its finished form, headed `rawr ready in`, with
 //! the rows that took a moment and the work done alongside marked so.
@@ -2099,18 +2099,24 @@ const MOMENT: Duration = Duration::from_millis(500);
 const INDENT: usize = 2;
 
 /// The columns a duration fills in a row, so rows' times right-align and
-/// keep their place as they grow: ` 0m09.5s` to `99m59.9s`.
+/// keep their place as they grow: `    9.5s` to `99m59.9s`.
 const COLUMN: usize = 8;
 
-/// A duration as every line says it: minutes, then seconds in two digits
-/// and a tenth, as `0m09.5s` and `12m04.3s`, so its shape never changes
-/// as it grows. A width pads it on the left.
+/// A duration as every line says it: seconds and a tenth under a minute,
+/// as `9.5s`, and minutes, then seconds in two digits and a tenth from a
+/// minute on, as `12m04.3s`. Right-aligned in [`COLUMN`], its tenths
+/// always sit in the same place.
 struct Elapsed(Duration);
 
 impl std::fmt::Display for Elapsed {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let tenths = (self.0.as_millis() + 50) / 100;
-        let text = format!("{}m{:02}.{}s", tenths / 600, tenths % 600 / 10, tenths % 10);
+        let (minutes, seconds, tenth) = (tenths / 600, tenths % 600 / 10, tenths % 10);
+        let text = if minutes == 0 {
+            format!("{seconds}.{tenth}s")
+        } else {
+            format!("{minutes}m{seconds:02}.{tenth}s")
+        };
         formatter.pad(&text)
     }
 }
@@ -2282,9 +2288,6 @@ impl Report {
                 ];
                 if entry.crates > 0 {
                     parts.push((format!("{} crates", entry.crates), Tone::Quiet));
-                }
-                if entry.alongside {
-                    parts.push(("alongside".to_owned(), Tone::Quiet));
                 }
                 Row {
                     depth: 0,
@@ -3271,12 +3274,12 @@ mod tests {
             state
                 .status(now + Duration::from_secs(9), Clock::Seconds)
                 .plain(" · "),
-            "checking the dependencies with the nightly · 212 of 340 crates · iced_wgpu · 0m09.0s"
+            "checking the dependencies with the nightly · 212 of 340 crates · iced_wgpu · 9.0s"
         );
         let plain = render(&state.status(now, Clock::Seconds), 0, &Style::PLAIN);
         assert_eq!(
             plain,
-            "rawr > checking the dependencies with the nightly - 212 of 340 crates - iced_wgpu - 0m00.0s"
+            "rawr > checking the dependencies with the nightly - 212 of 340 crates - iced_wgpu - 0.0s"
         );
     }
 
@@ -3402,16 +3405,16 @@ mod tests {
     #[test]
     fn a_duration_keeps_its_shape_and_width_as_it_grows() {
         let said = |millis| Elapsed(Duration::from_millis(millis)).to_string();
-        assert_eq!(said(100), "0m00.1s");
-        assert_eq!(said(9_500), "0m09.5s");
+        assert_eq!(said(100), "0.1s");
+        assert_eq!(said(9_500), "9.5s");
         assert_eq!(said(198_000), "3m18.0s");
         assert_eq!(said(724_300), "12m04.3s");
         // A tenth rounds, and a minute's last tenth rounds into the next.
         assert_eq!(said(59_960), "1m00.0s");
-        assert_eq!(said(0), "0m00.0s");
+        assert_eq!(said(0), "0.0s");
         let columns =
             [100, 9_500, 198_000, 724_300].map(|millis| column(Duration::from_millis(millis)));
-        assert_eq!(columns, [" 0m00.1s", " 0m09.5s", " 3m18.0s", "12m04.3s"]);
+        assert_eq!(columns, ["    0.1s", "    9.5s", " 3m18.0s", "12m04.3s"]);
     }
 
     #[test]
@@ -3447,7 +3450,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                (0, false, format!("{} ·  0m03.0s", name(LOADING))),
+                (0, false, format!("{} ·     3.0s", name(LOADING))),
                 (
                     0,
                     true,
@@ -3456,10 +3459,10 @@ mod tests {
                 (
                     0,
                     false,
-                    format!("{} ·  0m58.0s · 1 crates", name(IMPORTING))
+                    format!("{} ·    58.0s · 1 crates", name(IMPORTING))
                 ),
-                (0, true, format!("{} ·  0m10.0s", name(CHECKING))),
-                (0, false, format!("{} ·  0m01.0s", name(RESOLVING_GROUP))),
+                (0, true, format!("{} ·    10.0s", name(CHECKING))),
+                (0, false, format!("{} ·     1.0s", name(RESOLVING_GROUP))),
             ]
         );
         assert_eq!(
@@ -3472,9 +3475,9 @@ mod tests {
         state.advance(4, STARTING, at(86));
         assert_eq!(
             state.report(at(90)).line(),
-            "rawr: ready in 1m30.0s: loading your program 0m04.0s, \
-             importing the dependencies' API 0m58.0s, checking your code 0m23.0s, \
-             resolving your dependencies 0m01.0s, starting your program 0m04.0s; \
+            "rawr: ready in 1m30.0s: loading your program 4.0s, \
+             importing the dependencies' API 58.0s, checking your code 23.0s, \
+             resolving your dependencies 1.0s, starting your program 4.0s; \
              alongside, compiling rawr's runtime 1m19.0s"
         );
     }
@@ -3507,13 +3510,13 @@ mod tests {
         assert_eq!(
             frame(&state, 2_000),
             [
-                "rawr ⠏ preparing rawr-try · 0m02.0s",
-                "  ✓ loading your program                 ·  0m00.1s",
-                "  ⠏ compiling rawr's runtime             ·  0m02.0s · 3 crates · syn",
-                "  ✓ reading what your program demands    ·  0m00.2s",
-                "  ✓ building the import request          ·  0m00.1s",
-                "  ⠏ resolving your dependencies          ·  0m01.6s",
-                "    ⠏ looking up the stored resolution   ·  0m01.4s",
+                "rawr ⠏ preparing rawr-try · 2.0s",
+                "  ✓ loading your program                 ·     0.1s",
+                "  ⠏ compiling rawr's runtime             ·     2.0s · 3 crates · syn",
+                "  ✓ reading what your program demands    ·     0.2s",
+                "  ✓ building the import request          ·     0.1s",
+                "  ⠏ resolving your dependencies          ·     1.6s",
+                "    ⠏ looking up the stored resolution   ·     1.4s",
             ]
         );
         state.name_step("replaying the crates' shared bindings", at(2_600));
@@ -3521,14 +3524,14 @@ mod tests {
         assert_eq!(
             frame(&state, 5_000),
             [
-                "rawr ⠏ preparing rawr-try · 0m05.0s",
-                "  ✓ loading your program                    ·  0m00.1s",
-                "  ⠏ compiling rawr's runtime                ·  0m05.0s · 3 crates · syn",
-                "  ✓ reading what your program demands       ·  0m00.2s",
-                "  ✓ building the import request             ·  0m00.1s",
-                "  ✓ resolving your dependencies             ·  0m02.2s",
-                "  ⠏ importing the dependencies' API         ·  0m02.4s",
-                "    ⠏ replaying the crates' shared bindings ·  0m02.4s",
+                "rawr ⠏ preparing rawr-try · 5.0s",
+                "  ✓ loading your program                    ·     0.1s",
+                "  ⠏ compiling rawr's runtime                ·     5.0s · 3 crates · syn",
+                "  ✓ reading what your program demands       ·     0.2s",
+                "  ✓ building the import request             ·     0.1s",
+                "  ✓ resolving your dependencies             ·     2.2s",
+                "  ⠏ importing the dependencies' API         ·     2.4s",
+                "    ⠏ replaying the crates' shared bindings ·     2.4s",
             ]
         );
         state.end_alongside(RUNTIME, at(10_000));
@@ -3540,21 +3543,21 @@ mod tests {
         assert_eq!(
             render_report(&report, &WIDE),
             [
-                "rawr ready in 0m21.0s",
-                "  ✓ resolving your dependencies      ·  0m02.2s",
-                "  ✓ importing the dependencies' API  ·  0m09.4s",
-                "  ✓ generating your program's runner ·  0m03.0s",
-                "  ✓ building your program            ·  0m05.0s · 2 crates",
-                "  ✓ starting your program            ·  0m01.0s",
-                "  ✓ compiling rawr's runtime         ·  0m10.0s · 3 crates · alongside",
+                "rawr ready in 21.0s",
+                "  ✓ resolving your dependencies      ·     2.2s",
+                "  ✓ importing the dependencies' API  ·     9.4s",
+                "  ✓ generating your program's runner ·     3.0s",
+                "  ✓ building your program            ·     5.0s · 2 crates",
+                "  ✓ starting your program            ·     1.0s",
+                "  ✓ compiling rawr's runtime         ·    10.0s · 3 crates",
             ]
         );
         assert_eq!(
             report.line(),
-            "rawr: ready in 0m21.0s: resolving your dependencies 0m02.2s, \
-             importing the dependencies' API 0m09.4s, generating your program's runner 0m03.0s, \
-             building your program 0m05.0s, starting your program 0m01.0s; \
-             alongside, compiling rawr's runtime 0m10.0s"
+            "rawr: ready in   21.0s: resolving your dependencies    2.2s, \
+             importing the dependencies' API    9.4s, generating your program's runner    3.0s, \
+             building your program    5.0s, starting your program    1.0s; \
+             alongside, compiling rawr's runtime   10.0s"
         );
     }
 
