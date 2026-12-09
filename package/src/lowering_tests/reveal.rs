@@ -1379,3 +1379,120 @@ fn a_body_that_grows_by_a_line_keeps_the_bodies_after_it_at_their_new_lines() {
     assert_eq!(kept.1, 7, "the panic is at `values[at]`'s new line");
     assert_eq!(kept, fresh);
 }
+
+/// What a check of `snapshot`'s program on `engine` finds, lent `kept`,
+/// as an owner's check lends its compiler's lowerings (`import::Kept`):
+/// the instances its reveal finds, then the crates' uses its bodies make
+/// and those the prepared set gives.
+fn checked(
+    engine: &Engine,
+    kept: Option<&mut rawr_lower::Lowerings>,
+    snapshot: &crate::snapshot::Snapshot,
+) -> String {
+    let mut allocation = host::TestImportAllocation::default();
+    let graph = crate::Graph::load_snapshot(
+        engine,
+        snapshot,
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let native = graph.native_capture(&mut allocation).unwrap();
+    let program =
+        crate::resolution::resolve_captured(graph, engine.host_registry(), native).unwrap();
+    let host = engine.host_registry().share();
+    let mut kept = kept.map(|kept| kept.lend(None));
+    let revealed = rawr_lower::Revealed::sourcing(
+        engine,
+        program,
+        &host,
+        &mut allocation,
+        kept.as_deref_mut(),
+        None,
+    )
+    .unwrap_or_else(|_| panic!("the fixture reveals"));
+    let output = rawr_lower::imported(engine, &revealed, &mut allocation, kept, &|_| false)
+        .unwrap_or_else(|_| panic!("the fixture checks"));
+    format!(
+        "{:?}\n{:?}\n{:?}",
+        revealed.instances(),
+        output.uses,
+        output.prepared
+    )
+}
+
+/// One launch's check of `snapshot` on `engine`, whose compiler starts
+/// with nothing in memory and keeps its checks in `home` and its
+/// lowerings in `project`, as a new process does, written by the rawr
+/// build `build`: what it finds, how many sources it checked again and how
+/// many sources' bodies its reveal read again.
+fn launched(
+    engine: &Engine,
+    (home, project): (&std::path::Path, &std::path::Path),
+    build: &str,
+    snapshot: &crate::snapshot::Snapshot,
+) -> (String, usize, usize) {
+    let mut kept = rawr_lower::Lowerings::new();
+    kept.store_checks(rawr_lower::Disk::new(home.to_path_buf(), build));
+    kept.store(rawr_lower::Disk::new(project.to_path_buf(), build));
+    let found = checked(engine, Some(&mut kept), snapshot);
+    let counts = (kept.checked(), kept.revealed());
+    // The disk's thread is done with each file once the compiler is gone.
+    drop(kept);
+    (found, counts.0, counts.1)
+}
+
+/// An engine whose `native` crate's `echo` is another item than
+/// `compiler`'s, and which has no `iced`: a dependency set no earlier
+/// launch checked against.
+fn other_dependencies() -> Engine {
+    let mut native =
+        host::facade::Builder::new("native", host::facade::Abi::new(1).unwrap()).unwrap();
+    let mut echo = host::signature::Builder::new();
+    echo.type_parameter("T", &[]).unwrap();
+    echo.parameter(host::type_ref::Type::parameter("T").unwrap());
+    echo.output(host::type_ref::Type::parameter("T").unwrap());
+    native
+        .item(
+            host::item::Definition::function("echo", echo.finish())
+                .unwrap()
+                .imported(rawr_identity::Selector::Function {
+                    item: rawr_identity::Definition::authenticated([42; 32]),
+                }),
+        )
+        .unwrap();
+    native.module("panel").unwrap();
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(native.finish().unwrap())
+        .unwrap();
+    engine
+}
+
+/// A launch after a one-function edit checks again only the source that
+/// changed and reads again only its bodies, reusing what the launch
+/// before kept on disk, and finds what a fresh check finds. Another rawr
+/// build, and another dependency set, find nothing kept of what they read
+/// (#2736).
+#[test]
+fn a_launch_after_a_one_function_edit_checks_again_only_what_the_edit_changed() {
+    let directory =
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
+            .join(format!("rawr-launched-checks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let (home, project) = (directory.join("home"), directory.join("project"));
+    let disks = (home.as_path(), project.as_path());
+    let (first, sources, read) = launched(&compiler(), disks, "a build", &snapshot(SCREEN));
+    assert_eq!(first, checked(&compiler(), None, &snapshot(SCREEN)));
+    assert!(sources > 1 && read > 1, "{sources} sources, {read} read");
+    let saved = snapshot(&SCREEN.replace("{ self.ticks }", "{ self.ticks * 1 }"));
+    let (found, sources, read) = launched(&compiler(), disks, "a build", &saved);
+    assert_eq!(found, checked(&compiler(), None, &saved));
+    assert_eq!((sources, read), (1, 1), "the screen alone");
+    let (found, sources, _) = launched(&compiler(), disks, "another build", &saved);
+    assert_eq!(found, checked(&compiler(), None, &saved));
+    assert!(sources > 1, "another build keeps nothing: {sources}");
+    let (found, sources, _) = launched(&other_dependencies(), disks, "a build", &saved);
+    assert_eq!(found, checked(&other_dependencies(), None, &saved));
+    assert!(sources > 1, "another dependency set: {sources}");
+    let _ = std::fs::remove_dir_all(&directory);
+}
