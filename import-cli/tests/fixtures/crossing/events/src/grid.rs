@@ -64,6 +64,22 @@ pub fn produce(f: fn() -> i64) -> i64 {
     f()
 }
 
+/// What `builder` makes, a generic function pointer of no input, as
+/// iced's `Subscription::run(builder: fn() -> S)` takes.
+pub fn built<S>(builder: fn() -> S) -> S {
+    builder()
+}
+
+/// Eleven, a crate function a program passes as a function pointer.
+pub fn eleven() -> i64 {
+    11
+}
+
+/// A generic crate function whose instance the pointer it fills fixes.
+pub fn three<T: From<u8>>() -> T {
+    T::from(3)
+}
+
 /// `label` of `grid`, a function pointer that borrows its input, which
 /// rustc reads as `for<'a> fn(&'a Grid) -> String` (#966).
 pub fn labeled(grid: &Grid, label: fn(&Grid) -> String) -> String {

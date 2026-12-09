@@ -866,12 +866,17 @@ impl<'a> Parser<'a> {
         let unlent = self.unlent(&slots, operands);
         // A function pointer input takes a function item that coerces to
         // it, as rustc coerces one that captures nothing: a script function
-        // Rawr knows by name, by its own slot (D594). A value of a function
-        // pointer type, or a closure that captures, has no slot.
+        // Rawr knows by name, by its own slot (D594), or a crate's function
+        // by its path, which is native and so passes its own pointer, as
+        // `Subscription::run(rawr_hot::generations)` does. A value of a
+        // function pointer type, or a closure that captures, has neither.
         for &position in item.signature().slotted() {
             let named = slots
                 .iter()
-                .any(|slot| slot.position() == position && !slot.is_closure() && !slot.is_native());
+                .any(|slot| slot.position() == position && !slot.is_closure() && !slot.is_native())
+                || functions
+                    .iter()
+                    .any(|function| function.position == position);
             if !named {
                 let operation = usize::try_from(position)
                     .ok()

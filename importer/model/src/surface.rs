@@ -1373,21 +1373,22 @@ fn validate_function_items(
         })
         .collect::<Vec<_>>();
     // A crate function may fill the callable parameter a script closure
-    // would, as `.style(container::rounded_box)` does: the adapter passes
-    // the Rust function itself, and rustc checks it against the bound.
-    let call = instance
-        .form(outcome.representability())
-        .and_then(|item| item.call());
-    let callable_at = |position: u32| {
-        call.zip(usize::try_from(position).ok())
-            .and_then(|(call, position)| Some((call, signature.inputs().get(position)?)))
-            .is_some_and(|(call, ty)| *ty == convert::Type::Parameter(call.parameter()))
+    // would, as `.style(container::rounded_box)` does, or the one a script
+    // function fills by its slot (D594), as a function pointer's is in
+    // `Subscription::run(rawr_hot::generations)`: the adapter passes the
+    // Rust function itself, and rustc checks it against the bound.
+    let form = instance.form(outcome.representability());
+    let call_at = |position: u32| {
+        let ty = signature.inputs().get(usize::try_from(position).ok()?)?;
+        form.into_iter()
+            .flat_map(|item| item.call().into_iter().chain(item.crossings()))
+            .find(|call| *ty == convert::Type::Parameter(call.parameter()))
     };
+    let callable_at = |position: u32| call_at(position).is_some();
     for selected in instance.function_items() {
-        if !callable_at(selected.position()) {
+        let Some(call) = call_at(selected.position()) else {
             continue;
-        }
-        let call = call.ok_or(Error::InstanceMismatch)?;
+        };
         let selected_outcome = contract.admitted(selected.identity());
         // A generic function is selected at its instance's types, one per
         // type parameter, as `window::close::<Message>` is. Its bounds, as

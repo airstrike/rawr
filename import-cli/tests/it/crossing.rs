@@ -1718,6 +1718,18 @@ fn a_function_pointer_value_for_a_crate_function_pointer_fails_at_check() {
     );
 }
 
+/// A crate's function given by its path where a crate function takes a
+/// function pointer, as rawr-hot's documented
+/// `Subscription::run(rawr_hot::generations)` gives, passes the function's
+/// own native pointer: a plain one, and a generic one at the instance the
+/// pointer's type fixes. The output is `cargo run`'s.
+#[test]
+fn a_crate_function_fills_a_crate_function_pointer() {
+    let (rawr, cargo) = both_printed("crate_pointer.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr, "produced 11\nbuilt 11\ngeneric 3\ngeneric built 3");
+}
+
 /// fount's `.title("fount – system font")`: iced's `title(impl
 /// Title<State>)` is implemented for `&'static str`, so the literal lives
 /// for the program, as rustc's literals do. A view calls
