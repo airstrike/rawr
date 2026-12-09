@@ -3460,6 +3460,71 @@ fn a_function_piece_names_by_its_use_the_type_another_modules_piece_joined() {
     assert_eq!(fresh, program);
 }
 
+/// A crate function no facade holds whose result is a type the build holds
+/// at another instance, as iced's `helpers::container` on a base that never
+/// named it returns `Container<'a, W, Theme>` (#2698): `framed(2u8)` runs
+/// from source and `shown` holds its `Boxed<u8>` at `Show`'s stand-in.
+/// The round that appends `framed`'s piece appends `Boxed`'s before it,
+/// so the piece's signature and its body's `Boxed::new` both name the
+/// joined `Boxed`. Before, `Boxed` joined a round later and the signature
+/// still named the resident one. The save completes in its first compile
+/// and compiles the program a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_function_no_facade_holds_joins_after_the_type_its_result_first_uses() {
+    let growing = Growing::with_twice(
+        "framed-unheld",
+        "// rawr\nfn main() {}\n",
+        "(value.clone(), value)",
+    );
+    std::fs::write(
+        growing.root.join("parts/src/boxes.rs"),
+        format!("{BOXED}{SHOWN}"),
+    )
+    .unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "use crate::boxes::Boxed;\n\
+         pub fn shown<S: Clone>(shape: S) -> i64 { let _ = shape.clone(); 7 }\n\
+         pub fn framed<T>(value: T) -> Boxed<T> { Boxed::new(value) }\n",
+    )
+    .unwrap();
+    let held = "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::shown;\n\
+                fn kept<T: Clone>(value: T) -> T { value }\n\
+                fn main() { let boxed: Boxed<i64> = Boxed::new(1i64); let _ = shown(kept(boxed)); }\n";
+    let carrier = holding_shown(&growing, held);
+    std::fs::write(
+        growing.root.join("src/main.rs"),
+        "// rawr\nuse parts::boxes::Boxed;\nuse parts::shapes::{framed, shown};\n\
+         fn kept<T: Clone>(value: T) -> T { value }\n\
+         fn main() {\n    let boxed: Boxed<i64> = Boxed::new(1i64);\n    \
+         let _ = shown(kept(boxed));\n    \
+         let _ = shown(framed(2u8));\n}\n",
+    )
+    .unwrap();
+    let owner = || {
+        Owner::new(
+            Growing::engine_showing(),
+            account::Native::transform(
+                rawr_import_model::runner::manifest::Carrier::transform(&carrier)
+                    .expect("the fixture carrier reads"),
+            ),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (#2698)");
+    assert!(
+        program.contains("__rawr_crate__parts__shapes::framed"),
+        "`framed` runs its piece's declaration: {program}"
+    );
+    assert!(
+        program.contains("__rawr_crate__parts__boxes::Boxed::new"),
+        "`framed`'s `Boxed::new(value)` is the joined type's own: {program}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, program);
+}
+
 /// A crate function run from source that names a resident type's generic
 /// method as a value, as iced's `tree::diff_children` hands `Tree::diff`
 /// to `diff_children_custom` (#2698): the build holds `Marker::marked` at

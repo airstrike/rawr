@@ -479,3 +479,39 @@ fn a_member_the_build_holds_where_its_owner_is_re_exported_is_no_piece() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A function's written result is the path its type arguments make an
+/// instance of the call's (#2698): iced's `container` gives `Container`,
+/// past a closure's arrow among its parameters, while a result at a
+/// lifetime alone, a concrete one or `impl Trait` gives nothing.
+#[test]
+fn a_written_result_is_a_path_at_the_function_s_own_type_parameters() {
+    let result = |text: &str| super::written_result(text, 0..text.len());
+    assert_eq!(
+        result(
+            "pub fn container<'a, W, Theme>(content: W) -> Container<'a, W, Theme>\n\
+             where\n    Theme: container::Catalog + 'a,\n{\n    Container::new(content)\n}"
+        ),
+        Some(vec!["Container".to_owned()])
+    );
+    assert_eq!(
+        result("fn mapped<T>(f: impl Fn(u8) -> T) -> crate::boxes::Boxed<T> { todo!() }"),
+        Some(vec![
+            "crate".to_owned(),
+            "boxes".to_owned(),
+            "Boxed".to_owned()
+        ])
+    );
+    assert_eq!(
+        result("fn named<'a>(text: &'a str) -> Text<'a> { todo!() }"),
+        None
+    );
+    assert_eq!(
+        result("fn concrete<T>(value: T) -> Boxed<i64> { todo!() }"),
+        None
+    );
+    assert_eq!(
+        result("fn hidden<W>(content: W) -> impl Widget<W> { content }"),
+        None
+    );
+}

@@ -567,6 +567,59 @@ impl<'a> Boundary<'a> {
             .find(|at| resident_type(at, self.registry))
     }
 
+    /// The crate type the crate function at `path`, which no facade holds,
+    /// writes as its result at its own type parameters, by the path the
+    /// build's registry names it at (as [`stood_in`] names a type), where
+    /// it has a source form and the build holds it natively.
+    ///
+    /// The function runs from source at every instance, and no round knows
+    /// the instance of its call before the function's declaration types
+    /// the call, so waiting for the instance would never end. Its value is
+    /// one its body builds, so the type joins before the function's piece
+    /// and both name the program's type. Were it to join later, as a use of
+    /// the value at a trait's stand-in found it, the piece already appended
+    /// would name the resident type in its signature and the joined one in
+    /// its body (D1187.5, #2698).
+    fn result_type(&self, path: &[String]) -> Option<ImmutableString> {
+        let item = self.source_item(path, Namespace::Value)?;
+        if item.impl_.is_some() {
+            return None;
+        }
+        let configuration = self.configuration()?;
+        let text = configuration.text(&item)?;
+        let written = written_result(&text, item.bytes.clone())?;
+        let ty = configuration
+            .type_in(&item, &written)
+            .filter(|ty| ty.from_source)?;
+        let name = ty.canonical.name.as_str();
+        let spelled = path
+            .iter()
+            .take(1)
+            .chain(&ty.canonical.module)
+            .chain(std::iter::once(&ty.canonical.name))
+            .cloned()
+            .collect::<Vec<_>>();
+        let identity = configuration
+            .type_paths(&ty, &spelled, name)
+            .into_iter()
+            .find_map(|at| {
+                self.registry
+                    .type_(&rawr_runtime::host::path::public(&at))?
+                    .identity()
+                    .imported()
+                    .copied()
+            })?;
+        let joins = self.registry.imported_type_name(&identity)?;
+        if rawr_resolve::miss::verbose() {
+            eprintln!(
+                "rawr: `{}`, which no facade holds, gives {joins} at its own type parameters: \
+                 the type joins before the function",
+                path.join("::")
+            );
+        }
+        Some(joins)
+    }
+
     /// Whether the build holds `item`, a member of an inherent impl the
     /// program names at `path`, where an ancestor of its owner's module
     /// re-exports the owner (`Configuration::type_paths`), as iced_core's
@@ -668,6 +721,14 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             return None;
         }
         self.declaration(&item, &path)
+    }
+
+    fn result_types(&self, path: &str) -> Vec<ImmutableString> {
+        if self.pieces.is_none() {
+            return Vec::new();
+        }
+        let path = path.split("::").map(String::from).collect::<Vec<_>>();
+        self.result_type(&path).into_iter().collect()
     }
 
     fn appends(&self) -> bool {
@@ -1532,6 +1593,108 @@ fn signature_paths(text: &str, bytes: std::ops::Range<usize>) -> Vec<Vec<String>
         .find(|(token, at)| bytes.contains(at) && *token == Token::Punct(b'{'))
         .map_or(bytes.end, |(_, at)| *at);
     type_paths(&tokens, std::slice::from_ref(&(bytes.start..end)))
+}
+
+/// The path the function at `bytes` of `text` writes its result's type at,
+/// as `Container` in `fn container<'a, W, Theme>(content: W) ->
+/// Container<'a, W, Theme>`, where the result's type arguments name one of
+/// the function's own type parameters, so its instance is the call's.
+/// `None` for a function with no result, a result that isn't a path (`impl
+/// Trait`, a reference, a tuple), or one at no parameter of the function.
+fn written_result(text: &str, bytes: std::ops::Range<usize>) -> Option<Vec<String>> {
+    use rawr_resolve::project::polyglot::Token;
+    // A lifetime's name is no type parameter: the tokens drop its quote.
+    let tokens = rawr_resolve::project::polyglot::placed(text)
+        .into_iter()
+        .filter(|(_, at)| bytes.contains(at) && !text[..*at].ends_with('\''))
+        .map(|(token, _)| token)
+        .collect::<Vec<_>>();
+    let mut index = tokens
+        .iter()
+        .position(|token| matches!(token, Token::Ident("fn", _)))?
+        + 2;
+    // The function's own type parameters: each name after `<` or `,` at
+    // the generics' top level.
+    let mut parameters = BTreeSet::new();
+    if tokens.get(index) == Some(&Token::Punct(b'<')) {
+        let mut depth = 0_usize;
+        let mut starts = true;
+        while let Some(token) = tokens.get(index) {
+            match token {
+                Token::Punct(b'<') => {
+                    depth += 1;
+                    starts = depth == 1;
+                }
+                Token::Punct(b'>') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Token::Punct(b',') if depth == 1 => starts = true,
+                Token::Ident("const", _) if starts => {}
+                Token::Ident(name, _) if starts => {
+                    parameters.insert(*name);
+                    starts = false;
+                }
+                _ => starts = false,
+            }
+            index += 1;
+        }
+    }
+    // The result follows the `->` at the top level of the signature, past
+    // its parameters, whose closures' bounds write arrows of their own.
+    let mut depth = 0_usize;
+    let arrow = loop {
+        match (tokens.get(index)?, tokens.get(index + 1)) {
+            (Token::Punct(b'-'), Some(Token::Punct(b'>'))) if depth == 0 => break index + 2,
+            (Token::Punct(b'-'), Some(Token::Punct(b'>'))) => index += 1,
+            (Token::Punct(b'(' | b'[' | b'<'), _) => depth += 1,
+            (Token::Punct(b')' | b']' | b'>'), _) => depth = depth.saturating_sub(1),
+            (Token::Punct(b'{' | b';'), _) | (Token::Ident("where", _), _) if depth == 0 => {
+                return None;
+            }
+            _ => {}
+        }
+        index += 1;
+    };
+    let mut index = arrow;
+    let Some(Token::Ident(first, _)) = tokens.get(index) else {
+        return None;
+    };
+    if matches!(*first, "impl" | "dyn") {
+        return None;
+    }
+    let mut path = vec![(*first).to_owned()];
+    index += 1;
+    while let (Some(Token::Punct(b':')), Some(Token::Punct(b':')), Some(Token::Ident(next, _))) = (
+        tokens.get(index),
+        tokens.get(index + 1),
+        tokens.get(index + 2),
+    ) {
+        path.push((*next).to_owned());
+        index += 3;
+    }
+    if tokens.get(index) != Some(&Token::Punct(b'<')) {
+        return None;
+    }
+    let mut depth = 0_usize;
+    let mut generic = false;
+    while let Some(token) = tokens.get(index) {
+        match token {
+            Token::Punct(b'<') => depth += 1,
+            Token::Punct(b'>') => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            Token::Ident(name, _) => generic |= parameters.contains(name),
+            _ => {}
+        }
+        index += 1;
+    }
+    generic.then_some(path)
 }
 
 /// Each of `called`, the program's paths to the crate functions its own

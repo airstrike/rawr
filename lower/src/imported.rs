@@ -2401,6 +2401,19 @@ pub trait Sourcing {
         None
     }
 
+    /// The crate type the crate function at `path`, one no facade holds,
+    /// writes as its result at its own type parameters, by its path, where
+    /// it has a source form and the build holds it natively at other
+    /// instances: it joins before the function's piece, so the piece's
+    /// signature and body name the same type (D1187.5, D1188.2). No round
+    /// knows the call's instance before the piece's declaration types the
+    /// call, so the type joins whatever the instance. Empty when the
+    /// result is no such type.
+    fn result_types(&self, path: &str) -> Vec<ImmutableString> {
+        let _ = path;
+        Vec::new()
+    }
+
     /// Whether a reveal may append the pieces the compile needs
     /// ([`Self::piece`]).
     fn appends(&self) -> bool {
@@ -2721,6 +2734,10 @@ impl<'s> Deciding<'s> {
                     added = true;
                 }
                 None => {
+                    // The type its result first uses joins before it
+                    // (`Sourcing::result_types`).
+                    self.needs
+                        .extend(self.sourcing.result_types(path).into_iter().map(Need::Type));
                     self.needs.insert(Need::Path(path.clone()));
                 }
             }
@@ -2803,6 +2820,13 @@ impl<'s> Deciding<'s> {
             .into_iter()
             .filter(|need| !needs.contains(need))
             .collect();
+        // A batched function's result type joins before it, as a round's
+        // does: the round appends its needs' pieces first, types first.
+        for need in &*batched {
+            if let Need::Path(path) = need {
+                needs.extend(sourcing.result_types(path).into_iter().map(Need::Type));
+            }
+        }
     }
 }
 
