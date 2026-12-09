@@ -45,8 +45,9 @@ impl<B: rawr_import_model::surface::Runner> super::GenerationRequestKey<B> {
     ///
     /// The request's sources can't be rendered.
     pub fn render(&self, generator: super::Generator<B>) -> Result<RenderedAhead, request::Error> {
-        let rows = table(self, generator)?;
-        let product = rendered(self, generator, &rows)?;
+        let facade = super::facade::Facade::default();
+        let rows = table(self, generator, &facade)?;
+        let product = rendered(self, generator, &rows, &facade)?;
         Ok(RenderedAhead {
             key: self.rendering_key(),
             rows,
@@ -152,10 +153,12 @@ pub struct RenderedAhead {
 
 /// Where a generation's rows and rendering come from: `generator`, or what
 /// was rendered ahead for the same rendering key, which one rendering
-/// takes.
+/// takes. Its rows and its rendering read one decoding of the request's
+/// facade plan (`facade`).
 struct Sources<B: rawr_import_model::surface::Runner> {
     generator: super::Generator<B>,
     ahead: std::cell::RefCell<Option<RenderedAhead>>,
+    facade: super::facade::Facade,
 }
 
 impl<B: rawr_import_model::surface::Runner> Sources<B> {
@@ -163,6 +166,7 @@ impl<B: rawr_import_model::surface::Runner> Sources<B> {
         Self {
             generator,
             ahead: std::cell::RefCell::new(ahead),
+            facade: super::facade::Facade::default(),
         }
     }
 
@@ -183,7 +187,7 @@ impl<B: rawr_import_model::surface::Runner> Sources<B> {
         {
             return Ok(ahead.rows.clone());
         }
-        table(key, self.generator)
+        table(key, self.generator, &self.facade)
     }
 
     /// What was rendered ahead for `key`, taken.
@@ -201,7 +205,7 @@ impl<B: rawr_import_model::surface::Runner> Sources<B> {
     ) -> Result<overlay::Product, request::Error> {
         match self.take(key) {
             Some(product) => Ok(product),
-            None => rendered(key, self.generator, rows),
+            None => rendered(key, self.generator, rows, &self.facade),
         }
     }
 
@@ -212,7 +216,7 @@ impl<B: rawr_import_model::surface::Runner> Sources<B> {
     ) -> Result<overlay::Product, node::Error> {
         match self.take(key) {
             Some(product) => Ok(product),
-            None => render(key, self.generator, rows),
+            None => render(key, self.generator, rows, &self.facade),
         }
     }
 }
@@ -222,8 +226,9 @@ impl<B: rawr_import_model::surface::Runner> Sources<B> {
 fn table<B: rawr_import_model::surface::Runner>(
     key: &super::GenerationRequestKey<B>,
     generator: super::Generator<B>,
+    facade: &super::facade::Facade,
 ) -> Result<Box<[rawr_import_model::runner::manifest::Entry]>, request::Error> {
-    let rows = generator.entries(&key.request)?;
+    let rows = generator.entries(&super::Tabling::new(&key.request, facade))?;
     let plans = key.request.plans();
     if rows.len() < plans.len()
         || plans
@@ -237,17 +242,24 @@ fn table<B: rawr_import_model::surface::Runner>(
 }
 
 /// `generator`'s rendering of `key`, sealed into an overlay's product with
-/// `rows`: the harness it renders from is read and checked here.
+/// `rows`: the harness it renders from is read and checked here, and
+/// `facade` is the plan `rows` read.
 fn rendered<B: rawr_import_model::surface::Runner>(
     key: &super::GenerationRequestKey<B>,
     generator: super::Generator<B>,
     rows: &[rawr_import_model::runner::manifest::Entry],
+    facade: &super::facade::Facade,
 ) -> Result<overlay::Product, request::Error> {
     let harness = key
         .native
         .runner_harness(key.request.allocation().limits().1)?;
     let paths = key.native.runner_path_packages();
-    let rendering = super::Rendering::new(&key.request, &harness, &paths, key.profile.value());
+    let rendering = super::Rendering::new(
+        super::Tabling::new(&key.request, facade),
+        &harness,
+        &paths,
+        key.profile.value(),
+    );
     overlay::Product::seal(generator.render(&rendering)?, rows)
 }
 
@@ -390,13 +402,14 @@ fn render<B: rawr_import_model::surface::Runner>(
     key: &super::GenerationRequestKey<B>,
     generator: super::Generator<B>,
     rows: &[manifest::Entry],
+    facade: &super::facade::Facade,
 ) -> Result<overlay::Product, node::Error> {
     // Under `RAWR_VERBOSE`, that no kept overlay had these sources
     // (#2698).
     if crate::progress::verbose() {
         crate::process::say("rawr-import: no kept overlay; rendering the runner's sources");
     }
-    rendered(key, generator, rows)
+    rendered(key, generator, rows, facade)
         .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
 }
 

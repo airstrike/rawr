@@ -217,7 +217,7 @@ pub struct Facade {
     /// The modules a runner reaches through another of the root's paths,
     /// as iced_renderer's `pub use iced_wgpu as wgpu;` reaches iced_wgpu:
     /// each path, relative to the root, and the path it re-exports, in
-    /// path order. Only a runner's plan has them (`Plan::runner_bytes`),
+    /// path order. Only a runner's plan has them (`Plan::runner`),
     /// which holds the types and items below each such path once, below
     /// the path it re-exports.
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
@@ -1851,39 +1851,36 @@ impl Plan {
     /// operation sites serve generation, so a runner never decodes them or
     /// rehashes their selectors. A module a facade reaches at several
     /// paths is held at one of them, which the others re-export
-    /// (`reexport::Runner`).
-    pub(crate) fn runner_bytes(&self) -> Result<Vec<u8>, super::Error> {
-        #[derive(Serialize)]
-        struct Runner<'a> {
-            schema: u32,
-            aliases: &'a [AliasSite],
-            sources: &'a [ProjectionSourceSite],
-            abis: &'a [AbiSite],
-            operations: &'a [OperationSite],
-            facades: Vec<reexport::Runner<'a>>,
-        }
-        serde_json::to_vec(&Runner {
+    /// (`Facade::runner`). It is checked as a decoded plan is.
+    fn runner(&self) -> Result<Self, super::Error> {
+        let plan = Self {
             schema: self.schema,
-            aliases: &[],
-            sources: &[],
-            abis: &[],
-            operations: &[],
+            aliases: Box::default(),
+            sources: Box::default(),
+            abis: Box::default(),
+            operations: Box::default(),
             facades: self
                 .facades
                 .iter()
-                .map(reexport::Runner::new)
+                .map(Facade::runner)
                 .collect::<Result<_, _>>()
                 .map_err(|_| super::Error::Encoding)?,
-        })
-        .map_err(|_| super::Error::Encoding)
+        };
+        plan.validate()?;
+        Ok(plan)
+    }
+
+    /// [`Plan::runner`]'s plan as JSON.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(crate) fn runner_bytes(&self) -> Result<Vec<u8>, super::Error> {
+        serde_json::to_vec(&self.runner()?).map_err(|_| super::Error::Encoding)
     }
 
     /// The image a generated runner embeds ([`image::Image`]): the
-    /// runner's plan ([`Plan::runner_bytes`]), with every table its
-    /// registry searches sorted and indexed, so a runner reads it where it
-    /// lies.
+    /// runner's plan ([`Plan::runner`]), with every table its registry
+    /// searches sorted and indexed, so a runner reads it where it lies.
     pub fn runner_image(&self) -> Result<Vec<u8>, super::Error> {
-        image::write(&Self::decode(&self.runner_bytes()?)?)
+        image::write(&self.runner()?)
     }
 
     /// Decode one generated plan under the active importer bounds.
@@ -2296,6 +2293,16 @@ pub(crate) fn runner_native_fixture() -> Box<[u8]> {
 /// `pub use wgpu;` and a macro's `$crate` reach a crate.
 #[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn runner_reexported_fixture() -> Box<[u8]> {
+    reexported_plan()
+        .runner_bytes()
+        .expect("the re-exported fixture encodes")
+        .into_boxed_slice()
+}
+
+/// The full plan of [`runner_reexported_fixture`], before a runner holds
+/// each module once.
+#[cfg(any(test, feature = "test-fixtures"))]
+fn reexported_plan() -> Plan {
     let mut plan = Plan::decode(&runner_native_fixture()).expect("the runner fixture decodes");
     let native = &mut plan.facades[0];
     let modules = [
@@ -2322,9 +2329,7 @@ pub(crate) fn runner_reexported_fixture() -> Box<[u8]> {
     native.traits = Box::from(["renderer".into(), "renderer::wgpu".into(), "wgpu".into()]);
     plan.validate()
         .expect("the re-exported fixture is canonical");
-    plan.runner_bytes()
-        .expect("the re-exported fixture encodes")
-        .into_boxed_slice()
+    plan
 }
 
 /// The runner fixture with `Source` declared by `target`, so `native`'s
@@ -3750,15 +3755,6 @@ mod table {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         write(entries.iter(), serializer)
-    }
-
-    /// [`serialize`] of the entries a runner's plan keeps
-    /// (`reexport::Runner`).
-    pub(super) fn serialize_kept<E: Entry, S: Serializer>(
-        entries: &[&E],
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        write(entries.iter().copied(), serializer)
     }
 
     fn write<'entry, E: Entry + 'entry, S: Serializer>(

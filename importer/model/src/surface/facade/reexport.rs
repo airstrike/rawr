@@ -7,49 +7,18 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-use super::{table, Facade, ImplHeader, Item, Macro, TraitHeader, TypeAlias, TypeDefinition};
+use super::Facade;
 use rawr_import_vocabulary::api::ledger::CRATE_SEGMENT;
 
-/// A facade as a runner's plan writes it: the types, items and named
-/// modules below a re-exported module are left to the module it
-/// re-exports, and a re-exported variant names its enum there. It reads
-/// back as a [`Facade`] with its `reexports`.
-#[derive(Serialize)]
-pub(super) struct Runner<'facade> {
-    root: &'facade str,
-    #[serde(serialize_with = "table::serialize_kept")]
-    types: Vec<&'facade TypeDefinition>,
-    #[serde(serialize_with = "table::serialize_kept")]
-    items: Vec<&'facade Item>,
-    traits: Vec<&'facade str>,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    builtins: &'facade [(Box<str>, Box<str>)],
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    variants: Vec<(&'facade str, Cow<'facade, str>)>,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    type_aliases: &'facade [TypeAlias],
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    macros: &'facade [Macro],
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    derives: &'facade [Box<str>],
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    trait_headers: &'facade [TraitHeader],
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    impls: &'facade [ImplHeader],
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    std_reexports: &'facade [(Box<str>, Box<str>)],
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    reexports: Vec<(&'facade str, &'facade str)>,
-}
-
-impl<'facade> Runner<'facade> {
-    /// `facade` with each module it reaches at more than one path held at
-    /// one of them.
-    pub(super) fn new(facade: &'facade Facade) -> Result<Self, serde_json::Error> {
-        let reexports = reexports(facade)?;
+impl Facade {
+    /// This facade as a runner's plan holds it: the types, items and named
+    /// modules below a re-exported module are left to the module it
+    /// re-exports, a re-exported variant names its enum there, and the
+    /// re-exports are its `reexports`.
+    pub(super) fn runner(&self) -> Result<Self, serde_json::Error> {
+        let reexports = reexports(self)?;
         let below = |path: &str| {
             path.match_indices("::").any(|(end, _)| {
                 reexports
@@ -58,32 +27,41 @@ impl<'facade> Runner<'facade> {
             })
         };
         Ok(Self {
-            root: &facade.root,
-            types: facade.types.iter().filter(|ty| !below(&ty.path)).collect(),
-            items: facade
+            root: self.root.clone(),
+            types: self
+                .types
+                .iter()
+                .filter(|ty| !below(&ty.path))
+                .cloned()
+                .collect(),
+            items: self
                 .items
                 .iter()
                 .filter(|item| !below(&item.path))
+                .cloned()
                 .collect(),
-            traits: facade
+            traits: self
                 .traits
                 .iter()
-                .map(AsRef::as_ref)
                 .filter(|path| !below(path))
+                .cloned()
                 .collect(),
-            builtins: &facade.builtins,
-            variants: facade
+            builtins: self.builtins.clone(),
+            variants: self
                 .variants
                 .iter()
-                .map(|(path, variant)| (path.as_ref(), through(&reexports, variant)))
+                .map(|(path, variant)| (path.clone(), through(&reexports, variant).into()))
                 .collect(),
-            type_aliases: &facade.type_aliases,
-            macros: &facade.macros,
-            derives: &facade.derives,
-            trait_headers: &facade.trait_headers,
-            impls: &facade.impls,
-            std_reexports: &facade.std_reexports,
-            reexports,
+            type_aliases: self.type_aliases.clone(),
+            macros: self.macros.clone(),
+            derives: self.derives.clone(),
+            trait_headers: self.trait_headers.clone(),
+            impls: self.impls.clone(),
+            std_reexports: self.std_reexports.clone(),
+            reexports: reexports
+                .iter()
+                .map(|&(path, module)| (path.into(), module.into()))
+                .collect(),
         })
     }
 }
@@ -255,7 +233,7 @@ fn within(path: &str, module: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
 }
 
-/// Whether `reexports` is as [`Runner`] writes it: in path order, and no
+/// Whether `reexports` is as [`Facade::runner`] makes them: in path order, and no
 /// module one names lies below a re-exported path, so a path through them
 /// is rebased in finitely many steps.
 pub(super) fn canonical(reexports: &[(Box<str>, Box<str>)]) -> bool {
@@ -304,6 +282,25 @@ mod tests {
         );
         let full = Plan::decode(&super::super::runner_native_fixture()).unwrap();
         assert!(full.facades().all(|facade| facade.reexports().len() == 0));
+    }
+
+    /// A runner's image made from the plan directly is the image of its
+    /// plan written as JSON and read back.
+    #[test]
+    fn a_runner_image_is_the_image_of_its_plan_read_back() {
+        let plans = [
+            super::super::reexported_plan(),
+            Plan::decode(&super::super::runner_native_fixture()).unwrap(),
+            Plan::decode(&super::super::runner_foreign_fixture()).unwrap(),
+            Plan::decode(&super::super::iced_semantic_fixture()).unwrap(),
+        ];
+        for plan in plans {
+            let read = Plan::decode(&plan.runner_bytes().unwrap()).unwrap();
+            assert_eq!(
+                plan.runner_image().unwrap(),
+                super::super::image::write(&read).unwrap()
+            );
+        }
     }
 
     /// A re-export that names a module below another re-exported path

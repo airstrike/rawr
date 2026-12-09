@@ -8710,21 +8710,15 @@ pub const fn generator<B: rawr_import_model::surface::Runner>() -> rawr_import::
 /// The runner table's rows for `request`: each plan's, in the plans'
 /// order, then each variant's matchers, each field's store and its lenders.
 fn entries<B: rawr_import_model::surface::Runner>(
-    request: &rawr_import_model::surface::Request<B>,
+    tabling: &rawr_import::bridge::Tabling<'_, B>,
 ) -> Result<Box<[rawr_import_model::runner::manifest::Entry]>, request::Error> {
-    let plans = request.plans();
+    let plans = tabling.request().plans();
     let signatures = Signatures::of(plans)?;
     // Which fields have a store reads their types' paths, as the source's
     // rendering did, so the entries name the adapters it wrote: a field of
     // a `Vec` of crate values, as a `Scene { cubes: Vec<Cube> }` (#1932).
-    let facade = request
-        .facade_plan()
-        .map(|bytes| {
-            rawr_import_model::surface::facade::Plan::decode(bytes)
-                .map_err(|_| request::drift("generated profile bindings plan"))
-        })
-        .transpose()?;
-    let _type_paths = TypePaths::install(facade.as_ref());
+    let facade = tabling.facade()?;
+    let _type_paths = TypePaths::install(facade);
     let mut entries = Vec::new();
     entries
         .try_reserve_exact(plans.len())
@@ -8793,7 +8787,7 @@ fn render<B: rawr_import_model::surface::Runner>(
         request.fingerprint(),
         rendering.profile(),
         request.compile_snapshot(),
-        request.facade_plan(),
+        rendering.facade()?,
         (
             rendering.manifest(),
             &locked,
@@ -9343,22 +9337,16 @@ fn render_source(
     surface: rawr_import_model::surface::Fingerprint,
     profile: &rawr_import_model::profile::Proof,
     compile_snapshot: bool,
-    facade_plan: Option<&[u8]>,
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
     (manifest, lock, paths, hidden): Harness<'_>,
     sources: &mut Vec<(Box<str>, Vec<u8>)>,
     spans: &mut Vec<(EntryIdentity, Box<str>, std::ops::Range<u32>)>,
 ) -> Result<Members, request::Error> {
     let mut main = Vec::new();
     let output = &mut main;
-    if !profile.projections().is_empty() && facade_plan.is_none() {
+    if !profile.projections().is_empty() && facade.is_none() {
         return Err(request::drift("generated profile bindings plan"));
     }
-    let facade = facade_plan
-        .map(|bytes| {
-            rawr_import_model::surface::facade::Plan::decode(bytes)
-                .map_err(|_| request::drift("generated profile bindings plan"))
-        })
-        .transpose()?;
     output
         .write_all(RUNTIME_IMPORTS)
         .map_err(request::unwritable)?;
@@ -9414,7 +9402,7 @@ fn render_source(
     .map_err(request::unwritable)?;
     // Each trait the program names is in scope for every adapter, so a
     // method it provides resolves as it does in the program.
-    let _type_paths = TypePaths::install(facade.as_ref());
+    let _type_paths = TypePaths::install(facade);
     // Every adapter asks the cohort's opaque facts, which read the opaque
     // types installed above; they are found once.
     let _opaques = opaques::index(plans);
@@ -9448,7 +9436,7 @@ fn render_source(
     for ty in &boxed {
         declare_ops(plans, ty)?;
     }
-    if let Some(plan) = &facade {
+    if let Some(plan) = facade {
         for facade in plan.facades() {
             // A macro's `$crate` path to a trait names the crate that
             // defines it, which the runner depends on as Rust's `$crate`
@@ -9545,7 +9533,7 @@ fn render_source(
         write!(output, "{krate:?}, ").map_err(request::unwritable)?;
     }
     output.write_all(b"];\n").map_err(request::unwritable)?;
-    let embedded = match &facade {
+    let embedded = match facade {
         Some(plan) => plan.runner_image().map_err(request::unwritable)?,
         None => Vec::new(),
     };
@@ -9564,7 +9552,7 @@ fn render_source(
     output
         .write_all(profile_source)
         .map_err(request::unwritable)?;
-    render_profile_projection_bindings(profile, facade.as_ref(), output)?;
+    render_profile_projection_bindings(profile, facade, output)?;
     // Each root's crate and its modules, each module's plans in order.
     let mut units = Units::new();
     for (index, plan) in plans.iter().enumerate() {
@@ -9582,7 +9570,7 @@ fn render_source(
     output
         .write_all(SURFACE_SOURCE)
         .map_err(request::unwritable)?;
-    render_imported_defaults(facade.as_ref(), output)?;
+    render_imported_defaults(facade, output)?;
     let structural_at = output.len();
     output
         .write_all(b"static STRUCTURAL_ROWS: &[RawrRow] = &[\n")
@@ -9594,7 +9582,7 @@ fn render_source(
     for (plan, signature) in plans
         .iter()
         .zip(signatures.iter())
-        .filter(|_| facade_plan.is_some())
+        .filter(|_| facade.is_some())
     {
         let Some(kind) = structural_kind(plan) else {
             continue;
@@ -9699,7 +9687,7 @@ fn render_source(
             for index in indices {
                 let plan = &plans[*index];
                 let body = &mut rendered[*index].body;
-                render_adapter(plan, plans, profile, facade.as_ref(), body)?;
+                render_adapter(plan, plans, profile, facade, body)?;
                 for matcher in matchers(plan) {
                     match made_entry(plan, Made::Variant(Some(matcher)), plans)? {
                         Some((key, index)) => {
@@ -9726,7 +9714,7 @@ fn render_source(
     // The impls name the proxies of their owners, and the families and
     // names the proxies take (`family::named`), so they come first.
     let mut impls = Vec::new();
-    render_impls(plans, profile, facade.as_ref(), &mut impls)?;
+    render_impls(plans, profile, facade, &mut impls)?;
     object::render_stand_ins(&mut impls);
     place::render_policies(&mut impls);
     let registrations = place::registrations();

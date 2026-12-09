@@ -760,9 +760,13 @@ mod tests {
             .expect("fixture harness reads");
         let paths = native.runner_path_packages();
         let render = |request: &rawr_import_model::surface::Request<Effectful<'_>>| {
+            let facade = crate::bridge::facade::Facade::default();
             crate::bridge::fixture_generator(GENERATOR)
                 .render(&crate::bridge::Rendering::new(
-                    request, &harness, &paths, &profile,
+                    crate::bridge::Tabling::new(request, &facade),
+                    &harness,
+                    &paths,
+                    &profile,
                 ))
                 .map(crate::bridge::Rendered::into_parts)
         };

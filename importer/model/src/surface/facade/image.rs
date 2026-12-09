@@ -147,7 +147,7 @@ impl<'bytes> Image<'bytes> {
 }
 
 /// Write a runner's plan as its image: `plan` is the runner's own, with
-/// each re-exported module held once ([`super::Plan::runner_bytes`]).
+/// each re-exported module held once (`Plan::runner`).
 pub(super) fn write(plan: &super::Plan) -> Result<Vec<u8>, super::super::Error> {
     write::image(plan)
 }

@@ -6,7 +6,7 @@ use rawr_import_model::runner::manifest::Entry;
 use rawr_import_model::surface;
 
 /// A generator's function from a request to its runner table's rows.
-type Entries<B> = fn(&surface::Request<B>) -> Result<Box<[Entry]>, request::Error>;
+type Entries<B> = fn(&Tabling<'_, B>) -> Result<Box<[Entry]>, request::Error>;
 
 /// A generator's function from a rendering request to the runner's files.
 type Render<B> = fn(&Rendering<'_, B>) -> Result<Rendered, request::Error>;
@@ -59,12 +59,9 @@ impl<B> Generator<B> {
         self.version
     }
 
-    /// The runner table's rows for `request`.
-    pub(crate) fn entries(
-        &self,
-        request: &surface::Request<B>,
-    ) -> Result<Box<[Entry]>, request::Error> {
-        (self.entries)(request)
+    /// The runner table's rows for `tabling`.
+    pub(crate) fn entries(&self, tabling: &Tabling<'_, B>) -> Result<Box<[Entry]>, request::Error> {
+        (self.entries)(tabling)
     }
 
     /// The runner files for `rendering`.
@@ -73,26 +70,60 @@ impl<B> Generator<B> {
     }
 }
 
+/// What a generator gives one request's runner table rows from, borrowed:
+/// the request and its facade plan, which the generation decodes once.
+pub struct Tabling<'a, B> {
+    request: &'a surface::Request<B>,
+    facade: &'a super::facade::Facade,
+}
+
+impl<'a, B: surface::Runner> Tabling<'a, B> {
+    pub(crate) const fn new(
+        request: &'a surface::Request<B>,
+        facade: &'a super::facade::Facade,
+    ) -> Self {
+        Self { request, facade }
+    }
+
+    /// The request the rows are for.
+    #[must_use]
+    pub const fn request(&self) -> &'a surface::Request<B> {
+        self.request
+    }
+
+    /// The request's facade plan, decoded once for the generation.
+    ///
+    /// # Errors
+    ///
+    /// As [`super::facade::Facade::plan`].
+    pub fn facade(&self) -> Result<Option<&'a surface::facade::Plan>, request::Error> {
+        self.facade.plan(self.request)
+    }
+}
+
 /// What a generator renders one request's runner from, borrowed: the
-/// request, the runner harness's manifest and lock the pipeline read and
-/// checked, the path packages a runner may name, and the profile proof.
+/// request and its facade plan, the runner harness's manifest and lock the
+/// pipeline read and checked, the path packages a runner may name, and the
+/// profile proof.
 pub struct Rendering<'a, B> {
     request: &'a surface::Request<B>,
+    facade: &'a super::facade::Facade,
     manifest: &'a [u8],
     lock: &'a [u8],
     path_packages: &'a [(String, String)],
     profile: &'a rawr_import_model::profile::Proof,
 }
 
-impl<'a, B> Rendering<'a, B> {
+impl<'a, B: surface::Runner> Rendering<'a, B> {
     pub(crate) fn new(
-        request: &'a surface::Request<B>,
+        tabling: Tabling<'a, B>,
         harness: &'a crate::input::proof::Harness,
         path_packages: &'a [(String, String)],
         profile: &'a rawr_import_model::profile::Proof,
     ) -> Self {
         Self {
-            request,
+            request: tabling.request,
+            facade: tabling.facade,
             manifest: harness.manifest(),
             lock: harness.lock(),
             path_packages,
@@ -104,6 +135,16 @@ impl<'a, B> Rendering<'a, B> {
     #[must_use]
     pub const fn request(&self) -> &'a surface::Request<B> {
         self.request
+    }
+
+    /// The request's facade plan, decoded once for the generation: the
+    /// one its rows read.
+    ///
+    /// # Errors
+    ///
+    /// As [`super::facade::Facade::plan`].
+    pub fn facade(&self) -> Result<Option<&'a surface::facade::Plan>, request::Error> {
+        self.facade.plan(self.request)
     }
 
     /// The runner harness's `Cargo.toml`.
@@ -170,10 +211,11 @@ pub const fn fixture_generator<B: rawr_import_model::surface::Runner>(
 /// [`fixture_generator`]'s rows: each plan's, with no signature and no
 /// arguments.
 #[cfg(feature = "test-fixtures")]
-fn fixture_entries<B>(
-    request: &rawr_import_model::surface::Request<B>,
+fn fixture_entries<B: rawr_import_model::surface::Runner>(
+    tabling: &Tabling<'_, B>,
 ) -> Result<Box<[rawr_import_model::runner::manifest::Entry]>, request::Error> {
-    Ok(request
+    Ok(tabling
+        .request()
         .plans()
         .iter()
         .map(|plan| {

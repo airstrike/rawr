@@ -2,6 +2,7 @@
 //! runner is found under (`rawr_import_model::bridge`); the request here
 //! computes both and generates the runner.
 
+mod facade;
 mod generation;
 pub use generation::RenderedAhead;
 mod generator;
@@ -12,7 +13,7 @@ pub mod request;
 
 #[cfg(feature = "test-fixtures")]
 pub use generator::fixture_generator;
-pub use generator::{Generator, Rendered, Rendering};
+pub use generator::{Generator, Rendered, Rendering, Tabling};
 pub(crate) use key::request_schema;
 pub use key::{facade_item_path, semantic_digest, GenerationRequestKey};
 #[cfg(feature = "test-fixtures")]
