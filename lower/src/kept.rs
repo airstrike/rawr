@@ -895,6 +895,13 @@ pub struct Lowerings {
     /// How many sources this compiler's checks lowered rather than
     /// reusing what an earlier check found.
     checked: usize,
+    /// What each body's check found, by its key (`Checks::body_key`),
+    /// which a source checked again reuses for each body whose own text
+    /// and reads are as they were (#2736).
+    checked_bodies: BTreeMap<[u8; 32], BodyChecked>,
+    /// How many bodies this compiler's checks lowered rather than reusing
+    /// what an earlier check found of them.
+    bodies_checked: usize,
     /// Where a runner keeps them for the next runner (#1638).
     disk: Option<Disk>,
     /// What `disk` holds of each source this compiler's compiles reached,
@@ -957,6 +964,8 @@ impl Lowerings {
             checks: BTreeMap::new(),
             checks_disk: None,
             checked: 0,
+            checked_bodies: BTreeMap::new(),
+            bodies_checked: 0,
             disk: None,
             loaded: Loaded::default(),
             readings_read: BTreeMap::new(),
@@ -1078,6 +1087,12 @@ impl Lowerings {
     /// How many sources this compiler's checks lowered so far.
     pub fn checked(&self) -> usize {
         self.checked
+    }
+
+    /// How many bodies its checks lowered so far, rather than reusing what
+    /// an earlier check found of them (#2736).
+    pub fn bodies_checked(&self) -> usize {
+        self.bodies_checked
     }
 
     /// The kept expansion sources its compiles read since its owner last
@@ -2881,6 +2896,61 @@ pub(super) struct Checks<'e> {
     parts: std::cell::RefCell<BTreeMap<Box<str>, Parts>>,
     /// What this check's sources reused and missed.
     misses: Misses,
+    /// Each body's calls, which a body's key reads in place of its
+    /// source's (`Session::body_key`).
+    calls: Option<Calls>,
+    /// What the earlier checks found of each body, by its key.
+    earlier_bodies: BTreeMap<[u8; 32], BodyChecked>,
+    /// What this check found or reused of each body, by its key.
+    bodies: BTreeMap<[u8; 32], BodyChecked>,
+    /// The keys of the bodies this check lowered, whose files it writes.
+    bodies_made: BTreeSet<[u8; 32]>,
+    /// The identities of the sources this check reused whole, whose
+    /// bodies' findings stay for a later check that checks them again.
+    reused: BTreeSet<Box<str>>,
+    /// How many bodies this check lowered.
+    bodies_checked: usize,
+    /// What this check's bodies reused and missed.
+    body_misses: Misses,
+}
+
+/// What one body's check found (`imported`), under the key it was checked
+/// at (`Checks::body_key`): the crates' items it uses, the facades they
+/// depend on, what it did outside the program, the instances its calls
+/// looked up, and what the check reads of it beside its uses, so a source
+/// checked again reuses each body whose own text and reads are as they
+/// were (#2736).
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+pub(super) struct BodyChecked {
+    key: [u8; 32],
+    /// The identity of its source.
+    source: Box<str>,
+    pub(super) uses: Box<[ImportedUse]>,
+    pub(super) dependencies: BTreeSet<host::facade::Dependency>,
+    pub(super) outside: Outside,
+    /// Each instance its calls looked up, which its source's check keeps.
+    pub(super) bound: super::demand::BoundInstances,
+    /// The same, each with its digest as it read it: it is reused only
+    /// while each is the same (D1167.2).
+    looked: Box<[Looked]>,
+    /// Which source each id its uses hold named when it was kept.
+    origins: Origins,
+    /// Each declaration its names reached, with its digest.
+    reached: Lookups,
+    /// The method whose body runs only where native code lends, and the
+    /// item that lends it, when it is one.
+    pub(super) lending: Option<(rawr_runtime::item::Key, ImmutableString)>,
+    /// Each call of a program trait method it makes outside the trait.
+    pub(super) method_calls: Box<[(rawr_runtime::item::Key, Span)]>,
+}
+
+/// A body's check's key (`Checks::body_key`).
+pub(super) struct CheckedBodyKey {
+    digest: [u8; 32],
+    site: Site,
+    identity: Box<str>,
+    /// The identity of the body's source.
+    source: Box<str>,
 }
 
 impl<'e> Checks<'e> {
@@ -2900,6 +2970,8 @@ impl<'e> Checks<'e> {
             lowerings.disk.as_mut(),
         )?;
         let earlier = std::mem::take(&mut lowerings.checks);
+        let earlier_bodies = std::mem::take(&mut lowerings.checked_bodies);
+        let calls = Calls::new(&models.instances);
         Some(Self {
             engine,
             lowerings,
@@ -2910,7 +2982,155 @@ impl<'e> Checks<'e> {
             identities: Identities::new(program),
             parts: std::cell::RefCell::new(BTreeMap::new()),
             misses: Misses::new(Family::Check),
+            calls,
+            earlier_bodies,
+            bodies: BTreeMap::new(),
+            bodies_made: BTreeSet::new(),
+            reused: BTreeSet::new(),
+            bodies_checked: 0,
+            body_misses: Misses::new(Family::BodyCheck),
         })
+    }
+
+    /// The key `body` of `program`'s `source` is checked at, whose text is
+    /// `text`, in a source whose text but for its bodies' is `outline`:
+    /// what its source's key writes but for the other bodies' texts, as a
+    /// runner's lowering keys a body (`Session::body_key`). Its places are
+    /// where it is, as the uses it finds hold them, so a body another
+    /// body's edit moves by lines is checked again.
+    pub(super) fn body_key(
+        &self,
+        (program, source): (&Program, source::Id),
+        outline: &[u8; 32],
+        body: super::entry::Body<'_>,
+        text: &str,
+    ) -> CheckedBodyKey {
+        let item = body.key();
+        let site = body.span().map_or(Site::Source(source), |span| {
+            self.interface.site(source, span)
+        });
+        let outline = self.interface.outline(site).unwrap_or(*outline);
+        let identity = program.source().identity_at(source);
+        let parts = Parts::new()
+            .written(Input::Identity, |digest| framed(digest, identity))
+            .written(Input::Item, |digest| {
+                // A key's `Debug` can't fail to write.
+                framed(digest, &format!("{item:?}"));
+            })
+            .written(Input::Body, |digest| {
+                let mut written = Written(Sha256::new());
+                body.write_key(&mut written);
+                digest.update(written.0.finalize());
+                framed(digest, text);
+            })
+            .with(Input::Outline, outline);
+        let read = self.interface.lowering_at(site);
+        let parts = match (item, &self.calls) {
+            (Some(item), Some(calls)) => parts
+                .and(&read.without(Input::Calls))
+                .with(Input::BodyCalls, calls.of(item)),
+            _ => parts.and(&read),
+        };
+        CheckedBodyKey {
+            digest: parts.key(b"rawr.check.body/v1"),
+            site,
+            identity: format!("{item:?} in {identity}").into(),
+            source: self.identities.identity(source).into(),
+        }
+    }
+
+    /// What an earlier check found of a body under `key`, when each of its
+    /// reads reads the same: kept in memory, else in its key's file
+    /// (#2736). Its uses are rebased to this check's sources.
+    pub(super) fn reuse_body(
+        &mut self,
+        key: &CheckedBodyKey,
+        models: &Models,
+    ) -> Option<&BodyChecked> {
+        let earlier = self
+            .earlier_bodies
+            .remove(&key.digest)
+            .filter(|earlier| earlier.key == key.digest)
+            .or_else(|| {
+                let entry = disk::Entry {
+                    identity: &key.source,
+                    kind: disk::Kind::CheckedBody,
+                    key: &key.digest,
+                };
+                self.lowerings
+                    .disk
+                    .as_mut()?
+                    .read::<BodyChecked>(self.engine, entry)
+            });
+        let reached = self.interface.reached_at(key.site);
+        let input = match &earlier {
+            None => Some("nothing kept of it".to_owned()),
+            Some(earlier) if earlier.key != key.digest => Some("its key".to_owned()),
+            Some(earlier) if !self.instances.holds(&earlier.looked) => {
+                Some("an instance its calls look up".to_owned())
+            }
+            Some(earlier) if let Some(changed) = earlier.reached.changed(&reached) => Some(changed),
+            Some(earlier) if !earlier.outside.holds(models) => {
+                Some(earlier.outside.changed(models).to_owned())
+            }
+            Some(_) => None,
+        };
+        let rebase = earlier
+            .as_ref()
+            .and_then(|earlier| earlier.origins.onto(&self.identities, None));
+        let input = input.or_else(|| {
+            rebase
+                .is_none()
+                .then(|| "the source a use it found names".to_owned())
+        });
+        if let Some(input) = input {
+            self.body_misses.missed(&input, &key.identity);
+            return None;
+        }
+        let (mut earlier, rebase) = (earlier?, rebase?);
+        earlier.uses.rebase(&rebase);
+        earlier.origins.rebase(&rebase);
+        earlier.reached = reached;
+        self.body_misses.reused();
+        earlier.outside.name(&mut self.lowerings.named);
+        Some(self.bodies.entry(key.digest).or_insert(earlier))
+    }
+
+    /// Keep what the check of a body under `key` found, in memory and in
+    /// its key's file, which the disk's thread writes once the check is
+    /// done.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn keep_body(
+        &mut self,
+        key: CheckedBodyKey,
+        uses: &[ImportedUse],
+        dependencies: BTreeSet<host::facade::Dependency>,
+        outside: Outside,
+        bound: super::demand::BoundInstances,
+        lending: Option<(rawr_runtime::item::Key, ImmutableString)>,
+        method_calls: Box<[(rawr_runtime::item::Key, Span)]>,
+    ) {
+        self.bodies_checked += 1;
+        let checked = BodyChecked {
+            key: key.digest,
+            source: key.source,
+            uses: uses.to_vec().into_boxed_slice(),
+            dependencies,
+            outside,
+            looked: self.instances.looked(&bound),
+            bound,
+            origins: Origins::new(&self.identities, uses, []),
+            reached: self.interface.reached_at(key.site),
+            lending,
+            method_calls,
+        };
+        self.bodies_made.insert(key.digest);
+        self.bodies.insert(key.digest, checked);
+    }
+
+    /// Count a body this check lowered that no key keeps.
+    pub(super) fn count_body(&mut self) {
+        self.bodies_checked += 1;
     }
 
     /// The key `source` is checked at, whose bodies are `bodies`, in the
@@ -3008,6 +3228,7 @@ impl<'e> Checks<'e> {
         };
         self.misses.reused();
         earlier.outside.name(&mut self.lowerings.named);
+        self.reused.insert(name.clone());
         Some(self.kept.entry(name).or_insert(earlier))
     }
 
@@ -3051,6 +3272,9 @@ impl<'e> Checks<'e> {
     /// reuse is gone, and what its interfaces made is on disk.
     pub(super) fn succeeded(&mut self) {
         self.earlier.clear();
+        let reused = &self.reused;
+        self.earlier_bodies
+            .retain(|_, body| reused.contains(&body.source));
         store_interfaces(self.engine, self.lowerings);
     }
 }
@@ -3068,6 +3292,25 @@ impl Drop for Checks<'_> {
         let mut kept = std::mem::take(&mut self.earlier);
         kept.append(&mut self.kept);
         self.lowerings.checks = kept;
+        let mut bodies = std::mem::take(&mut self.earlier_bodies);
+        if let Some(disk) = self.lowerings.disk.as_mut() {
+            for digest in &self.bodies_made {
+                let Some(body) = self.bodies.get(digest) else {
+                    continue;
+                };
+                disk.keep_lookups(&body.reached);
+                let entry = disk::Entry {
+                    identity: &body.source,
+                    kind: disk::Kind::CheckedBody,
+                    key: digest,
+                };
+                disk.write_later(self.engine, entry, body.clone());
+            }
+        }
+        bodies.append(&mut self.bodies);
+        self.lowerings.checked_bodies = bodies;
+        self.lowerings.bodies_checked += self.bodies_checked;
+        self.body_misses.said();
     }
 }
 

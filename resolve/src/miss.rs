@@ -28,6 +28,8 @@ pub enum Family {
     Lowering,
     /// One body's lowering in a part lowered again (`Session::body_key`).
     Body,
+    /// One body's check in a source checked again (`Checks::body_key`).
+    BodyCheck,
     /// Reveal's reading of a body (`kept::Readings`).
     Reading,
     /// A demand read of a template at fixed types (`demand::read`).
@@ -44,6 +46,7 @@ impl fmt::Display for Family {
             Self::Check => "checks",
             Self::Lowering => "lowerings",
             Self::Body => "body lowerings",
+            Self::BodyCheck => "body checks",
             Self::Reading => "readings",
             Self::Demand => "demand reads",
             Self::Selection => "template selections",

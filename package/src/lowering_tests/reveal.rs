@@ -1427,18 +1427,70 @@ fn checked(
 /// many sources' bodies its reveal read again.
 fn launched(
     engine: &Engine,
-    (home, project): (&std::path::Path, &std::path::Path),
+    disks: (&std::path::Path, &std::path::Path),
     build: &str,
     snapshot: &crate::snapshot::Snapshot,
 ) -> (String, usize, usize) {
+    let (found, sources, read, _) = launched_bodies(engine, disks, build, snapshot);
+    (found, sources, read)
+}
+
+/// [`launched`], with how many bodies the check lowered again.
+fn launched_bodies(
+    engine: &Engine,
+    (home, project): (&std::path::Path, &std::path::Path),
+    build: &str,
+    snapshot: &crate::snapshot::Snapshot,
+) -> (String, usize, usize, usize) {
     let mut kept = rawr_lower::Lowerings::new();
     kept.store_checks(rawr_lower::Disk::new(home.to_path_buf(), build));
     kept.store(rawr_lower::Disk::new(project.to_path_buf(), build));
     let found = checked(engine, Some(&mut kept), snapshot);
-    let counts = (kept.checked(), kept.revealed());
+    let counts = (kept.checked(), kept.revealed(), kept.bodies_checked());
     // The disk's thread is done with each file once the compiler is gone.
     drop(kept);
-    (found, counts.0, counts.1)
+    (found, counts.0, counts.1, counts.2)
+}
+
+/// A check after a one-function edit in a file of several lowers again
+/// only the edited function's body: each other body of the file keeps what
+/// an earlier check found of it, in the same compiler and in a later
+/// launch's, and the check finds what a fresh check finds (#2736).
+#[test]
+fn a_check_after_a_one_function_edit_lowers_again_only_its_body() {
+    let directory =
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
+            .join(format!("rawr-checked-bodies-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let (home, project) = (directory.join("home"), directory.join("project"));
+    let disks = (home.as_path(), project.as_path());
+    let (_, _, _, first) = launched_bodies(&compiler(), disks, "a build", &snapshot(SCREEN));
+    assert!(first > 3, "every body: {first}");
+    let saved = snapshot(&SCREEN.replace("{ self.ticks }", "{ self.ticks * 1 }"));
+    let (found, sources, _, bodies) = launched_bodies(&compiler(), disks, "a build", &saved);
+    assert_eq!(found, checked(&compiler(), None, &saved));
+    assert_eq!(
+        (sources, bodies),
+        (1, 1),
+        "`ticks` alone, in a later launch"
+    );
+    let mut kept = rawr_lower::Lowerings::new();
+    let engine = compiler();
+    assert_eq!(
+        checked(&engine, Some(&mut kept), &snapshot(SCREEN)),
+        checked(&compiler(), None, &snapshot(SCREEN))
+    );
+    let before = kept.bodies_checked();
+    assert_eq!(
+        checked(&engine, Some(&mut kept), &saved),
+        checked(&compiler(), None, &saved)
+    );
+    assert_eq!(
+        kept.bodies_checked() - before,
+        1,
+        "`ticks` alone, in memory"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
 }
 
 /// An engine whose `native` crate's `echo` is another item than

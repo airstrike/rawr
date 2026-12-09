@@ -119,6 +119,9 @@ pub(super) enum Kind {
     /// The lowerings of a body under one key
     /// (`kept::Session::reuse_body`).
     Body,
+    /// What a check found of one body under its key
+    /// (`kept::Checks::reuse_body`, #2736).
+    CheckedBody,
     /// The declarations of one list of lookups, at its digest
     /// (`interface::Lookups`), one for the runner.
     Lookups,
@@ -394,6 +397,7 @@ impl Disk {
             Kind::Check => (".check", false),
             Kind::Bodies => (".body-lowerings", false),
             Kind::Body => (".body", true),
+            Kind::CheckedBody => (".check-body", true),
             Kind::Lookups => {
                 // A list's file is named for its digest alone.
                 let mut name = String::with_capacity(64);

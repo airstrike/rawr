@@ -92,6 +92,9 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
     // nothing among them, which a kept check is valid by (D1167.2).
     let mut looked =
         BTreeMap::<rawr_runtime::program::source::Id, super::demand::BoundInstances>::new();
+    // The text of each source checked again but for its bodies', which
+    // each body's key writes with its own text.
+    let mut outlines = BTreeMap::new();
     for checked in &bodies {
         let source = checked.source;
         if reused.contains(&source) {
@@ -114,11 +117,66 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
             reused.insert(source);
             continue;
         }
+        // A body whose own text and reads are as they were keeps what an
+        // earlier check found of it, in a source checked again (#2736).
+        let body_key = checks.as_ref().map(|checks| {
+            let outline = *outlines.entry(source).or_insert_with(|| {
+                super::entry::outline_of(
+                    program.source().text_at(source),
+                    bodies
+                        .iter()
+                        .filter(|other| other.source == source)
+                        .filter_map(|other| other.body.span())
+                        .collect(),
+                )
+            });
+            let text = checked.body.text(program);
+            checks.body_key((program, source), &outline, checked.body, &text)
+        });
+        if let (Some(checks), Some(body_key)) = (checks.as_mut(), &body_key)
+            && let Some(kept) = checks.reuse_body(body_key, &models)
+        {
+            kept.outside
+                .charge(allocation)
+                .map_err(rawr_resolve::ImportedFailure::Surface)?;
+            let kept_uses = kept.uses.iter().map(|used| ImportedUse {
+                source,
+                ..used.clone()
+            });
+            let entry = lowered_sources
+                .entry(source)
+                .or_insert_with(|| (Finding::default(), true));
+            entry.0.uses.extend(kept_uses.clone());
+            entry
+                .0
+                .dependencies
+                .extend(kept.dependencies.iter().cloned());
+            entry.0.charges.extend(kept.outside.charges.iter().copied());
+            entry.0.reads.extend(kept.outside.reads().iter().cloned());
+            uses.extend(kept_uses);
+            dependencies.extend(kept.dependencies.iter().cloned());
+            looked
+                .entry(source)
+                .or_default()
+                .extend(kept.bound.iter().cloned());
+            if let Some((method, item)) = &kept.lending {
+                lending
+                    .entry(method.clone())
+                    .or_insert_with(|| item.clone());
+            }
+            method_calls.extend(
+                kept.method_calls
+                    .iter()
+                    .map(|(callee, call)| (source, callee.clone(), *call)),
+            );
+            offset = uses.len();
+            continue;
+        }
         let before = uses.len();
         let mut found = BTreeSet::new();
         let mut charges = Vec::new();
         let mut reads = Vec::new();
-        let looked = looked.entry(source).or_default();
+        let mut bound = super::demand::BoundInstances::new();
         let mut lower = |recover: bool, failure: &mut Option<rawr_import_vocabulary::Error>| {
             let mut recording = kept::Recording {
                 inner: &mut *allocation,
@@ -138,14 +196,20 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
                     dependencies: &mut found,
                     reads: &mut reads,
                 },
-                looked,
+                &mut bound,
             );
             reads.extend(asking.end());
             charges.append(&mut recording.charges);
             lowered
         };
         let first = lower(false, &mut allocation_failure);
+        // Only a body that lowered with no miss keeps what it found.
+        let clean = first.0.is_ok() && first.1.is_empty();
         let (lowered, more) = again(first, || lower(true, &mut None));
+        looked
+            .entry(source)
+            .or_default()
+            .extend(bound.iter().cloned());
         // A function that binds a crate-source module's concrete item
         // binds nothing when rawr can't hold the item: nothing calls it,
         // and interpreted code that reaches the item fails at its call. A
@@ -178,6 +242,7 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
         let entry = lowered_sources
             .entry(source)
             .or_insert_with(|| (Finding::default(), true));
+        let outside = kept::Outside::new(charges.clone(), reads.clone());
         entry.0.charges.append(&mut charges);
         kept::name(&reads, &mut named);
         entry.0.reads.append(&mut reads);
@@ -185,12 +250,20 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
         let Some(lowered) = lowered else {
             entry.1 = false;
             dependencies.append(&mut found);
+            if let Some(checks) = checks.as_mut() {
+                checks.count_body();
+            }
             continue;
         };
-        if let (Some(item), Body::Method(definition)) = (&lowered.instances.lending, &checked.body)
-        {
+        let lends = match (&lowered.instances.lending, &checked.body) {
+            (Some(item), Body::Method(definition)) => {
+                Some((definition.key().clone(), item.clone()))
+            }
+            _ => None,
+        };
+        if let Some((method, item)) = &lends {
             lending
-                .entry(definition.key().clone())
+                .entry(method.clone())
                 .or_insert_with(|| item.clone());
         }
         method_calls.extend(
@@ -202,6 +275,20 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
         );
         for operation in &lowered.ops {
             found.extend(operation.dependencies());
+        }
+        if let Some(checks) = checks.as_mut() {
+            match body_key.filter(|_| clean) {
+                Some(key) => checks.keep_body(
+                    key,
+                    &uses[before..],
+                    found.clone(),
+                    outside,
+                    bound,
+                    lends,
+                    lowered.instances.method_calls.clone().into_boxed_slice(),
+                ),
+                None => checks.count_body(),
+            }
         }
         entry.0.uses.extend(uses[before..].iter().cloned());
         entry.0.dependencies.extend(found.iter().cloned());
