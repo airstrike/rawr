@@ -3283,6 +3283,13 @@ impl<'a> Parser<'a> {
         field.public() || self.models.crate_source()
     }
 
+    /// Whether the source being lowered may name `field`: with no crate
+    /// source, only a public one.
+    #[cfg(not(feature = "rust-import"))]
+    pub(super) const fn names_field(&self, field: &rawr_runtime::host::type_def::Field) -> bool {
+        field.public()
+    }
+
     /// `value.field` of an imported struct: a read, or, before `=`, the
     /// field's store (`store_imported_field`).
     #[cfg(feature = "rust-import")]
