@@ -19,6 +19,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - Upgrading rawr no longer leaves a project running crate code from source because an older rawr once needed to, which could make a correct program fail with a type mismatch such as `expected Subscription<_>, found Subscription<Message>`. (#2751)
 - A call to a method a crate type doesn't have no longer re-imports every dependency before reporting the error: rawr asks for far fewer paths, and only the crates whose saved tables fall short are probed again. (#2753)
 - rawr's terminal lines read like rustc and Cargo: `rawr: restarting: <reason>`, `rawr: rebuilding: <reason>`, `rawr: program exited, waiting for changes`, `rawr: reload failed, previous build still running`, `rawr: reloaded in 0.4s`. Degraded features print `warning:` lines, and usage errors end with `For more information, try `rawr --help`.` (#2756)
+- Errors, reload reasons and the CLI, MCP and DAP text say what is true in plain words and name what the program wrote: a refused reload says `` `X` changed its fields while values of it are still in use ``, an unsupported construct is named as Rust (`variant `V` has private fields`), and the private-type refusal is an `error:` with a `note:`. (#2757)
 
 ## 0.5.26 (2026-12-08)
 
