@@ -2206,6 +2206,12 @@ impl Bound<'_> {
         if !lifetimes.is_empty() && field.ty.contains('\'') {
             return;
         }
+        // A marker holds no value a body reads, and the generator writes
+        // core's `PhantomData` as rawr's `()`, which its store can't take.
+        let marker = field.ty.split('<').next().unwrap_or_default();
+        if marker.rsplit("::").next() == Some("PhantomData") {
+            return;
+        }
         let classed = arguments
             .iter()
             .filter(|(_, ty)| ty == CLASS)

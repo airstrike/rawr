@@ -170,6 +170,8 @@ fn calls(text: &str) -> impl Iterator<Item = &str> {
 /// and the field's or variant's name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Touch {
+    /// The generic body that touches it, as rustc's path writes it.
+    pub(crate) caller: String,
     pub(crate) kind: String,
     pub(crate) ty: String,
     pub(crate) arguments: Vec<String>,
@@ -183,13 +185,17 @@ pub(crate) fn touches(text: &str) -> BTreeSet<Touch> {
     let mut touched = BTreeSet::new();
     for line in text.lines() {
         let fields = line.split('\t').collect::<Vec<_>>();
-        let [marker, _, kind, ty, arguments, member] = fields[..] else {
+        let [marker, caller, kind, ty, arguments, member] = fields[..] else {
             continue;
         };
         if marker != rawr_import_model::record::TOUCH {
             continue;
         }
         touched.insert(Touch {
+            caller: caller
+                .split_once('@')
+                .map_or(caller, |(path, _)| path)
+                .to_owned(),
             kind: kind.to_owned(),
             ty: ty.split_once('@').map_or(ty, |(path, _)| path).to_owned(),
             arguments: top_level(arguments),
@@ -423,6 +429,15 @@ impl Walk<'_> {
     /// rustc writes it: `iced_core::layout::limits::{impl#0}::width`, of a
     /// package the walk reads.
     fn inherent_member<'p>(&self, callee: &'p str) -> Option<(ImplId, &'p str)> {
+        self.inherent_member_in(self.within.as_ref()?, callee)
+    }
+
+    /// [`Self::inherent_member`], of a package of `within`.
+    fn inherent_member_in<'p>(
+        &self,
+        within: &BTreeSet<usize>,
+        callee: &'p str,
+    ) -> Option<(ImplId, &'p str)> {
         let (path, rest) = callee.split_once("::{impl#")?;
         let (at, member) = rest.split_once("}::")?;
         if member.contains("::") {
@@ -432,7 +447,7 @@ impl Walk<'_> {
         let mut segments = path.split("::");
         let krate = segments.next()?;
         let module = segments.collect::<Vec<_>>();
-        let package = self.within.as_ref()?.iter().copied().find(|index| {
+        let package = within.iter().copied().find(|index| {
             self.crates
                 .graph()
                 .library(*index)
@@ -501,7 +516,12 @@ impl Walk<'_> {
                 .filter(|argument| !argument.starts_with('\''))
                 .map(|argument| match self.recorded(root, argument) {
                     Some(ty) => Some(self.canonical_type(&ty)),
-                    None if touch.kind == "field" && parameter(argument) => Some(Fixed::Class),
+                    None if touch.kind == "field"
+                        && parameter(argument)
+                        && self.unbounded(within, &touch.caller, argument) =>
+                    {
+                        Some(Fixed::Class)
+                    }
                     None => None,
                 })
                 .collect::<Option<Vec<_>>>()
@@ -532,6 +552,40 @@ impl Walk<'_> {
             });
         }
         found
+    }
+
+    /// Whether the inherent method `caller`, of a package of `within`,
+    /// leaves its impl's parameter `parameter` free of any bound, so a
+    /// program's value, as the class, may fill it where the body runs
+    /// (D1159.1): iced_core's `impl<'a, Message> Shell<'a, Message>`, and
+    /// never softbuffer's `impl<D: HasDisplayHandle, W> Surface<D, W>`.
+    /// A body of any other kind is never known to leave it free.
+    fn unbounded(&self, within: &BTreeSet<usize>, caller: &str, parameter: &str) -> bool {
+        let Some((impl_, _)) = self.inherent_member_in(within, caller) else {
+            return false;
+        };
+        let package = self.crates.package(impl_.module.package);
+        let module = &package.modules[impl_.module.module];
+        let Some(text) = self.crates.text(impl_.module.package, &module.file) else {
+            return false;
+        };
+        let Some(header) = text.get(module.impls[impl_.impl_].header.clone()) else {
+            return false;
+        };
+        let tokens = polyglot::placed(header);
+        if tokens
+            .iter()
+            .any(|(token, _)| matches!(token, Token::Ident("where", _)))
+        {
+            return false;
+        }
+        !tokens.windows(3).any(|window| {
+            matches!(
+                window,
+                [(Token::Ident(name, _), _), (Token::Punct(b':'), _), (next, _)]
+                    if *name == parameter && *next != Token::Punct(b':')
+            )
+        })
     }
 
     /// The struct or enum a definition's path from its crate's root names,

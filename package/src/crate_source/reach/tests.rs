@@ -1106,7 +1106,8 @@ fn a_cell_of_calls_reads_no_touch_as_a_call() {
 }
 
 /// A crate's cell of calls reads each touch of a type's structure its
-/// generic bodies make (D1157.1), by its kind, type, arguments and member.
+/// generic bodies make (D1157.1), by its caller, kind, type, arguments and
+/// member.
 #[test]
 fn a_cell_of_calls_reads_its_touches() {
     let text = "+\tshapes::grow@src/lib.rs:5:1\tfield\tshapes::Tree@src/lib.rs:1:1\t\tchildren\n\
@@ -1116,12 +1117,14 @@ fn a_cell_of_calls_reads_its_touches() {
         super::fixed::touches(text).into_iter().collect::<Vec<_>>(),
         [
             super::fixed::Touch {
+                caller: "shapes::grow".into(),
                 kind: "construct".into(),
                 ty: "shapes::Pair".into(),
                 arguments: vec!["u8".into(), "crate::Tree".into()],
                 member: String::new(),
             },
             super::fixed::Touch {
+                caller: "shapes::grow".into(),
                 kind: "field".into(),
                 ty: "shapes::Tree".into(),
                 arguments: Vec::new(),
