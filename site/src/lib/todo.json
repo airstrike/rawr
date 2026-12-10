@@ -23,7 +23,9 @@
         {"text":"A cold check asks for everything one body misses in one round, past each `?`, and refuses the rows it must refuse in the same round as the program's own misses.","issues":[2749],"refs":[2733]},
         {"text":"A cold check asks for more in each round: when resolution misses a crate path in one module it still reads the modules that resolved, when revealing an `impl Trait` output misses it still reads the bodies that don't need it, and a program that runs crate code from source grows everything one pass shows it must. A missing type a `use` imports is asked for at its crate path.","issues":[2733]},
         {"text":"A launch of a large program that uses crate types, such as an iced app, no longer stalls before its first compile: saved resolutions are keyed by the program's text, not by the full shape of every crate type it uses.","issues":[2750]},
-        {"text":"Upgrading rawr no longer leaves a project running crate code from source because an older rawr once needed to, which could make a correct program fail with a type mismatch such as `expected Subscription<_>, found Subscription<Message>`.","issues":[2751]}
+        {"text":"Upgrading rawr no longer leaves a project running crate code from source because an older rawr once needed to, which could make a correct program fail with a type mismatch such as `expected Subscription<_>, found Subscription<Message>`.","issues":[2751]},
+        {"text":"A call to a method a crate type doesn't have no longer re-imports every dependency before reporting the error: rawr asks for far fewer paths, and only the crates whose saved tables fall short are probed again.","issues":[2753]},
+        {"text":"rawr's terminal lines read like rustc and Cargo: `rawr: restarting: <reason>`, `rawr: rebuilding: <reason>`, `rawr: program exited, waiting for changes`, `rawr: reload failed, previous build still running`, `rawr: reloaded in 0.4s`. Degraded features print `warning:` lines, and usage errors end with `For more information, try `rawr --help`.`","issues":[2756]}
       ]
     },
     "releases": [
@@ -6707,7 +6709,11 @@
     {"issue":2749,"title":"A cold check asks for a body's misses one `?` at a time","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2750,"title":"A launch of an iced program stalls for over 30 minutes before its first compile","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2751,"title":"A program item's record of what runs from source outlives a rawr upgrade","state":"closed","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2752,"title":"A crate module run from source gives its types an identity apart from the imported ones","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2752,"title":"A crate module run from source gives its types an identity apart from the imported ones","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2753,"title":"A warm run after a method miss re-imports every dependency","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2754,"title":"Decide a member miss from the type's inherent names and its in-scope traits","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2755,"title":"Keep the carried reprobe across processes","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2756,"title":"Terminal status lines read as internal notes","state":"closed","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8462,7 +8468,7 @@
           "id": "check-after-install-0-3",
           "name": "Check after an install",
           "start": 80,
-          "size": 0.9,
+          "size": 0.7,
           "state": "done",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8487,7 +8493,9 @@
             {"number":2736,"title":"A launch checks the whole program again when one item changed","state":"closed"},
             {"number":2749,"title":"A cold check asks for a body's misses one `?` at a time","state":"closed"},
             {"number":2750,"title":"A launch of an iced program stalls for over 30 minutes before its first compile","state":"closed"},
-            {"number":2751,"title":"A program item's record of what runs from source outlives a rawr upgrade","state":"closed"}
+            {"number":2751,"title":"A program item's record of what runs from source outlives a rawr upgrade","state":"closed"},
+            {"number":2753,"title":"A warm run after a method miss re-imports every dependency","state":"closed"},
+            {"number":2756,"title":"Terminal status lines read as internal notes","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8500,7 +8508,9 @@
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
             {"number":1701,"title":"An install with a different driver binds a new harness and rebuilds and copies a project's own bundle","state":"open"},
-            {"number":2752,"title":"A crate module run from source gives its types an identity apart from the imported ones","state":"open"}
+            {"number":2752,"title":"A crate module run from source gives its types an identity apart from the imported ones","state":"open"},
+            {"number":2754,"title":"Decide a member miss from the type's inherent names and its in-scope traits","state":"open"},
+            {"number":2755,"title":"Keep the carried reprobe across processes","state":"open"}
           ],
           "milestone": "0.6"
         },
