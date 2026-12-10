@@ -155,8 +155,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// Format 58 leaves out each method of a trait impl that writes its trait
 /// through a path and that no record names (`unrecorded_pathed_method`).
 /// Format 59 fixes no instance at a recorded argument that names its
-/// caller's parameter (`Walk::recorded`).
-const FORMAT: u32 = 59;
+/// caller's parameter (`Walk::recorded`). Format 60 fixes the runner's
+/// class at a field touch's parameter its caller's inherent impl of the
+/// touched type leaves free (`reach::fixed::Fixed::Class`, D1159.3).
+const FORMAT: u32 = 60;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
