@@ -6749,7 +6749,10 @@
     {"issue":2776,"title":"The first start after a canonical format change fails: tables don't answer the demand","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2777,"title":"Lend a generic crate struct's private field `&mut` to a body run from source","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2778,"title":"Hold a generic type at the runner's class only with members rawr can write there","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2779,"title":"it::support's cross-package capture test fails: a primitive impl keeps its associated type","state":"open","category":"Importer"}
+    {"issue":2779,"title":"it::support's cross-package capture test fails: a primitive impl keeps its associated type","state":"open","category":"Importer"},
+    {"issue":2780,"title":"Lend the referent of a reference or Box field whose target is unsized","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2781,"title":"Lend the fields of a struct with two lifetime parameters that differ","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2782,"title":"Place tests that build a witness fail Miri's Stacked Borrows inside smartstring","state":"open","category":"Health"}
   ],
   "groups": [
     {
@@ -8521,7 +8524,7 @@
           "id": "check-after-install-0-5",
           "name": "Check after an install",
           "start": 80,
-          "size": 1,
+          "size": 0.9,
           "state": "done",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8550,7 +8553,7 @@
           "id": "check-after-install",
           "name": "Check after an install",
           "start": 80,
-          "size": 0.7,
+          "size": 0.8,
           "state": "now",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8566,7 +8569,10 @@
             {"number":2774,"title":"Reach a generic crate struct's private fields from source, at each instance a save touches","state":"open"},
             {"number":2777,"title":"Lend a generic crate struct's private field `&mut` to a body run from source","state":"open"},
             {"number":2778,"title":"Hold a generic type at the runner's class only with members rawr can write there","state":"open"},
-            {"number":2779,"title":"it::support's cross-package capture test fails: a primitive impl keeps its associated type","state":"open"}
+            {"number":2779,"title":"it::support's cross-package capture test fails: a primitive impl keeps its associated type","state":"open"},
+            {"number":2780,"title":"Lend the referent of a reference or Box field whose target is unsized","state":"open"},
+            {"number":2781,"title":"Lend the fields of a struct with two lifetime parameters that differ","state":"open"},
+            {"number":2782,"title":"Place tests that build a witness fail Miri's Stacked Borrows inside smartstring","state":"open"}
           ],
           "milestone": "0.6"
         },
