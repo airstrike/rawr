@@ -110,7 +110,7 @@ pub fn main(arguments: Vec<OsString>) -> ExitCode {
         Ok(Request::Other) => forward(&arguments),
         Err(message) => {
             eprintln!(
-                "{}: {message}; run `rawr --help` for usage",
+                "{}: {message}\n\nFor more information, try `rawr --help`.",
                 color::label(color::Level::Error)
             );
             ExitCode::from(2)
@@ -567,7 +567,7 @@ fn is_path(argument: &OsStr) -> bool {
 
 fn help(installed: &[layer::Installed]) -> String {
     let mut help = String::from(
-        "Rawr: a Rust interpreter for your dev builds\n\n\
+        "rawr: a Rust interpreter for dev builds\n\n\
          `rawr` runs a Cargo crate whose files start with `// rawr`, or one `.rs` file. \
          Installed extensions serve more programs and add commands: `rawr` hands a \
          program to the extension that serves it.\n\n\
@@ -904,7 +904,7 @@ fn create(path: PathBuf, template: Option<&str>, arguments: &[OsString]) -> Exit
         return ExitCode::FAILURE;
     }
     eprintln!(
-        "{}: no installed binary offers a template named `{template}`; run `rawr new --help` for the templates", color::label(color::Level::Error)
+        "{}: no installed binary offers a template named `{template}`\n\nFor the templates, try `rawr new --help`.", color::label(color::Level::Error)
     );
     ExitCode::from(2)
 }
@@ -986,7 +986,7 @@ fn forward(arguments: &[OsString]) -> ExitCode {
         .map(|word| word.to_string_lossy().into_owned())
         .unwrap_or_default();
     eprintln!(
-        "{}: unknown command `{command}`; run `rawr --help` for usage",
+        "{}: unknown command `{command}`\n\nFor more information, try `rawr --help`.",
         color::label(color::Level::Error)
     );
     ExitCode::from(2)
