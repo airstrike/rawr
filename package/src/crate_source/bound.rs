@@ -44,6 +44,10 @@ pub(crate) const MEMBER: &str = ".member";
 /// that crosses as it (D1159.3).
 pub(crate) const CLASS: &str = "__RawrClassed";
 
+/// The function a private field's copy's binding passes the copy to, which
+/// takes only a `Copy` value: the check proves the field `Copy` there.
+const COPIED: &str = "__rawr_copied";
+
 /// What starts the key of a generic struct's or enum's instances whose
 /// `TypeId` a body observes (D1191.2), before its name: each set holds
 /// each of the type's parameters with its type, and the runner binds the
@@ -999,6 +1003,12 @@ pub(crate) fn functions_left_out(
     if bound.classed {
         let _ = writeln!(kept, "\n#[allow(dead_code)]\nstruct {CLASS};");
     }
+    if bound.copied {
+        let _ = writeln!(
+            kept,
+            "\n#[allow(dead_code)]\nfn {COPIED}<T: ::core::marker::Copy>(_: &T) {{}}"
+        );
+    }
     (kept, left_out)
 }
 
@@ -1480,6 +1490,8 @@ struct Bound<'t> {
     left_out: std::cell::RefCell<LeftOut>,
     /// Whether a binding names [`CLASS`], which the bindings then declare.
     classed: bool,
+    /// Whether a binding calls [`COPIED`], which the bindings then declare.
+    copied: bool,
 }
 
 /// Each binding a module's bindings leave out, by the key of the item it
@@ -1501,6 +1513,7 @@ impl<'t> Bound<'t> {
             impl_lifetimes: None,
             left_out: std::cell::RefCell::default(),
             classed: false,
+            copied: false,
         };
         bound.projections = projected::Projections::of(&bound, tokens, items);
         bound
@@ -2252,15 +2265,17 @@ impl Bound<'_> {
                 crate::crate_source::field(&format!("{name}__{}", field.name), mutable),
             );
         }
-        // Its copy, which only a `Copy` field's binding calls.
+        // Its copy, bound where the check proves the field `Copy`, as
+        // rustc doesn't where the copy is written (`forwarded::fields`).
         self.key = format!("{name}.{}", field.name);
         let binding = self.structural_name();
         let opening = self.opening();
         let _ = writeln!(
             self.written,
-            "{opening}fn {binding}(__a0: &{ty}) {{\n    let _field = {}(__a0);\n}}",
+            "{opening}fn {binding}(__a0: &{ty}) {{\n    let _field = {}(__a0);\n    {COPIED}(&_field);\n}}",
             rawr_lower::copier(&format!("{name}__{}", field.name)),
         );
+        self.copied = true;
         // Its store, at the field's type there, when the binding can name
         // it, as `structure` names a public field's.
         let value = substituted(&field.ty, &arguments);
