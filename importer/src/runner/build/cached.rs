@@ -560,7 +560,12 @@ fn compile<B>(
         // Linked to the shared runtime, the copies of rawr that earlier
         // builds compiled in the project are stale.
         if linked {
-            crate::deps::prune_rawr_from(&build, &crate::runner::runtime::host_sources(), &kept);
+            crate::deps::prune_rawr_from(
+                &build,
+                &crate::runner::runtime::host_sources(),
+                bytes,
+                &kept,
+            );
         }
         let holder = match &directory {
             Directory::Env(_) => crate::deps::project::Holder::Env,

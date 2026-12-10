@@ -147,13 +147,27 @@ pub(crate) fn prune_rawr(shared: &Path, used: &[u8], kept: &BTreeSet<String>) {
 /// `sources`: the copies of rawr a runner compiled in the project before it
 /// linked rawr's shared runtime (D620). A crate the project itself takes
 /// from a registry is kept, and so are the units in `kept`, as
-/// [`prune_rawr`] keeps them. Best effort; the caller holds the build lock.
-pub(crate) fn prune_rawr_from(shared: &Path, sources: &[PathBuf], kept: &BTreeSet<String>) {
+/// [`prune_rawr`] keeps them, and the units this build's Cargo JSON `used`
+/// names, such as the rawr-field its canonical copies compile from rawr's
+/// sources (D1195.1). Best effort; the caller holds the build lock.
+pub(crate) fn prune_rawr_from(
+    shared: &Path,
+    sources: &[PathBuf],
+    used: &[u8],
+    kept: &BTreeSet<String>,
+) {
+    let named = |krate: &str, hash: &str| {
+        let needle = format!("{krate}-{hash}.");
+        used.windows(needle.len())
+            .any(|window| window == needle.as_bytes())
+    };
     let (profiles, units) = rawr_units(shared);
     let stale = units
         .iter()
-        .filter(|(_, hash, source)| {
-            sources.iter().any(|root| source.starts_with(root)) && !kept.contains(hash)
+        .filter(|(krate, hash, source)| {
+            sources.iter().any(|root| source.starts_with(root))
+                && !kept.contains(hash)
+                && !named(krate, hash)
         })
         .map(|(_, hash, _)| hash.as_str())
         .collect::<Vec<_>>();
@@ -692,6 +706,39 @@ mod tests {
         super::prune_rawr(&shared, used.as_bytes(), &std::collections::BTreeSet::new());
         assert!(kept.iter().all(|path| path.exists()), "{kept:?}");
         assert!(removed.iter().all(|path| !path.exists()), "{removed:?}");
+    }
+
+    /// A runner linked to the shared runtime removes the units of rawr an
+    /// earlier build compiled in the project, and keeps those it used, as
+    /// the rawr-field its canonical copies compile (D1195.1).
+    #[test]
+    fn a_linked_runner_keeps_the_rawr_units_it_used() {
+        let project = crate::store::TestProject::new("rawr-deps-linked");
+        let host = project.path().join("hosts/a");
+        let deps = project.path().join("shared/debug/deps");
+        fs::create_dir_all(&deps).unwrap();
+        fs::create_dir_all(project.path().join("shared/debug/.fingerprint")).unwrap();
+        let unit = |krate: &str, hash: &str, source: &str| {
+            let rlib = deps.join(format!("lib{krate}-{hash}.rlib"));
+            fs::write(&rlib, b"").unwrap();
+            fs::write(
+                deps.join(format!("{krate}-{hash}.d")),
+                format!("{}: {}\n", rlib.display(), host.join(source).display()),
+            )
+            .unwrap();
+            rlib
+        };
+        let stale = unit("rawr", "1111111111111111", "src/lib.rs");
+        let used = unit("rawr_field", "2222222222222222", "field/src/lib.rs");
+        let messages = format!(r#"{{"filenames":["{}"]}}"#, used.display());
+        super::prune_rawr_from(
+            &project.path().join("shared"),
+            &[host],
+            messages.as_bytes(),
+            &std::collections::BTreeSet::new(),
+        );
+        assert!(!stale.exists(), "a unit of rawr no build uses goes");
+        assert!(used.exists(), "the build's own rawr-field stays");
     }
 
     /// Two projects in one env's build directory, each run by its own rawr
