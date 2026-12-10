@@ -191,6 +191,7 @@ impl Held {
                         .map(|name| ImmutableString::from(&**name))
                         .collect()
                 }))
+                .with_implementors(header.implementors().map(runner::implementors))
                 .resolve(self.root(), self)
             })
             .as_ref()

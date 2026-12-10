@@ -53,6 +53,9 @@ pub struct TraitHeader {
     /// the trait in scope may name (D1190). `None` when the graph lacks
     /// one of its associated items, so the list may be incomplete.
     pub methods: Option<Box<[Box<str>]>>,
+    /// The types its own crate implements it for, by identity, when they
+    /// were read whole (`facade::Implementors`, D1190).
+    pub implementors: Option<super::facade::Implementors>,
 }
 
 /// The std traits each associated type of a trait is bounded by, by the
@@ -692,6 +695,12 @@ impl<'g> Headers<'g, '_> {
             supertraits: elaborated.clone(),
             reference_forwards: self.reference_forwards(definition.id()),
             methods: self.methods(definition.kind()),
+            implementors: definition.implementors().map(|implementors| {
+                super::facade::Implementors::new(
+                    implementors.types().map(identity).collect(),
+                    implementors.blanket(),
+                )
+            }),
         })
     }
 
@@ -1488,6 +1497,25 @@ mod tests {
             .trait_header("Shape", &identity)
             .expect("the fixture's trait has a header");
         assert_eq!(header.methods.as_deref(), Some(&[Box::from("area")][..]));
+    }
+
+    /// A trait's header lists by identity the types its own crate
+    /// implements it for, as its definition was read (D1190).
+    #[test]
+    fn a_trait_header_lists_the_types_its_crate_implements_it_for() {
+        let (graph, shape, types) = crate::test_fixture::trait_implementors();
+        let models = Models::new(&graph);
+        let header = models
+            .facade(&BTreeSet::new(), &BTreeMap::new())
+            .trait_header("Shape", &super::identity(&shape))
+            .expect("the fixture's trait has a header");
+        let implementors = header
+            .implementors
+            .expect("the trait's implementors were read whole");
+        let mut expected = types.each_ref().map(super::identity);
+        expected.sort_unstable();
+        assert_eq!(implementors.types(), expected);
+        assert!(!implementors.blanket());
     }
 
     /// An [`Index`] gives a facade the headers a scan of every impl and

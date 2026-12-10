@@ -151,10 +151,11 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // the importer's `src/cargo/toolchain.rs` and `src/extract.rs` (`PROTOCOL`)
 // hold the same number and move with it. Schema 122 writes each elaborated supertrait of a crate's
 // trait by its crate and definition path, whichever crate extracts it.
-// Schema 125 lists beside a body's implementations each definition whose
+// Schema 126 gives a crate trait the types its own crate implements it
+// for (D1190). Schema 125 lists beside a body's implementations each definition whose
 // impl tables a unit read, so its own crate's trait impls are all there
 // (D1190).
-const PROTOCOL_SCHEMA: u32 = 125;
+const PROTOCOL_SCHEMA: u32 = 126;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -533,6 +534,21 @@ struct Definition {
     /// them that no level read (D1127.2).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     inherent: Vec<String>,
+    /// The types a crate trait's own crate implements it for, read whole
+    /// (D1190).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    implementors: Option<Implementors>,
+}
+
+/// The types a crate trait's own crate implements it for: the nominal type
+/// each impl's self type names through any references, sorted, and whether
+/// one impl's self type is a parameter or a projection, which may be any
+/// type (D1190).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Implementors {
+    types: Vec<Id>,
+    blanket: bool,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -2960,8 +2976,14 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         } else {
             Vec::new()
         };
+        let implementors = if nameable {
+            self.implementors(def_id)?
+        } else {
+            None
+        };
         let definition = Definition {
             inherent,
+            implementors,
             id: self.id(def_id, namespace)?,
             display_path: self.definition_path(def_id)?,
             owner,
@@ -3694,6 +3716,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         };
         let definition = Definition {
             inherent: Vec::new(),
+            implementors: None,
             id: self.id(def_id, namespace)?,
             display_path: self.definition_path(def_id)?,
             owner,
@@ -3846,6 +3869,76 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         names.sort_unstable();
         names.dedup();
         Ok(names)
+    }
+
+    /// The types the crate trait `def_id`'s own crate implements it for
+    /// ([`Implementors`]): `None` for any other definition, a sysroot
+    /// trait, which Rawr's own std answers for, or one whose crate
+    /// implements it for a probe type. Each type's crate is registered, so
+    /// the importer names it as it names the type.
+    fn implementors(&mut self, def_id: DefId) -> Result<Option<Implementors>, String> {
+        if self.tcx.def_kind(def_id) != DefKind::Trait || self.is_sysroot_crate(def_id.krate)? {
+            return Ok(None);
+        }
+        let own = self
+            .tcx
+            .all_impls(def_id)
+            .filter(|implementation| implementation.krate == def_id.krate)
+            .collect::<Vec<_>>();
+        let mut types = Vec::new();
+        let mut blanket = false;
+        for implementation in own {
+            self.edge(1)?;
+            if self.tcx.impl_polarity(implementation) != ty::ImplPolarity::Positive {
+                continue;
+            }
+            let mut self_type = self
+                .tcx
+                .type_of(implementation)
+                .instantiate_identity()
+                .skip_norm_wip();
+            while let ty::Ref(_, referent, _) = self_type.kind() {
+                self_type = *referent;
+            }
+            match self_type.kind() {
+                ty::Adt(definition, _) => {
+                    let nominal = definition.did();
+                    if nominal.is_local() {
+                        return Ok(None);
+                    }
+                    if self.is_sysroot_crate(nominal.krate)? {
+                        self.register_sysroot(nominal.krate)?;
+                    } else {
+                        self.register_external(nominal.krate)?;
+                    }
+                    self.budget.items(1)?;
+                    types.push(self.id(nominal, Namespace::Type)?);
+                }
+                // No nominal type is one of these.
+                ty::Bool
+                | ty::Char
+                | ty::Int(_)
+                | ty::Uint(_)
+                | ty::Float(_)
+                | ty::Str
+                | ty::Array(..)
+                | ty::Slice(_)
+                | ty::RawPtr(..)
+                | ty::FnDef(..)
+                | ty::FnPtr(..)
+                | ty::Dynamic(..)
+                | ty::Closure(..)
+                | ty::Tuple(_)
+                | ty::Never
+                | ty::Foreign(_) => {}
+                // A parameter or a projection may be any type, and so may
+                // whatever else rustc has.
+                _ => blanket = true,
+            }
+        }
+        types.sort_unstable();
+        types.dedup();
+        Ok(Some(Implementors { types, blanket }))
     }
 
     fn local_shape(&mut self, def_id: DefId) -> Result<Shape, String> {

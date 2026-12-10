@@ -346,6 +346,7 @@ fn trait_header(
         supertraits: header.supertraits,
         reference_forwards: header.reference_forwards,
         methods: header.methods,
+        implementors: header.implementors,
     }))
 }
 

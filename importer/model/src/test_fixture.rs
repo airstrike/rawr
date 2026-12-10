@@ -136,6 +136,38 @@ pub(crate) fn implemented_traits() -> Implemented {
     }
 }
 
+/// Return the trait `Shape` its crate implements for the unit structs `S0`
+/// and `S1`, read with the types its crate implements it for, with the
+/// identities of `Shape`, `S0` and `S1` (D1190).
+#[cfg(test)]
+pub(crate) fn trait_implementors() -> (api::Graph, identity::Definition, [identity::Definition; 2])
+{
+    let (graph, shape, _) = projected_implementations(2);
+    let types = [
+        definition("s0", identity::Namespace::Type),
+        definition("s1", identity::Namespace::Type),
+    ];
+    let definitions = graph
+        .definitions()
+        .map(|definition| {
+            if definition.id() == &shape {
+                definition
+                    .clone()
+                    .with_implementors(Some(model::Implementors::new(types.to_vec(), false)))
+            } else {
+                definition.clone()
+            }
+        })
+        .collect();
+    let graph = rebuilt(
+        &graph,
+        definitions,
+        graph.exports().cloned().collect(),
+        graph.implementations().cloned().collect(),
+    );
+    (graph, shape, types)
+}
+
 /// Return classifier evidence with both complete and rejected recursive support.
 pub fn support_outcomes() -> api::Graph {
     graph_with_support(true)

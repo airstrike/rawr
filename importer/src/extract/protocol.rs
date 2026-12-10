@@ -343,6 +343,18 @@ pub(crate) struct Definition {
     /// The names of a struct, enum or union's public inherent items.
     #[serde(default)]
     pub(crate) inherent: Vec<String>,
+    /// The types a crate trait's own crate implements it for.
+    #[serde(default)]
+    pub(crate) implementors: Option<Implementors>,
+}
+
+/// The nominal types a crate trait's own crate implements it for, and
+/// whether one of its impls is for a parameter or a projection (D1190).
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Implementors {
+    pub(crate) types: Vec<Id>,
+    pub(crate) blanket: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]

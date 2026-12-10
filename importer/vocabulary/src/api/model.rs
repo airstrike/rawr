@@ -92,6 +92,47 @@ pub struct Definition {
     /// implements for it has no impl for it in its crate (D1190).
     #[serde(default, skip_serializing_if = "crate::written::unset")]
     implementations_read: bool,
+    /// The types a crate trait's own crate implements it for, read whole
+    /// (D1190).
+    #[serde(default, skip_serializing_if = "crate::written::none")]
+    implementors: Option<Implementors>,
+}
+
+/// The types a crate trait's own crate implements it for: the nominal type
+/// each of its impls' self types names through any references, sorted, and
+/// whether one impl's self type is a parameter or a projection, which may
+/// be any type. Every impl of the crate is counted, so a type not listed
+/// has no impl of the trait in the trait's crate unless `blanket` (D1190).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+pub struct Implementors {
+    types: Box<[identity::Definition]>,
+    blanket: bool,
+}
+
+impl Implementors {
+    /// The types of `types`, sorted, each once, and whether an impl may be
+    /// for any type.
+    #[must_use]
+    pub fn new(mut types: Vec<identity::Definition>, blanket: bool) -> Self {
+        types.sort_unstable();
+        types.dedup();
+        Self {
+            types: types.into_boxed_slice(),
+            blanket,
+        }
+    }
+
+    /// The nominal types the trait's crate implements it for, sorted.
+    pub fn types(&self) -> impl ExactSizeIterator<Item = &identity::Definition> {
+        self.types.iter()
+    }
+
+    /// Whether one of the crate's impls is for a parameter or a projection,
+    /// which may be any type.
+    #[must_use]
+    pub const fn blanket(&self) -> bool {
+        self.blanket
+    }
 }
 
 /// A complete normal Rust definition shape.
@@ -811,6 +852,12 @@ impl Definition {
         for name in &self.inherent {
             retained.string(name)?;
         }
+        if let Some(implementors) = &self.implementors {
+            retained.slice(&implementors.types)?;
+            for ty in &implementors.types {
+                ty.retain(retained)?;
+            }
+        }
         self.origin.retain(retained)
     }
 }
@@ -1388,6 +1435,7 @@ impl Definition {
             && self.origin.same_place(&other.origin)
             && self.inherent == other.inherent
             && self.implementations_read == other.implementations_read
+            && self.implementors == other.implementors
     }
 
     pub fn new(
@@ -1409,6 +1457,7 @@ impl Definition {
             origin,
             inherent: Box::default(),
             implementations_read: false,
+            implementors: None,
         }
     }
 
@@ -1440,6 +1489,21 @@ impl Definition {
     #[must_use]
     pub const fn implementations_read(&self) -> bool {
         self.implementations_read
+    }
+
+    /// This trait definition, with the types its own crate implements it
+    /// for, when they were read.
+    #[must_use]
+    pub fn with_implementors(mut self, implementors: Option<Implementors>) -> Self {
+        self.implementors = implementors;
+        self
+    }
+
+    /// The types a crate trait's own crate implements it for, or `None`
+    /// when they were not read whole (D1190).
+    #[must_use]
+    pub const fn implementors(&self) -> Option<&Implementors> {
+        self.implementors.as_ref()
     }
 
     /// The canonical rustc definition identity.

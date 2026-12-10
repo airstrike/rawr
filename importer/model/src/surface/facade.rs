@@ -19,7 +19,7 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-pub const SCHEMA: u32 = 101;
+pub const SCHEMA: u32 = 102;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -261,9 +261,63 @@ pub struct TraitHeader {
     /// held them all (`headers::TraitHeader::methods`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     methods: Option<Box<[Box<str>]>>,
+    /// The types its own crate implements it for, when they were read
+    /// whole (`Implementors`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    implementors: Option<Implementors>,
+}
+
+/// The types a crate trait's own crate implements it for, by identity: the
+/// nominal type each of its impls' self types names through any
+/// references, sorted, and whether one impl's self type is a parameter or
+/// a projection, which may be any type. Every impl of the crate is
+/// counted, so a type not listed has no impl of the trait in the trait's
+/// crate unless `blanket`. An impl in the type's own crate is the type's
+/// to list (`TypeDefinition::implemented`), and a trait with type
+/// parameters may also have one in a third crate that names a type of its
+/// own as an argument, which neither list covers (D1190).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Implementors {
+    types: Box<[[u8; 32]]>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    blanket: bool,
+}
+
+impl Implementors {
+    /// The types of `types`, sorted, each once, and whether an impl may be
+    /// for any type.
+    #[must_use]
+    pub fn new(mut types: Vec<[u8; 32]>, blanket: bool) -> Self {
+        types.sort_unstable();
+        types.dedup();
+        Self {
+            types: types.into_boxed_slice(),
+            blanket,
+        }
+    }
+
+    /// The identities of the nominal types the trait's crate implements it
+    /// for, sorted.
+    #[must_use]
+    pub fn types(&self) -> &[[u8; 32]] {
+        &self.types
+    }
+
+    /// Whether one of the crate's impls is for a parameter or a projection,
+    /// which may be any type.
+    #[must_use]
+    pub const fn blanket(&self) -> bool {
+        self.blanket
+    }
 }
 
 impl TraitHeader {
+    /// The types the trait's own crate implements it for, or `None` when
+    /// they were not read whole (D1190).
+    #[must_use]
+    pub fn implementors(&self) -> Option<&Implementors> {
+        self.implementors.as_ref()
+    }
     /// The sorted names of every associated function the trait declares,
     /// as `size` of iced's `Widget`: `None` when the list may be
     /// incomplete (D1190).

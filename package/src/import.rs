@@ -4849,7 +4849,8 @@ fn build<'contract>(
                     .map(|(name, traits)| (&**name, &**traits)),
             )
             .reference_forwards(&header.reference_forwards)
-            .trait_methods(header.methods.as_deref());
+            .trait_methods(header.methods.as_deref())
+            .trait_implementors(header.implementors.as_ref().map(runner::implementors));
     }
     for header in impl_headers {
         // A type naming a parameter the impl doesn't declare is left out,

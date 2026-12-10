@@ -221,6 +221,59 @@ pub struct TraitHeader {
     /// `size` of iced's `Widget`: `None` when the list may be incomplete
     /// (D1190).
     pub(crate) methods: Option<Box<[ImmutableString]>>,
+    /// The types its own crate implements it for, when they were read
+    /// whole (D1190).
+    pub(crate) implementors: Option<Implementors>,
+}
+
+/// The types a crate trait's own crate implements it for, by identity: the
+/// nominal type each of its impls' self types names through any
+/// references, sorted, and whether one impl's self type is a parameter or
+/// a projection, which may be any type. Every impl of the crate is
+/// counted, so a type not listed has no impl of the trait in the trait's
+/// crate unless `blanket`. An impl in the type's own crate is the type's
+/// to list (`type_def::Definition::implemented`), and a trait with type
+/// parameters may also have one in a third crate that names a type of its
+/// own as an argument, which neither list covers (D1190).
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
+pub struct Implementors {
+    types: Box<[[u8; 32]]>,
+    blanket: bool,
+}
+
+impl Implementors {
+    /// The types of `types`, which the importer gives sorted, each once,
+    /// and whether an impl may be for any type.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub fn new(types: &[[u8; 32]], blanket: bool) -> Self {
+        Self {
+            types: types.into(),
+            blanket,
+        }
+    }
+
+    /// The identities of the nominal types the trait's crate implements it
+    /// for, sorted.
+    #[must_use]
+    pub fn types(&self) -> &[[u8; 32]] {
+        &self.types
+    }
+
+    /// Whether the trait's crate lists an impl for the type of identity
+    /// `identity`, or one for a parameter or projection that may be it.
+    #[must_use]
+    pub fn may_implement(&self, identity: &[u8; 32]) -> bool {
+        self.blanket || self.types.binary_search(identity).is_ok()
+    }
+
+    /// Whether one of the crate's impls is for a parameter or a projection,
+    /// which may be any type.
+    #[must_use]
+    pub const fn blanket(&self) -> bool {
+        self.blanket
+    }
 }
 
 #[cfg(feature = "rust-import")]
@@ -250,7 +303,16 @@ impl TraitHeader {
             supertraits,
             reference_forwards,
             methods: None,
+            implementors: None,
         }
+    }
+
+    /// The header, with the types its own crate implements it for, when
+    /// they were read whole.
+    #[must_use]
+    pub fn with_implementors(mut self, implementors: Option<Implementors>) -> Self {
+        self.implementors = implementors;
+        self
     }
 
     /// The header, with the names of every associated function the trait
@@ -320,6 +382,13 @@ impl TraitHeader {
     /// incomplete, so no method of the trait is proven absent (D1190).
     pub fn methods(&self) -> Option<&[ImmutableString]> {
         self.methods.as_deref()
+    }
+
+    /// The types the trait's own crate implements it for, or `None` when
+    /// they were not read whole, so no type is proven to lack its impl
+    /// there (D1190).
+    pub fn implementors(&self) -> Option<&Implementors> {
+        self.implementors.as_ref()
     }
 }
 
@@ -534,6 +603,7 @@ impl TraitHeader {
             supertraits: self.supertraits.clone(),
             reference_forwards: self.reference_forwards.clone(),
             methods: self.methods.clone(),
+            implementors: self.implementors.clone(),
         })
     }
 }
@@ -620,6 +690,7 @@ impl TraitHeader {
             supertraits: self.supertraits.clone(),
             reference_forwards: self.reference_forwards.clone(),
             methods: self.methods.clone(),
+            implementors: self.implementors.clone(),
         })
     }
 }
@@ -1205,8 +1276,20 @@ impl Builder {
             supertraits,
             reference_forwards: Box::default(),
             methods: None,
+            implementors: None,
         });
         Ok(self)
+    }
+
+    /// Give the crate trait header recorded last the types its own crate
+    /// implements it for, when they were read whole
+    /// (`TraitHeader::implementors`).
+    #[cfg(feature = "rust-import")]
+    pub fn trait_implementors(&mut self, implementors: Option<Implementors>) -> &mut Self {
+        if let Some(header) = self.trait_headers.last_mut() {
+            header.implementors = implementors;
+        }
+        self
     }
 
     /// Give the crate trait header recorded last the names of every

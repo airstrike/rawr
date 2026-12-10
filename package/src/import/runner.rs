@@ -896,7 +896,8 @@ fn build(
             .map_err(|source| entry_error(facade.root(), header.path(), source.into()))?
             .associated_bounds(header.associated_bounds())
             .reference_forwards(header.reference_forwards())
-            .trait_methods(header.methods());
+            .trait_methods(header.methods())
+            .trait_implementors(header.implementors().map(self::implementors));
     }
     for header in facade.impls() {
         let Some(header) = impl_header(header) else {
@@ -1170,6 +1171,12 @@ pub(crate) fn imported_type(
     .with_dropped(ty.dropped() as usize)
     .with_inherent(ty.inherent().map(ImmutableString::from).collect())
     .with_implemented(ty.implemented().map(self::implemented)))
+}
+
+/// The types a crate trait's own crate implements it for, as the importer
+/// gives them (D1190).
+pub(crate) fn implementors(implementors: &facade::Implementors) -> host::facade::Implementors {
+    host::facade::Implementors::new(implementors.types(), implementors.blanket())
 }
 
 /// The traits a crate type's own crate implements for it, as the importer

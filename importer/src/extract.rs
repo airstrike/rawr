@@ -5401,11 +5401,40 @@ fn definition(
     let span = span(raw.span, allocation)?;
     let origin = origin(raw.origin, allocation)?;
     let inherent = strings("definition inherent names", raw.inherent, allocation)?;
+    let implementors = implementors(raw.implementors, catalog, allocation)?;
     allocation.items(1)?;
     Ok(
         model::Definition::new(id, display_path, owner, visibility, kind, span, origin)
-            .with_inherent(inherent),
+            .with_inherent(inherent)
+            .with_implementors(implementors),
     )
+}
+
+/// The types a crate trait's own crate implements it for, each named as
+/// its crate's unit names it: `None` when one's crate has no one unit
+/// here, since then no type of the list can stand for it (D1190).
+fn implementors(
+    raw: Option<protocol::Implementors>,
+    catalog: &Catalog,
+    allocation: &mut Allocation,
+) -> Result<Option<model::Implementors>> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let mut types = Vec::new();
+    allocation.reserve(&mut types, raw.types.len())?;
+    for ty in raw.types {
+        let protocol::Authority::Compiler {
+            crate_name,
+            stable_crate_id,
+        } = &ty.authority;
+        let key = CompilerKey::from_raw(crate_name.clone(), stable_crate_id.clone());
+        if !matches!(catalog.lookup(&key), (Some(_), None) | (None, Some(_))) {
+            return Ok(None);
+        }
+        types.push(catalog.id(ty, allocation)?);
+    }
+    Ok(Some(model::Implementors::new(types, raw.blanket)))
 }
 
 fn validate_type_constant_evidence(
