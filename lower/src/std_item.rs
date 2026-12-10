@@ -508,7 +508,7 @@ impl<'a> Parser<'a> {
                 // type (D1191.1).
                 #[cfg(feature = "rust-import")]
                 if root.is_some()
-                    && let Some(identity) = self.floor_identity(&modules, key.name())
+                    && let Some(identity) = self.floor_identity(modules, key.name())
                 {
                     return applied(&super::type_id::identity_key(&identity), arguments);
                 }
