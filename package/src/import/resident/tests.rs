@@ -2889,6 +2889,136 @@ fn a_resident_type_s_unheld_member_called_with_a_turbofish_joins_as_a_piece() {
     assert_eq!(fresh, program);
 }
 
+/// A from-source body's call of a resident type's unheld `&mut self`
+/// member on a field of a resident struct it holds through `&mut`, as a
+/// from-source `Button::update` calls `tree.state.downcast_mut::<State>()`
+/// of iced_core's `Tree` (#2747): the field is lent mutably where it is,
+/// and the function over `Tree` the piece declares takes it there, as
+/// rustc's autoref of the place does. The save compiles, where it failed
+/// with E0308 before.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_mut_member_run_from_source_on_a_lent_crate_field_compiles() {
+    use rawr_runtime::host::{facade, item, signature, structural, type_ref};
+    let growing = transitive_tree("tree-field", false);
+    std::fs::write(
+        growing.root.join("deep/src/cells.rs"),
+        "pub struct Tree;\n\
+         impl Tree {\n    pub fn adopt<T>(&mut self, value: T) -> T { value }\n}\n\
+         pub struct Holder { pub tree: Tree }\n\
+         pub fn holder() -> Holder { Holder { tree: Tree } }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "use deep::cells::Holder;\n\
+         pub fn lend<T>(holder: &mut Holder, value: T) -> T {\n    \
+         holder.tree.adopt::<T>(value)\n}\n\
+         pub fn relay<T>(value: T) -> T {\n    \
+         let mut holder = deep::cells::holder();\n    lend(&mut holder, value)\n}\n",
+    )
+    .unwrap();
+    let field: rawr_identity::Selector =
+        serde_json::from_str(r#"{"StructField":{"index":0,"name":"tree"}}"#).unwrap();
+    let engine = || {
+        let mut engine = Growing::engine();
+        let mut deep =
+            facade::Builder::new("__rawr_source_deep", facade::Abi::new(1).unwrap()).unwrap();
+        deep.module(rawr_runtime::naming::REGISTRY).unwrap();
+        deep.module("cells").unwrap();
+        deep.module(format!("{}::cells", rawr_runtime::naming::REGISTRY))
+            .unwrap();
+        let record = |fields| {
+            rawr_runtime::Shared::new(rawr_runtime::host::type_def::Shape::Struct {
+                form: rawr_runtime::host::type_def::Form::Record,
+                constructor: None,
+                fields,
+                constructible: false,
+                unsupported: None,
+                layout: None,
+            })
+        };
+        let tree = rawr_runtime::host::type_def::import::Identity::new([0x47; 32]);
+        let holder = rawr_runtime::host::type_def::import::Identity::new([0x48; 32]);
+        for (path, identity, fields) in [
+            ("cells::Tree", tree, Box::default()),
+            (
+                "cells::Holder",
+                holder,
+                Box::from([rawr_runtime::host::type_def::Field::new(
+                    "tree".into(),
+                    type_ref::Type::imported(tree, []),
+                    field.clone(),
+                )]),
+            ),
+        ] {
+            deep.imported_type(
+                path,
+                identity,
+                &[],
+                Box::default(),
+                Box::default(),
+                record(fields),
+                &mut rawr_runtime::host::TestImportAllocation::default(),
+            )
+            .unwrap();
+        }
+        deep.inherent("cells::Tree", &["adopt"]);
+        let mut make = signature::Builder::new();
+        make.output(type_ref::Type::imported(holder, []));
+        deep.item(item::Definition::function("cells::holder", make.finish()).unwrap())
+            .unwrap();
+        engine.register_host_facade(deep.finish().unwrap()).unwrap();
+        let lend = structural::Definition::new(
+            engine
+                .host_registry()
+                .type_owner("__rawr_source_deep::cells::Holder")
+                .unwrap()
+                .clone(),
+            "__rawr_source_deep::cells::Holder".into(),
+            field.fingerprint(),
+            [0x49; 32],
+            [0x4a; 32],
+            1,
+            [0x4b; 32],
+            structural::Kind::LendMut,
+        );
+        engine
+            .host_registry_mut()
+            .admit_structural(
+                lend,
+                &mut rawr_runtime::host::TestImportAllocation::default(),
+            )
+            .unwrap();
+        engine
+    };
+    // The build holds `Holder`'s field lender, as a runner whose crate
+    // code names the field does.
+    let lent = rawr_import_model::runner::manifest::coverage::Use {
+        path: "__rawr_source_deep::cells::Holder",
+        selector: &field,
+        endpoint: None,
+        types: &[],
+        constants: &[],
+        slots: &[],
+        impls: &[],
+    };
+    let carrier = rawr_import_model::runner::manifest::Carrier::transform(
+        &rawr_import_model::runner::manifest::carrier_fixture_covering(
+            &[([0x49; 32], [0x4a; 32], 1)],
+            &[(0, lent)],
+        ),
+    )
+    .expect("the fixture carrier reads");
+    let owner = Owner::new(engine(), account::Native::transform(carrier));
+    let (program, records) = grown(&owner, &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew");
+    assert!(
+        program.contains("__rawr_crate____rawr_source_deep__cells::__rawr_member__Tree__adopt"),
+        "`adopt` joins as a piece: {program}"
+    );
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod templates;
 

@@ -270,6 +270,12 @@ impl<'a> Parser<'a> {
                 Ok(())
             }
             Some(mutable) => {
+                // A crate value's field lent mutably where it is
+                // (`read_imported_field`): the function changes it there,
+                // and nothing is stored back, as with a `&mut` temporary.
+                if mutable && self.mutably_lent_fields.contains(value.source.as_str()) {
+                    self.mutable_temporaries.insert(value.span);
+                }
                 self.borrow_receiver(value, mutable);
                 Ok(())
             }

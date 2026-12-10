@@ -3555,6 +3555,68 @@ impl<'a> Parser<'a> {
         )
     }
 
+    /// Whether the next tokens call a crate type's method that runs from
+    /// source and takes `&mut self`, as `.member(..)` or
+    /// `.member::<..>(..)`: the function over its owner a piece declares
+    /// (D1187.3), whose first parameter is a `&mut` of the owner. The
+    /// verdict keys the call by where its member starts, or by where its
+    /// arguments end when the build's facade names the method.
+    #[cfg(feature = "rust-import")]
+    fn sourced_mutable_member_follows(&self) -> bool {
+        let mut ahead = self.input.clone();
+        let (Some((Token::Period, _)), Some((Token::Identifier(_), at))) =
+            (ahead.next(), ahead.next())
+        else {
+            return false;
+        };
+        let mut ahead = ahead.peekable();
+        if matches!(ahead.peek(), Some((Token::DoubleColon, _))) {
+            ahead.next();
+            if !matches!(ahead.next(), Some((Token::LessThan, _))) {
+                return false;
+            }
+            let mut depth = 1usize;
+            while depth > 0 {
+                match ahead.next() {
+                    Some((Token::LessThan, _)) => depth += 1,
+                    Some((Token::GreaterThan, _)) => depth -= 1,
+                    Some((Token::RightShift, _)) => depth = depth.saturating_sub(2),
+                    Some(_) => {}
+                    None => return false,
+                }
+            }
+        }
+        let end = match ahead.next() {
+            Some((Token::Unit, end)) => end,
+            Some((Token::LeftParen, _)) => {
+                let mut depth = 1usize;
+                loop {
+                    match ahead.next() {
+                        Some((Token::LeftParen, _)) => depth += 1,
+                        Some((Token::RightParen, end)) if depth == 1 => break end,
+                        Some((Token::RightParen, _)) => depth -= 1,
+                        Some(_) => {}
+                        None => return false,
+                    }
+                }
+            }
+            _ => return false,
+        };
+        [at, end]
+            .into_iter()
+            .filter_map(|position| self.sourced_member(position))
+            .any(|function| {
+                matches!(
+                    function
+                        .definition
+                        .parameters
+                        .first()
+                        .map(|input| &input.ty),
+                    Some(resolved::Type::Reference { mutable: true, .. })
+                )
+            })
+    }
+
     /// Whether the field of type `ty` read from `receiver` is borrowed
     /// where it is read, as rustc borrows it: the whole operand of a `&`,
     /// the receiver of a method that takes it `&self`, its own or its
@@ -3763,17 +3825,27 @@ impl<'a> Parser<'a> {
         // stays whole. So is `&tree.children` of elements that aren't
         // `Clone`, as `layout.iter(&tree.children)` takes, which no copy
         // of the field could be.
-        let lent_mut = self.lent_mut_field == Some(receiver.span.start());
+        //
+        // So is a crate value field whose method the next tokens call from
+        // source through `&mut self`, as a from-source `Button::update`
+        // calls `tree.state.downcast_mut::<State>()` of iced_core's
+        // `State`: the function over the owner a piece declares changes
+        // the field where it is, as rustc's autoref of the place does
+        // (#2747).
+        let member_mut = matches!(self.inference.resolve(&ty), Ty::Host { .. })
+            && self.sourced_mutable_member_follows();
+        let lent_mut = self.lent_mut_field == Some(receiver.span.start()) || member_mut;
         let elements = match self.inference.resolve(&ty) {
             Ty::Array { element, .. } => Some(self.inference.resolve(&element)),
             _ => None,
         };
-        let lent = elements.as_ref().is_some_and(|element| {
-            matches!(element, Ty::Host { .. })
-                && (lent_mut
-                    || self.lent_field == Some(receiver.span.start())
-                        && !self.type_provides(element, capability::Kind::Clone))
-        });
+        let lent = member_mut
+            || elements.as_ref().is_some_and(|element| {
+                matches!(element, Ty::Host { .. })
+                    && (lent_mut
+                        || self.lent_field == Some(receiver.span.start())
+                            && !self.type_provides(element, capability::Kind::Clone))
+            });
         if !shared
             && lent
             && definition.parameters().is_empty()
