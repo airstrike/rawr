@@ -2068,6 +2068,56 @@ fn a_held_method_instance_stays_native_once_its_method_runs_from_source() {
     assert_eq!(fresh_program, grown_program);
 }
 
+/// A member two uses run from source at two instances (D1187.3, #2762):
+/// `marker.marked(3u8, None)` and `marker.marked(4u16, None)` are two
+/// needs of the round, each of `Marker::marked`, and the piece the first
+/// joins declares its function, so the second writes no piece that would
+/// declare it again. Each call lowers to its instance of the one function.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_member_two_uses_run_from_source_is_declared_once() {
+    let growing = Growing::new(
+        "twice",
+        "// rawr\nfn main() {\n    let marker = more::inner::marker();\n    \
+         let _ = marker.marked(3u8, None);\n    let _ = marker.marked(4u16, None);\n}\n",
+    );
+    std::fs::write(
+        growing.root.join("more/src/inner.rs"),
+        "pub fn once<T>(value: T) -> T { value }\n\
+         pub struct Mark<T>(pub T);\n\
+         pub struct Marker;\n\
+         impl Marker {\n    \
+         pub fn marked<T>(&self, value: T, _mark: Option<Mark<T>>) -> T { value }\n}\n\
+         pub fn marker() -> Marker { Marker }\n",
+    )
+    .unwrap();
+    let owner = Owner::new(
+        Growing::engine_marking(),
+        account::Native::transform(holding_at_i32(
+            "more::inner::Marker::marked",
+            &marker_marked(),
+        )),
+    );
+    crate::crate_source::template::tests::pieces_written();
+    let (program, records) = grown(&owner, &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (D1187.3)");
+    let written = crate::crate_source::template::tests::pieces_written();
+    assert_eq!(
+        written
+            .iter()
+            .filter(|root| root.ends_with("::__rawr_member__Marker__marked"))
+            .count(),
+        1,
+        "one piece declares the member: {written:?}"
+    );
+    // Each call's instance and its declaration.
+    assert_eq!(
+        program.matches("::__rawr_member__Marker__marked#").count(),
+        4,
+        "each call lowers to its instance of the one function: {program}"
+    );
+}
+
 /// A generic associated function of a resident type held natively at one
 /// instance and not another (D1187.1, #2698): `Marker::make<T>`, whose
 /// signature names `T` inside `Mark<T>`, is held at `i32` alone. The

@@ -200,3 +200,19 @@ pub(crate) fn batches() -> bool {
 pub(crate) fn unbatched(unbatched: bool) {
     UNBATCHED.with(|cell| cell.set(unbatched));
 }
+
+thread_local! {
+    static WRITTEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Notes that a compile on this thread wrote a piece whose first item is
+/// the function `root` of the program module `module` (D1187.3).
+pub(crate) fn written(module: &str, root: &str) {
+    WRITTEN.with(|written| written.borrow_mut().push(format!("{module}::{root}")));
+}
+
+/// Each piece this thread's compiles wrote since the last call, by the
+/// path of the function it declares first, in order.
+pub(crate) fn pieces_written() -> Vec<String> {
+    WRITTEN.with(RefCell::take)
+}

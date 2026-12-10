@@ -854,9 +854,32 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         };
         let item = self.source_item(&path, namespace)?;
         let configuration = self.configuration()?;
+        let program_module = configuration.program_module(&item, &path);
+        let declaring = program_module.name();
+        // The function the piece declares first: a member's is a function
+        // over its owner.
+        let root_name = match item.impl_ {
+            Some(_) => {
+                let (name, owner) = path.split_last()?;
+                rawr_runtime::naming::member(owner.last()?, name)
+            }
+            None => item.canonical.name.to_string(),
+        };
+        // An earlier piece of the module declares it, as the first of two
+        // needs of one member at two instances joined (#2762): a second
+        // would declare it again, which the program refuses.
+        if declares_function(program, &declaring, &root_name) {
+            if rawr_resolve::miss::verbose() {
+                eprintln!(
+                    "rawr: `{}` is declared by an earlier piece of its module: it joins no \
+                     other",
+                    path.join("::")
+                );
+            }
+            return None;
+        }
         let text = configuration.module_text(&item)?;
         let module = configuration.module_path(&item, &path);
-        let program_module = configuration.program_module(&item, &path);
         // A member of a crate type's inherent impl is a function over its
         // owner (`member`, D1187.3), which the piece holds after the
         // module's text.
@@ -882,7 +905,6 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         // A type of the module the running build doesn't hold is the
         // program's once the compile's load opened it, as a first use found
         // from its signatures opens it (`first_used_types`, D1187.5).
-        let declaring = program_module.name();
         let held = Held::new(program_module.path(), self.registry);
         let needs = |name: &str, kind: Sibling| {
             let at = program_module.item(name);
@@ -965,6 +987,8 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             piece.push_str(&member.function);
             piece.push('\n');
         }
+        #[cfg(test)]
+        super::template::tests::written(&declaring, &root_name);
         self.build(
             pieces,
             crate::source::Id::from_index(program.source().len()),
