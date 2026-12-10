@@ -20,7 +20,7 @@ use rawr_runtime::Span;
 /// A private field's forwarders, as the floor holds them.
 struct Forwarders {
     /// Its accessor, `fn(&Owner) -> &Field`.
-    shared: Forwarder,
+    shared: Option<Forwarder>,
     /// Its `&mut` accessor, `fn(&mut Owner) -> &mut Field`.
     mutable: Option<Forwarder>,
     /// A generic struct's store of it, `fn(&mut Owner, Field)`.
@@ -60,22 +60,32 @@ impl Parser<'_> {
             self.inference.resolve(&receiver.ty),
             Ty::Reference { mutable: false, .. }
         );
+        // An operator's store reads the field first, through its accessor.
+        let token = self.peek();
         if let Some(store) = &forwarders.store
             && !shared_receiver
-            && assignment_token(&self.peek())
+            && assignment_token(&token)
+            && (compound_operator(&token).is_none() || forwarders.shared.is_some())
         {
             let store = store.clone();
-            return self.store_private_field(receiver, &forwarders.shared, &store, operation);
+            return self.store_private_field(
+                receiver,
+                forwarders.shared.as_ref(),
+                &store,
+                operation,
+            );
         }
-        let mutable = match &forwarders.mutable {
-            Some(_) => {
-                !shared_receiver && self.changes_field(&receiver, &forwarders.shared, member_span)
+        let changed = forwarders.mutable.as_ref().or(forwarders.shared.as_ref());
+        let mutable = match (&forwarders.mutable, changed) {
+            (Some(_), Some(changed)) => {
+                !shared_receiver && self.changes_field(&receiver, changed, member_span)
             }
-            None => false,
+            _ => false,
         };
-        let forwarder = match forwarders.mutable {
-            Some(forwarder) if mutable => forwarder,
-            _ => forwarders.shared,
+        let forwarder = match (forwarders.mutable, forwarders.shared) {
+            (Some(forwarder), _) if mutable => forwarder,
+            (_, Some(forwarder)) => forwarder,
+            _ => return Ok(Err(receiver)),
         };
         self.read_private_field(receiver, &forwarder, mutable, operation)
             .map(Ok)
@@ -119,7 +129,7 @@ impl Parser<'_> {
     fn store_private_field(
         &mut self,
         receiver: ParsedExpr,
-        accessor: &Forwarder,
+        accessor: Option<&Forwarder>,
         store: &Forwarder,
         operation: Span,
     ) -> Result<Result<ParsedExpr, ParsedExpr>, Error> {
@@ -132,7 +142,7 @@ impl Parser<'_> {
         source.push_text("; ");
         value.prelude = origin::Fragment::default();
         value.source = origin::Fragment::plain(temporary);
-        if let Some(operator) = operator {
+        if let (Some(operator), Some(accessor)) = (operator, accessor) {
             let current = self.read_private_field(receiver.clone(), accessor, false, operation)?;
             value = self.compound_assignment(operator, current, value)?;
         }
@@ -206,11 +216,14 @@ impl Parser<'_> {
                 member.to_owned()
             }
         };
-        let shared = found(&|owner| super::naming::accessor(&field(owner), false))?;
+        let shared = found(&|owner| super::naming::accessor(&field(owner), false));
         let mutable = found(&|owner| super::naming::accessor(&field(owner), true));
         let store = generic
             .then(|| found(&|owner| super::naming::setter(&field(owner))))
             .flatten();
+        if shared.is_none() && mutable.is_none() && store.is_none() {
+            return None;
+        }
         Some(Forwarders {
             shared,
             mutable,
@@ -221,7 +234,7 @@ impl Parser<'_> {
     /// Whether the use of the field ahead changes it, so it is reached
     /// through its `&mut` accessor: an assignment to a field of it, a
     /// `&mut` of it, or a call of a method that takes it `&mut self`.
-    fn changes_field(&mut self, receiver: &ParsedExpr, shared: &Forwarder, at: Span) -> bool {
+    fn changes_field(&mut self, receiver: &ParsedExpr, accessor: &Forwarder, at: Span) -> bool {
         if self.lent_mut_field == Some(receiver.span.start())
             || self.sourced_mutable_member_follows()
         {
@@ -252,7 +265,7 @@ impl Parser<'_> {
         else {
             return false;
         };
-        let Some(item) = shared.items.first() else {
+        let Some(item) = accessor.items.first() else {
             return false;
         };
         let checkpoint = self.inference.checkpoint();
