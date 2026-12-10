@@ -2211,9 +2211,19 @@ impl Bound<'_> {
             .filter(|(_, ty)| ty == CLASS)
             .map(|(parameter, _)| parameter)
             .collect::<Vec<_>>();
+        // Nor one whose field's type names it: the class would reach the
+        // native types the field holds it in, as rangemap's `RangeSet<T>`
+        // holds `rm: RangeMap<T, ()>`, whose `Range<T>` no rawr value is at
+        // the class (#707).
+        let names = |parameter: &String| {
+            field
+                .ty
+                .split(|character: char| !(character.is_alphanumeric() || character == '_'))
+                .any(|word| word == parameter)
+        };
         if classed
             .iter()
-            .any(|parameter| shape.constrained.contains(parameter))
+            .any(|parameter| shape.constrained.contains(parameter) || names(parameter))
         {
             return;
         }
@@ -3435,7 +3445,7 @@ mod tests {
                     bus: &'a mut Vec<M>,\n\
                     event_status: Status,\n\
                     pub count: u32,\n}\n\
-                    pub struct Held<M> { inner: M }\n\
+                    pub struct Held<M> { inner: M, count: u32 }\n\
                     struct KeyWrapper<K: ?Sized>(K);\n\
                     struct Polled(u8);\n\
                     struct Bomb<F: FnOnce(&Polled)>(F);\n";
@@ -3485,6 +3495,7 @@ mod tests {
             ("Shell", "event_status", super::CLASS),
             ("Held", "inner", "u16"),
             ("Held", "inner", super::CLASS),
+            ("Held", "count", super::CLASS),
         ] {
             instances
                 .entry(format!("{}{name}", super::TOUCH))
@@ -3498,14 +3509,18 @@ mod tests {
         for expected in [
             "(__a0: &Held<u16>) {\n    let _field = __rawr_field__Held__inner(__a0);\n}",
             "(__a0: &mut Held<u16>) {\n    let _field = __rawr_field_mut__Held__inner(__a0);\n}",
-            "(__a0: &mut Held<__RawrClassed>) {\n    let _field = __rawr_field_mut__Held__inner(__a0);\n}",
+            "(__a0: &mut Held<__RawrClassed>) {\n    let _field = __rawr_field_mut__Held__count(__a0);\n}",
             "(__a0: &mut Shell<'_, u16>) {\n    let _field = __rawr_field_mut__Shell__event_status(__a0);\n}",
-            "(__a0: &mut Held<__RawrClassed>, __a1: __RawrClassed) {\n    __rawr_set__Held__inner(__a0, __a1);\n}",
+            "(__a0: &mut Held<__RawrClassed>, __a1: u32) {\n    __rawr_set__Held__count(__a0, __a1);\n}",
             "\nstruct __RawrClassed;\n",
         ] {
             assert!(bound.contains(expected), "{expected}\n{bound}");
         }
-        for absent in ["Shell__bus", "Shell<'_, __RawrClassed>"] {
+        for absent in [
+            "Shell__bus",
+            "Shell<'_, __RawrClassed>",
+            "Held<__RawrClassed>, __a1: __RawrClassed",
+        ] {
             assert!(!bound.contains(absent), "{absent}\n{bound}");
         }
     }
