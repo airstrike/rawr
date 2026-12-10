@@ -2166,7 +2166,7 @@ impl Bound<'_> {
     /// struct `name` (`forwarded::fields`), shared and mutable, at
     /// `arguments`, each of its type parameters with its type, so the
     /// floor holds them where a body run from source reads or lends the
-    /// field (D1157.2). A lifetime parameter is any lifetime.
+    /// field (D1157.2).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     fn accessors(
         &mut self,
@@ -2175,14 +2175,17 @@ impl Bound<'_> {
         field: &Field,
         arguments: &[(String, String)],
     ) {
-        let arguments = shape
+        // A struct with a lifetime parameter, as iced_widget's `Button<'a,
+        // ..>`, has none bound: the generator can't lend a field of one at
+        // an instance whose lifetime is a region's (#2774).
+        if shape
             .parameters
             .iter()
-            .filter(|parameter| parameter.starts_with('\''))
-            .map(|lifetime| (lifetime.clone(), "'_".to_owned()))
-            .chain(arguments.iter().cloned())
-            .collect::<Vec<_>>();
-        let Some(ty) = instance_of(name, &shape.parameters, &arguments) else {
+            .any(|parameter| parameter.starts_with('\''))
+        {
+            return;
+        }
+        let Some(ty) = instance_of(name, &shape.parameters, arguments) else {
             return;
         };
         for (mutable, borrow) in [(false, "&"), (true, "&mut ")] {
@@ -3351,7 +3354,8 @@ mod tests {
                     pub count: u32,\n}\n\
                     struct KeyWrapper<K: ?Sized>(K);\n\
                     struct Polled(u8);\n\
-                    struct Bomb<F: FnOnce(&Polled)>(F);\n";
+                    struct Bomb<F: FnOnce(&Polled)>(F);\n\
+                    pub struct Held<M> { inner: M }\n";
         let forwarders = super::forwarders(text, &rawr_resolve::project::polyglot::placed(text));
         // One whose parameter may be unsized has accessors and no literal.
         assert!(
@@ -3392,22 +3396,25 @@ mod tests {
         assert!(super::forwarder_names(text)
             .contains(&"Shell::__rawr_field_mut__event_status".to_owned()));
         // The runner binds both accessors at each instance a recorded touch
-        // of the field names, its lifetime at any.
+        // of the field names, of a struct with no lifetime parameter.
         let mut instances = super::Instances::new();
-        instances
-            .entry(format!("{}Shell", super::TOUCH))
-            .or_default()
-            .insert(vec![
-                (super::MEMBER.to_owned(), "event_status".to_owned()),
-                ("M".to_owned(), "u16".to_owned()),
-            ]);
+        for (name, field) in [("Shell", "event_status"), ("Held", "inner")] {
+            instances
+                .entry(format!("{}{name}", super::TOUCH))
+                .or_default()
+                .insert(vec![
+                    (super::MEMBER.to_owned(), field.to_owned()),
+                    ("M".to_owned(), "u16".to_owned()),
+                ]);
+        }
         let bound = super::functions(text, &[], &|_| false, &instances);
         for expected in [
-            "(__a0: &Shell<'_, u16>) {\n    let _field = __a0.__rawr_field__event_status();\n}",
-            "(__a0: &mut Shell<'_, u16>) {\n    let _field = __a0.__rawr_field_mut__event_status();\n}",
+            "(__a0: &Held<u16>) {\n    let _field = __a0.__rawr_field__inner();\n}",
+            "(__a0: &mut Held<u16>) {\n    let _field = __a0.__rawr_field_mut__inner();\n}",
         ] {
             assert!(bound.contains(expected), "{bound}");
         }
+        assert!(!bound.contains("event_status"), "{bound}");
     }
 
     /// Each struct and enum, public or private, has a forwarder that gives
