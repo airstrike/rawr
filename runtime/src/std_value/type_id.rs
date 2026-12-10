@@ -99,8 +99,8 @@ pub fn of(key: &Key, name: &str, real: Option<TypeId>) -> Result<TypeId, Unbound
 }
 
 /// The types the runtime compiled itself, whose real ids it has: Rust's
-/// primitives, `String`, and each std type Rawr's std holds as its Rust
-/// value, by its facade path.
+/// primitives, `String`, `Duration`, std's errors of a parse and each std
+/// type Rawr's std holds as its Rust value, by its facade path.
 struct Known;
 
 impl Known {
@@ -138,6 +138,13 @@ impl Known {
             "&str" => TypeId::of::<&'static str>(),
             "alloc::string::String" => TypeId::of::<String>(),
             "core::time::Duration" => TypeId::of::<std::time::Duration>(),
+            "core::num::error::ParseIntError" => TypeId::of::<std::num::ParseIntError>(),
+            "core::num::float_parse::ParseFloatError" => TypeId::of::<std::num::ParseFloatError>(),
+            "core::str::error::ParseBoolError" => TypeId::of::<std::str::ParseBoolError>(),
+            "core::char::convert::ParseCharError" => TypeId::of::<std::char::ParseCharError>(),
+            "core::convert::Infallible" => TypeId::of::<std::convert::Infallible>(),
+            "alloc::string::FromUtf8Error" => TypeId::of::<std::string::FromUtf8Error>(),
+            "core::num::error::TryFromIntError" => TypeId::of::<std::num::TryFromIntError>(),
             _ => return None,
         })
     }

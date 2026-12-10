@@ -1,34 +1,19 @@
 //! `dyn std::any::Any`: a value of any `'static` type that knows its type.
 //! Rawr makes it where the value is coerced, where its type is known: the
-//! runtime's object of the value with its type's [`Key`]. `is::<T>()`,
-//! `downcast_ref::<T>()`, `downcast_mut::<T>()` and a box's
-//! `downcast::<T>()` compare `T`'s key with it, as std compares `TypeId`s,
-//! of a `dyn Any` and of a `dyn Error` (`error_object.rs`). A crate's
-//! `Box<dyn Any>` crosses as the same object (`std_value::any`).
+//! runtime's object of the value with its type's id, the one the process's
+//! table holds (`type_id.rs`, D1191.6). `is::<T>()`, `downcast_ref::<T>()`,
+//! `downcast_mut::<T>()` and a box's `downcast::<T>()` compare `T`'s id
+//! with it, as std compares `TypeId`s, of a `dyn Any` and of a `dyn Error`
+//! (`error_object.rs`). A crate's `Box<dyn Any>` crosses as the same
+//! object (`std_value::any`).
 
-use super::ty::{Float, Int};
+use super::type_id::{Unkeyed, KEY_WIDTH};
 use super::{error_object, invariant, origin, span, Models, ParsedExpr, Parser, PreludeOp, Ty};
 use rawr_resolve::Error;
 use rawr_runtime::func::FnCallArgs;
 use rawr_runtime::tokenizer::Token;
-use rawr_runtime::{Dynamic, ImmutableString, RawrResult, Span, INT};
-
-/// A type as a downcast names it, rustc's `TypeId`: rawr's name of the type
-/// where a value becomes a trait object. An empty key is a type no program
-/// names (std's private `StringError`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Key(ImmutableString);
-
-impl Key {
-    pub(super) const fn new(name: ImmutableString) -> Self {
-        Self(name)
-    }
-
-    /// Whether this is the type `key` names.
-    fn is(&self, key: &str) -> bool {
-        !self.0.is_empty() && self.0 == key
-    }
-}
+use rawr_runtime::{Dynamic, RawrResult, Span, INT};
+use std::any::TypeId;
 
 /// A value as a `dyn Any`: the value and its type.
 pub use rawr_runtime::std_value::any::Object as AnyObject;
@@ -45,20 +30,26 @@ enum Downcast {
     Mutable = 3,
 }
 
-/// `AnyNew(value, type)` makes a `dyn Any`; `Downcast(object, type, code)`
-/// compares the type of a `dyn Any` or a `dyn Error` with `type`, giving
-/// what the code's [`Downcast`] does.
+/// The id a type operand holds: a `TypeIdOf`'s (`type_id.rs`).
+pub(super) fn type_id(value: &Dynamic) -> Result<TypeId, Box<rawr_runtime::EvalAltResult>> {
+    value
+        .clone()
+        .try_cast::<TypeId>()
+        .ok_or_else(|| invariant("a type's id is no `TypeId` at runtime"))
+}
+
+/// `AnyNew(value, type)` makes a `dyn Any` of `value`, whose type's id is
+/// `type`; `Downcast(object, type, code)` compares the type of a `dyn Any`
+/// or a `dyn Error` with the id `type`, giving what the code's
+/// [`Downcast`] does.
 pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
     match op {
-        PreludeOp::AnyNew => Ok(AnyObject::of(
-            args[0].clone(),
-            args[1].clone_cast::<ImmutableString>(),
-        )),
+        PreludeOp::AnyNew => Ok(AnyObject::of(args[0].clone(), type_id(args[1])?)),
         PreludeOp::Downcast => {
-            let key = args[1].clone_cast::<ImmutableString>();
+            let target = type_id(args[1])?;
             let found = if let Some(object) = args[0].read_lock::<AnyObject>() {
                 object
-                    .typed(&key)
+                    .typed(target)
                     .map_err(|native| {
                         rawr_runtime::EvalAltResult::ErrorRuntime(
                             native.to_string().into(),
@@ -68,7 +59,7 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
                     .cloned()
             } else if let Some(error) = args[0].read_lock::<error_object::ErrorObject>() {
                 let (value, ty) = error.typed();
-                ty.is(&key).then(|| value.clone())
+                (ty == Some(target)).then(|| value.clone())
             } else {
                 return Err(invariant("a trait object is no `dyn Any` at runtime"));
             };
@@ -103,35 +94,19 @@ impl Parser<'_> {
             && self.models.std_trait("Any")
     }
 
-    /// The key of `ty` that a downcast compares. An integer or float
-    /// literal's type still to be inferred is rustc's default for it.
-    pub(super) fn downcast_key(&self, ty: &Ty) -> ImmutableString {
-        let key: ImmutableString = match self.inference.resolve(ty) {
-            Ty::Int(Int::Var(_)) => "i32".into(),
-            Ty::Float(Float::Var(_)) => "f64".into(),
-            ty @ Ty::Script(id, _) => format!("{id:?} {}", ty.name(&self.models)).into(),
-            ty => ty.name(&self.models),
-        };
-        // A key whose literal escapes past `KEY_WIDTH` is its digest.
-        if format!("{key:?}").len() <= KEY_WIDTH {
-            return key;
-        }
-        use sha2::Digest as _;
-        let digest = sha2::Sha256::digest(key.as_bytes());
-        digest
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-            .into()
-    }
-
-    /// `value` of type `from` as a `dyn Any`: itself when it is one.
-    pub(super) fn any_object(&mut self, from: &Ty, value: origin::Fragment) -> origin::Fragment {
+    /// `value` of type `from` as a `dyn Any`, coerced at `at`: itself when
+    /// it is one.
+    pub(super) fn any_object(
+        &mut self,
+        from: &Ty,
+        value: origin::Fragment,
+        at: Span,
+    ) -> Result<origin::Fragment, Error> {
         if self.std_any(from, false) {
-            return value;
+            return Ok(value);
         }
-        let key = self.downcast_key(from);
-        self.prelude_op(PreludeOp::AnyNew, [value, format!("{key:?}").into()])
+        let id = self.type_id_of(from, Unkeyed::ByName, at)?;
+        Ok(self.prelude_op(PreludeOp::AnyNew, [value, id]))
     }
 
     /// `e.is::<T>()`, `e.downcast_ref::<T>()`, `e.downcast_mut::<T>()` and
@@ -213,8 +188,8 @@ impl Parser<'_> {
         let call = span(value.span.start(), end);
         let (target, key) = match target {
             Some(target) => {
-                let key = format!("{:?}", self.downcast_key(&target));
-                (target, origin::Fragment::from(key))
+                let id = self.type_id_of(&target, Unkeyed::ByName, call)?;
+                (target, id)
             }
             None => {
                 let target = self.inference.fresh();
@@ -263,14 +238,20 @@ impl Parser<'_> {
                     reference: pending.span,
                 });
             }
-            let key = format!("{:?}", self.downcast_key(&target));
-            self.write_over(&pending.placeholder, &key);
+            // The id by the key alone: the type's first read, where the
+            // floor exports its real id, is where the value was made.
+            let key = self.type_key(&target, Unkeyed::ByName);
+            let id = self.prelude_op(
+                PreludeOp::TypeIdOf,
+                [format!("{key:?}").into(), "\"\"".into(), "()".into()],
+            );
+            self.write_over(&pending.placeholder, id.as_str());
         }
         Ok(())
     }
 }
 
-/// A downcast written without its type, whose key is written over its
+/// A downcast written without its type, whose id is written over its
 /// placeholder once inference gives the type (`finish_downcasts`).
 pub(super) struct PendingDowncast {
     target: Ty,
@@ -278,16 +259,11 @@ pub(super) struct PendingDowncast {
     span: Span,
 }
 
-/// The longest key a downcast names in full; a longer one is its digest
-/// (`Parser::downcast_key`), so a pending downcast's placeholder has room
-/// for any key.
-const KEY_WIDTH: usize = 96;
-
 /// The placeholder of the pending downcast numbered `index`, with room for
-/// any key's literal.
+/// the call of its id by any key ([`KEY_WIDTH`]).
 fn downcast_key_placeholder(index: usize) -> String {
     let head = format!("__rawr_downcast_key_{index:010}");
-    format!("{head:_<width$}", width = KEY_WIDTH + 2)
+    format!("{head:_<width$}", width = KEY_WIDTH + 96)
 }
 
 impl Parser<'_> {

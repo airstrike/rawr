@@ -760,7 +760,6 @@ impl PreludeOp {
             | Self::CellSet
             | Self::CellReplace
             | Self::ErrorText
-            | Self::AnyNew
             | Self::ObjectNew
             | Self::ReferentStore => {
                 vec![TypeId::of::<Dynamic>(), TypeId::of::<Dynamic>()]
@@ -770,9 +769,10 @@ impl PreludeOp {
                 TypeId::of::<INT>(),
                 TypeId::of::<Dynamic>(),
             ],
+            Self::AnyNew => vec![TypeId::of::<Dynamic>(); 2],
             Self::Downcast => vec![
                 TypeId::of::<Dynamic>(),
-                TypeId::of::<ImmutableString>(),
+                TypeId::of::<Dynamic>(),
                 TypeId::of::<INT>(),
             ],
             Self::TypeIdOf => vec![

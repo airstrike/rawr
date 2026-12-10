@@ -827,7 +827,7 @@ impl<'a> Parser<'a> {
             }
             if matches!(target, Ty::Reference { .. } | Ty::Boxed(_)) && self.std_any(&object, false)
             {
-                let converted = self.any_object(&concrete, value.rendered_source());
+                let converted = self.any_object(&concrete, value.rendered_source(), value.span)?;
                 *value = self.operator_expr(converted, target, value.span);
                 return Ok(None);
             }

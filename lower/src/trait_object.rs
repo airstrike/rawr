@@ -294,6 +294,27 @@ impl Parser<'_> {
         substitution
     }
 
+    /// The name a program trait's object of a value of `ty` is keyed by,
+    /// its digest past 96 bytes. An integer or float literal's type still
+    /// to be inferred is rustc's default for it.
+    fn object_name(&self, ty: &Ty) -> ImmutableString {
+        let name: ImmutableString = match self.inference.resolve(ty) {
+            Ty::Int(super::ty::Int::Var(_)) => "i32".into(),
+            Ty::Float(super::ty::Float::Var(_)) => "f64".into(),
+            ty @ Ty::Script(id, _) => format!("{id:?} {}", ty.name(&self.models)).into(),
+            ty => ty.name(&self.models),
+        };
+        if format!("{name:?}").len() <= super::type_id::KEY_WIDTH {
+            return name;
+        }
+        use sha2::Digest as _;
+        sha2::Sha256::digest(name.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+            .into()
+    }
+
     /// Write each trait object's key over its placeholder, now that the
     /// body's types are known, with the arms of the dispatchers it reaches
     /// (`Uses::objects`). A type that holds a parameter of the body's has
@@ -302,7 +323,7 @@ impl Parser<'_> {
         for pending in std::mem::take(&mut self.pending_objects) {
             let ty = self.inference.resolve(&pending.ty);
             let key = if super::instance::concrete(&ty) {
-                let key = Key::of(&self.downcast_key(&ty));
+                let key = Key::of(&self.object_name(&ty));
                 for reached in self.object_traits(&pending.trait_name, &pending.arguments) {
                     self.object_arm(&ty, reached, key, pending.span)?;
                 }

@@ -21,6 +21,21 @@ use rawr_runtime::{Dynamic, EvalAltResult, ImmutableString, Position, RawrResult
 /// run from source: `__rawr_source_iced_widget` is `iced_widget`.
 pub(super) const SOURCE_CRATE: &str = "__rawr_source_";
 
+/// The longest key a type is written by in full; a longer one is its
+/// digest ([`Parser::type_key`]).
+pub(super) const KEY_WIDTH: usize = 96;
+
+/// What a type rawr can't key, as a parameter of a generic body lowered
+/// once (#2766), is in the table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unkeyed {
+    /// Nothing: `TypeId::of` of it is refused where it runs.
+    Refused,
+    /// Its parameter's name: a `dyn Any` of it and a downcast to it at
+    /// that name agree, as they did before the table.
+    ByName,
+}
+
 /// How a type is spelled ([`Parser::spelled`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Spelling {
@@ -142,7 +157,7 @@ impl Parser<'_> {
                 reference: call,
             });
         };
-        let source = self.type_id_of(&ty, call)?;
+        let source = self.type_id_of(&ty, Unkeyed::Refused, call)?;
         self.flow().set_origins(call, Vec::new());
         Ok(self.operator_expr(source, type_id, call))
     }
@@ -151,8 +166,13 @@ impl Parser<'_> {
     /// exports for it where the floor compiled it (D1191.2): the table
     /// fixes that one at its first read, so native code and a body run
     /// from source compare one id. `call` is where the program asks.
-    pub(super) fn type_id_of(&mut self, ty: &Ty, call: Span) -> Result<origin::Fragment, Error> {
-        let key = self.spelled(ty, Spelling::Key).unwrap_or_default();
+    pub(super) fn type_id_of(
+        &mut self,
+        ty: &Ty,
+        unkeyed: Unkeyed,
+        call: Span,
+    ) -> Result<origin::Fragment, Error> {
+        let key = self.type_key(ty, unkeyed);
         let name = ty.name(&self.models);
         #[cfg(feature = "rust-import")]
         let real = match self.exported(ty) {
@@ -170,6 +190,27 @@ impl Parser<'_> {
             PreludeOp::TypeIdOf,
             [format!("{key:?}").into(), format!("{name:?}").into(), real],
         ))
+    }
+
+    /// The key of `ty` in the process's table: its spelling, or its digest
+    /// when that is longer than [`KEY_WIDTH`], so a downcast written
+    /// before its type is known has room for it. A type rawr can't key is
+    /// as `unkeyed` says.
+    pub(super) fn type_key(&self, ty: &Ty, unkeyed: Unkeyed) -> String {
+        let Some(key) = self.spelled(&self.inference.resolve(ty), Spelling::Key) else {
+            return match unkeyed {
+                Unkeyed::Refused => String::new(),
+                Unkeyed::ByName => format!("?{}", ty.name(&self.models)),
+            };
+        };
+        if key.len() <= KEY_WIDTH {
+            return key;
+        }
+        use sha2::Digest as _;
+        sha2::Sha256::digest(key.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     /// The floor's export of `ty`'s real id: the forwarder its module's

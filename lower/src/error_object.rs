@@ -1,7 +1,8 @@
 //! `Box<dyn std::error::Error>`: a trait object of std's `Error`, whose
 //! value is fixed once it is boxed. Rawr makes it where the error is
 //! converted, where its type is known: the error itself and its type
-//! (`any_object::Key`), its `Display` and `Debug` text, and its `source`,
+//! (its id in the process's table, `type_id.rs`), its `Display` and `Debug`
+//! text, and its `source`,
 //! an error object too. So `{e}`, `{e:?}` and `e.to_string()` print what
 //! Rust prints, `e.source()` walks the chain its types' `source` gives,
 //! `e.downcast_ref::<T>()` gives the error back as its type, and a `main`
@@ -22,14 +23,16 @@ pub struct ErrorObject {
     display: ImmutableString,
     debug: ImmutableString,
     value: Dynamic,
-    ty: any_object::Key,
+    /// Its type's id, `None` for std's private `StringError`, which no
+    /// downcast names.
+    ty: Option<std::any::TypeId>,
     source: Option<Dynamic>,
 }
 
 impl ErrorObject {
     /// The error and its type.
-    pub(super) const fn typed(&self) -> (&Dynamic, &any_object::Key) {
-        (&self.value, &self.ty)
+    pub(super) const fn typed(&self) -> (&Dynamic, Option<std::any::TypeId>) {
+        (&self.value, self.ty)
     }
 }
 
@@ -64,7 +67,7 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
             display: args[0].clone_cast::<ImmutableString>(),
             debug: args[1].clone_cast::<ImmutableString>(),
             value: args[2].clone(),
-            ty: any_object::Key::new(args[3].clone_cast::<ImmutableString>()),
+            ty: args[3].clone().try_cast::<std::any::TypeId>(),
             source: rawr_runtime::option::read(args[4]).flatten(),
         })),
         PreludeOp::ErrorText => {
@@ -99,7 +102,12 @@ pub(super) fn parsed(message: &str, code: INT) -> Dynamic {
         display: message.into(),
         debug: debug.into(),
         value: Dynamic::from(ImmutableString::from(message)),
-        ty: any_object::Key::new(kind.name().into()),
+        ty: rawr_runtime::std_value::type_id::of(
+            &rawr_runtime::std_value::type_id::Key::new(kind.definition()),
+            kind.name(),
+            None,
+        )
+        .ok(),
         source: None,
     })
 }
@@ -206,9 +214,9 @@ impl Parser<'_> {
         // only at runtime, where rawr doesn't read them yet.
         let generic = matches!(from, Ty::Param(..) | Ty::Projection(..));
         let ty = if from.is_text() || generic {
-            ImmutableString::new()
+            origin::Fragment::plain("()")
         } else {
-            self.downcast_key(&from)
+            self.type_id_of(&from, super::type_id::Unkeyed::ByName, span)?
         };
         // Its `source`, by the program's own `Error::source`, else std's
         // default: none.
@@ -223,10 +231,7 @@ impl Parser<'_> {
         let mut source = origin::Fragment::plain(format!("{{ let {held} = "));
         source.push(value);
         source.push_text("; ");
-        source.push(self.prelude_op(
-            PreludeOp::ErrorNew,
-            [display, debug, local, format!("{ty:?}").into(), cause],
-        ));
+        source.push(self.prelude_op(PreludeOp::ErrorNew, [display, debug, local, ty, cause]));
         source.push_text(" }");
         Ok(Some(source))
     }

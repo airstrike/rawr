@@ -261,6 +261,19 @@ impl ParseError {
         }
     }
 
+    /// std's definition of the error, by its path.
+    pub(super) const fn definition(self) -> &'static str {
+        match self {
+            Self::Int => "core::num::error::ParseIntError",
+            Self::Float => "core::num::float_parse::ParseFloatError",
+            Self::Bool => "core::str::error::ParseBoolError",
+            Self::Char => "core::char::convert::ParseCharError",
+            Self::Infallible => "core::convert::Infallible",
+            Self::Utf8 => "alloc::string::FromUtf8Error",
+            Self::TryFromInt => "core::num::error::TryFromIntError",
+        }
+    }
+
     /// The error of parsing into `target`, which Rust's `FromStr` covers.
     pub(super) fn of(target: &Ty) -> Option<Self> {
         Some(match target {
