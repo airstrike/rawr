@@ -2318,6 +2318,7 @@ mod tests {
                     constructible: false,
                     unsupported: None,
                     layout: None,
+                    places: Default::default(),
                 },
                 ImportedShape::Enum => host::type_def::Shape::Enum {
                     variants: Box::default(),

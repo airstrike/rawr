@@ -1703,14 +1703,17 @@ impl<'a> Parser<'a> {
                 if !matches!(self.peek(), Token::DoubleColon) => {}
             rawr_runtime::host::type_def::Form::Tuple if called => {}
             rawr_runtime::host::type_def::Form::Tuple
-                if !fields.is_empty()
+                if fields
+                    .iter()
+                    .any(rawr_runtime::host::type_def::Field::public)
                     && !matches!(self.peek(), Token::DoubleColon)
                     && (self.no_struct || !matches!(self.peek(), Token::LeftBrace)) =>
             {
                 let at = path_span.start();
                 let parameter =
                     |index: usize| Token::Identifier(Box::new(format!("__a{index}").into()));
-                let arity = fields.len();
+                // Its constructor's, which takes the public fields.
+                let arity = fields.iter().filter(|field| field.public()).count();
                 let mut tokens = Vec::new();
                 for index in 0..arity {
                     if index > 0 {

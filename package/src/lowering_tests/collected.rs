@@ -450,6 +450,7 @@ fn executable_use_collection_requires_and_retains_exact_structural_adapters() {
                 constructible: true,
                 unsupported: None,
                 layout: None,
+                places: Default::default(),
             }),
             &mut host::TestImportAllocation::default(),
         )
@@ -540,6 +541,7 @@ fn a_construction_through_a_reexport_is_recorded_at_the_held_rows_path() {
                     constructible: true,
                     unsupported: None,
                     layout: None,
+                    places: Default::default(),
                 }),
                 &mut host::TestImportAllocation::default(),
             )

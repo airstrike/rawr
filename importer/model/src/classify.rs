@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 361;
+const CLASSIFIER_VERSION: u32 = 362;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -10200,6 +10200,22 @@ impl<'graph> Context<'graph> {
             .map_err(|_| Error::Allocation)?;
         let mut constructible = fields.public_complete() && !fields.non_exhaustive();
         let mut unsupported = None;
+        // Where its copy mints its fields' tokens (D1194.2): its def path.
+        let mut declared = Vec::new();
+        if let Some(path) = self
+            .graph
+            .definition_at(definition)
+            .map(model::Definition::display_path)
+        {
+            self.retain_array::<Box<str>>(path.len())?;
+            declared
+                .try_reserve_exact(path.len())
+                .map_err(|_| Error::Allocation)?;
+            for segment in path {
+                self.retain_str(segment)?;
+                declared.push(segment.into());
+            }
+        }
         // Every field, private ones too, is the type's shape (D1144.1,
         // D1193.2): its places, never an API item (D1144.2).
         let mut shape = Vec::new();
@@ -10217,12 +10233,14 @@ impl<'graph> Context<'graph> {
             let text = written(self.graph, generics, field.ty());
             self.retain_str(field.name())?;
             self.retain_str(&text)?;
+            self.retain_span(field.span())?;
             shape.push(representability::structure::Declared::new(
                 field.name().into(),
                 field.index(),
                 field.visibility().clone(),
                 converted.clone(),
                 text.as_str().into(),
+                field.span().clone(),
             ));
             if !matches!(field.visibility(), model::Visibility::Public) {
                 continue;
@@ -10310,7 +10328,8 @@ impl<'graph> Context<'graph> {
         .with_unsupported(unsupported)
         .with_layout(fields.layout().cloned())
         .with_drops(self.implements_for_any(definition, "Drop"))
-        .with_shape(shape))
+        .with_shape(shape)
+        .with_declared(declared))
     }
 
     /// An input native code gives a script closure: a value, a copy of

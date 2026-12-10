@@ -882,6 +882,7 @@ impl Growing {
                                         constructible: false,
                                         unsupported: None,
                                         layout: None,
+                                        places: Default::default(),
                                     },
                                 ),
                                 &mut rawr_runtime::host::TestImportAllocation::default(),
@@ -2986,6 +2987,7 @@ fn a_mut_member_run_from_source_on_a_lent_crate_field_compiles() {
                 constructible: false,
                 unsupported: None,
                 layout: None,
+                places: Default::default(),
             })
         };
         let tree = rawr_runtime::host::type_def::import::Identity::new([0x47; 32]);

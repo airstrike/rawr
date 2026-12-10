@@ -3357,6 +3357,7 @@ mod imported_allocation_tests {
                         constructible: false,
                         unsupported: None,
                         layout: None,
+                        places: Default::default(),
                     }
                     .into(),
                     &mut host::TestImportAllocation::default(),

@@ -1694,6 +1694,20 @@ impl Models {
         rawr_resolve::Namespace::type_opens_to(owner, field.visibility.as_ref(), here)
     }
 
+    /// Whether the source being lowered is a crate's own code run from
+    /// source, a program module of a crate module (`naming::name`), which
+    /// rustc compiled as its crate's: privacy held there, so it may name a
+    /// field the crate keeps from other crates (D1193.1).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn crate_source(&self) -> bool {
+        self.namespaces.get(&self.context).is_some_and(|namespace| {
+            namespace
+                .modules()
+                .first()
+                .is_some_and(|module| rawr_runtime::naming::is_name(module))
+        })
+    }
+
     /// Whether the crate type `key` is declared in the file of the source
     /// being lowered, so its spans are places the lowering's diagnostics
     /// may show.

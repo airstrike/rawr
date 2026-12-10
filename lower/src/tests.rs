@@ -317,6 +317,59 @@ Choice::Count(2)
     assert!(uses.iter().all(|used| !used.span.is_none()));
 }
 
+/// A program that names a field an imported struct's crate keeps private,
+/// read or stored, or one whose type rawr holds no value of, gets rustc's
+/// E0616 from the shape's visibility (D1193.1); its public field reads as
+/// before.
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_program_naming_an_imported_structs_private_field_is_e0616() {
+    let lowered = |statement: &str| {
+        let mut engine = Engine::new();
+        engine
+            .register_host_facade(imported_facade())
+            .expect("symbolic imported facade installs");
+        let source = format!(
+            "use imported::domain::Guarded;\nlet mut guarded = Guarded::new();\n{statement}\n"
+        );
+        let program = imported_program(&engine, &source);
+        symbolic_imported(&engine, program).map_err(|failure| failure.into_error())
+    };
+    lowered("guarded.open").unwrap_or_else(|error| panic!("a public field reads: {error}"));
+    for (statement, field) in [
+        ("guarded.secret", "secret"),
+        ("let copied = guarded.secret + 1; copied", "secret"),
+        ("guarded.secret = 2;", "secret"),
+        ("guarded.hidden", "hidden"),
+    ] {
+        let error = lowered(statement).expect_err(statement);
+        let column = statement
+            .find(field)
+            .expect("the statement names its field");
+        let rawr_resolve::compile::Kind::Resolution(rawr_resolve::Error::StdPath { code, .. }) =
+            error.kind()
+        else {
+            panic!("{statement}: {error}");
+        };
+        let position = error.position();
+        assert_eq!(
+            (
+                *code,
+                error.kind().to_string(),
+                position.line(),
+                position.position()
+            ),
+            (
+                "E0616",
+                format!("field `{field}` of struct `Guarded` is private"),
+                Some(3),
+                Some(column + 1),
+            ),
+            "{statement}"
+        );
+    }
+}
+
 #[cfg(feature = "rust-import")]
 #[test]
 fn imported_struct_update_syntax_reads_the_remaining_fields_from_base() {
@@ -623,6 +676,7 @@ fn a_trait_method_is_never_an_unread_inherent_ones() {
                     constructible: true,
                     unsupported: None,
                     layout: None,
+                    places: Default::default(),
                 }
                 .into(),
                 &mut allocation,
@@ -1482,6 +1536,7 @@ fn imported_alias_facade(alias_first: bool) -> facade::Definition {
         constructible: true,
         unsupported: None,
         layout: None,
+        places: Default::default(),
     }
     .into();
     let aliases = if alias_first {

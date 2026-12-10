@@ -78,6 +78,7 @@ pub fn imported_facade() -> facade::Definition {
         constructible: true,
         unsupported: None,
         layout: None,
+        places: Default::default(),
     }
     .into();
     builder
@@ -116,6 +117,7 @@ pub fn imported_facade() -> facade::Definition {
                 constructible: false,
                 unsupported: None,
                 layout: None,
+                places: Default::default(),
             }
             .into(),
             &mut allocation,
@@ -129,6 +131,56 @@ pub fn imported_facade() -> facade::Definition {
     builder
         .item(
             item::Definition::associated_function("domain::State::new", state_new.finish())
+                .unwrap()
+                .imported(rawr_identity::Selector::Unavailable),
+        )
+        .unwrap();
+    // A struct its crate keeps a field of private, and one rawr holds no
+    // type for (D1193.1): a program that names either gets rustc's E0616.
+    let guarded_identity = host::type_def::import::Identity::new([0x36; 32]);
+    builder
+        .imported_type(
+            "domain::Guarded",
+            guarded_identity,
+            &[],
+            Box::default(),
+            Box::default(),
+            host::type_def::Shape::Struct {
+                form: host::type_def::Form::Record,
+                constructor: None,
+                fields: Box::from([
+                    host::type_def::Field::new(
+                        "open".into(),
+                        type_ref::Type::builtin(type_ref::Builtin::I64),
+                        rawr_identity::Selector::Unavailable,
+                    ),
+                    host::type_def::Field::new(
+                        "secret".into(),
+                        type_ref::Type::builtin(type_ref::Builtin::I64),
+                        rawr_identity::Selector::Unavailable,
+                    )
+                    .with_place(
+                        host::type_def::FieldVisibility::Private,
+                        host::type_def::Family::Fixed,
+                    ),
+                ]),
+                constructible: false,
+                unsupported: None,
+                layout: None,
+                places: host::type_def::Places {
+                    withheld: Box::from(["hidden".into()]),
+                    borrowing: false,
+                },
+            }
+            .into(),
+            &mut allocation,
+        )
+        .unwrap();
+    let mut guarded_new = signature::Builder::new();
+    guarded_new.output(type_ref::Type::imported(guarded_identity, []));
+    builder
+        .item(
+            item::Definition::associated_function("domain::Guarded::new", guarded_new.finish())
                 .unwrap()
                 .imported(rawr_identity::Selector::Unavailable),
         )
@@ -151,6 +203,7 @@ pub fn imported_facade() -> facade::Definition {
                 constructible: true,
                 unsupported: None,
                 layout: None,
+                places: Default::default(),
             }
             .into(),
             &mut allocation,
@@ -178,6 +231,7 @@ pub fn imported_facade() -> facade::Definition {
                 constructible: true,
                 unsupported: None,
                 layout: None,
+                places: Default::default(),
             }
             .into(),
             &mut allocation,

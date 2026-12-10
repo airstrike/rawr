@@ -116,6 +116,7 @@ pub fn structure(engine: &mut Engine) -> rawr_identity::Selector {
                 constructible: true,
                 unsupported: None,
                 layout: None,
+                places: Default::default(),
             }),
             &mut host::TestImportAllocation::default(),
         )
@@ -138,6 +139,7 @@ pub fn structure(engine: &mut Engine) -> rawr_identity::Selector {
                 constructible: false,
                 unsupported: None,
                 layout: None,
+                places: Default::default(),
             }),
             &mut host::TestImportAllocation::default(),
         )

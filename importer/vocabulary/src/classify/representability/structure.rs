@@ -26,6 +26,7 @@ pub struct Declared {
     #[serde(default, skip_serializing_if = "crate::written::none")]
     ty: Option<super::convert::Type>,
     written: Box<str>,
+    span: crate::api::model::Span,
 }
 
 impl Declared {
@@ -35,6 +36,7 @@ impl Declared {
         visibility: crate::api::model::Visibility,
         ty: Option<super::convert::Type>,
         written: Box<str>,
+        span: crate::api::model::Span,
     ) -> Self {
         Self {
             name,
@@ -42,6 +44,7 @@ impl Declared {
             visibility,
             ty,
             written,
+            span,
         }
     }
 
@@ -82,6 +85,93 @@ impl Declared {
     #[must_use]
     pub fn written(&self) -> &str {
         &self.written
+    }
+
+    /// Where the crate declares the field.
+    #[must_use]
+    pub const fn span(&self) -> &crate::api::model::Span {
+        &self.span
+    }
+
+    /// The field as a place's operations name it (D1193.1): its selector,
+    /// the one an API field of its position and name has, and the type
+    /// rawr holds it as. `None` when rawr holds no value of its type.
+    #[must_use]
+    pub fn placed(&self) -> Option<Field> {
+        Some(Field::new(
+            rawr_identity::Selector::StructField(rawr_identity::Field::new(
+                self.index,
+                self.name.clone(),
+            )),
+            self.name.clone(),
+            self.index,
+            self.ty.clone()?,
+            self.span.clone(),
+        ))
+    }
+
+    /// The family the field's place is lent under, as its canonical copy
+    /// mints its token (D1193.4, D1194.2).
+    #[must_use]
+    pub fn family(&self) -> Family {
+        Family::of_written(&self.written)
+    }
+}
+
+/// The family a field's place is lent under (D1193.4): its own value, or a
+/// pointer whose referent is a place of its own, reached as rustc reaches
+/// `(*(*self).bus)`.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+pub enum Family {
+    /// A value held in the field itself.
+    #[default]
+    Fixed,
+    /// `&T`: the slot, and a referent read through it.
+    Ref,
+    /// `&mut T`: the slot, and a referent written through it.
+    Mut,
+    /// `Box<T>`: the slot, and the referent it owns.
+    Boxed,
+}
+
+impl Family {
+    /// The family of a field whose type its crate writes `written`: a
+    /// reference's or a `Box`'s, else its own value's.
+    #[must_use]
+    pub fn of_written(written: &str) -> Self {
+        let written = written.trim();
+        if let Some(referent) = written.strip_prefix('&') {
+            // Past a lifetime, as `&'a mut Bus<M>`.
+            let referent = referent.trim_start();
+            let referent = match referent.strip_prefix('\'') {
+                Some(lifetime) => lifetime
+                    .trim_start_matches(|c: char| c.is_alphanumeric() || c == '_')
+                    .trim_start(),
+                None => referent,
+            };
+            let mutable = referent
+                .strip_prefix("mut")
+                .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+            return if mutable { Self::Mut } else { Self::Ref };
+        }
+        let path = written.trim_start_matches("::");
+        let path = path
+            .strip_prefix("std::boxed::")
+            .or_else(|| path.strip_prefix("alloc::boxed::"))
+            .unwrap_or(path);
+        if path.starts_with("Box<") {
+            Self::Boxed
+        } else {
+            Self::Fixed
+        }
+    }
+
+    /// Whether it is the default, which a record leaves out.
+    #[must_use]
+    pub const fn is_fixed(&self) -> bool {
+        matches!(self, Self::Fixed)
     }
 }
 
@@ -191,6 +281,11 @@ pub struct Plan {
     /// shape its places project (D1144.1, D1193.2).
     #[serde(default, skip_serializing_if = "crate::written::empty")]
     shape: Vec<Declared>,
+    /// The struct's path from its crate's root through its declaring
+    /// module, as rustc's def path has it: where its canonical copy's
+    /// child mints its fields' tokens (D1194.2).
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
+    declared: Vec<Box<str>>,
 }
 
 impl Field {
@@ -282,10 +377,24 @@ impl Plan {
             dropped: 0,
             drops: false,
             shape: Vec::new(),
+            declared: Vec::new(),
         }
     }
 
     /// The plan, with `shape`, every field of the type in declared order.
+    /// The plan, its struct declared at `declared` from its crate's root.
+    pub fn with_declared(mut self, declared: Vec<Box<str>>) -> Self {
+        self.declared = declared;
+        self
+    }
+
+    /// The struct's path from its crate's root through its declaring
+    /// module, where its canonical copy's child mints its fields' tokens.
+    #[must_use]
+    pub fn declared(&self) -> &[Box<str>] {
+        &self.declared
+    }
+
     pub fn with_shape(mut self, shape: Vec<Declared>) -> Self {
         self.shape = shape;
         self
@@ -296,6 +405,59 @@ impl Plan {
     #[must_use]
     pub fn shape(&self) -> &[Declared] {
         &self.shape
+    }
+
+    /// The field `selector` names, public or private (D1193.1): a public
+    /// one as the API has it, and a private one as its shape places it
+    /// ([`Self::private_field`]).
+    #[must_use]
+    pub fn field(&self, selector: &rawr_identity::Selector) -> Option<std::borrow::Cow<'_, Field>> {
+        self.fields
+            .iter()
+            .find(|field| field.selector() == selector)
+            .map(std::borrow::Cow::Borrowed)
+            .or_else(|| self.private_field(selector).map(std::borrow::Cow::Owned))
+    }
+
+    /// Where the crate declares the field `selector` names, public or
+    /// private.
+    #[must_use]
+    pub fn field_span(
+        &self,
+        selector: &rawr_identity::Selector,
+    ) -> Option<&crate::api::model::Span> {
+        if let Some(field) = self
+            .fields
+            .iter()
+            .find(|field| field.selector() == selector)
+        {
+            return Some(field.span());
+        }
+        let rawr_identity::Selector::StructField(named) = selector else {
+            return None;
+        };
+        self.shape
+            .iter()
+            .find(|declared| declared.index == named.index() && *declared.name == *named.name())
+            .map(Declared::span)
+    }
+
+    /// The private field of the shape that `selector` names, as a place's
+    /// operations take it (D1193.1): one rawr holds a value of, which is
+    /// never an API item (D1144.2).
+    #[must_use]
+    pub fn private_field(&self, selector: &rawr_identity::Selector) -> Option<Field> {
+        let rawr_identity::Selector::StructField(named) = selector else {
+            return None;
+        };
+        self.shape
+            .iter()
+            .find(|declared| {
+                !declared.public()
+                    && declared.index == named.index()
+                    && *declared.name == *named.name()
+            })
+            .and_then(Declared::placed)
     }
 
     /// Forget the held type of each field of the shape whose type `keep`
@@ -573,5 +735,151 @@ impl Plan {
         }
         self.fields = fields.into_boxed_slice();
         dropped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Declared, Family, Field, Plan};
+    use crate::api::model;
+    use crate::classify::representability::convert::{Builtin, Type};
+
+    fn span(start: u32) -> model::Span {
+        model::Span::new(
+            "lib.rs".into(),
+            start,
+            start + 1,
+            1,
+            start + 1,
+            1,
+            start + 2,
+        )
+    }
+
+    /// A visibility restricted to the fixture crate's root.
+    fn restricted() -> model::Visibility {
+        let unit = crate::api::identity::Unit::new(
+            crate::api::identity::Authority::Cargo(crate::api::identity::Package::new(
+                "path#fixture@0.1.0".into(),
+                "fixture".into(),
+                "0.1.0".into(),
+                "path".into(),
+            )),
+            "target".into(),
+            "lib".into(),
+            "fixture".into(),
+            crate::api::identity::Compilation::Target,
+            Box::default(),
+            "0000000000000001".into(),
+        );
+        model::Visibility::Restricted(crate::api::identity::Definition::new(
+            unit,
+            "01".into(),
+            crate::api::identity::Namespace::Type,
+        ))
+    }
+
+    fn selector(index: u32, name: &str) -> rawr_identity::Selector {
+        rawr_identity::Selector::StructField(rawr_identity::Field::new(index, name.into()))
+    }
+
+    /// A struct plan resolves a selector of a private field its shape holds
+    /// a type of as it resolves a public one (D1193.1): its field, owned,
+    /// at the span the crate declares it, and its selector is the plan's.
+    /// A private field rawr holds no value of names no field.
+    #[test]
+    fn a_private_fields_selector_names_its_place() {
+        let public = Field::new(
+            selector(0, "count"),
+            "count".into(),
+            0,
+            Type::Builtin(Builtin::U32),
+            span(0),
+        );
+        let plan = Plan::new(
+            None,
+            Box::default(),
+            model::FieldForm::Record,
+            Box::from([public]),
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+        )
+        .with_shape(vec![
+            Declared::new(
+                "count".into(),
+                0,
+                model::Visibility::Public,
+                Some(Type::Builtin(Builtin::U32)),
+                "u32".into(),
+                span(0),
+            ),
+            Declared::new(
+                "status".into(),
+                1,
+                restricted(),
+                Some(Type::Builtin(Builtin::U8)),
+                "u8".into(),
+                span(4),
+            ),
+            Declared::new(
+                "secret".into(),
+                2,
+                restricted(),
+                None,
+                "Secret".into(),
+                span(8),
+            ),
+        ]);
+        let count = plan.field(&selector(0, "count")).expect("a public field");
+        assert!(matches!(count, std::borrow::Cow::Borrowed(_)));
+        let status = plan.field(&selector(1, "status")).expect("a private field");
+        assert!(matches!(status, std::borrow::Cow::Owned(_)));
+        assert_eq!(
+            (
+                status.selector(),
+                status.name(),
+                status.index(),
+                status.ty()
+            ),
+            (
+                &selector(1, "status"),
+                "status",
+                1,
+                &Type::Builtin(Builtin::U8)
+            )
+        );
+        assert_eq!(plan.field_span(&selector(1, "status")), Some(&span(4)));
+        assert!(plan.field(&selector(2, "secret")).is_none());
+        assert!(plan.field(&selector(1, "secret")).is_none());
+        assert!(plan.private_field(&selector(0, "count")).is_none());
+    }
+
+    /// A field's family is read from its written type: a reference's
+    /// mutability past its lifetime, and a `Box` by any of its paths.
+    #[test]
+    fn a_fields_family_is_its_written_pointer() {
+        for (written, family) in [
+            ("&'a mut Bus<M>", Family::Mut),
+            ("& mut u8", Family::Mut),
+            ("&mut u8", Family::Mut),
+            ("&'a dyn Window", Family::Ref),
+            ("&'a mutex::Guard", Family::Ref),
+            ("&u8", Family::Ref),
+            ("Box<Inner<'a>>", Family::Boxed),
+            ("std::boxed::Box<u8>", Family::Boxed),
+            ("::alloc::boxed::Box<u8>", Family::Boxed),
+            ("Option<&'a u8>", Family::Fixed),
+            ("BoxLike<u8>", Family::Fixed),
+            ("u32", Family::Fixed),
+        ] {
+            assert_eq!(Family::of_written(written), family, "{written}");
+        }
     }
 }

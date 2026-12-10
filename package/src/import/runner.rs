@@ -762,7 +762,7 @@ fn build(
         let shape = match shapes.binary_search_by_key(&identity, |(identity, _)| *identity) {
             Ok(index) => shapes[index].1.clone(),
             Err(index) => {
-                let shape = shape(ty.shape(), ty.layout())
+                let shape = shape(ty.shape(), ty.layout(), ty.lifetimes() > 0)
                     .map_err(|source| entry_error(facade.root(), ty.path(), source))?;
                 retain_shape(&shape, allocation)?;
                 let shape = rawr_runtime::Shared::new(shape);
@@ -1033,7 +1033,11 @@ fn retain_shape(
         host::type_def::Shape::Opaque | host::type_def::Shape::Trait(_) => {}
     }
     match shape {
-        host::type_def::Shape::Struct { constructor, .. } => {
+        host::type_def::Shape::Struct {
+            constructor,
+            places,
+            ..
+        } => {
             bytes = bytes.and_then(|bytes| {
                 bytes.checked_add(
                     constructor
@@ -1041,6 +1045,13 @@ fn retain_shape(
                         .map_or(Some(0), |selector| selector.retained_bytes())?,
                 )
             });
+            for name in &places.withheld {
+                bytes = bytes.and_then(|bytes| {
+                    bytes
+                        .checked_add(std::mem::size_of_val(name))?
+                        .checked_add(name.len())
+                });
+            }
         }
         host::type_def::Shape::Enum { variants, .. } => {
             items = items.and_then(|items| items.checked_add(variants.len()));
@@ -1227,10 +1238,12 @@ fn rust_item(root: &str, path: &str) -> String {
     }
 }
 
-/// The host shape of `shape`, a struct's with rustc's `layout` of it.
+/// The host shape of `shape`, a struct's with rustc's `layout` of it, which
+/// is `borrowing` when the struct carries a lifetime.
 pub(crate) fn shape(
     shape: &facade::Shape,
     layout: Option<&rawr_import_vocabulary::api::model::Layout>,
+    borrowing: bool,
 ) -> Result<host::type_def::Shape, Error> {
     if let Some((form, constructor, fields, constructible)) = shape.struct_parts() {
         return Ok(host::type_def::Shape::Struct {
@@ -1251,6 +1264,14 @@ pub(crate) fn shape(
                 })
             }),
             layout: layout.map(self::layout),
+            places: host::type_def::Places {
+                withheld: shape
+                    .withheld()
+                    .iter()
+                    .map(|name| (**name).into())
+                    .collect(),
+                borrowing,
+            },
         });
     }
     let variants = shape
@@ -1289,7 +1310,26 @@ fn field(field: &facade::Field) -> Result<host::type_def::Field, Error> {
         field.name().into(),
         ty(field.ty())?,
         field.selector().try_clone()?,
-    ))
+    )
+    .with_place(visibility(field.visibility()), family(field.family())))
+}
+
+/// The host's visibility of a field the facade's `visibility` names.
+const fn visibility(visibility: facade::FieldVisibility) -> host::type_def::FieldVisibility {
+    match visibility {
+        facade::FieldVisibility::Public => host::type_def::FieldVisibility::Public,
+        facade::FieldVisibility::Private => host::type_def::FieldVisibility::Private,
+    }
+}
+
+/// The host's family of a field's place, `family` as the facade has it.
+pub(crate) const fn family(family: facade::Family) -> host::type_def::Family {
+    match family {
+        facade::Family::Fixed => host::type_def::Family::Fixed,
+        facade::Family::Ref => host::type_def::Family::Ref,
+        facade::Family::Mut => host::type_def::Family::Mut,
+        facade::Family::Boxed => host::type_def::Family::Boxed,
+    }
 }
 
 pub(crate) fn item_definition(

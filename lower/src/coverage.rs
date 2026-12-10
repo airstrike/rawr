@@ -1793,6 +1793,7 @@ impl<'a> Parser<'a> {
                     let mut names = match shape {
                         rawr_runtime::host::type_def::Shape::Struct { fields, .. } => fields
                             .iter()
+                            .filter(|field| self.names_field(field))
                             .map(|field| (ImmutableString::from(field.name()), at))
                             .collect(),
                         _ => Vec::<(ImmutableString, Span)>::new(),

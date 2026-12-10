@@ -64,6 +64,14 @@ pub enum Operation {
         /// moves out of it (E0509).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         drops: bool,
+        /// A private field's struct, by its path from its crate's root
+        /// through its declaring module, whose canonical copy's child mints
+        /// the field's token there (D1193.1, D1194.2): the runner can't
+        /// name the field, so each operation on it reaches its place
+        /// through that token. `None` for a public field, whose token the
+        /// runner mints itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minted: Option<Box<[Box<str>]>>,
     },
     EnumVariant {
         parameters: Box<[signature::Parameter]>,
@@ -541,14 +549,11 @@ fn selected_origin<'a>(
             rawr_identity::Selector::Constant { .. }
             | rawr_identity::Selector::AssociatedConstant { .. },
         ) => origin.declaration(),
-        (representability::Representability::Struct(plan), selector) => plan
-            .fields()
-            .iter()
-            .find(|field| field.selector() == selector)
-            .map(representability::structure::Field::span)
-            .ok_or(Error::AdapterPlan {
+        (representability::Representability::Struct(plan), selector) => {
+            plan.field_span(selector).ok_or(Error::AdapterPlan {
                 reason: "struct selector is absent from its exact plan",
-            })?,
+            })?
+        }
         (representability::Representability::Enum(plan), selector) => plan
             .variants()
             .iter()
@@ -653,14 +658,22 @@ fn operation_bytes(
             })
         }
         (representability::Representability::Struct(plan), selector) => {
-            let field = plan
-                .fields()
-                .iter()
-                .find(|field| field.selector() == selector)
-                .ok_or(Error::AdapterPlan {
-                    reason: "struct selector is absent from its exact plan",
-                })?;
+            let field = plan.field(selector).ok_or(Error::AdapterPlan {
+                reason: "struct selector is absent from its exact plan",
+            })?;
+            // A private field's operation names where its token is minted.
+            let minted = match &field {
+                std::borrow::Cow::Borrowed(_) => Some(0),
+                std::borrow::Cow::Owned(_) => plan
+                    .declared()
+                    .iter()
+                    .try_fold(std::mem::size_of_val(plan.declared()), |bytes, segment| {
+                        bytes.checked_add(segment.len())
+                    }),
+            };
+            let field = &*field;
             parameter_slice_bytes(plan.parameters())
+                .and_then(|bytes| bytes.checked_add(minted?))
                 .and_then(|bytes| bytes.checked_add(field_dynamic_bytes(field)?))
                 .and_then(|bytes| bytes.checked_add(type_slice_bytes(selected.types())?))
                 .and_then(|bytes| {
@@ -774,16 +787,26 @@ fn clone_operation(
             })
         }
         (representability::Representability::Struct(plan), selector) => {
-            let field = plan
-                .fields()
-                .iter()
-                .find(|field| field.selector() == selector)
-                .ok_or(Error::AdapterPlan {
-                    reason: "struct selector is absent from its exact plan",
-                })?;
+            // A public field as its API has it, or a private one as its
+            // shape places it (D1193.1).
+            let field = plan.field(selector).ok_or(Error::AdapterPlan {
+                reason: "struct selector is absent from its exact plan",
+            })?;
+            // A field the plan gives owned is a private one its shape
+            // places.
+            let minted = match &field {
+                std::borrow::Cow::Borrowed(_) => None,
+                std::borrow::Cow::Owned(_) => Some(
+                    plan.declared()
+                        .iter()
+                        .map(|segment| clone_str(segment))
+                        .collect::<Result<Box<[_]>, _>>()?,
+                ),
+            };
+            let field = clone_field(&field)?;
             let instance = clone_types(selected.types())?;
             let at = parameters_at(plan.parameters(), &instance);
-            let field = defaulted_fields(Box::from([clone_field(field)?]), &at)
+            let field = defaulted_fields(Box::from([field]), &at)
                 .into_vec()
                 .pop()
                 .ok_or(Error::AdapterPlan {
@@ -794,6 +817,7 @@ fn clone_operation(
                 field,
                 instance,
                 drops: plan.drops(),
+                minted,
             })
         }
         (representability::Representability::Enum(plan), rawr_identity::Selector::Declaration) => {

@@ -3403,6 +3403,87 @@ fn relative_path(
     Ok(relative)
 }
 
+/// A struct's fields, and the names of its private fields no import names
+/// the type of (`struct_fields`).
+type Carried = (Box<[host::type_def::Field]>, Box<[ImmutableString]>);
+
+/// Every field of the struct `plan` gives, in declared order (D1193.1):
+/// its public ones as its API has them and each private one whose type an
+/// import names, each with its visibility and its family; and the names
+/// of the private fields whose type none names, which a program's E0616
+/// names all the same. A plan with no shape record gives its public
+/// fields alone.
+fn struct_fields(
+    plan: &representability::structure::Plan,
+    types: &Types,
+    declared: &std::collections::BTreeSet<rawr_identity::Definition>,
+    allocation: &mut rawr_import_model::contract::Allocation,
+) -> Result<Carried, Error> {
+    let public = |field: &representability::structure::Field,
+                  allocation: &mut rawr_import_model::contract::Allocation|
+     -> Result<host::type_def::Field, Error> {
+        Ok(host::type_def::Field::new(
+            field.name().into(),
+            types.convert(field.ty(), plan.parameters(), allocation)?,
+            field.selector().try_clone()?,
+        ))
+    };
+    let mut fields = Vec::new();
+    fields
+        .try_reserve_exact(plan.fields().len().max(plan.shape().len()))
+        .map_err(|_| Error::Allocation)?;
+    let mut withheld = Vec::new();
+    for entry in plan.shape() {
+        let family = runner::family(entry.family());
+        if entry.public() {
+            // A public field rawr can't hold is the plan's `unsupported`.
+            if let Some(field) = plan
+                .fields()
+                .iter()
+                .find(|field| field.name() == entry.name())
+            {
+                fields.push(
+                    public(field, allocation)?
+                        .with_place(host::type_def::FieldVisibility::Public, family),
+                );
+            }
+            continue;
+        }
+        match entry.ty().filter(|ty| ty_ok(ty, declared)) {
+            Some(ty) => {
+                let selector = rawr_identity::Selector::StructField(rawr_identity::Field::new(
+                    entry.index(),
+                    entry.name().into(),
+                ));
+                allocation.retain(1, selector.retained_bytes().ok_or(Error::Allocation)?)?;
+                fields.push(
+                    host::type_def::Field::new(
+                        entry.name().into(),
+                        types.convert(ty, plan.parameters(), allocation)?,
+                        selector,
+                    )
+                    .with_place(host::type_def::FieldVisibility::Private, family),
+                );
+            }
+            None => {
+                allocation.retain(1, entry.name().len())?;
+                withheld.push(entry.name().into());
+            }
+        }
+    }
+    // A plan with no shape record, and any public field it doesn't list.
+    for field in plan.fields() {
+        if !plan
+            .shape()
+            .iter()
+            .any(|entry| entry.name() == field.name())
+        {
+            fields.push(public(field, allocation)?);
+        }
+    }
+    Ok((fields.into_boxed_slice(), withheld.into_boxed_slice()))
+}
+
 fn shape_usage(representability: &Representability) -> Result<(usize, usize), Error> {
     match representability {
         Representability::Struct(plan) => {
@@ -4350,45 +4431,39 @@ fn build<'contract>(
                 let (items, bytes) = shape_usage(entry.outcome.representability())?;
                 allocation.retain(items, bytes)?;
                 let new_shape = match entry.outcome.representability() {
-                    Representability::Struct(plan) => host::type_def::Shape::Struct {
-                        form: match plan.form() {
-                            rawr_import_vocabulary::api::model::FieldForm::Unit => {
-                                host::type_def::Form::Unit
-                            }
-                            rawr_import_vocabulary::api::model::FieldForm::Tuple => {
-                                host::type_def::Form::Tuple
-                            }
-                            rawr_import_vocabulary::api::model::FieldForm::Record => {
-                                host::type_def::Form::Record
-                            }
-                        },
-                        constructor: plan
-                            .constructor()
-                            .map(rawr_identity::Selector::try_clone)
-                            .transpose()?,
-                        fields: {
-                            let mut fields = Vec::new();
-                            fields
-                                .try_reserve_exact(plan.fields().len())
-                                .map_err(|_| Error::Allocation)?;
-                            for field in plan.fields() {
-                                fields.push(host::type_def::Field::new(
-                                    field.name().into(),
-                                    types.convert(field.ty(), plan.parameters(), allocation)?,
-                                    field.selector().try_clone()?,
-                                ));
-                            }
-                            fields.into_boxed_slice()
-                        },
-                        constructible: plan.constructible(),
-                        unsupported: plan.unsupported().map(|unsupported| {
-                            Box::new(host::type_def::Unsupported {
-                                field: unsupported.field().into(),
-                                ty: unsupported.ty().into(),
-                            })
-                        }),
-                        layout: plan.layout().map(runner::layout),
-                    },
+                    Representability::Struct(plan) => {
+                        let (fields, withheld) = struct_fields(plan, &types, declared, allocation)?;
+                        host::type_def::Shape::Struct {
+                            form: match plan.form() {
+                                rawr_import_vocabulary::api::model::FieldForm::Unit => {
+                                    host::type_def::Form::Unit
+                                }
+                                rawr_import_vocabulary::api::model::FieldForm::Tuple => {
+                                    host::type_def::Form::Tuple
+                                }
+                                rawr_import_vocabulary::api::model::FieldForm::Record => {
+                                    host::type_def::Form::Record
+                                }
+                            },
+                            constructor: plan
+                                .constructor()
+                                .map(rawr_identity::Selector::try_clone)
+                                .transpose()?,
+                            fields,
+                            constructible: plan.constructible(),
+                            unsupported: plan.unsupported().map(|unsupported| {
+                                Box::new(host::type_def::Unsupported {
+                                    field: unsupported.field().into(),
+                                    ty: unsupported.ty().into(),
+                                })
+                            }),
+                            layout: plan.layout().map(runner::layout),
+                            places: host::type_def::Places {
+                                withheld,
+                                borrowing: plan.lifetimes() > 0,
+                            },
+                        }
+                    }
                     Representability::Enum(plan) => {
                         let mut variants = Vec::new();
                         variants

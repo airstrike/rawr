@@ -156,4 +156,87 @@ fn the_conformance_fixtures_shape_record_lists_every_field() {
             "{path:?}"
         );
     }
+
+    // The facade carries every field to the runtime's definitions (D1193.1):
+    // each one rawr holds a value of among the struct's fields, with its
+    // visibility and its family, in declared order, and each private one
+    // it holds none of by name alone, which a program's E0616 names.
+    let facade = rawr_import_model::surface::facade::Plan::encode(&contract)
+        .and_then(|bytes| rawr_import_model::surface::facade::Plan::decode(&bytes))
+        .expect("the conformance fixture's facade plan round-trips");
+    let places = facade
+        .facades()
+        .find(|facade| facade.root() == "places")
+        .expect("the fixture has a facade");
+    let carried = |path: &str| {
+        let ty = places
+            .types()
+            .find(|ty| ty.path() == path)
+            .unwrap_or_else(|| panic!("the facade declares `{path}`"));
+        let (_, _, fields, _) = ty
+            .shape()
+            .struct_parts()
+            .unwrap_or_else(|| panic!("`{path}` is a struct"));
+        let held = fields
+            .iter()
+            .map(|field| {
+                (
+                    field.name().to_owned(),
+                    field.visibility().is_public(),
+                    field.family(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let withheld = ty
+            .shape()
+            .withheld()
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>();
+        (held, withheld)
+    };
+    use rawr_import_model::surface::facade::Family;
+    for (path, shape) in &expected {
+        let (held, withheld) = carried(&path.join("::"));
+        // Every field is carried, held or withheld, with its visibility, and
+        // only a private one is withheld.
+        let mut named = held
+            .iter()
+            .map(|(name, public, _)| (name.clone(), *public))
+            .chain(withheld.iter().map(|name| (name.clone(), false)))
+            .collect::<Vec<_>>();
+        named.sort();
+        let mut declared = shape.clone();
+        declared.sort();
+        // A public field rawr can't hold is the plan's `unsupported` alone.
+        declared.retain(|(name, public)| !public || held.iter().any(|(held, ..)| held == name));
+        assert_eq!(named, declared, "{path:?}");
+        // The held fields keep their declared order.
+        let order = held
+            .iter()
+            .map(|(name, ..)| shape.iter().position(|(declared, _)| declared == name))
+            .collect::<Vec<_>>();
+        assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{path:?}");
+    }
+    let (concrete, withheld) = carried("Concrete");
+    let family = |name: &str| {
+        concrete
+            .iter()
+            .find(|(held, ..)| held == name)
+            .map(|&(_, public, family)| (public, family))
+    };
+    assert_eq!(family("count"), Some((true, Family::Fixed)));
+    assert_eq!(family("status"), Some((false, Family::Fixed)));
+    assert_eq!(family("label"), Some((false, Family::Fixed)));
+    // A private type no import names is withheld, by name.
+    assert!(withheld.contains(&"secret".to_owned()), "{withheld:?}");
+    for (name, family) in [("boxed", Family::Boxed), ("hidden", Family::Boxed)] {
+        if let Some((_, held)) = concrete
+            .iter()
+            .map(|(held, _, family)| (held, *family))
+            .find(|(held, _)| *held == name)
+        {
+            assert_eq!(held, family, "{name}");
+        }
+    }
 }

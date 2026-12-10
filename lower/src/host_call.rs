@@ -2989,7 +2989,7 @@ impl<'a> Parser<'a> {
             .filter_map(|path| self.models.host.type_(&path))
             .find(|definition| {
                 matches!(definition.shape(), rawr_runtime::host::type_def::Shape::Struct { fields, .. }
-                    if fields.iter().any(|field| field.name() == member))
+                    if fields.iter().any(|field| field.name() == member && self.names_field(field)))
             })
             .cloned()
     }
@@ -3246,6 +3246,43 @@ impl<'a> Parser<'a> {
         local
     }
 
+    /// The field `member` of the crate struct `definition` that a use at
+    /// `member_span` names, public or private alike (D1193.1): `None` when
+    /// the struct declares no field of the name rawr holds. A program that
+    /// names a field the struct's crate keeps private gets rustc's E0616,
+    /// from the shape's visibility; a body of the crate's own run from
+    /// source may name it, as rustc compiled it.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn imported_field<'d>(
+        &self,
+        definition: &'d rawr_runtime::host::type_def::Definition,
+        member: &str,
+        member_span: Span,
+    ) -> Result<Option<&'d rawr_runtime::host::type_def::Field>, Error> {
+        let rawr_runtime::host::type_def::Shape::Struct { fields, places, .. } = definition.shape()
+        else {
+            return Ok(None);
+        };
+        let field = fields.iter().find(|field| field.name() == member);
+        let private = field.is_some_and(|field| !field.public())
+            || field.is_none() && places.withheld.iter().any(|name| *name == member);
+        if private && !self.models.crate_source() {
+            let path = definition.path();
+            let owner = path.as_str().rsplit("::").next().unwrap_or(path.as_str());
+            return Err(Error::private_field_read(owner, member, member_span));
+        }
+        Ok(field)
+    }
+
+    /// Whether the source being lowered may name `field` of a crate struct
+    /// (D1193.1): a public one, or any where the source is the crate's own
+    /// run from source. A probe finds only such a field, as rustc's
+    /// autoderef passes a field it may not name.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn names_field(&self, field: &rawr_runtime::host::type_def::Field) -> bool {
+        field.public() || self.models.crate_source()
+    }
+
     /// `value.field` of an imported struct: a read, or, before `=`, the
     /// field's store (`store_imported_field`).
     #[cfg(feature = "rust-import")]
@@ -3256,8 +3293,11 @@ impl<'a> Parser<'a> {
         member: ImmutableString,
         member_span: Span,
     ) -> Result<ParsedExpr, Error> {
-        // A field the struct keeps from other crates, which a body run from
-        // source in its own crate reaches through its accessor.
+        // A program names only what the struct's crate opens to it.
+        self.imported_field(&definition, &member, member_span)?;
+        // A field the struct keeps from other crates whose place isn't yet
+        // one the runner projects, which a body run from source in its own
+        // crate reaches through its accessor.
         #[cfg(not(target_arch = "wasm32"))]
         let receiver = match self.private_field(receiver, &definition, &member, member_span)? {
             Ok(accessed) => return Ok(accessed),
@@ -3401,17 +3441,7 @@ impl<'a> Parser<'a> {
             return Ok(self.operator_expr(source.surrounded("{ ", " }"), Ty::Unit, operation));
         }
         let path: ImmutableString = definition.path().into();
-        let rawr_runtime::host::type_def::Shape::Struct {
-            fields: declared, ..
-        } = definition.shape()
-        else {
-            return Err(Error::UnknownMember {
-                owner: path,
-                member,
-                reference: member_span,
-            });
-        };
-        let Some(field) = declared.iter().find(|field| field.name() == member) else {
+        let Some(field) = self.imported_field(&definition, &member, member_span)? else {
             return Err(Error::UnknownMember {
                 owner: path,
                 member,
@@ -3719,19 +3749,19 @@ impl<'a> Parser<'a> {
             receiver.lvalue = self.mutable_receiver_place(&receiver);
         }
         let path: ImmutableString = definition.path().into();
-        let rawr_runtime::host::type_def::Shape::Struct { fields, .. } = definition.shape() else {
-            return Err(Error::UnknownMember {
-                owner: path,
-                member,
-                reference: member_span,
-            });
-        };
-        let Some(field) = fields.iter().find(|field| field.name() == member) else {
+        let structure = matches!(
+            definition.shape(),
+            rawr_runtime::host::type_def::Shape::Struct { .. }
+        );
+        let Some(field) = self.imported_field(&definition, &member, member_span)? else {
             let error = Error::UnknownMember {
                 owner: path,
                 member,
                 reference: member_span,
             };
+            if !structure {
+                return Err(error);
+            }
             return Err(self.native_miss(definition.identity().imported().is_some(), error));
         };
         let Some(selector) = field.imported_identity() else {

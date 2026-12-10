@@ -197,6 +197,8 @@ pub enum Shape {
         /// rustc's layout of the struct, when the import driver gave one:
         /// what a cycle of statics of it needs (D865).
         layout: Option<Box<layout::Layout>>,
+        /// What its fields' places need beyond the fields (D1193).
+        places: Places,
     },
     /// Exact source-visible enum variants.
     Enum {
@@ -208,6 +210,21 @@ pub enum Shape {
     },
     /// A trait script types may implement: its Rust declaration.
     Trait(ImmutableString),
+}
+
+/// What a struct's fields' places need beyond the fields themselves
+/// (D1193.1, D1193.4).
+#[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
+pub struct Places {
+    /// The names of the fields its crate keeps private whose type rawr
+    /// holds no value of: a program that names one gets rustc's E0616 all
+    /// the same.
+    pub withheld: Box<[ImmutableString]>,
+    /// Whether the struct carries a lifetime, so its value and its fields'
+    /// frames are lent under its own family, which its canonical copy
+    /// declares, rather than its type's one `Fixed` family.
+    pub borrowing: bool,
 }
 
 /// Closed source constructor grammar for compiler-visible structure.
@@ -235,6 +252,52 @@ pub struct Field {
     imported: Option<ImportedSelector>,
     #[cfg(feature = "rust-import")]
     imported_fingerprint: Option<[u8; 32]>,
+    /// Who may name the field (D1193.1).
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    visibility: FieldVisibility,
+    /// The family the field's place is lent under (D1193.4).
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    family: Family,
+}
+
+/// Who may name a field of an imported struct (D1193.1, D1144.2): a
+/// program only a public one; a body of the struct's own crate run from
+/// source any, as rustc compiled that crate.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
+pub enum FieldVisibility {
+    /// `pub`: any code may name it.
+    #[default]
+    Public,
+    /// Restricted to its crate or a module of it: code outside the crate
+    /// that names it is rustc's E0616.
+    Private,
+}
+
+/// The family a field's place is lent under (D1193.4): its own value, or
+/// a pointer whose referent is a place of its own, which `scope::deref`
+/// reaches as rustc reaches `(*(*self).bus)`.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
+pub enum Family {
+    /// A value held in the field itself.
+    #[default]
+    Fixed,
+    /// `&T`: the slot, and a referent read through it.
+    Ref,
+    /// `&mut T`: the slot, and a referent written through it.
+    Mut,
+    /// `Box<T>`: the slot, and the referent it owns.
+    Boxed,
+}
+
+impl Family {
+    /// Whether the field is a pointer whose referent is a place of its
+    /// own.
+    #[must_use]
+    pub const fn points(self) -> bool {
+        !matches!(self, Self::Fixed)
+    }
 }
 
 /// One source-visible enum variant: an imported enum's, or a linked
@@ -1174,6 +1237,7 @@ impl std::hash::Hash for Variant {
 }
 
 impl Field {
+    /// A public field `name` of type `ty`, whose place is its own value.
     #[cfg(feature = "rust-import")]
     pub fn new(
         name: ImmutableString,
@@ -1186,7 +1250,17 @@ impl Field {
             ty,
             imported: Some(imported),
             imported_fingerprint,
+            visibility: FieldVisibility::Public,
+            family: Family::Fixed,
         }
+    }
+
+    /// The field, named by `visibility`, its place lent under `family`.
+    #[must_use]
+    pub const fn with_place(mut self, visibility: FieldVisibility, family: Family) -> Self {
+        self.visibility = visibility;
+        self.family = family;
+        self
     }
 
     /// The field `name` of a linked enum's variant, of type `ty`.
@@ -1198,6 +1272,8 @@ impl Field {
             imported: None,
             #[cfg(feature = "rust-import")]
             imported_fingerprint: None,
+            visibility: FieldVisibility::Public,
+            family: Family::Fixed,
         }
     }
 
@@ -1211,6 +1287,24 @@ impl Field {
     #[must_use]
     pub const fn ty(&self) -> &host::type_ref::Type {
         &self.ty
+    }
+
+    /// Who may name the field.
+    #[must_use]
+    pub const fn visibility(&self) -> FieldVisibility {
+        self.visibility
+    }
+
+    /// Whether code outside the field's crate may name it.
+    #[must_use]
+    pub const fn public(&self) -> bool {
+        matches!(self.visibility, FieldVisibility::Public)
+    }
+
+    /// The family the field's place is lent under.
+    #[must_use]
+    pub const fn family(&self) -> Family {
+        self.family
     }
 
     /// The bridge's selector of an imported type's field; `None` for a
@@ -1345,6 +1439,7 @@ impl crate::digest::Write for Contract {
                 for field in fields {
                     writer.text(field.name());
                     field.ty().write(writer)?;
+                    writer.bool(!field.public());
                 }
             }
             Shape::Trait(declaration) => {

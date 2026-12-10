@@ -1593,7 +1593,7 @@ impl Parser<'_> {
     fn host_own_member(&self, ty: &Ty, member: &str) -> bool {
         self.host_member_owner(ty, member).is_some() || ty.host_alias().is_some_and(|definition| {
             matches!(definition.shape(), rawr_runtime::host::type_def::Shape::Struct { fields, .. }
-                    if fields.iter().any(|field| field.name() == member))
+                    if fields.iter().any(|field| field.name() == member && self.names_field(field)))
         }) || self.imported_field_owner(ty, member).is_some()
     }
 

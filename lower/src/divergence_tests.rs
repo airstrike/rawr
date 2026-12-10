@@ -77,6 +77,7 @@ fn crate_facade() -> rawr_runtime::host::facade::Definition {
                 constructible: true,
                 unsupported: None,
                 layout: None,
+                places: Default::default(),
             }
             .into(),
             &mut allocation,

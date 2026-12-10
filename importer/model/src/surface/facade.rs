@@ -19,7 +19,7 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-pub const SCHEMA: u32 = 103;
+pub const SCHEMA: u32 = 104;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -871,6 +871,10 @@ pub enum Shape {
         /// The first public field rawr can't hold, which a literal names.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unsupported: Option<Unsupported>,
+        /// The names of the private fields whose type rawr holds no value
+        /// of: a program that names one gets E0616 (D1193.1).
+        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        withheld: Box<[Box<str>]>,
     },
     /// Enum variants in declaration order.
     Enum {
@@ -893,13 +897,38 @@ pub enum Form {
     Record,
 }
 
-/// One compiler-visible structural field.
+/// One structural field, public or private (D1193.1): its name, its type,
+/// its selector, who may name it, and the family its place is lent under.
 #[derive(Deserialize, Serialize)]
 pub struct Field {
     name: Box<str>,
     ty: Type,
     selector: rawr_identity::Selector,
+    #[serde(default, skip_serializing_if = "FieldVisibility::is_public")]
+    visibility: FieldVisibility,
+    #[serde(default, skip_serializing_if = "Family::is_fixed")]
+    family: Family,
 }
+
+/// Who may name a struct's field (D1193.1): a program only a public one,
+/// and a body of the struct's own crate run from source any.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum FieldVisibility {
+    /// `pub`.
+    #[default]
+    Public,
+    /// Restricted to the field's crate or a module of it.
+    Private,
+}
+
+impl FieldVisibility {
+    /// Whether it is `pub`, which a plan leaves out.
+    pub const fn is_public(&self) -> bool {
+        matches!(self, Self::Public)
+    }
+}
+
+pub use representability::structure::Family;
 
 /// One compiler-visible enum variant.
 #[derive(Deserialize, Serialize)]
@@ -1754,6 +1783,7 @@ impl Plan {
                                     fields: Box::default(),
                                     constructible: false,
                                     unsupported: None,
+                                    withheld: Box::default(),
                                 },
                             },
                         ));
@@ -2156,6 +2186,7 @@ pub(crate) fn iced_semantic_fixture() -> Box<[u8]> {
                     fields: Box::default(),
                     constructible: false,
                     unsupported: None,
+                    withheld: Box::default(),
                 },
             },
         )
@@ -2248,6 +2279,7 @@ pub(crate) fn iced_text_module_fixture(bytes: &[u8]) -> Box<[u8]> {
                         fields: Box::default(),
                         constructible: false,
                         unsupported: None,
+                        withheld: Box::default(),
                     },
                 },
             ),
@@ -2306,6 +2338,7 @@ pub(crate) fn iced_projection_fixture() -> Box<[u8]> {
                 fields: Box::default(),
                 constructible: false,
                 unsupported: None,
+                withheld: Box::default(),
             },
         },
     );
@@ -2474,6 +2507,7 @@ fn runner_fixture(foreign: bool) -> Box<[u8]> {
                         unsupported: None,
                         constructor,
                         fields: Box::default(),
+                        withheld: Box::default(),
                     },
                 },
             )
@@ -3657,6 +3691,13 @@ impl Shape {
             Self::Enum { .. } => None,
         }
     }
+    /// The names of a struct's private fields rawr holds no value of.
+    pub fn withheld(&self) -> &[Box<str>] {
+        match self {
+            Self::Struct { withheld, .. } => withheld,
+            Self::Enum { .. } => &[],
+        }
+    }
     /// The first public field of a struct rawr can't hold.
     pub const fn unsupported(&self) -> Option<&Unsupported> {
         match self {
@@ -3692,6 +3733,14 @@ impl Field {
     /// Return the semantic field selector.
     pub const fn selector(&self) -> &rawr_identity::Selector {
         &self.selector
+    }
+    /// Who may name the field.
+    pub const fn visibility(&self) -> FieldVisibility {
+        self.visibility
+    }
+    /// The family the field's place is lent under.
+    pub const fn family(&self) -> Family {
+        self.family
     }
 }
 
@@ -4084,15 +4133,19 @@ fn written_type_definition(
                     plan.partial_ord(),
                     plan.ord(),
                 ],
-                Shape::Struct {
-                    form: form(plan.form()),
-                    constructor: plan
-                        .constructor()
-                        .map(rawr_identity::Selector::try_clone)
-                        .transpose()?,
-                    fields: fields(plan.fields(), plan.parameters())?,
-                    constructible: plan.constructible(),
-                    unsupported: unsupported(plan.unsupported()),
+                {
+                    let (fields, withheld) = struct_fields(plan)?;
+                    Shape::Struct {
+                        form: form(plan.form()),
+                        constructor: plan
+                            .constructor()
+                            .map(rawr_identity::Selector::try_clone)
+                            .transpose()?,
+                        fields,
+                        constructible: plan.constructible(),
+                        unsupported: unsupported(plan.unsupported()),
+                        withheld,
+                    }
                 },
             ),
             Representability::Enum(plan) => {
@@ -4710,9 +4763,77 @@ fn fields(
             name: copy(field.name())?,
             ty: ty(field.ty(), parameters)?,
             selector: field.selector().try_clone()?,
+            visibility: FieldVisibility::Public,
+            family: Family::Fixed,
         });
     }
     Ok(output.into_boxed_slice())
+}
+
+/// A struct's fields, and the names of its private fields rawr holds no
+/// value of (`struct_fields`).
+type Carried = (Box<[Field]>, Box<[Box<str>]>);
+
+/// Every field of the struct `plan` gives, in declared order (D1193.1):
+/// its public fields as its API has them, and each private one rawr holds
+/// a value of with its own selector, each with its visibility and its
+/// family. Beside them, the names of the private fields rawr holds no
+/// value of, which a program's E0616 names all the same. A plan with no
+/// shape record gives its public fields alone.
+fn struct_fields(plan: &representability::structure::Plan) -> Result<Carried, Unwritten> {
+    let public = fields(plan.fields(), plan.parameters())?;
+    if plan.shape().is_empty() {
+        return Ok((public, Box::default()));
+    }
+    let mut public = public.into_vec().into_iter().map(Some).collect::<Vec<_>>();
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(plan.shape().len())
+        .map_err(|_| super::Error::Allocation)?;
+    let mut withheld = Vec::new();
+    for declared in plan.shape() {
+        if declared.public() {
+            // A public field rawr can't hold is the plan's `unsupported`.
+            if let Some(mut field) = public
+                .iter_mut()
+                .find(|field| {
+                    field
+                        .as_ref()
+                        .is_some_and(|field| *field.name == *declared.name())
+                })
+                .and_then(Option::take)
+            {
+                field.family = declared.family();
+                output.push(field);
+            }
+            continue;
+        }
+        let held = match declared.ty().map(|held| ty(held, plan.parameters())) {
+            Some(Ok(held)) => Some(held),
+            Some(Err(Unwritten::Failed(error))) => return Err(Unwritten::Failed(error)),
+            Some(Err(Unwritten::Type)) | None => None,
+        };
+        let Some(held) = held else {
+            withheld
+                .try_reserve(1)
+                .map_err(|_| super::Error::Allocation)?;
+            withheld.push(copy(declared.name())?);
+            continue;
+        };
+        output.push(Field {
+            name: copy(declared.name())?,
+            ty: held,
+            selector: rawr_identity::Selector::StructField(rawr_identity::Field::new(
+                declared.index(),
+                copy(declared.name())?,
+            )),
+            visibility: FieldVisibility::Private,
+            family: declared.family(),
+        });
+    }
+    // A public field the shape doesn't list stays, as its API has it.
+    output.extend(public.into_iter().flatten());
+    Ok((output.into_boxed_slice(), withheld.into_boxed_slice()))
 }
 
 fn parameters(
