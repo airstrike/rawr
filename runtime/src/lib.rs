@@ -146,6 +146,9 @@ pub mod scope;
 /// (#2288).
 #[cfg(unix)]
 pub mod teller;
+/// The field tokens' macros, which `scope`'s families and tokens go with
+/// (D1163.1, D1194).
+pub use rawr_field::{field, member};
 /// A result that borrows the values a runner lends it, kept beside them in
 /// one value: a generated runner's own dependency (#846).
 pub use self_cell;

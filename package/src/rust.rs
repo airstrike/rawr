@@ -36,6 +36,7 @@ pub struct Layout {
     dependencies: Vec<Dependency>,
     crates: Vec<Dependency>,
     patches: Vec<Patch>,
+    copied: bool,
     recorded: Vec<PathBuf>,
     called: Vec<PathBuf>,
 }
@@ -77,6 +78,26 @@ impl Layout {
     #[must_use]
     pub fn patches(&self) -> &[Patch] {
         &self.patches
+    }
+
+    /// Whether the build holds a crate's canonical copy, each of which
+    /// depends on rawr's field crate, which the request then patches in at
+    /// the path rawr's runtime compiles it from (D1194.1).
+    #[must_use]
+    pub fn copied(&self) -> bool {
+        self.copied
+    }
+
+    /// The `[patch]` of rawr's field crate in rawr's sources at `root`,
+    /// which every canonical copy depends on at any version (D1194.1):
+    /// `None` when the build holds no copy.
+    #[must_use]
+    pub fn field_patch(&self, root: &Path) -> Option<Patch> {
+        self.copied.then(|| Patch {
+            source: "crates-io".to_owned(),
+            name: FIELD_PACKAGE.to_owned(),
+            directory: root.join("field"),
+        })
     }
 
     /// The generated packages whose check records the native instances of
@@ -259,6 +280,7 @@ impl Graph {
             dependencies,
             crates: app.crates,
             patches,
+            copied: !copies.named.is_empty(),
             recorded: app.recorded,
             called,
         }))
@@ -1321,6 +1343,10 @@ struct Tree {
     /// The packages of the program's graph it holds.
     packages: Vec<super::crate_source::located::Package>,
 }
+
+/// rawr's field crate, which every canonical copy depends on and a build
+/// that holds one patches in (D1194.1).
+pub const FIELD_PACKAGE: &str = "rawr-field";
 
 /// A package a [`Layout`]'s `[patch]` names its opened copy for.
 #[derive(Clone, Debug, Eq, PartialEq)]

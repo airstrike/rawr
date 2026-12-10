@@ -95,6 +95,9 @@ fn build_digest() {
     let mut files = Vec::new();
     println!("cargo:rerun-if-changed=src");
     collect(std::path::Path::new("src"), &mut files);
+    // The field tokens `scope` re-exports are the runtime's too (D1194).
+    println!("cargo:rerun-if-changed=../field/src");
+    collect(std::path::Path::new("../field/src"), &mut files);
     files.sort();
     let mut digest = 0xcbf2_9ce4_8422_2325_u64;
     // Eight bytes at a time: the sources are many megabytes.

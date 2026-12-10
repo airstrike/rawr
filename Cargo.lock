@@ -4557,6 +4557,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rawr-field"
+version = "0.5.26"
+
+[[package]]
 name = "rawr-gui"
 version = "0.5.26"
 dependencies = [
@@ -4846,6 +4850,7 @@ dependencies = [
  "num-traits",
  "once_cell",
  "proc-macro2",
+ "rawr-field",
  "rawr-identity",
  "rawr-std-table",
  "rawr_codegen",

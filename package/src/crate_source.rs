@@ -579,6 +579,21 @@ pub(crate) fn place(owner: &str, field: &str) -> String {
     format!("{PLACE}{owner}__{field}")
 }
 
+/// The token of the field `field` of the struct `owner` in its crate's
+/// canonical copy (`bound::minted`, D1194.2): `const fn() ->
+/// rawr_field::Member<..>`, generic over the struct's type and const
+/// parameters, minted with `field!` or `member!` in the struct's own
+/// module.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn token(owner: &str, field: &str) -> String {
+    format!("{TOKEN}{owner}__{field}")
+}
+
+/// The prefix of a field's token ([`token`]), which no name a crate
+/// writes starts with.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const TOKEN: &str = "__rawr_token__";
+
 /// The prefixes of a field's offset and projection (`offset`, `place`),
 /// which no name a crate writes starts with.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]

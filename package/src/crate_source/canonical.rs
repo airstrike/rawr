@@ -20,12 +20,13 @@ use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, TableLike};
 
 use super::index::package::{Kind, Package, Visibility};
+use crate::rust::FIELD_PACKAGE;
 use rawr_resolve::project::polyglot::{self, Token};
 use rawr_runtime::naming::{ITEMS, REGISTRY};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 43;
+pub(crate) const FORMAT: u32 = 44;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -119,6 +120,7 @@ pub(crate) fn linked(
                 let text = match text.parse::<DocumentMut>() {
                     Ok(mut document) => {
                         warned(&mut document);
+                        fielded(&mut document);
                         rooted(&mut document, source, destination, &from);
                         if let Some(git) = git {
                             git.named(&mut document, source, &from);
@@ -501,9 +503,11 @@ pub(crate) fn file(
     instrumented.push('\n');
     instrumented.push_str(&child(visibility, &body, unnamed(&[])));
     if root {
+        // A crate of the 2015 edition reaches the field crate by its root's
+        // item, as every module's child names it, `::__rawr_field`.
         let _ = write!(
             instrumented,
-            "#[doc(hidden)]\n#[allow(warnings, missing_docs)]\npub mod {REGISTRY} {{ pub use crate::{CHILD}::*; }}\n"
+            "#[doc(hidden)]\n#[allow(warnings, missing_docs)]\npub mod {REGISTRY} {{ pub use crate::{CHILD}::*; }}\n#[doc(hidden)]\n#[allow(unused_extern_crates)]\nextern crate {FIELD_ALIAS};\n"
         );
     }
     instrumented
@@ -756,7 +760,36 @@ fn manifest(text: &str, crate_directory: &Path, opened: &[(PathBuf, PathBuf)]) -
         }
     }
     warned(&mut document);
+    fielded(&mut document);
     document.to_string()
+}
+
+/// The name a copy depends on rawr's field crate by, which its modules'
+/// children mint each field's token from (`bound::minted`, D1194.1).
+pub(crate) const FIELD_ALIAS: &str = "__rawr_field";
+
+/// `document`, a package's manifest, depending on rawr's field crate as
+/// [`FIELD_ALIAS`] at any version: the build that compiles the copy
+/// patches the crate in (`rust::Layout::field_patch`), so the copy names
+/// no path of rawr's and stays one copy for every rawr. A manifest with
+/// no package, a workspace's own, is left as it is.
+fn fielded(document: &mut DocumentMut) {
+    if !document.contains_key("package") {
+        return;
+    }
+    let dependencies = document
+        .entry("dependencies")
+        .or_insert_with(toml_edit::table)
+        .as_table_like_mut();
+    if let Some(dependencies) = dependencies {
+        let mut dependency = toml_edit::InlineTable::new();
+        dependency.insert("package", FIELD_PACKAGE.into());
+        dependency.insert("version", "*".into());
+        dependencies.insert(
+            FIELD_ALIAS,
+            Item::Value(toml_edit::Value::InlineTable(dependency)),
+        );
+    }
 }
 
 /// `document`, a copy's manifest, with each `[lints]` level that denies or

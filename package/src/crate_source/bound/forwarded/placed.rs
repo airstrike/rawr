@@ -28,6 +28,7 @@
 
 use std::fmt::Write as _;
 
+use super::minted::Minted;
 use super::{
     cfgs, declared_fields, deeper, dynamically_sized, named_self, packed, visibility, Generics,
     Private,
@@ -233,14 +234,39 @@ fn structure(
         Some(rest) => format!("<'__rawr_this, {rest}"),
         None => "<'__rawr_this>".to_owned(),
     };
+    // A field's `Self` is the struct, which a function outside its impl
+    // names by its path.
+    let typed = |field: &Declared| own_type(&named_self(&deeper(&field.ty), &own));
+    // The struct's tail, the last field, which makes it unsized when it is.
+    let tail = ranges.last().and_then(|range| {
+        Declared::of(text, range.clone(), ranges.len() - 1, tuple).map(|field| typed(&field))
+    });
+    // The tokens of a packed struct's fields: none, as it has no
+    // projection to mint one from. A struct whose tail is written unsized
+    // has none either, as no family holds it.
+    let minted = (!packed && !tail.as_deref().is_some_and(dynamically_sized)).then(|| Minted {
+        name,
+        declared: generics
+            .declared
+            .iter()
+            .map(|parameter| own_type(&deeper(parameter)))
+            .collect(),
+        predicates: generics
+            .predicates
+            .map(|predicates| own_type(&deeper(predicates))),
+        names: generics.names.clone(),
+        cfgs: cfgs.clone(),
+        tail: tail.clone(),
+    });
+    if let Some(minted) = &minted {
+        minted.families(written, &own);
+    }
     let last = ranges.len().saturating_sub(1);
     for (index, range) in ranges.into_iter().enumerate() {
         let Some(field) = Declared::of(text, range, index, tuple) else {
             return;
         };
-        // A field's `Self` is the struct, which a function outside its impl
-        // names by its path.
-        let ty = own_type(&named_self(&deeper(&field.ty), &own));
+        let ty = typed(&field);
         let field_cfgs = format!("{cfgs}{}", field.cfgs);
         let spelled = field.spelled();
         let path = &field.name;
@@ -272,6 +298,10 @@ fn structure(
                 "{field_cfgs}pub fn {}{borrowed}(this: &'__rawr_this {own}) -> &'__rawr_this {ty}{clause} {{ &this.{path} }}",
                 crate::crate_source::place(name, spelled),
             );
+        }
+        // A token names a sized field: an unsized one has no offset.
+        if let Some(minted) = minted.as_ref().filter(|_| !dynamically_sized(&ty)) {
+            minted.token(written, &own, (path, spelled, &ty), &field_cfgs);
         }
     }
 }
@@ -353,6 +383,60 @@ mod tests {
             "{ &this.r#type }",
         ] {
             assert!(places.contains(expected), "{expected}\n{places}");
+        }
+    }
+
+    /// Each sized field of a struct that isn't packed has a token minted in
+    /// the child (D1194.2): a `Field` of a struct that carries no lifetime,
+    /// and of one that does a `Member` of its one family, declared beside
+    /// it, whose reference and `Box` fields are pointers to their
+    /// referents' families (D1193.4).
+    #[test]
+    fn each_sized_field_has_a_token_minted_in_its_module() {
+        let text = "pub struct Shell<'a, M: Clone + 'a> where M: Copy {\n\
+                    bus: &'a mut Vec<M>,\n\
+                    window: &'a dyn Window,\n\
+                    held: Box<Inner<'a>>,\n\
+                    seen: Option<&'a u8>,\n\
+                    pub count: u32,\n}\n\
+                    struct Tag(pub u8, Inner);\n\
+                    pub struct Slice { len: usize, data: [u8] }\n\
+                    #[repr(C, packed)]\npub struct Packed { a: u8 }\n";
+        let places = places(text);
+        for expected in [
+            "pub struct __RawrFamily__Shell<M: ?::core::marker::Sized>\
+             (::core::marker::PhantomData<fn() -> (*const M,)>);",
+            "impl<M: Clone + 'static> ::__rawr_field::Family for __RawrFamily__Shell<M> where \
+             M: Copy, for<'__rawr_sized> u32: ::core::marker::Sized \
+             { type Of<'__rawr_x> = super::Shell<'__rawr_x, M>; }",
+            "pub const fn __rawr_token__Shell__bus<M: Clone + 'static>() -> \
+             ::__rawr_field::Member<__RawrFamily__Shell<M>, \
+             ::__rawr_field::Mut<::__rawr_field::Fixed<Vec<M>>>> where M: Copy, \
+             for<'__rawr_sized> u32: ::core::marker::Sized \
+             { ::__rawr_field::member!(__RawrFamily__Shell<M>, bus: \
+             ::__rawr_field::Mut<::__rawr_field::Fixed<Vec<M>>>, \"Shell.bus\") }",
+            // A reference to an unsized referent, or a field no pointer
+            // family gives, takes a family of its own.
+            "type Of<'__rawr_x> = &'__rawr_x dyn Window; }",
+            "::__rawr_field::Member<__RawrFamily__Shell<M>, __RawrFamily__Shell__window<M>>",
+            "::__rawr_field::Boxed<__RawrFamily__Shell__held<M>>",
+            "type Of<'__rawr_x> = Option<&'__rawr_x u8>; }",
+            "::__rawr_field::Member<__RawrFamily__Shell<M>, ::__rawr_field::Fixed<u32>>",
+            // A token holds only where its struct is sized.
+            "pub const fn __rawr_token__Tag__0() -> ::__rawr_field::Field<super::Tag, u8> \
+             where for<'__rawr_sized> Inner: ::core::marker::Sized \
+             { ::__rawr_field::field!(super::Tag, 0, \"Tag.0\") }",
+            "pub const fn __rawr_token__Tag__1() -> ::__rawr_field::Field<super::Tag, Inner>",
+        ] {
+            assert!(places.contains(expected), "{expected}\n{places}");
+        }
+        // A struct whose tail is written unsized has no token.
+        for absent in [
+            "__rawr_token__Slice",
+            "__rawr_token__Packed",
+            "__RawrFamily__Tag",
+        ] {
+            assert!(!places.contains(absent), "{absent}\n{places}");
         }
     }
 

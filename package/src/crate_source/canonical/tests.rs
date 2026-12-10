@@ -236,6 +236,22 @@ fn a_copys_path_dependency_on_a_linked_crate_names_its_copy() {
     assert!(copied.contains("path = \"/held/../widgets\""), "{copied}");
 }
 
+/// Every copy depends on rawr's field crate at any version, which the
+/// build patches in, so the copy names no path of rawr's (D1194.1); a
+/// workspace's own manifest is left as it is.
+#[test]
+fn a_copy_depends_on_rawrs_field_crate() {
+    let text = "[package]\nname = \"natives\"\n";
+    let copied = super::manifest(text, std::path::Path::new("/held"), &[]);
+    assert!(
+        copied.contains("__rawr_field = { package = \"rawr-field\", version = \"*\" }"),
+        "{copied}"
+    );
+    let text = "[workspace]\nmembers = [\"core\"]\n";
+    let copied = super::manifest(text, std::path::Path::new("/held"), &[]);
+    assert!(!copied.contains("__rawr_field"), "{copied}");
+}
+
 /// A copied member of a tree's workspace names its root, so Cargo reads
 /// the copy's root wherever the copy lives, though a workspace above the
 /// copy is read first (winit's `dpi` below a home in rawr's `target`). A
@@ -575,10 +591,19 @@ fn the_conformance_fixtures_copy_builds_with_every_place() {
         "fn __rawr_place__Tagged__1",
         "fn __rawr_place__Holder__hidden",
         "fn __rawr_place__Hidden__depth",
+        // A private-typed field's token is minted too, though only its own
+        // crate can hold it (D1194.3).
+        "fn __rawr_token__Concrete__secret",
+        "fn __rawr_token__Hidden__depth",
     ] {
         assert!(library.contains(written), "{written}\n{library}");
     }
-    for absent in ["__rawr_offset__Unsized__data", "__rawr_place__Packed"] {
+    for absent in [
+        "__rawr_offset__Unsized__data",
+        "__rawr_place__Packed",
+        "__rawr_token__Unsized",
+        "__rawr_token__Packed",
+    ] {
         assert!(!library.contains(absent), "{absent}\n{library}");
     }
     let out = scratch.0.join("out");
@@ -594,6 +619,22 @@ fn the_conformance_fixtures_copy_builds_with_every_place() {
             String::from_utf8_lossy(&output.stderr)
         );
     };
+    // Every copy depends on rawr's field crate, its tokens' (D1194.1).
+    let field = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../field/src/lib.rs");
+    rustc(&[
+        "--edition".as_ref(),
+        "2024".as_ref(),
+        "--crate-type".as_ref(),
+        "rlib".as_ref(),
+        "--crate-name".as_ref(),
+        "rawr_field".as_ref(),
+        "--out-dir".as_ref(),
+        out.as_os_str(),
+        field.as_os_str(),
+    ]);
+    let field = out.join("librawr_field.rlib");
+    let aliased = format!("__rawr_field={}", field.display());
+    let searched = format!("dependency={}", out.display());
     rustc(&[
         "--edition".as_ref(),
         "2024".as_ref(),
@@ -601,6 +642,8 @@ fn the_conformance_fixtures_copy_builds_with_every_place() {
         "rlib".as_ref(),
         "--crate-name".as_ref(),
         "places_api".as_ref(),
+        "--extern".as_ref(),
+        aliased.as_ref(),
         "--out-dir".as_ref(),
         out.as_os_str(),
         copy.join("src/lib.rs").as_os_str(),
@@ -610,11 +653,16 @@ fn the_conformance_fixtures_copy_builds_with_every_place() {
     let rlib = out.join("libplaces_api.rlib");
     let extern_ = format!("places_api={}", rlib.display());
     let binary = out.join("consumer");
+    let field = format!("rawr_field={}", field.display());
     rustc(&[
         "--edition".as_ref(),
         "2024".as_ref(),
         "--extern".as_ref(),
         extern_.as_ref(),
+        "--extern".as_ref(),
+        field.as_ref(),
+        "-L".as_ref(),
+        searched.as_ref(),
         "-o".as_ref(),
         binary.as_os_str(),
         consumer.as_os_str(),
@@ -716,5 +764,36 @@ fn main() {
     assert_eq!(*r::nested::__rawr_place__Holder__level(&holder), 14);
     assert!(r::nested::__rawr_offset__Holder__hidden() < size_of::<nested::Holder>());
     assert_eq!(r::nested::__rawr_offset__Hidden__depth(), 0);
+
+    // Each field's token, minted in its own module, sits at the field's
+    // offset and reads it, a lifetime-carrying struct's under its one
+    // family (D1194.2, D1193.4).
+    let count: rawr_field::Field<Concrete, u32> = r::__rawr_token__Concrete__count();
+    assert_eq!(count.offset(), r::__rawr_offset__Concrete__count());
+    assert_eq!(count.name(), "Concrete.count");
+    assert_eq!(*count.of(&concrete), 1);
+    assert_eq!(**r::__rawr_token__Concrete__hidden().of(&concrete), 4);
+    assert_eq!(r::__rawr_token__Concrete__marker().offset(), r::__rawr_offset__Concrete__marker());
+    assert_eq!(*r::__rawr_token__Concrete__label().of(&concrete), "label");
+    let items = r::__rawr_token__Generic__items::<u16, 3>();
+    assert_eq!(items.offset(), offset_of!(Generic<u16, 3>, items));
+    let bus: rawr_field::Member<
+        r::__RawrFamily__Shell<u16>,
+        rawr_field::Mut<rawr_field::Fixed<Bus<u16>>>,
+    > = r::__rawr_token__Shell__bus::<u16>();
+    assert_eq!(bus.offset(), r::__rawr_offset__Shell__bus::<u16>());
+    assert_eq!(bus.name(), "Shell.bus");
+    assert_eq!(*r::__rawr_token__Shell__status::<u16>().of(&shell), 6);
+    assert_eq!(**r::__rawr_token__Shell__seen::<u16>().of(&shell), 5);
+    assert_eq!(
+        r::__rawr_token__Shell__window::<u16>().offset(),
+        r::__rawr_offset__Shell__window::<u16>()
+    );
+    assert_eq!(&**r::__rawr_token__Tagged__2().of(&tagged), "tag");
+    assert_eq!(
+        r::__rawr_token__Tail__tail::<[u8; 3]>().offset(),
+        r::__rawr_offset__Tail__tail::<[u8; 3]>()
+    );
+    assert_eq!(*r::nested::__rawr_token__Holder__level().of(&holder), 14);
 }
 "#;

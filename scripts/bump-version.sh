@@ -19,7 +19,7 @@ python3 -I - "${1:-patch}" <<'PY'
 import re
 import sys
 
-CRATES = [".", "codegen", "canonical", "cli", "importer", "importer/driver", "importer/embedded", "importer/generate", "importer/model", "importer/vocabulary", "directory",
+CRATES = [".", "codegen", "canonical", "cli", "importer", "importer/driver", "importer/embedded", "importer/generate", "importer/model", "importer/vocabulary", "directory", "field",
           "toml", "import-cli", "hot", "identity", "macros", "location", "lower", "package", "play", "reload", "resolve", "runtime", "std-table",
           "watch", "web", "shells/tui", "shells/gui"]
 

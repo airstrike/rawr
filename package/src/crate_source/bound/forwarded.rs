@@ -25,6 +25,7 @@ use std::fmt::Write as _;
 use super::{attribute_close, closing, first, ident, public, raw, split, top_colon, Bound, Owner};
 use rawr_resolve::project::polyglot::{self, ModuleItem, Token};
 
+mod minted;
 mod placed;
 
 pub(in crate::crate_source) use placed::places;

@@ -10,11 +10,12 @@ use sha2::{Digest as _, Sha256};
 mod driver_files;
 
 /// The Rawr packages a generated harness builds against.
-const HOST_PACKAGES: [&str; 17] = [
+const HOST_PACKAGES: [&str; 18] = [
     ".",
     "canonical",
     "codegen",
     "directory",
+    "field",
     "identity",
     "importer/model",
     "importer/vocabulary",
