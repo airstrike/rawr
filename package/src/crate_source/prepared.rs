@@ -528,13 +528,32 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
         let Some(key) = module_key(touched.package, &touched.module) else {
             continue;
         };
-        // A concrete type whose `TypeId` a body observes opens its module,
-        // whose `__rawr` child exports the type's real id (D1191.2); it
-        // binds nothing of the type's structure.
+        // A type whose `TypeId` a body observes opens its module, whose
+        // `__rawr` child exports the type's real id (D1191.2), and a
+        // generic one's export is bound at the instance the touch names,
+        // so the floor holds it; it binds nothing of the type's structure.
         if touched.kind == "identity" {
+            prepared.modules.entry(key.clone()).or_default();
             if touched.arguments.is_empty() {
-                prepared.modules.entry(key).or_default();
+                continue;
             }
+            let Some(arguments) = touched
+                .arguments
+                .iter()
+                .map(|(parameter, fixed)| {
+                    Some((parameter.clone(), spelled(&crates, &roots, &direct, fixed)?))
+                })
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            prepared
+                .instances
+                .entry(key)
+                .or_default()
+                .entry(format!("{}{}", super::bound::IDENTITY, touched.name))
+                .or_default()
+                .insert(arguments);
             continue;
         }
         prepared

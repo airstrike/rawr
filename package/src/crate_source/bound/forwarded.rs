@@ -187,12 +187,12 @@ pub(in crate::crate_source) fn forwarders(text: &str, tokens: &[(Token<'_>, usiz
     for item in &items {
         // A function that gives an `impl Trait` is called through its
         // plan (D1131.3), not forwarded.
+        let cfgs = cfgs(text, tokens, item);
+        identity(&mut written, &private, text, tokens, item, &cfgs);
         if item.generic || item.keyword == "fn" && super::returns_opaque(tokens, item) {
             continue;
         }
-        let cfgs = cfgs(text, tokens, item);
         let public = public(tokens, item);
-        identity(&mut written, &private, tokens, item, &cfgs);
         match (item.keyword, item.name) {
             ("fn", Some(name)) if !public && !raw(name) => {
                 if let Some(binding) = bound.binding(tokens, item, None) {
@@ -274,13 +274,17 @@ pub(in crate::crate_source) fn forwarders(text: &str, tokens: &[(Token<'_>, usiz
 }
 
 /// The forwarder that gives the real `TypeId` of `item` when it is a
-/// concrete struct, enum or union, public or private: the floor's export
-/// of its id, which a body run from source reads as the type's own, so its
-/// id is the one native code has (D1191.2). A type with a lifetime or type
-/// parameter has none, nor does a name the module declares more than once.
+/// struct, enum or union, public or private: the floor's export of its id,
+/// which a body run from source reads as the type's own, so its id is the
+/// one native code has (D1191.2). A generic one's is generic over its
+/// parameters, with their bounds and its `where` clause, and the runner
+/// binds it at each instance an identity site names
+/// (`bound::IDENTITY`). A type with a lifetime parameter has none, nor
+/// does a name the module declares more than once.
 fn identity(
     written: &mut String,
     private: &Private<'_>,
+    text: &str,
     tokens: &[(Token<'_>, usize)],
     item: &ModuleItem<'_>,
     cfgs: &str,
@@ -288,17 +292,115 @@ fn identity(
     let (Some(name), "struct" | "enum" | "union") = (item.name, item.keyword) else {
         return;
     };
-    let parameters = tokens
-        .get(item.header.start)
-        .is_some_and(|(token, _)| *token == Token::Punct(b'<'));
-    if item.generic || parameters || raw(name) || private.unsettled.contains(name) {
+    if raw(name) || private.unsettled.contains(name) {
         return;
     }
+    let Some(generics) = Generics::of(text, tokens, item) else {
+        return;
+    };
+    let forwarder = rawr_lower::type_id_of(name);
+    if generics.names.is_empty() {
+        let _ = writeln!(
+            written,
+            "{cfgs}pub fn {forwarder}() -> ::core::any::TypeId {{ ::core::any::TypeId::of::<super::{name}>() }}",
+        );
+        return;
+    }
+    let ty = format!("super::{name}<{}>", generics.names.join(", "));
+    let predicates = generics
+        .predicates
+        .map(|predicates| format!("{predicates}, "))
+        .unwrap_or_default();
     let _ = writeln!(
         written,
-        "{cfgs}pub fn {}() -> ::core::any::TypeId {{ ::core::any::TypeId::of::<super::{name}>() }}",
-        rawr_lower::type_id_of(name),
+        "{cfgs}pub fn {forwarder}<{}>() -> ::core::any::TypeId where {predicates}{ty}: 'static {{ ::core::any::TypeId::of::<{ty}>() }}",
+        generics.declared.join(", "),
     );
+}
+
+/// A type's parameters as a function over it declares them: each with its
+/// bounds and without its default, and its `where` clause's predicates.
+struct Generics<'t> {
+    /// Each parameter as declared, `P: Paragraph` or `const N: usize`.
+    declared: Vec<&'t str>,
+    /// Each parameter's name, in order.
+    names: Vec<&'t str>,
+    /// The `where` clause's predicates, when it has one.
+    predicates: Option<&'t str>,
+}
+
+impl<'t> Generics<'t> {
+    /// The generics of the struct, enum or union `item` of `text`: `None`
+    /// when it has a lifetime parameter, which no `TypeId` names.
+    fn of(text: &'t str, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> Option<Self> {
+        let header = &tokens[item.header.clone()];
+        let mut declared = Vec::new();
+        let mut names = Vec::new();
+        let mut after = item.header.start;
+        if let Some((Token::Punct(b'<'), _)) = header.first() {
+            let close = closing(header, 0, b'<', b'>')?;
+            for part in split(header, 1, close) {
+                // A lifetime's quote is no token of its own.
+                if text[..part.start].trim_end().ends_with('\'')
+                    || text[part.clone()].starts_with('\'')
+                {
+                    return None;
+                }
+                let written = without_default(text[part].trim());
+                let bare = written.strip_prefix("const ").unwrap_or(written);
+                let end = bare
+                    .find(|character: char| character == ':' || character.is_whitespace())
+                    .unwrap_or(bare.len());
+                declared.push(written);
+                names.push(&bare[..end]);
+            }
+            after = item.header.start + close + 1;
+        }
+        // The `where` clause, before the body's `{` or the item's `;`: a
+        // tuple struct's follows its fields.
+        let mut depth = 0_usize;
+        let mut predicates = None;
+        for at in after..item.end {
+            match tokens[at].0 {
+                Token::Punct(b'(' | b'[') => depth += 1,
+                Token::Punct(b')' | b']') => depth = depth.saturating_sub(1),
+                Token::Punct(b'{') if depth == 0 => break,
+                Token::Ident("where", _) if depth == 0 => {
+                    let start = tokens.get(at + 1)?.1;
+                    let end = (at + 1..=item.end)
+                        .find(|end| matches!(tokens[*end].0, Token::Punct(b'{' | b';')))
+                        .map_or(text.len(), |end| tokens[end].1);
+                    let written = text[start..end].trim().trim_end_matches(',').trim_end();
+                    predicates = (!written.is_empty()).then_some(written);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        Some(Self {
+            declared,
+            names,
+            predicates,
+        })
+    }
+}
+
+/// The generic parameter `written` without its default, as a function's
+/// parameter declares it: `T = f32` is `T`. A bound's `Item = u8` is no
+/// default.
+fn without_default(written: &str) -> &str {
+    let bytes = written.as_bytes();
+    let mut depth = 0_usize;
+    for (at, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'<' | b'(' | b'[' => depth += 1,
+            b'>' if at > 0 && bytes[at - 1] == b'-' => {}
+            b'>' | b')' | b']' => depth = depth.saturating_sub(1),
+            b'=' if depth == 0 => return written[..at].trim_end(),
+            _ => {}
+        }
+    }
+    written
 }
 
 /// The `#[cfg(..)]` attributes of `item`, each on a line of its own, so a

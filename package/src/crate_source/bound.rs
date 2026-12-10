@@ -36,6 +36,12 @@ pub(crate) const TOUCH: &str = "touch#";
 
 /// The entry of a [`TOUCH`] set that names its member.
 pub(crate) const MEMBER: &str = ".member";
+
+/// What starts the key of a generic struct's or enum's instances whose
+/// `TypeId` a body observes (D1191.2), before its name: each set holds
+/// each of the type's parameters with its type, and the runner binds the
+/// type's export of its id (`forwarded::identity`) there.
+pub(crate) const IDENTITY: &str = "identity#";
 /// The entry of a [`DERIVED`] set at an instance that names the type at
 /// the path the build binds it at (`prepared::bound_at`): a type of a
 /// private module by its crate root's re-export, as iced_core's
@@ -861,6 +867,17 @@ pub(crate) fn functions_left_out(
                     continue;
                 };
                 bound.structure(&tokens, item, &unnamed, arguments, Some(member), &refused);
+            }
+        }
+        // A generic type's export of its real `TypeId` at each instance an
+        // identity site names, public or private, so the floor holds it
+        // (D1191.2).
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        if let (Some(name), "struct" | "enum") = (item.name, item.keyword)
+            && let Some(sets) = instances.get(&format!("{IDENTITY}{name}"))
+        {
+            for arguments in sets {
+                bound.identity(&tokens, item, arguments);
             }
         }
         // A generic seed type's derives at each instance the
@@ -2117,6 +2134,51 @@ impl Bound<'_> {
         }
     }
 
+    /// A call of the generic struct's or enum's export of its real
+    /// `TypeId` (`forwarded::identity`) at `arguments`, each of its
+    /// parameters with its type, which the module's glob of its registry
+    /// names: the runner binds the export there.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    fn identity(
+        &mut self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+        arguments: &[(String, String)],
+    ) {
+        let Some(name) = item.name else {
+            return;
+        };
+        let Some(shape) = Shape::of(self.text, tokens, item) else {
+            return;
+        };
+        let Some(types) = shape
+            .parameters
+            .iter()
+            .map(|parameter| {
+                arguments
+                    .iter()
+                    .find(|(own, _)| own == parameter)
+                    .map(|(_, ty)| ty.as_str())
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        if types.is_empty() || types.len() != arguments.len() {
+            return;
+        }
+        self.key = format!("{IDENTITY}{name}");
+        INSTANCES.fetch_add(1, Ordering::Relaxed);
+        let binding = self.next_name();
+        let opening = self.opening();
+        let _ = writeln!(
+            self.written,
+            "{opening}fn {binding}() -> ::core::any::TypeId {{\n    {}::<{}>()\n}}",
+            rawr_lower::type_id_of(name),
+            types.join(", "),
+        );
+    }
+
     /// A literal of the named-field struct `item`.
     /// A struct with a field that isn't `pub` has no literal other crates
     /// may write, nor one whose field's type `unnamed` finds a name in.
@@ -3205,15 +3267,17 @@ mod tests {
         assert!(bound.contains("layer_mut"), "{bound}");
     }
 
-    /// Each concrete struct and enum, public or private, has a forwarder
-    /// that gives its real `TypeId`, the floor's export of it (D1191.2); a
-    /// type with a lifetime or type parameter has none.
+    /// Each struct and enum, public or private, has a forwarder that gives
+    /// its real `TypeId`, the floor's export of it (D1191.2): a generic
+    /// one's is generic over its parameters, their bounds kept and their
+    /// defaults left out, with its `where` clause. A type with a lifetime
+    /// parameter has none.
     #[test]
-    fn a_concrete_type_exports_its_type_id() {
+    fn a_type_exports_its_type_id() {
         let text = "#[derive(Default)]\nstruct State { is_pressed: bool }\n\
                     pub enum Status { Active }\n\
                     struct Borrowed<'a>(&'a u8);\n\
-                    pub struct Held<T>(T);\n";
+                    pub struct Plain<P: Paragraph = Text, const N: usize = 2>(P) where P: Clone;\n";
         let forwarders = super::forwarders(text, &rawr_resolve::project::polyglot::placed(text));
         assert!(
             forwarders.contains(
@@ -3229,7 +3293,29 @@ mod tests {
             !forwarders.contains("__rawr_type_id__Borrowed"),
             "{forwarders}"
         );
-        assert!(!forwarders.contains("__rawr_type_id__Held"), "{forwarders}");
+        assert!(
+            forwarders.contains(
+                "pub fn __rawr_type_id__Plain<P: Paragraph, const N: usize>() -> ::core::any::TypeId \
+                 where P: Clone, super::Plain<P, N>: 'static \
+                 { ::core::any::TypeId::of::<super::Plain<P, N>>() }"
+            ),
+            "{forwarders}"
+        );
+        // The runner binds a generic one's at each instance an identity
+        // site names, so the floor holds it.
+        let mut instances = super::Instances::new();
+        instances
+            .entry(format!("{}Plain", super::IDENTITY))
+            .or_default()
+            .insert(vec![
+                ("P".to_owned(), "Text".to_owned()),
+                ("N".to_owned(), "3".to_owned()),
+            ]);
+        let bound = super::functions(text, &[], &|_| false, &instances);
+        assert!(
+            bound.contains("-> ::core::any::TypeId {\n    __rawr_type_id__Plain::<Text, 3>()\n}"),
+            "{bound}"
+        );
     }
 
     /// A method that borrows its receiver at an elided lifetime and gives

@@ -176,12 +176,7 @@ impl Parser<'_> {
         let key = self.type_key(ty, unkeyed);
         let name = ty.name(&self.models);
         #[cfg(feature = "rust-import")]
-        let real = match self.exported(ty) {
-            Some((items, owner)) => self
-                .call_host_function(&items, owner, Vec::new(), call)?
-                .rendered_source(),
-            None => origin::Fragment::plain("()"),
-        };
+        let real = self.real_id(ty, call)?;
         #[cfg(not(feature = "rust-import"))]
         let real = {
             let _ = call;
@@ -244,22 +239,48 @@ impl Parser<'_> {
             .find_map(|path| self.models.host.type_(path)?.identity().imported().copied())
     }
 
-    /// The floor's export of `ty`'s real id: the forwarder its module's
-    /// `__rawr` child declares for a concrete type (`crate_source::
-    /// forwarded::identity`), at its crate's registry, when the runner
-    /// binds it. A crate type read from source names it through the
-    /// program's hidden dependency on its crate; a native one through any
-    /// of its paths whose module is the one declaring it.
+    /// The call of the floor's export of `ty`'s real id, or `()` where it
+    /// exports none. A generic type's export is called at its instance,
+    /// whose arguments are all types the floor holds: an instance over a
+    /// program type has no real id, nor one whose export no binding the
+    /// call can select gives, and takes a marker (D1191.3).
     #[cfg(feature = "rust-import")]
-    fn exported(
-        &self,
-        ty: &Ty,
-    ) -> Option<(
-        Vec<rawr_runtime::host::item::Definition>,
-        Option<rawr_runtime::host::facade::Dependency>,
-    )> {
-        let paths: Vec<String> = match ty {
-            Ty::Script(definition, arguments) if arguments.is_empty() => {
+    fn real_id(&mut self, ty: &Ty, call: Span) -> Result<origin::Fragment, Error> {
+        let none = || origin::Fragment::plain("()");
+        let Some(export) = self.exported(ty) else {
+            return Ok(none());
+        };
+        if export.arguments.is_empty() {
+            return Ok(self
+                .call_host_function(&export.items, export.owner, Vec::new(), call)?
+                .rendered_source());
+        }
+        let checkpoint = self.inference.checkpoint();
+        self.pending_turbofish = Some(export.arguments);
+        let called = self.call_host_function(&export.items, export.owner, Vec::new(), call);
+        self.pending_turbofish = None;
+        match called {
+            Ok(called) => {
+                self.inference.commit(checkpoint);
+                Ok(called.rendered_source())
+            }
+            Err(_) => {
+                self.inference.rollback(checkpoint);
+                Ok(none())
+            }
+        }
+    }
+
+    /// The floor's export of `ty`'s real id: the forwarder its module's
+    /// `__rawr` child declares for the type (`crate_source::forwarded::
+    /// identity`), at its crate's registry, when the runner binds it, with
+    /// the type's arguments. A crate type read from source names it
+    /// through the program's hidden dependency on its crate; a native one
+    /// through any of its paths whose module is the one declaring it.
+    #[cfg(feature = "rust-import")]
+    fn exported(&self, ty: &Ty) -> Option<Export> {
+        let (paths, arguments): (Vec<String>, &[Ty]) = match ty {
+            Ty::Script(definition, arguments) => {
                 let key = self
                     .models
                     .definition(*definition)
@@ -279,21 +300,73 @@ impl Parser<'_> {
                     .chain(std::iter::once(key.name()))
                     .collect::<Vec<_>>()
                     .join("::");
-                vec![path]
+                (vec![path], arguments)
             }
-            Ty::Host { proof, arguments } if arguments.is_empty() => {
+            Ty::Host { proof, arguments } => {
                 let identity = proof.definition.identity().imported()?;
-                std::iter::once(proof.definition.path().to_string())
+                let paths = std::iter::once(proof.definition.path().to_string())
                     .chain(self.models.host.imported_type_paths_anywhere(identity))
-                    .collect()
+                    .collect();
+                (paths, arguments)
             }
             _ => return None,
         };
+        let arguments = arguments
+            .iter()
+            .map(|argument| self.inference.resolve(argument))
+            .collect::<Vec<_>>();
+        if !arguments.iter().all(held) {
+            return None;
+        }
         paths.iter().find_map(|path| {
             let forwarder = export_path(path)?;
             let items = self.models.host_items(&forwarder)?.to_vec();
-            Some((items, self.models.item_owner(&forwarder).cloned()))
+            Some(Export {
+                items,
+                owner: self.models.item_owner(&forwarder).cloned(),
+                arguments: arguments.clone(),
+            })
         })
+    }
+}
+
+/// The floor's export of a type's real id ([`Parser::exported`]): its
+/// forwarder's items, their crate, and the type's arguments it is called
+/// at.
+#[cfg(feature = "rust-import")]
+struct Export {
+    items: Vec<rawr_runtime::host::item::Definition>,
+    owner: Option<rawr_runtime::host::facade::Dependency>,
+    arguments: Vec<Ty>,
+}
+
+/// Whether the floor may hold an instance at `ty`: a crate type the floor
+/// holds, a builtin, or one built of them. A program type, or a crate type
+/// rawr reads from source, crosses native generic code as the class, whose
+/// instance is no instance at the type (D1143.2).
+#[cfg(feature = "rust-import")]
+fn held(ty: &Ty) -> bool {
+    use super::ty::{Float, Int};
+    match ty {
+        Ty::Int(Int::Var(_)) | Ty::Float(Float::Var(_)) => false,
+        Ty::Unit
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Int(_)
+        | Ty::Float(_)
+        | Ty::String
+        | Ty::Str
+        | Ty::UnsizedStr
+        | Ty::Const(_) => true,
+        Ty::Host { arguments, .. } => arguments.iter().all(held),
+        Ty::Tuple(members) => members.iter().all(held),
+        Ty::Reference { target, .. } | Ty::Boxed(target) | Ty::Option(target) => held(target),
+        Ty::Result(ok, error) => held(ok) && held(error),
+        Ty::Array {
+            element,
+            kind: super::sequence::Kind::Array(super::sequence::Length::Fixed(_)),
+        } => held(element),
+        _ => false,
     }
 }
 
