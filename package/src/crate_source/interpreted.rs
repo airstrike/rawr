@@ -863,7 +863,15 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         let member = match item.impl_ {
             Some(_) => {
                 let (name, owner) = path.split_last()?;
-                Some(super::member::Member::of(&text, owner.last()?, name)?)
+                let member = super::member::Member::of(&text, owner.last()?, name);
+                if member.is_none() && rawr_resolve::miss::verbose() {
+                    eprintln!(
+                        "rawr: `{}` runs from source, but no one inherent impl of its module \
+                         gives it: it joins no piece",
+                        path.join("::")
+                    );
+                }
+                Some(member?)
             }
             None => None,
         };

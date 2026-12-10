@@ -21,52 +21,122 @@ pub(crate) struct Member {
 
 impl Member {
     /// The member `name` of the type `owner`'s inherent impl in the crate
-    /// module file `text`, written as a function over `owner`: `None` when
-    /// no inherent impl of `owner` as a concrete type gives one, as an
-    /// impl of `Wrapper<T>` doesn't.
+    /// module file `text`, written as a function over `owner` as its impl
+    /// writes it, the impl's parameters the function's too, as rustc
+    /// instantiates a member of `impl<'a, M> Shell<'a, M>` at its owner's
+    /// arguments. `None` when no inherent impl of `owner` gives one, or
+    /// when two do, as `impl Wrapper<u8>` and `impl Wrapper<u16>` may: no
+    /// text says which instance the call is of.
     pub(crate) fn of(text: &str, owner: &str, name: &str) -> Option<Self> {
         let tokens = placed(text);
-        module_items(text, &tokens)
+        let mut members = module_items(text, &tokens)
             .into_iter()
             .filter(|item| item.keyword == "impl" && item.header.end < item.end)
-            .find_map(|item| {
-                let header = &tokens[item.header.clone()];
-                let lifetimes = super::generic::inherent_lifetimes(text, header)?;
-                let open = tokens.get(item.header.end)?.1;
-                let owner_text = text[header.get(lifetimes.after)?.1..open].trim();
-                let written = owner_text.split('<').next().unwrap_or(owner_text).trim();
-                if written.rsplit("::").next() != Some(owner) {
+            .filter_map(|item| {
+                let header = Header::of(text, &tokens, &item.header)?;
+                let written = header.owner.split('<').next().unwrap_or(header.owner);
+                if written.trim().rsplit("::").next() != Some(owner) {
                     return None;
                 }
                 let body = &tokens[item.header.end + 1..item.end];
                 let method = module_items(text, body)
                     .into_iter()
                     .find(|method| method.keyword == "fn" && method.name == Some(name))?;
-                let function = template(
-                    text,
-                    body,
-                    (&method.header, method.end),
-                    owner_text,
-                    (&lifetimes.names, &rawr_runtime::naming::member(owner, name)),
-                )?;
-                Some(Self {
-                    function,
-                    bytes: method.bytes,
-                })
-            })
+                Some((header, body, method))
+            });
+        let (header, body, method) = members.next()?;
+        if members.next().is_some() {
+            return None;
+        }
+        let function = template(
+            text,
+            body,
+            (&method.header, method.end),
+            &header,
+            &rawr_runtime::naming::member(owner, name),
+        )?;
+        Some(Self {
+            function,
+            bytes: method.bytes,
+        })
+    }
+}
+
+/// What an inherent impl's header says, as a member's function takes it
+/// over: the impl's parameters, its owner as it writes it, and its
+/// where-clause.
+struct Header<'t> {
+    /// Its lifetime parameters, each as written with its bounds.
+    lifetimes: Vec<&'t str>,
+    /// Its type and const parameters, each as written with its bounds.
+    parameters: Vec<&'t str>,
+    owner: &'t str,
+    /// Its where-clause's predicates, empty for none.
+    wheres: &'t str,
+}
+
+impl<'t> Header<'t> {
+    /// The header of the impl whose header tokens are `range` of `tokens`,
+    /// in `text`: `None` for a trait's impl.
+    fn of(text: &'t str, tokens: &[(Token<'_>, usize)], range: &Range<usize>) -> Option<Self> {
+        let header = &tokens[range.clone()];
+        let open = tokens.get(range.end)?.1;
+        let (generics, after) = match header.first() {
+            Some((Token::Punct(b'<'), at)) => {
+                let close = closing(header, 0)?;
+                (&text[at + 1..header[close].1], close + 1)
+            }
+            _ => ("", 0),
+        };
+        let where_at = header[after..]
+            .iter()
+            .find(|(token, _)| matches!(token, Token::Ident("where", _)))
+            .map(|(_, at)| *at);
+        let owner_end = where_at.unwrap_or(open);
+        // `impl Trait for Owner`: a `for` outside brackets before the
+        // where-clause, where `for<'a>` may bound a predicate.
+        let mut depth = 0_usize;
+        for (token, at) in &header[after..] {
+            if *at >= owner_end {
+                break;
+            }
+            match token {
+                Token::Punct(b'<' | b'(' | b'[') => depth += 1,
+                Token::Punct(b'>' | b')' | b']') => depth = depth.saturating_sub(1),
+                Token::Ident("for", _) if depth == 0 => return None,
+                _ => {}
+            }
+        }
+        let (lifetimes, parameters) = split(generics)
+            .into_iter()
+            .partition(|parameter| parameter.starts_with('\''));
+        Some(Self {
+            lifetimes,
+            parameters,
+            owner: text[header.get(after)?.1..owner_end].trim(),
+            wheres: where_at.map_or("", |at| text[at + "where".len()..open].trim()),
+        })
     }
 }
 
 /// The function of the member whose header is `header` and last token
-/// `end` among `tokens`, over `owner`, its owner as its impl writes it,
-/// with its impl's `lifetimes` first among its parameters, named `name`.
+/// `end` among `tokens`, over its impl's owner, named `name`: the impl's
+/// lifetimes first among its parameters, then the member's own, then the
+/// impl's type and const parameters, so a turbofish of the member's own
+/// names them in order.
 fn template(
     text: &str,
     tokens: &[(Token<'_>, usize)],
     (header, end): (&Range<usize>, usize),
-    owner: &str,
-    (lifetimes, name): (&[&str], &str),
+    owner: &Header<'_>,
+    name: &str,
 ) -> Option<String> {
+    let Header {
+        lifetimes,
+        parameters: impl_parameters,
+        owner,
+        wheres: impl_wheres,
+    } = owner;
     let open = tokens.get(header.end)?.1;
     let close = tokens.get(end)?.1;
     let header = &tokens[header.clone()];
@@ -99,16 +169,29 @@ fn template(
         .find(|(token, _)| matches!(token, Token::Ident("where", _)))
         .map(|(_, at)| *at);
     let output = written(rest_start..where_at.unwrap_or(open));
-    let wheres = where_at.map_or_else(String::new, |at| written(at + "where".len()..open));
-    let wheres = match wheres.trim().trim_end_matches(',') {
-        "" => String::new(),
-        clause => format!(" where {clause}"),
+    let own_wheres = where_at.map_or_else(String::new, |at| written(at + "where".len()..open));
+    let impl_wheres = rewritten(
+        impl_wheres,
+        &placed(impl_wheres),
+        0..impl_wheres.len(),
+        owner,
+    );
+    let wheres = [impl_wheres.as_str(), own_wheres.as_str()]
+        .into_iter()
+        .map(|clause| clause.trim().trim_end_matches(','))
+        .filter(|clause| !clause.is_empty())
+        .collect::<Vec<_>>();
+    let wheres = match wheres.as_slice() {
+        [] => String::new(),
+        clauses => format!(" where {}", clauses.join(", ")),
     };
     let body = written(open..close + 1);
     let generics = lifetimes
         .iter()
-        .map(|lifetime| format!("'{lifetime}"))
-        .chain(split(own).into_iter().map(str::to_owned))
+        .copied()
+        .chain(split(own))
+        .chain(impl_parameters.iter().copied())
+        .map(str::to_owned)
         .collect::<Vec<_>>();
     let generics = match generics.as_slice() {
         [] => String::new(),
@@ -125,7 +208,8 @@ fn template(
 mod tests {
     /// A concrete type's inherent method is a function over its owner,
     /// its receiver the first input, and an associated function one with
-    /// no receiver; a generic owner's impl gives none.
+    /// no receiver; a generic owner's impl gives its parameters and
+    /// where-clause to the function, after the member's own (#2770).
     #[test]
     fn an_inherent_member_is_a_function_over_its_owner() {
         let text = "pub struct Marker;\n\
@@ -133,7 +217,9 @@ mod tests {
                     pub fn marked<T: Clone>(&self, value: T) -> T where T: Copy { self.keep(); Self::make(value) }\n\
                     pub fn make<T>(value: T) -> T { value }\n\
                     }\n\
-                    impl<T> Wrapper<T> { pub fn wrapped(&self) {} }\n";
+                    impl<'a, M: Clone> Shell<'a, M> where M: Send {\n\
+                    pub fn capture<U>(&mut self, value: U) -> &mut Self { self.status = 1; self }\n\
+                    }\n";
         let marked = super::Member::of(text, "Marker", "marked").expect("an inherent method");
         assert_eq!(
             marked.function,
@@ -146,6 +232,11 @@ mod tests {
             make.function,
             "pub fn __rawr_member__Marker__make<T>(value: T) -> T { value }"
         );
-        assert!(super::Member::of(text, "Wrapper", "wrapped").is_none());
+        let capture = super::Member::of(text, "Shell", "capture").expect("a generic owner's");
+        assert_eq!(
+            capture.function,
+            "pub fn __rawr_member__Shell__capture<'a, U, M: Clone>(__rawr_self: &mut Shell<'a, M>, \
+             value: U) -> &mut Shell<'a, M> where M: Send { __rawr_self.status = 1; __rawr_self }"
+        );
     }
 }

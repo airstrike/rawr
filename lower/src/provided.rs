@@ -212,12 +212,33 @@ impl<'a> Parser<'a> {
         member_span: Span,
     ) -> Result<ParsedExpr, Error> {
         self.provided_receiver(&mut receiver, &function)?;
+        self.member_turbofish(&function);
         let mut inputs = Vec::with_capacity(arguments.len() + 1);
         inputs.push(receiver);
         inputs.extend(arguments);
         self.pending_arguments = Some((inputs, end));
         let name = function.definition.name.text.clone();
         self.parse_script_call(name, Some(function), member_span)
+    }
+
+    /// The pending turbofish of a call of `function`, the function a piece
+    /// declares for a crate type's inherent member (D1187.3), with a fresh
+    /// type for each of its impl's parameters. A turbofish names the
+    /// member's own parameters, which the function takes before its
+    /// impl's (`member::Member`), and the impl's are the owner's, inferred
+    /// from the call, as rustc reads `shell.publish::<U>(..)` at the
+    /// shell's arguments (#2770).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn member_turbofish(&mut self, function: &ScriptFunction) {
+        let Some(turbofish) = &mut self.pending_turbofish else {
+            return;
+        };
+        let impl_parameters = super::generics::written(&function.definition.generics)
+            .count()
+            .saturating_sub(turbofish.len());
+        for _ in 0..impl_parameters {
+            turbofish.push(self.inference.fresh());
+        }
     }
 
     /// `value` as the first argument of the provided method `function`:

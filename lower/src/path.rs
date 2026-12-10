@@ -869,6 +869,7 @@ impl<'a> Parser<'a> {
                         &[(owner.clone(), owner_span), (member.clone(), member_span)],
                     );
                 }
+                self.member_turbofish(&function);
                 return self.parse_script_call(name, Some(function), member_span);
             }
             // `Boxed::new(..)` of a resident crate type that joined the

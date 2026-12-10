@@ -964,16 +964,6 @@ pub(super) struct Lifetimes<'t> {
     pub(super) after: usize,
 }
 
-/// The lifetimes of the inherent impl whose header in `text` is `header`,
-/// when it is an impl of a concrete type (`Lifetimes::of_inherent`).
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(super) fn inherent_lifetimes<'t>(
-    text: &str,
-    header: &[(Token<'t>, usize)],
-) -> Option<Lifetimes<'t>> {
-    Lifetimes::of_inherent(text, header)
-}
-
 impl<'t> Lifetimes<'t> {
     /// Those of the inherent impl whose header in `text` is `header`:
     /// rustc instantiates no lifetime, so the impl is of a concrete type.
