@@ -82,9 +82,12 @@ fn read<const HIGH: u8>(low: u8) -> TypeId {
     Row::<HIGH>::IDS[usize::from(low >> 4)][usize::from(low & 15)]
 }
 
+/// A row's reader: the id of its marker at a `LOW`.
+type Reader = fn(u8) -> TypeId;
+
 /// Each row's reader, sixteen rows to a group.
 #[cfg(not(target_arch = "wasm32"))]
-static ROWS: [[fn(u8) -> TypeId; 16]; 16] = [
+static ROWS: [[Reader; 16]; 16] = [
     sixteen!(row, 0),
     sixteen!(row, 1),
     sixteen!(row, 2),
@@ -103,7 +106,7 @@ static ROWS: [[fn(u8) -> TypeId; 16]; 16] = [
     sixteen!(row, 15),
 ];
 #[cfg(target_arch = "wasm32")]
-static ROWS: [[fn(u8) -> TypeId; 16]; 1] = [sixteen!(row, 0)];
+static ROWS: [[Reader; 16]; 1] = [sixteen!(row, 0)];
 
 /// How many markers this target carries.
 pub const CAPACITY: usize = ROWS.len() * 16 * 256;
