@@ -325,11 +325,14 @@ pub enum FieldForm {
     Unit,
 }
 
-/// Exact public field surface plus non-leaking constructor completeness proof.
+/// A struct's or variant's whole field shape: every field in declared
+/// order, private ones with their restricted visibility and their type
+/// (D1144.1, D1193.2), and whether every field is public, which external
+/// construction needs.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 pub struct FieldSet {
     form: FieldForm,
-    public: Box<[Field]>,
+    fields: Box<[Field]>,
     public_complete: bool,
     non_exhaustive: bool,
     /// A struct's layout, as rustc gives it without generics but
@@ -961,8 +964,8 @@ impl Field {
 impl FieldSet {
     fn retain(&self, retained: &mut Retained) -> Option<()> {
         retained.node()?;
-        retained.slice(&self.public)?;
-        for field in &self.public {
+        retained.slice(&self.fields)?;
+        for field in &self.fields {
             field.retain(retained)?;
         }
         if let Some(layout) = &self.layout {
@@ -1564,7 +1567,7 @@ impl Kind {
             Self::Rejected { .. } | Self::Module => {}
             Self::Struct { fields, generics } | Self::Union { fields, generics } => {
                 fields
-                    .public
+                    .fields
                     .iter()
                     .for_each(|field| field.collect_references(references));
                 generics.collect_references(references);
@@ -1667,15 +1670,17 @@ impl Field {
 }
 
 impl FieldSet {
+    /// The field set of `fields`, every field in declared order, where
+    /// `public_complete` says that each is public.
     pub fn new(
         form: FieldForm,
-        public: Box<[Field]>,
+        fields: Box<[Field]>,
         public_complete: bool,
         non_exhaustive: bool,
     ) -> Self {
         Self {
             form,
-            public,
+            fields,
             public_complete,
             non_exhaustive,
             layout: None,
@@ -1711,9 +1716,17 @@ impl FieldSet {
         self.form
     }
 
-    /// Ordered public fields; private names and types are never retained.
-    pub const fn public_fields(&self) -> &[Field] {
-        &self.public
+    /// Every field in declared order, public and private, each with its
+    /// visibility: the shape a place projects (D1193.2).
+    pub const fn fields(&self) -> &[Field] {
+        &self.fields
+    }
+
+    /// The public fields, in declared order.
+    pub fn public_fields(&self) -> impl Iterator<Item = &Field> + Clone {
+        self.fields
+            .iter()
+            .filter(|field| matches!(field.visibility, Visibility::Public))
     }
 
     /// Whether the public fields are the complete physical field set.
@@ -1765,7 +1778,7 @@ impl Variant {
 
     fn collect_references(&self, references: &mut dyn FnMut(&identity::Definition)) {
         self.fields
-            .public
+            .fields
             .iter()
             .for_each(|field| field.collect_references(references));
         if let Default::Present(value) = &self.discriminant {
@@ -1780,7 +1793,7 @@ impl Variant {
 
     /// Ordered variant fields.
     pub fn fields(&self) -> impl ExactSizeIterator<Item = &Field> {
-        self.fields.public.iter()
+        self.fields.fields.iter()
     }
 
     /// Exact constructor form and public-completeness evidence.

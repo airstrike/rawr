@@ -5691,11 +5691,12 @@ fn field_set(
     allocation: &mut Allocation,
 ) -> std::result::Result<model::FieldSet, ShapeFailure> {
     let fields = fields_of(fields, catalog, limits, allocation)?;
-    if (matches!(form, protocol::FieldForm::Unit) && !fields.is_empty())
-        || fields
-            .iter()
-            .any(|field| !matches!(field.visibility(), model::Visibility::Public))
-    {
+    // Every field is written, private ones too (D1144.1), so `complete`
+    // says exactly that each one is public.
+    let public = fields
+        .iter()
+        .all(|field| matches!(field.visibility(), model::Visibility::Public));
+    if (matches!(form, protocol::FieldForm::Unit) && !fields.is_empty()) || complete != public {
         return Err(ShapeFailure::Unknown("malformed public field proof".into()));
     }
     let form = match form {

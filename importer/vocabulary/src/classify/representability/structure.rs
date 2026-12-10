@@ -11,6 +11,80 @@ pub struct Field {
     span: crate::api::model::Span,
 }
 
+/// One field of a struct's shape (D1144.1, D1193.2), public or private:
+/// its name, its position, its visibility as rustc has it, its type as
+/// rawr holds it when it can, and its type as the crate writes it. A field
+/// is reached only as a place in its owning module, so a private one is
+/// here for that place and for the E0616 its visibility gives a reader
+/// outside, never for API classification (D1144.2).
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct Declared {
+    name: Box<str>,
+    index: u32,
+    visibility: crate::api::model::Visibility,
+    /// `None` when rawr holds no value of the type, or no import names it.
+    #[serde(default, skip_serializing_if = "crate::written::none")]
+    ty: Option<super::convert::Type>,
+    written: Box<str>,
+}
+
+impl Declared {
+    pub const fn new(
+        name: Box<str>,
+        index: u32,
+        visibility: crate::api::model::Visibility,
+        ty: Option<super::convert::Type>,
+        written: Box<str>,
+    ) -> Self {
+        Self {
+            name,
+            index,
+            visibility,
+            ty,
+            written,
+        }
+    }
+
+    /// The field's name, or its index in a tuple struct.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The field's position among the struct's fields, as rustc counts
+    /// them.
+    #[must_use]
+    pub const fn index(&self) -> u32 {
+        self.index
+    }
+
+    /// The field's visibility: `Restricted` names the module it is
+    /// visible in.
+    #[must_use]
+    pub const fn visibility(&self) -> &crate::api::model::Visibility {
+        &self.visibility
+    }
+
+    /// Whether code outside the field's crate may name it.
+    #[must_use]
+    pub const fn public(&self) -> bool {
+        matches!(self.visibility, crate::api::model::Visibility::Public)
+    }
+
+    /// The field's type as rawr holds it: `None` when rawr holds no value
+    /// of it or no import names it.
+    #[must_use]
+    pub const fn ty(&self) -> Option<&super::convert::Type> {
+        self.ty.as_ref()
+    }
+
+    /// The field's type as the crate writes it, lifetimes elided.
+    #[must_use]
+    pub fn written(&self) -> &str {
+        &self.written
+    }
+}
+
 /// The first public field of a struct or variant whose type rawr can't
 /// hold, as Rust writes it: the reason a literal can't build the type,
 /// which a message names at the literal (D664).
@@ -113,6 +187,10 @@ pub struct Plan {
     /// value of it (E0509).
     #[serde(default, skip_serializing_if = "crate::written::unset")]
     drops: bool,
+    /// Every field of the type in declared order, private ones too: the
+    /// shape its places project (D1144.1, D1193.2).
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
+    shape: Vec<Declared>,
 }
 
 impl Field {
@@ -203,6 +281,30 @@ impl Plan {
             layout: None,
             dropped: 0,
             drops: false,
+            shape: Vec::new(),
+        }
+    }
+
+    /// The plan, with `shape`, every field of the type in declared order.
+    pub fn with_shape(mut self, shape: Vec<Declared>) -> Self {
+        self.shape = shape;
+        self
+    }
+
+    /// Every field of the type in declared order, public and private,
+    /// each with its visibility (D1144.1).
+    #[must_use]
+    pub fn shape(&self) -> &[Declared] {
+        &self.shape
+    }
+
+    /// Forget the held type of each field of the shape whose type `keep`
+    /// refuses, as no import names it; the field stays in the shape.
+    pub fn retain_shape_types(&mut self, mut keep: impl FnMut(&super::convert::Type) -> bool) {
+        for declared in &mut self.shape {
+            if declared.ty.as_ref().is_some_and(|ty| !keep(ty)) {
+                declared.ty = None;
+            }
         }
     }
 

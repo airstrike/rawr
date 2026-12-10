@@ -33,7 +33,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// The canonicalizer's version: what the canonical encoding of a graph
 /// writes. A stored API's schema folds it in (`schema`).
-pub const CANONICALIZER_VERSION: u32 = 26;
+pub const CANONICALIZER_VERSION: u32 = 27;
 
 /// A SHA-256 identity of canonical semantic API evidence.
 ///

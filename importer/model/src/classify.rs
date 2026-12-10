@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 360;
+const CLASSIFIER_VERSION: u32 = 361;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -1539,7 +1539,7 @@ impl<'graph> Context<'graph> {
         if !matches!(fields.form(), model::FieldForm::Record) {
             return Ok(());
         }
-        self.retain_array::<rawr_identity::Field>(fields.public_fields().len())?;
+        self.retain_array::<rawr_identity::Field>(fields.public_fields().count())?;
         for field in fields.public_fields() {
             self.retain_str(field.name())?;
         }
@@ -6323,7 +6323,6 @@ fn drop_unnameable_fields(context: &Context<'_>, plans: &mut [DefinitionPlan]) -
             let ty = model.and_then(|model| match (model.kind(), field.selector()) {
                 (model::Kind::Struct { fields, generics }, _) => fields
                     .public_fields()
-                    .iter()
                     .find(|declared| declared.index() == field.index())
                     .map(|declared| written(graph, generics, declared.ty())),
                 (
@@ -6344,7 +6343,10 @@ fn drop_unnameable_fields(context: &Context<'_>, plans: &mut [DefinitionPlan]) -
             )
         };
         dropped.push(match &mut plan.representability {
-            R::Struct(structure) => structure.retain_fields(keep, lost),
+            R::Struct(structure) => {
+                structure.retain_shape_types(|ty| field_type_nameable(ty, &nominal));
+                structure.retain_fields(keep, lost)
+            }
             R::Enum(enumeration) => enumeration.retain_fields(keep, lost),
             _ => Vec::new(),
         });
@@ -10192,29 +10194,54 @@ impl<'graph> Context<'graph> {
             return Err(representability::reject::Kind::UnsizedType.into());
         }
         let mut admitted = Vec::new();
-        self.retain_array::<representability::structure::Field>(fields.public_fields().len())?;
+        self.retain_array::<representability::structure::Field>(fields.public_fields().count())?;
         admitted
-            .try_reserve_exact(fields.public_fields().len())
+            .try_reserve_exact(fields.public_fields().count())
             .map_err(|_| Error::Allocation)?;
         let mut constructible = fields.public_complete() && !fields.non_exhaustive();
         let mut unsupported = None;
-        for field in fields.public_fields() {
+        // Every field, private ones too, is the type's shape (D1144.1,
+        // D1193.2): its places, never an API item (D1144.2).
+        let mut shape = Vec::new();
+        self.retain_array::<representability::structure::Declared>(fields.fields().len())?;
+        shape
+            .try_reserve_exact(fields.fields().len())
+            .map_err(|_| Error::Allocation)?;
+        for field in fields.fields() {
+            let converted =
+                match self.convert_field(&substitute_parameters(field.ty(), &substitutions)) {
+                    Ok(ty) => Some(ty),
+                    Err(Failure::Reject(_)) => None,
+                    Err(error) => return Err(error),
+                };
+            let text = written(self.graph, generics, field.ty());
+            self.retain_str(field.name())?;
+            self.retain_str(&text)?;
+            shape.push(representability::structure::Declared::new(
+                field.name().into(),
+                field.index(),
+                field.visibility().clone(),
+                converted.clone(),
+                text.as_str().into(),
+            ));
+            if !matches!(field.visibility(), model::Visibility::Public) {
+                continue;
+            }
             // A public field of a type Rawr cannot hold is unavailable by
             // itself. The struct stays, without a constructor, and a
             // literal of it names the field (D664).
-            let ty = match self.convert_field(&substitute_parameters(field.ty(), &substitutions)) {
-                Ok(ty) => ty,
-                Err(Failure::Reject(_)) => {
+            let ty = match converted {
+                Some(ty) => ty,
+                None => {
                     constructible = false;
                     unsupported.get_or_insert_with(|| {
                         representability::structure::Unsupported::new(
                             field.name().into(),
-                            written(self.graph, generics, field.ty()).into(),
+                            text.into(),
                         )
                     });
                     continue;
                 }
-                Err(error) => return Err(error),
             };
             self.retain_str(field.name())?;
             let selector = rawr_identity::Selector::StructField(rawr_identity::Field::new(
@@ -10236,8 +10263,9 @@ impl<'graph> Context<'graph> {
             fields.form(),
             fields
                 .public_fields()
-                .iter()
-                .map(|field| rawr_identity::Field::new(field.index(), field.name().into())),
+                .map(|field| rawr_identity::Field::new(field.index(), field.name().into()))
+                .collect::<Vec<_>>()
+                .into_iter(),
         )?;
         // A generic constructor is available once demand supplies its
         // concrete instance; an uninstantiated use remains refused.
@@ -10281,7 +10309,8 @@ impl<'graph> Context<'graph> {
         )
         .with_unsupported(unsupported)
         .with_layout(fields.layout().cloned())
-        .with_drops(self.implements_for_any(definition, "Drop")))
+        .with_drops(self.implements_for_any(definition, "Drop"))
+        .with_shape(shape))
     }
 
     /// An input native code gives a script closure: a value, a copy of

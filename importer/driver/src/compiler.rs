@@ -156,7 +156,9 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // impl tables a unit read, so its own crate's trait impls are all there
 // (D1190). Schema 127 records beside a crate's calls the concrete types
 // whose `TypeId` its bodies observe at concrete arguments (D1191.2).
-const PROTOCOL_SCHEMA: u32 = 127;
+// Schema 128 keeps a struct's private fields, each with its visibility and
+// its type, in its shape (D1144.1, D1193.2).
+const PROTOCOL_SCHEMA: u32 = 128;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -695,7 +697,8 @@ struct Layout {
 
 struct Fields {
     form: FieldForm,
-    public: Vec<Field>,
+    /// Every field in declared order, each with its visibility.
+    fields: Vec<Field>,
     complete: bool,
     non_exhaustive: bool,
 }
@@ -3972,7 +3975,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 };
                 Shape::Struct {
                     field_form: fields.form,
-                    fields: fields.public,
+                    fields: fields.fields,
                     fields_complete: fields.complete,
                     non_exhaustive: fields.non_exhaustive,
                     generics: self.generics(def_id)?,
@@ -3984,7 +3987,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 let fields = self.fields(def_id, self.tcx.adt_def(def_id).non_enum_variant())?;
                 Shape::Union {
                     field_form: fields.form,
-                    fields: fields.public,
+                    fields: fields.fields,
                     fields_complete: fields.complete,
                     non_exhaustive: fields.non_exhaustive,
                     generics: self.generics(def_id)?,
@@ -4003,7 +4006,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                     variants.push(Variant {
                         name: self.budget.owned(name)?,
                         field_form: fields.form,
-                        fields: fields.public,
+                        fields: fields.fields,
                         fields_complete: fields.complete,
                         non_exhaustive: fields.non_exhaustive,
                         discriminant: match variant.discr {
@@ -4315,12 +4318,12 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
 
     fn fields(&mut self, owner: DefId, variant: &ty::VariantDef) -> Result<Fields, String> {
         self.edge(variant.fields.len())?;
+        // Every field, private ones with their restricted visibility and
+        // their type, so the shape record holds the struct whole (D1144.1,
+        // D1193.2); `complete` still says whether all of them are public.
         let complete = variant.fields.iter().all(|field| field.vis.is_public());
         let mut fields = Vec::new();
         for (index, field) in variant.fields.iter().enumerate() {
-            if !field.vis.is_public() {
-                continue;
-            }
             let name = field.name.as_str();
             self.budget.items(1)?;
             fields
@@ -4348,7 +4351,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 Some(CtorKind::Fn) => FieldForm::Tuple,
                 Some(CtorKind::Const) => FieldForm::Unit,
             },
-            public: fields,
+            fields,
             complete,
             non_exhaustive: variant.is_field_list_non_exhaustive(),
         })

@@ -173,8 +173,16 @@ fn real_grammar_and_private_constructor_proofs_are_closed() {
         rawr_import_vocabulary::api::model::Kind::Struct { fields, .. }
             if fields.form() == rawr_import_vocabulary::api::model::FieldForm::Record
                 && !fields.public_complete()
-                && fields.public_fields().len() == 1
-                && fields.public_fields()[0].name() == "visible"
+                && fields.public_fields().map(|field| field.name()).eq(["visible"])
+                // Its private field is kept, restricted (D1144.1).
+                && matches!(
+                    fields.fields(),
+                    [_, hidden] if hidden.name() == "hidden"
+                        && matches!(
+                            hidden.visibility(),
+                            rawr_import_vocabulary::api::model::Visibility::Restricted(_)
+                        )
+                )
     ));
     let alias_target = graph
         .definitions()
@@ -185,7 +193,7 @@ fn real_grammar_and_private_constructor_proofs_are_closed() {
         rawr_import_vocabulary::api::model::Kind::Struct { fields, .. }
             if fields.form() == rawr_import_vocabulary::api::model::FieldForm::Tuple
                 && fields.public_complete()
-                && fields.public_fields().len() == 1
+                && fields.public_fields().count() == 1
     ));
     let variant_surface = graph
         .definitions()

@@ -395,22 +395,22 @@ fn assert_field_forms(graph: &rawr_import_model::api::Graph) {
         model::Kind::Struct { fields, .. }
             if fields.form() == model::FieldForm::Unit
                 && fields.public_complete()
-                && fields.public_fields().is_empty()
+                && fields.fields().is_empty()
     ));
     assert!(matches!(
         kind("AliasTarget"),
         model::Kind::Struct { fields, .. }
             if fields.form() == model::FieldForm::Tuple
                 && fields.public_complete()
-                && fields.public_fields().len() == 1
+                && fields.public_fields().count() == 1
     ));
     assert!(matches!(
         kind("OpaqueFields"),
         model::Kind::Struct { fields, .. }
             if fields.form() == model::FieldForm::Record
                 && !fields.public_complete()
-                && fields.public_fields().len() == 1
-                && fields.public_fields()[0].name() == "visible"
+                && fields.public_fields().map(|field| field.name()).eq(["visible"])
+                && fields.fields().len() == 2
     ));
     assert!(matches!(
         kind("VariantSurface"),
@@ -419,10 +419,10 @@ fn assert_field_forms(graph: &rawr_import_model::api::Graph) {
                 && variants[0].field_set().form() == model::FieldForm::Tuple
                 && variants[0].field_set().public_complete()
     ));
+    // The private field is kept, with its type, in the shape (D1144.1).
     let canonical =
         std::str::from_utf8(graph.canonical_bytes()).expect("canonical API evidence is UTF-8 JSON");
-    assert!(!canonical.contains("PrivateField"));
-    assert!(!canonical.contains("\"hidden\""));
+    assert!(canonical.contains("\"hidden\""));
 }
 
 #[test]

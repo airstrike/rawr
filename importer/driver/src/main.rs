@@ -89,7 +89,7 @@ const PLAN_SCHEMA: u32 = 11;
 // One number in four places: `compiler.rs`, the importer's
 // `src/cargo/toolchain.rs` (`SUPPORTED_PROBE_PROTOCOL`) and
 // `src/extract.rs` (`PROTOCOL`) move with it.
-const PROTOCOL_SCHEMA: u32 = 127;
+const PROTOCOL_SCHEMA: u32 = 128;
 /// The commit of the nightly this driver was built with, which it reads
 /// metadata of and names in its version.
 const COMPILER_COMMIT: &str = env!("RAWR_RUSTC_COMMIT");
