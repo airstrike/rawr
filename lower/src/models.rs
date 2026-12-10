@@ -553,9 +553,11 @@ impl Models {
             }
         }
         let mut declarations = program.std_traits().clone();
-        // std's `Error`, which `Box<dyn Error>` names without an impl, and
-        // each std trait a body names a trait object of (`Vec<Box<dyn
-        // Display>>`), as the program's scope has it.
+        // std's `Error`, which `Box<dyn Error>` names without an impl, std's
+        // `Any`, which a crate's `Box<dyn Any>` field is an object of where
+        // no source names it (#2761), and each std trait a body names a
+        // trait object of (`Vec<Box<dyn Display>>`), as the program's scope
+        // has it.
         let uses = rawr_resolve::std_trait::uses(program.items());
         let objects = trait_objects(engine, program.source().texts());
         let named = objects.iter().filter_map(|segments| {
@@ -578,8 +580,10 @@ impl Models {
                 Some(definition),
             ))
         });
-        for (name, definition) in
-            std::iter::once((ImmutableString::from("Error"), None)).chain(named)
+        for (name, definition) in [("Error", None), ("Any", None)]
+            .map(|(name, definition)| (ImmutableString::from(name), definition))
+            .into_iter()
+            .chain(named)
         {
             if traits.contains_key(&name) {
                 continue;

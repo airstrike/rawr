@@ -50,7 +50,7 @@ enum Downcast {
 /// what the code's [`Downcast`] does.
 pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
     match op {
-        PreludeOp::AnyNew => Ok(AnyObject::new(
+        PreludeOp::AnyNew => Ok(AnyObject::of(
             args[0].clone(),
             args[1].clone_cast::<ImmutableString>(),
         )),

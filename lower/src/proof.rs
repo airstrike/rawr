@@ -907,6 +907,12 @@ impl<'a> Parser<'a> {
             // it, or one native code gave, which the adapter takes at its
             // exact type.
             Ty::Dyn(name, ..) if self.models.native_trait(&name) => intrinsic::Type::Object(name),
+            // std's `dyn Any`, which a crate's `Box<dyn Any>` crosses as
+            // (#2761): the runtime's object of the value and its type.
+            Ty::Dyn(..) if self.std_any(&ty, false) => intrinsic::Type::builtin(
+                "dyn Any",
+                TypeId::of::<rawr_runtime::std_value::any::Object>(),
+            ),
             // `3` of `Buf<3>`, among a type's arguments.
             Ty::Const(value) => intrinsic::Type::Constant(value),
             Ty::Param(..) | Ty::Projection(..) | Ty::Weak(..) | Ty::Dyn(..) => {

@@ -46,8 +46,7 @@ impl Object {
     /// The object of `value`, of the type `key` names, at runtime. The
     /// value is shared, so a mutable downcast changes it where the object
     /// is.
-    #[must_use]
-    pub fn new(value: Dynamic, key: ImmutableString) -> Dynamic {
+    pub fn of(value: Dynamic, key: ImmutableString) -> Dynamic {
         Self(Content::Typed {
             value: value.into_shared(),
             key,
@@ -95,7 +94,6 @@ pub fn boxed(object: Dynamic) -> Box<dyn Any + Send + Sync> {
 /// The `dyn Any` a native box holds, as a crate's `&Box<dyn Any>` lends
 /// it: a handle to the program's object it holds, or an object of a value
 /// native code made.
-#[must_use]
 pub fn lent(native: &dyn Any) -> Dynamic {
     native.downcast_ref::<Held>().map_or_else(
         || Object(Content::Native).into_dynamic(),
@@ -130,7 +128,7 @@ mod tests {
     /// native code made is refused where it is downcast or taken (#2761).
     #[test]
     fn a_boxed_object_crosses_back_as_itself() {
-        let object = Object::new(Dynamic::from(7_i64), "i32".into());
+        let object = Object::of(Dynamic::from(7_i64), "i32".into());
         let native: Box<dyn std::any::Any> = boxed(object);
         for crossed in [
             lent(&*native),

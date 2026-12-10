@@ -319,6 +319,8 @@ pub(super) fn imported_surface_type(
         Ty::Dyn(name, bindings, auto) if models.native_trait(name) => native_object(
             inference, models, name, bindings, *auto, operation, imported,
         )?,
+        // A crate's `Box<dyn Any>`, rawr's own `dyn Any` (#2761).
+        Ty::Boxed(inner) if let Some(object) = boxed_any(inference, models, inner) => object,
         Ty::Boxed(inner) | Ty::Counted(_, inner)
             if matches!(inference.resolved_ref(inner),
                 Ty::Dyn(name, ..) if models.native_trait(name)) =>
@@ -523,6 +525,29 @@ pub(super) fn imported_surface_type(
 #[cfg(feature = "rust-import")]
 fn is_core_future(proof: &super::ty::HostTyProof) -> bool {
     proof.definition.path() == rawr_runtime::future::facade::FUTURE
+}
+
+/// The surface type of a `Box` of `inner`, std's `dyn Any`: a crate's
+/// `Box<dyn Any>`, which crosses as rawr's own (#2761). `None` for a box
+/// of any other type.
+#[cfg(feature = "rust-import")]
+fn boxed_any(
+    inference: &Inference,
+    models: &Models,
+    inner: &Ty,
+) -> Option<rawr_import_vocabulary::classify::representability::convert::Type> {
+    use rawr_import_vocabulary::classify::representability::{convert, object};
+    let Ty::Dyn(name, bindings, auto) = inference.resolved_ref(inner) else {
+        return None;
+    };
+    (name.as_str() == "Any" && bindings.is_empty() && models.std_trait("Any")).then(|| {
+        convert::Type::Object(Box::new(object::Object::new(
+            rawr_identity::object::Pointer::Boxed,
+            rawr_import_vocabulary::surface::identity::any(),
+            Box::default(),
+            auto.crate_auto(),
+        )))
+    })
 }
 
 /// Whether `target`, what a shared reference borrows, is a crate trait's
@@ -1195,6 +1220,8 @@ pub(super) fn instance_surface_type(
                 .collect::<Option<_>>()?,
             auto.crate_auto(),
         ),
+        // A crate's `Box<dyn Any>`, as `imported_surface_type` has it.
+        Ty::Boxed(inner) if let Some(object) = boxed_any(inference, models, inner) => object,
         Ty::Boxed(inner) | Ty::Counted(_, inner)
             if matches!(inference.resolved_ref(inner),
                 Ty::Dyn(name, ..) if models.native_trait(name)) =>
