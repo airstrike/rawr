@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 357;
+const CLASSIFIER_VERSION: u32 = 358;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -15937,27 +15937,52 @@ impl<'graph> Context<'graph> {
         &self,
         definition: &model::Definition,
     ) -> Option<representability::implemented::Implemented> {
+        use representability::implemented::{Deref, Implemented};
+
         if !definition.implementations_read() {
             return None;
         }
-        let traits = self
-            .graph
-            .relevant_implementations(definition.id())
-            .filter(|implementation| implementation.polarity() == model::Polarity::Positive)
-            .filter(|implementation| {
-                matches!(
-                    referent(implementation.self_type()),
-                    model::Type::Definition { id, .. } if id == definition.id()
-                )
-            })
-            .filter_map(|implementation| match implementation.trait_ref() {
-                model::Trait::Trait { id, .. } => {
-                    Some(*rawr_import_vocabulary::surface::identity::of(id).as_bytes())
+        let mut traits = Vec::new();
+        let (mut deref, mut deref_mut) = (false, false);
+        for implementation in self.graph.relevant_implementations(definition.id()) {
+            let model::Trait::Trait { id, .. } = implementation.trait_ref() else {
+                continue;
+            };
+            let model::Type::Definition { id: self_id, .. } = referent(implementation.self_type())
+            else {
+                continue;
+            };
+            if implementation.polarity() != model::Polarity::Positive || self_id != definition.id()
+            {
+                continue;
+            }
+            traits.push(*rawr_import_vocabulary::surface::identity::of(id).as_bytes());
+            if id.unit().authority().sysroot().is_none() {
+                continue;
+            }
+            // A sysroot trait the graph lacks may be `Deref`: whether the
+            // type derefs is unknown, so nothing of it is whole.
+            let name = self
+                .graph
+                .definition_index(id)
+                .and_then(|index| self.graph.definition_at(index))?
+                .display_path()
+                .last();
+            let by_value = matches!(implementation.self_type(), model::Type::Definition { .. });
+            match name {
+                Some("Deref") if id.unit().crate_name() == "core" && by_value => deref = true,
+                Some("DerefMut") if id.unit().crate_name() == "core" && by_value => {
+                    deref_mut = true;
                 }
-                model::Trait::Inherent => None,
-            })
-            .collect();
-        Some(representability::implemented::Implemented::new(traits))
+                _ => {}
+            }
+        }
+        let deref = match (deref, deref_mut) {
+            (false, _) => Deref::Absent,
+            (true, false) => Deref::Shared,
+            (true, true) => Deref::Mutable,
+        };
+        Some(Implemented::new(traits, deref))
     }
 
     /// Whether the crate implements the `core` trait `name` for the

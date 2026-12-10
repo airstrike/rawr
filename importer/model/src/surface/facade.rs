@@ -19,7 +19,7 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-pub const SCHEMA: u32 = 100;
+pub const SCHEMA: u32 = 101;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -5069,11 +5069,18 @@ mod resolution_tests {
 
 #[cfg(test)]
 mod implemented_tests {
-    /// A type whose own crate's impls were read whole lists in its facade
-    /// type the traits its crate implements for it (D1190).
-    #[test]
-    fn a_type_read_whole_lists_the_traits_its_crate_implements() {
-        let (graph, _, shape) = crate::test_fixture::implemented_traits();
+    use rawr_import_vocabulary::classify::representability::implemented;
+    use rawr_import_vocabulary::surface::identity;
+
+    /// The traits of the fixture's struct, whose own crate's impls were
+    /// read whole, as its facade type gives them, with the identities of
+    /// its crate's trait and of core's `Deref`.
+    fn implemented() -> (implemented::Implemented, [u8; 32], [u8; 32]) {
+        let crate::test_fixture::Implemented {
+            graph,
+            shape,
+            deref,
+        } = crate::test_fixture::implemented_traits();
         let contract = graph
             .classify(
                 &crate::classify::Policy::standard(),
@@ -5092,11 +5099,33 @@ mod implemented_tests {
         let ty = super::type_definition("S0", outcome)
             .expect("the struct's facade type is written")
             .expect("the struct declares a facade type");
-        let implemented = ty.implemented().expect("the type's impls were read whole");
-        assert_eq!(
-            implemented.traits(),
-            [*rawr_import_vocabulary::surface::identity::of(&shape).as_bytes()]
-        );
+        let implemented = ty
+            .implemented()
+            .cloned()
+            .expect("the type's impls were read whole");
+        (
+            implemented,
+            *identity::of(&shape).as_bytes(),
+            *identity::of(&deref).as_bytes(),
+        )
+    }
+
+    /// A type whose own crate's impls were read whole lists in its facade
+    /// type the traits its crate implements for it (D1190).
+    #[test]
+    fn a_type_read_whole_lists_the_traits_its_crate_implements() {
+        let (implemented, shape, deref) = implemented();
+        let mut expected = [shape, deref];
+        expected.sort_unstable();
+        assert_eq!(implemented.traits(), expected);
+    }
+
+    /// A type its crate implements core's `Deref` for, and not `DerefMut`,
+    /// derefs to a shared target in its facade type (D1190).
+    #[test]
+    fn a_type_read_whole_says_it_derefs() {
+        let (implemented, _, _) = implemented();
+        assert_eq!(implemented.deref(), implemented::Deref::Shared);
     }
 }
 

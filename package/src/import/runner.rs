@@ -6,6 +6,7 @@ mod tests;
 
 use rawr_import_model::surface::facade;
 use rawr_import_model::surface::facade::ItemKind;
+use rawr_import_vocabulary::classify::representability;
 use rawr_runtime::{host, receiver, ImmutableString};
 
 /// One generated runtime's metadata binding scope in its engine's native account.
@@ -1168,10 +1169,22 @@ pub(crate) fn imported_type(
     .with_future(ty.future().map(self::ty).transpose()?)
     .with_dropped(ty.dropped() as usize)
     .with_inherent(ty.inherent().map(ImmutableString::from).collect())
-    .with_implemented(
-        ty.implemented()
-            .map(|implemented| host::type_def::implemented::Implemented::new(implemented.traits())),
-    ))
+    .with_implemented(ty.implemented().map(self::implemented)))
+}
+
+/// The traits a crate type's own crate implements for it, as the importer
+/// gives them (D1190).
+fn implemented(
+    implemented: &representability::implemented::Implemented,
+) -> host::type_def::implemented::Implemented {
+    let deref = match implemented.deref() {
+        representability::implemented::Deref::Absent => host::type_def::implemented::Deref::Absent,
+        representability::implemented::Deref::Shared => host::type_def::implemented::Deref::Shared,
+        representability::implemented::Deref::Mutable => {
+            host::type_def::implemented::Deref::Mutable
+        }
+    };
+    host::type_def::implemented::Implemented::new(implemented.traits(), deref)
 }
 
 /// rustc's layout of a struct, as the importer gives it.

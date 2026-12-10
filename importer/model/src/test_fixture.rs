@@ -7,21 +7,22 @@ pub fn graph() -> api::Graph {
     graph_with_support(false)
 }
 
-/// `graph` built again from its parts, with `exports` for its exports and
-/// each definition as `definition` gives it.
+/// `graph` built again from its parts, with `definitions`, `exports` and
+/// `implementations`, each sorted, for its own.
 #[cfg(test)]
 pub(crate) fn rebuilt(
     graph: &api::Graph,
+    definitions: Vec<model::Definition>,
     exports: Vec<ledger::Path>,
-    definition: impl Fn(&model::Definition) -> model::Definition,
+    implementations: Vec<model::Implementation>,
 ) -> api::Graph {
     let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
-        graph.definitions().map(definition).collect(),
+        definitions,
         exports,
-        graph.implementations().cloned().collect(),
+        implementations,
         graph.scalar_predicate_proofs().cloned().collect(),
         graph.support().cloned().collect(),
         graph.anonymous_imports().cloned().collect(),
@@ -40,16 +41,83 @@ pub(crate) fn with_exports(graph: &api::Graph, keep: impl Fn(usize) -> bool) -> 
         .filter(|(index, _)| keep(*index))
         .map(|(_, path)| path.clone())
         .collect();
-    rebuilt(graph, exports, Clone::clone)
+    rebuilt(
+        graph,
+        graph.definitions().cloned().collect(),
+        exports,
+        graph.implementations().cloned().collect(),
+    )
 }
 
-/// Return a unit struct `S0` its crate implements the trait `Shape` for,
-/// exported, whose own crate's impls were read whole, with the identities
-/// of `S0` and `Shape` (D1190).
+/// A crate type's traits, as [`implemented_traits`] gives them: the
+/// identities of the type, of its crate's trait and of core's `Deref`.
 #[cfg(test)]
-pub(crate) fn implemented_traits() -> (api::Graph, identity::Definition, identity::Definition) {
+pub(crate) struct Implemented {
+    pub(crate) graph: api::Graph,
+    pub(crate) shape: identity::Definition,
+    pub(crate) deref: identity::Definition,
+}
+
+/// Return a unit struct `S0` its crate implements the trait `Shape` and
+/// core's `Deref` for, exported, whose own crate's impls were read whole
+/// (D1190).
+#[cfg(test)]
+pub(crate) fn implemented_traits() -> Implemented {
     let (graph, shape, _) = projected_implementations(1);
     let target = definition("s0", identity::Namespace::Type);
+    let deref = sysroot_definition("deref", identity::Namespace::Type, "core");
+    let mut definitions = graph
+        .definitions()
+        .map(|definition| {
+            if definition.id() == &target {
+                definition.clone().with_implementations_read()
+            } else {
+                definition.clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    definitions.push(model::Definition::new(
+        deref.clone(),
+        path(&["core", "ops", "Deref"]),
+        model::Owner::Free,
+        model::Visibility::Public,
+        model::Kind::Trait {
+            unsafe_trait: false,
+            auto_trait: false,
+            supertraits: Box::default(),
+            associated: Box::default(),
+            provided: Box::default(),
+            generics: generics(),
+            visible_path: Box::default(),
+            elaborated: Box::default(),
+        },
+        span(102, 103),
+        model::Origin::Source,
+    ));
+    definitions.sort_by(|left, right| left.id().cmp(right.id()));
+    let mut implementations = graph.implementations().cloned().collect::<Vec<_>>();
+    implementations.push(model::Implementation::new(
+        "fixture-S0-deref".into(),
+        definition("s0-deref", identity::Namespace::Type),
+        Box::from([target.clone(), deref.clone()]),
+        model::Trait::Trait {
+            id: deref.clone(),
+            arguments: Box::default(),
+        },
+        model::Type::Definition {
+            id: target.clone(),
+            arguments: Box::default(),
+        },
+        model::Safety::Safe,
+        model::Polarity::Positive,
+        false,
+        false,
+        generics(),
+        Box::default(),
+        span(104, 105),
+        model::Origin::Source,
+    ));
+    implementations.sort_by(|left, right| left.id().cmp(right.id()));
     let exports = vec![ledger::Path::Imported(ledger::Export::new(
         identity::Export::new(
             "fixture".into(),
@@ -61,14 +129,11 @@ pub(crate) fn implemented_traits() -> (api::Graph, identity::Definition, identit
         Box::default(),
         span(100, 101),
     ))];
-    let graph = rebuilt(&graph, exports, |definition| {
-        if definition.id() == &target {
-            definition.clone().with_implementations_read()
-        } else {
-            definition.clone()
-        }
-    });
-    (graph, target, shape)
+    Implemented {
+        graph: rebuilt(&graph, definitions, exports, implementations),
+        shape,
+        deref,
+    }
 }
 
 /// Return classifier evidence with both complete and rejected recursive support.
