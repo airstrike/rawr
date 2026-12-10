@@ -41,7 +41,9 @@ pub(crate) const MEMBER: &str = ".member";
 /// `TypeId` a body observes (D1191.2), before its name: each set holds
 /// each of the type's parameters with its type, and the runner binds the
 /// type's export of its id (`forwarded::identity`) there.
+#[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
 pub(crate) const IDENTITY: &str = "identity#";
+
 /// The entry of a [`DERIVED`] set at an instance that names the type at
 /// the path the build binds it at (`prepared::bound_at`): a type of a
 /// private module by its crate root's re-export, as iced_core's
