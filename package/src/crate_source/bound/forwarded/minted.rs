@@ -39,9 +39,16 @@ pub(super) struct Minted<'s> {
     pub(super) names: Vec<&'s str>,
     /// Its `cfg`s, each on a line of its own.
     pub(super) cfgs: String,
-    /// The type of its last field, which a parameter or an alias may leave
-    /// unsized, and the struct with it.
-    pub(super) tail: Option<String>,
+    /// The struct's type over its parameters, as the child names it:
+    /// `super::Shell<'a, M>`. A family and a token hold only where it is
+    /// sized, which a parameter or an alias in its last field may leave it
+    /// not.
+    pub(super) own: String,
+    /// Whether it is `pub`, so its family is: another crate's runner lends
+    /// its values under that family (D1193.3). Any other struct's family,
+    /// and every field's own, is no more visible than the struct's module,
+    /// as a family's type may be private there (E0446).
+    pub(super) public: bool,
 }
 
 impl Minted<'_> {
@@ -117,19 +124,49 @@ impl Minted<'_> {
         // A token and a family hold only where the struct is sized: the
         // bound's binder keeps rustc from proving it where it is written,
         // so a struct that never is has tokens no call can make, as its
-        // last field's offset is.
-        if let Some(tail) = &self.tail {
-            predicates.push(format!(
-                "for<'__rawr_sized> {}: ::core::marker::Sized",
-                renamed(tail, &lifetimes, "'__rawr_sized")
-            ));
-        }
+        // last field's offset is. It names the struct, never its last
+        // field's type, which only a `cfg` may import.
+        predicates.push(format!(
+            "for<'__rawr_sized> {}: ::core::marker::Sized",
+            renamed(&self.own, &lifetimes, "'__rawr_sized")
+        ));
         let parameters = if parameters.is_empty() {
             String::new()
         } else {
             format!("<{}>", parameters.join(", "))
         };
         (parameters, predicates.join(", "))
+    }
+
+    /// Whether its family can be written: no bound of it binds an
+    /// associated type to a type that names one of its lifetimes, as
+    /// rangemap's `L: Iterator<Item = &'a T>` does, which no `for<'x>`
+    /// bound may (E0582).
+    pub(super) fn expressible(&self) -> bool {
+        let lifetimes = self.lifetimes();
+        !self
+            .declared
+            .iter()
+            .chain(&self.predicates)
+            .any(|written| written.contains('=') && mentions(written, &lifetimes))
+    }
+
+    /// Whether the type parameter `name` may be unsized (`?Sized`), so no
+    /// pointer family of rawr's, whose referent is sized, holds a pointer
+    /// to it.
+    fn maybe_unsized(&self, name: &str) -> bool {
+        let bounded = |written: &str, name: &str| {
+            let parts = top_split(written, ':');
+            parts.len() > 1
+                && parts[0].trim() == name
+                && parts[1..].iter().any(|bounds| bounds.contains("?Sized"))
+        };
+        self.declared.iter().any(|declared| bounded(declared, name))
+            || self.predicates.as_deref().is_some_and(|predicates| {
+                top_split(predicates, ',')
+                    .into_iter()
+                    .any(|predicate| bounded(predicate, name))
+            })
     }
 
     /// Its type and const parameters' names, as its family's arguments.
@@ -160,7 +197,7 @@ impl Minted<'_> {
     /// gives `of` with each of the struct's lifetimes `'x`: a type over the
     /// struct's type and const parameters, each held as a pointer so none
     /// needs be sized, and its `Family` impl.
-    fn declare(&self, written: &mut String, family: &str, of: &str) {
+    fn declare(&self, written: &mut String, family: &str, of: &str, cfgs: &str, public: bool) {
         let lifetimes = self.lifetimes();
         let held = self
             .declared
@@ -197,17 +234,16 @@ impl Minted<'_> {
             format!(" where {predicates}")
         };
         let arguments = self.arguments();
+        let visibility = if public { "pub" } else { "pub(super)" };
         let _ = writeln!(
             written,
-            "{cfgs}#[allow(non_camel_case_types)]\npub struct {family}{held}(::core::marker::PhantomData<fn() -> ({})>);",
+            "{cfgs}#[allow(non_camel_case_types)]\n{visibility} struct {family}{held}(::core::marker::PhantomData<fn() -> ({})>);",
             types.iter().map(|ty| format!("{ty},")).collect::<String>(),
-            cfgs = self.cfgs,
         );
         let _ = writeln!(
             written,
             "{cfgs}impl{parameters} {CRATE}::Family for {family}{arguments}{clause} {{ type Of<{INDEX}> = {}; }}",
             indexed(of, &lifetimes),
-            cfgs = self.cfgs,
         );
     }
 
@@ -215,22 +251,34 @@ impl Minted<'_> {
     /// a lifetime.
     pub(super) fn families(&self, written: &mut String, own: &str) {
         if self.carries() {
-            self.declare(written, &self.family(None), own);
+            self.declare(written, &self.family(None), own, &self.cfgs, self.public);
         }
     }
 
     /// The token of the field `path`, spelled `spelled` in item names, of
-    /// the type `ty`, under `cfgs` (the struct's and its own).
+    /// the type `ty`, under `cfgs` (the struct's and its own). The `last`
+    /// field's holds only where its own type is sized too, which the field
+    /// alone names, under its own `cfg`s.
     pub(super) fn token(
         &self,
         written: &mut String,
         own: &str,
         field: (&str, &str, &str),
         cfgs: &str,
+        last: bool,
     ) {
         let (path, spelled, ty) = field;
         let lifetimes = self.lifetimes();
-        let (parameters, predicates) = self.generics();
+        let (parameters, mut predicates) = self.generics();
+        if last {
+            if !predicates.is_empty() {
+                predicates.push_str(", ");
+            }
+            predicates.push_str(&format!(
+                "for<'__rawr_sized> {}: ::core::marker::Sized",
+                renamed(ty, &lifetimes, "'__rawr_sized")
+            ));
+        }
         let clause = if predicates.is_empty() {
             String::new()
         } else {
@@ -264,7 +312,7 @@ impl Minted<'_> {
                 more => format!("{}__{more}", self.family(Some(spelled))),
             };
             declared += 1;
-            self.declare(written, &family, of);
+            self.declare(written, &family, of, cfgs, false);
             format!("{family}{}", self.arguments())
         };
         let family = match self.family_of(ty, &lifetimes, &mut declare) {
@@ -273,7 +321,7 @@ impl Minted<'_> {
         };
         let _ = writeln!(
             written,
-            "{cfgs}pub const fn {token}{parameters}() -> {CRATE}::Member<{parent}, {family}>{clause} {{ {CRATE}::member!({parent}, {path}: {family}, {name}) }}",
+            "{cfgs}pub const fn {token}{parameters}() -> {CRATE}::Member<{parent}, {family}>{clause} {{ {CRATE}::member!({parent}, {path}: ({family}), {name}) }}",
         );
     }
 
@@ -292,7 +340,7 @@ impl Minted<'_> {
             return Some(format!("{CRATE}::Fixed<{ty}>"));
         }
         let mut pointer = |kind: &str, target: &str| {
-            if super::dynamically_sized(target) {
+            if super::dynamically_sized(target) || self.maybe_unsized(target.trim()) {
                 return None;
             }
             let target = self.family_of(target, lifetimes, declare)?;
@@ -391,7 +439,7 @@ fn mentions(written: &str, lifetimes: &[&str]) -> bool {
 }
 
 /// `written` with each of `lifetimes` named `to`.
-fn renamed(written: &str, lifetimes: &[&str], to: &str) -> String {
+pub(super) fn renamed(written: &str, lifetimes: &[&str], to: &str) -> String {
     let mut renamed = String::with_capacity(written.len());
     let mut from = 0;
     for (at, lifetime) in lifetimes_in(written) {

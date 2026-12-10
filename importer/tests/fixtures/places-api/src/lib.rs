@@ -92,6 +92,47 @@ pub mod nested {
     }
 }
 
+/// A private struct that borrows, as smallvec's `SetLenOnDrop<'a>`: its
+/// family is no more visible than it (E0446).
+struct Kept<'a> {
+    bytes: &'a [u8],
+}
+
+/// A field declared under each of two `cfg`s, as objc2's
+/// `AutoreleasePool::inner`: a family under each.
+pub struct Pool<'p> {
+    #[cfg(debug_assertions)]
+    inner: Option<&'p Secret>,
+    #[cfg(not(debug_assertions))]
+    inner: PhantomData<&'p Secret>,
+}
+
+/// A borrow of a parameter that may be unsized, as futures-channel's
+/// `Recv<'a, St: ?Sized>`, whose last field names the struct's lifetime
+/// and its parameter (E0309).
+pub struct Recv<'a, St: ?Sized> {
+    stream: &'a mut St,
+}
+
+mod cache {
+    /// A type of a private module.
+    pub struct Cache;
+}
+
+/// A field named as a private module of its own, as swash's
+/// `ScalerBuilder::hinting_cache`.
+pub struct Builder<'a> {
+    cache: &'a mut cache::Cache,
+    size: u32,
+}
+
+/// A bound that binds an associated type to a borrow, as rangemap's
+/// `Union<'a, T, L, R>`: no family can be written for it (E0582).
+pub struct Union<'a, T, L: Iterator<Item = &'a T>> {
+    left: L,
+    at: &'a T,
+}
+
 /// Values of each struct, which code outside the crate can't build.
 pub mod made {
     use super::*;

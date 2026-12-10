@@ -785,8 +785,10 @@ fn main() {
     assert_eq!(bus.name(), "Shell.bus");
     assert_eq!(*r::__rawr_token__Shell__status::<u16>().of(&shell), 6);
     assert_eq!(**r::__rawr_token__Shell__seen::<u16>().of(&shell), 5);
+    // A field of a family of its own, no more visible than its module, is
+    // held outside its crate by its key.
     assert_eq!(
-        r::__rawr_token__Shell__window::<u16>().offset(),
+        r::__rawr_keyed__Shell__window::<u16>().offset(),
         r::__rawr_offset__Shell__window::<u16>()
     );
     assert_eq!(&**r::__rawr_token__Tagged__2().of(&tagged), "tag");

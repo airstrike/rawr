@@ -209,6 +209,34 @@ fn structure(
     let own_type = |written: &str| qualified(private, parameters, written);
     let declared = own_type(&generics.declared());
     let clause = own_type(&generics.clause());
+    // rustc infers a struct's `T: 'a` from its fields, as an offset, which
+    // takes no value of it, doesn't: there each type parameter outlives
+    // each lifetime, so a bound or a field type `&'a T` is well-formed
+    // (E0309). A projection has them from its argument, and keeps its
+    // lifetimes late.
+    let outlived = {
+        let written = clause.clone();
+        let lifetimes = parameters
+            .iter()
+            .filter(|parameter| parameter.starts_with('\''))
+            .collect::<Vec<_>>();
+        let outlives = generics
+            .declared
+            .iter()
+            .zip(parameters)
+            .filter(|(declared, name)| !name.starts_with('\'') && !declared.starts_with("const "))
+            .flat_map(|(_, name)| {
+                lifetimes
+                    .iter()
+                    .map(move |lifetime| format!("{name}: {lifetime}"))
+            })
+            .collect::<Vec<_>>();
+        match (written.is_empty(), outlives.is_empty()) {
+            (_, true) => written,
+            (true, false) => format!(" where {}", outlives.join(", ")),
+            (false, false) => format!("{written}, {}", outlives.join(", ")),
+        }
+    };
     let own = generics.of_type(name);
     // The struct with its lifetimes `'_`, which a function over it needn't
     // name: lifetimes don't change a layout.
@@ -256,8 +284,11 @@ fn structure(
             .map(|predicates| own_type(&deeper(predicates))),
         names: generics.names.clone(),
         cfgs: cfgs.clone(),
-        tail: tail.clone(),
+        own: own.clone(),
+        public: super::public(tokens, item),
     });
+    // Nor one whose family no bound can be written for (`expressible`).
+    let minted = minted.filter(Minted::expressible);
     if let Some(minted) = &minted {
         minted.families(written, &own);
     }
@@ -277,14 +308,25 @@ fn structure(
             // the offset is written, so one that is never sized has an
             // offset no call can make.
             let clause = if index == last {
-                let bound = format!("for<'__rawr_sized> {ty}: ::core::marker::Sized");
+                let clause = &outlived;
+                // Its own lifetimes are the binder's, so the bound asks no
+                // outlives the function doesn't declare (E0309).
+                let lifetimes = parameters
+                    .iter()
+                    .copied()
+                    .filter(|parameter| parameter.starts_with('\''))
+                    .collect::<Vec<_>>();
+                let bound = format!(
+                    "for<'__rawr_sized> {}: ::core::marker::Sized",
+                    super::minted::renamed(&ty, &lifetimes, "'__rawr_sized")
+                );
                 if clause.is_empty() {
                     format!(" where {bound}")
                 } else {
                     format!("{clause}, {bound}")
                 }
             } else {
-                clause.clone()
+                outlived.clone()
             };
             let _ = writeln!(
                 written,
@@ -301,7 +343,13 @@ fn structure(
         }
         // A token names a sized field: an unsized one has no offset.
         if let Some(minted) = minted.as_ref().filter(|_| !dynamically_sized(&ty)) {
-            minted.token(written, &own, (path, spelled, &ty), &field_cfgs);
+            minted.token(
+                written,
+                &own,
+                (path, spelled, &ty),
+                &field_cfgs,
+                index == last,
+            );
         }
     }
 }
@@ -365,11 +413,13 @@ mod tests {
                     struct Inner { r#type: u8 }\n";
         let places = places(text);
         for expected in [
-            "pub const fn __rawr_offset__Shell__bus<'a, M: Clone>() -> usize where M: Copy \
-             { ::core::mem::offset_of!(super::Shell<'_, M>, bus) }",
+            // An offset takes no value of the struct, so its parameters'
+            // outlives are its own.
+            "pub const fn __rawr_offset__Shell__bus<'a, M: Clone>() -> usize where M: Copy, \
+             M: 'a { ::core::mem::offset_of!(super::Shell<'_, M>, bus) }",
             "pub fn __rawr_place__Shell__bus<'__rawr_this, 'a, M: Clone>(this: &'__rawr_this \
              super::Shell<'a, M>) -> &'__rawr_this &'a mut Vec<M> where M: Copy { &this.bus }",
-            "pub const fn __rawr_offset__Shell__count<'a, M: Clone>() -> usize where M: Copy",
+            "pub const fn __rawr_offset__Shell__count<'a, M: Clone>() -> usize where M: Copy, M: 'a",
             "pub fn __rawr_place__Shell__count<'__rawr_this, 'a, M: Clone>",
             "pub const fn __rawr_offset__Tag__0() -> usize { ::core::mem::offset_of!(super::Tag, 0) }",
             // The last field's offset holds only where it is sized.
@@ -400,47 +450,78 @@ mod tests {
                     seen: Option<&'a u8>,\n\
                     pub count: u32,\n}\n\
                     struct Tag(pub u8, Inner);\n\
+                    struct Kept<'a> { bytes: &'a [u8] }\n\
+                    pub struct Recv<'a, St: ?Sized> { stream: &'a mut St }\n\
+                    pub struct Pool<'p> {\n\
+                    #[cfg(debug_assertions)]\n    inner: Option<&'p u8>,\n\
+                    #[cfg(not(debug_assertions))]\n    inner: PhantomData<&'p u8>,\n}\n\
+                    pub struct Union<'a, T, L: Iterator<Item = &'a T>> { left: L, at: &'a T }\n\
                     pub struct Slice { len: usize, data: [u8] }\n\
                     #[repr(C, packed)]\npub struct Packed { a: u8 }\n";
         let places = places(text);
         for expected in [
             "pub struct __RawrFamily__Shell<M: ?::core::marker::Sized>\
              (::core::marker::PhantomData<fn() -> (*const M,)>);",
+            // A family and a token hold only where the struct is sized,
+            // which names the struct, never a type only its last field's
+            // `cfg` may import.
             "impl<M: Clone + 'static> ::__rawr_field::Family for __RawrFamily__Shell<M> where \
-             M: Copy, for<'__rawr_sized> u32: ::core::marker::Sized \
+             M: Copy, for<'__rawr_sized> super::Shell<'__rawr_sized, M>: ::core::marker::Sized \
              { type Of<'__rawr_x> = super::Shell<'__rawr_x, M>; }",
+            // The field's path is no module the child names through its
+            // parent: its family follows in parentheses.
             "pub const fn __rawr_token__Shell__bus<M: Clone + 'static>() -> \
              ::__rawr_field::Member<__RawrFamily__Shell<M>, \
              ::__rawr_field::Mut<::__rawr_field::Fixed<Vec<M>>>> where M: Copy, \
-             for<'__rawr_sized> u32: ::core::marker::Sized \
+             for<'__rawr_sized> super::Shell<'__rawr_sized, M>: ::core::marker::Sized \
              { ::__rawr_field::member!(__RawrFamily__Shell<M>, bus: \
-             ::__rawr_field::Mut<::__rawr_field::Fixed<Vec<M>>>, \"Shell.bus\") }",
+             (::__rawr_field::Mut<::__rawr_field::Fixed<Vec<M>>>), \"Shell.bus\") }",
             // A reference to an unsized referent, or a field no pointer
-            // family gives, takes a family of its own.
+            // family gives, takes a family of its own, no more visible
+            // than the struct's module, as its type may be private there.
+            "pub(super) struct __RawrFamily__Shell__window<M: ?::core::marker::Sized>",
             "type Of<'__rawr_x> = &'__rawr_x dyn Window; }",
             "::__rawr_field::Member<__RawrFamily__Shell<M>, __RawrFamily__Shell__window<M>>",
             "::__rawr_field::Boxed<__RawrFamily__Shell__held<M>>",
             "type Of<'__rawr_x> = Option<&'__rawr_x u8>; }",
-            "::__rawr_field::Member<__RawrFamily__Shell<M>, ::__rawr_field::Fixed<u32>>",
-            // A token holds only where its struct is sized.
+            // The last field's token holds where its own type is sized too.
+            "pub const fn __rawr_token__Shell__count<M: Clone + 'static>() -> \
+             ::__rawr_field::Member<__RawrFamily__Shell<M>, ::__rawr_field::Fixed<u32>> where \
+             M: Copy, for<'__rawr_sized> super::Shell<'__rawr_sized, M>: ::core::marker::Sized, \
+             for<'__rawr_sized> u32: ::core::marker::Sized",
             "pub const fn __rawr_token__Tag__0() -> ::__rawr_field::Field<super::Tag, u8> \
-             where for<'__rawr_sized> Inner: ::core::marker::Sized \
+             where for<'__rawr_sized> super::Tag: ::core::marker::Sized \
              { ::__rawr_field::field!(super::Tag, 0, \"Tag.0\") }",
             "pub const fn __rawr_token__Tag__1() -> ::__rawr_field::Field<super::Tag, Inner>",
             // Each token's keyed form names no type (D1194.3).
             "pub fn __rawr_keyed__Shell__bus<M: Clone + 'static>() -> ::__rawr_field::Keyed \
-             where M: Copy, for<'__rawr_sized> u32: ::core::marker::Sized \
-             { __rawr_token__Shell__bus::<M>().keyed() }",
+             where M: Copy, for<'__rawr_sized> super::Shell<'__rawr_sized, M>: \
+             ::core::marker::Sized { __rawr_token__Shell__bus::<M>().keyed() }",
             "pub fn __rawr_keyed__Tag__1() -> ::__rawr_field::Keyed where for<'__rawr_sized> \
-             Inner: ::core::marker::Sized { __rawr_token__Tag__1().keyed() }",
+             super::Tag: ::core::marker::Sized, for<'__rawr_sized> Inner: ::core::marker::Sized \
+             { __rawr_token__Tag__1().keyed() }",
+            // A private struct's family is no more visible than it (E0446).
+            "pub(super) struct __RawrFamily__Kept(",
+            // A borrow of a parameter that may be unsized is no pointer of
+            // rawr's, whose referent is sized.
+            "::__rawr_field::Member<__RawrFamily__Recv<St>, __RawrFamily__Recv__stream<St>>",
+            // A field declared under each of two `cfg`s has a family under
+            // each.
+            "#[cfg(debug_assertions)]\n#[allow(non_camel_case_types)]\n\
+             pub(super) struct __RawrFamily__Pool__inner(",
+            "#[cfg(not(debug_assertions))]\n#[allow(non_camel_case_types)]\n\
+             pub(super) struct __RawrFamily__Pool__inner(",
         ] {
             assert!(places.contains(expected), "{expected}\n{places}");
         }
-        // A struct whose tail is written unsized has no token.
+        // A struct whose tail is written unsized has no token, nor one
+        // whose bound binds an associated type to a borrow, which no
+        // `for<'x>` bound may (E0582).
         for absent in [
             "__rawr_token__Slice",
             "__rawr_token__Packed",
             "__RawrFamily__Tag",
+            "__RawrFamily__Union",
         ] {
             assert!(!places.contains(absent), "{absent}\n{places}");
         }
