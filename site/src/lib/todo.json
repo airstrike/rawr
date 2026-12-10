@@ -6730,7 +6730,8 @@
     {"issue":2764,"title":"Build iced_core's `Tag(any::TypeId::of::<T>())` from source when `T` is a type rawr compiled","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2765,"title":"Downcast from source a `Box<dyn Any>` whose content native code made","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2766,"title":"Downcast in a program's generic function by the type it is called at","state":"open","category":"Divergences from rustc"},
-    {"issue":2767,"title":"Build a crate module's own tuple struct with a private field from source","state":"closed","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2767,"title":"Build a crate module's own tuple struct with a private field from source","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2768,"title":"Spike: load a compiled piece into a running wasm instance, as subsecond does","state":"open","category":"Platforms"}
   ],
   "groups": [
     {
@@ -9411,7 +9412,7 @@
           "id": "browser-wasm-bindings-0-3",
           "name": "rawr on wasm with declared packages",
           "start": 58,
-          "size": 4,
+          "size": 3.9,
           "state": "done",
           "note": "`rawr run --web` runs any Cargo project, cargo script or plain program in the browser and reloads saves there with state kept (#2119, #2122, #2123), with cargo's wasm32 cfg (#2121) and its own runner rebuilt for an uncovered crate use. The landing page's ratatui snippet runs in the browser (#1384). Next: ratzilla's resize (#2116, upstream) and the engine's per-frame preparation (#1520, #1529).",
           "issues": [
@@ -9479,7 +9480,7 @@
           "id": "browser-wasm-bindings",
           "name": "rawr on wasm with declared packages",
           "start": 58,
-          "size": 1.5,
+          "size": 1.6,
           "state": "now",
           "note": "`rawr run --web` runs any Cargo project, cargo script or plain program in the browser and reloads saves there with state kept (#2119, #2122, #2123), with cargo's wasm32 cfg (#2121) and its own runner rebuilt for an uncovered crate use. The landing page's ratatui snippet runs in the browser (#1384). Next: ratzilla's resize (#2116, upstream) and the engine's per-frame preparation (#1520, #1529).",
           "issues": [
@@ -9494,7 +9495,8 @@
             {"number":94,"title":"In headless Chrome, the first key after clicking the playground canvas is dropped","state":"open"},
             {"number":1248,"title":"rawr-web prints u128 and i128 values as their type names","state":"open"},
             {"number":2219,"title":"A browser with neither JSPI nor exnref can't compile the browser's universe module","state":"open"},
-            {"number":2220,"title":"`rawr run --web` packages block the page on a sleep and append output instead of drawing a terminal","state":"open"}
+            {"number":2220,"title":"`rawr run --web` packages block the page on a sleep and append output instead of drawing a terminal","state":"open"},
+            {"number":2768,"title":"Spike: load a compiled piece into a running wasm instance, as subsecond does","state":"open"}
           ],
           "milestone": "0.8"
         },
