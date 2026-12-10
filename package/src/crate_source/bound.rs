@@ -3348,8 +3348,18 @@ mod tests {
         let text = "pub struct Shell<'a, M: Clone = u8> where M: Copy {\n\
                     bus: &'a mut Vec<M>,\n\
                     event_status: Status,\n\
-                    pub count: u32,\n}\n";
+                    pub count: u32,\n}\n\
+                    struct KeyWrapper<K: ?Sized>(K);\n";
         let forwarders = super::forwarders(text, &rawr_resolve::project::polyglot::placed(text));
+        // One whose parameter may be unsized has accessors and no literal.
+        assert!(
+            forwarders.contains("pub fn __rawr_field__0(&self) -> &K { &self.0 }"),
+            "{forwarders}"
+        );
+        assert!(
+            !forwarders.contains("__rawr_new__KeyWrapper"),
+            "{forwarders}"
+        );
         assert!(
             forwarders.contains(
                 "impl<'a, M: Clone> super::Shell<'a, M> where M: Copy {\n\

@@ -716,8 +716,15 @@ fn fields(
     let mut accessors = Vec::new();
     let mut every = Vec::new();
     // A struct whose last field is unsized, as bytes' `UninitSlice([u8])`,
-    // has no value a literal builds.
-    let mut sized = true;
+    // has no value a literal builds, nor does one with a parameter that may
+    // be unsized, as pin-project-lite's `AlwaysUnpin<T: ?Sized>`, whose
+    // field of type `T` no function takes by value.
+    let mut sized = !generics
+        .declared
+        .iter()
+        .copied()
+        .chain(generics.predicates)
+        .any(|written| written.contains("?Sized"));
     for field in declared_fields {
         // Its attributes, the first of which the split leaves its `#` out
         // of, so a tuple field's own `[T]` is no attribute. A `cfg` among
