@@ -30,7 +30,8 @@
         {"text":"A later request for the same crates' APIs in one session probes only those crates again, not every dependency.","issues":[2758]},
         {"text":"An error in dependency source that a save loads is reported at its file, line and column, with rustc's expected and found types, instead of an unpositioned `mismatched types`.","issues":[2747]},
         {"text":"A `&mut self` method of a crate type that runs from source, called on a field of a crate struct held through `&mut` (iced's `tree.state.downcast_mut::<State>()`), changes the field where it is instead of failing with E0308.","issues":[2747]},
-        {"text":"A crate's `Box<dyn Any>`, such as the state iced_core's `tree::State::Some` holds, reaches code run from source as rawr's own `dyn Any`. That code can match the variant and downcast the value. `downcast_mut` changes the value in the box, and a downcast written without its type takes the type its use gives.","issues":[2761],"refs":[2552]}
+        {"text":"A crate's `Box<dyn Any>`, such as the state iced_core's `tree::State::Some` holds, reaches code run from source as rawr's own `dyn Any`. That code can match the variant and downcast the value. `downcast_mut` changes the value in the box, and a downcast written without its type takes the type its use gives.","issues":[2761],"refs":[2552]},
+        {"text":"Code run from source can build its own module's tuple struct that has a private field, as `Tag(..)` or `Self(..)`. The crate's copy gives such a struct a literal, accessors and an update per field, named by index.","issues":[2767],"refs":[2764]}
       ]
     },
     "releases": [
@@ -6728,7 +6729,8 @@
     {"issue":2763,"title":"Underline the whole field place in a lowering refusal's label","state":"open","category":"Divergences from rustc"},
     {"issue":2764,"title":"Build iced_core's `Tag(any::TypeId::of::<T>())` from source when `T` is a type rawr compiled","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2765,"title":"Downcast from source a `Box<dyn Any>` whose content native code made","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2766,"title":"Downcast in a program's generic function by the type it is called at","state":"open","category":"Divergences from rustc"}
+    {"issue":2766,"title":"Downcast in a program's generic function by the type it is called at","state":"open","category":"Divergences from rustc"},
+    {"issue":2767,"title":"Build a crate module's own tuple struct with a private field from source","state":"closed","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8514,7 +8516,8 @@
             {"number":2757,"title":"User-facing strings make code, values and runs the subject of human verbs","state":"closed"},
             {"number":2758,"title":"A later demand of the same crates loses the probe's narrowing","state":"closed"},
             {"number":2759,"title":"Carry each crate trait's method list and a type's complete trait impls and Deref target into the imported API","state":"closed"},
-            {"number":2761,"title":"Match and downcast a crate enum variant whose field is `Box<dyn Any>` from source","state":"closed"}
+            {"number":2761,"title":"Match and downcast a crate enum variant whose field is `Box<dyn Any>` from source","state":"closed"},
+            {"number":2767,"title":"Build a crate module's own tuple struct with a private field from source","state":"closed"}
           ],
           "milestone": "0.5"
         },

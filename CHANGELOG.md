@@ -24,6 +24,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - An error in dependency source that a save loads is reported at its file, line and column, with rustc's expected and found types, instead of an unpositioned `mismatched types`. (#2747)
 - A `&mut self` method of a crate type that runs from source, called on a field of a crate struct held through `&mut` (iced's `tree.state.downcast_mut::<State>()`), changes the field where it is instead of failing with E0308. (#2747)
 - A crate's `Box<dyn Any>`, such as the state iced_core's `tree::State::Some` holds, reaches code run from source as rawr's own `dyn Any`. That code can match the variant and downcast the value. `downcast_mut` changes the value in the box, and a downcast written without its type takes the type its use gives. (#2761; part of #2552)
+- Code run from source can build its own module's tuple struct that has a private field, as `Tag(..)` or `Self(..)`. The crate's copy gives such a struct a literal, accessors and an update per field, named by index. (#2767; part of #2764)
 
 ## 0.5.26 (2026-12-08)
 
