@@ -875,6 +875,23 @@ fn fields(
                     "{cfgs}pub fn {}{declared}(this: &'__rawr_this mut {own}, value: {ty}){clause} {{ this.{field_name} = value; }}",
                     rawr_lower::setter(&format!("{name}__{field_name}")),
                 );
+                // Its copy, which a read takes where the field's type is
+                // `Copy`: a `&` accessor's output borrows its argument,
+                // which a free function's call can't lend. The bound's
+                // binder keeps rustc from proving it where the copy is
+                // written, so a type that isn't `Copy` has a copy no call
+                // can make.
+                let bound = format!("for<'__rawr_copy> {ty}: ::core::marker::Copy");
+                let clause = if clause.is_empty() {
+                    format!(" where {bound}")
+                } else {
+                    format!("{clause}, {bound}")
+                };
+                let _ = writeln!(
+                    written,
+                    "{cfgs}pub fn {}{declared}(this: &'__rawr_this {own}) -> {ty}{clause} {{ this.{field_name} }}",
+                    rawr_lower::copier(&format!("{name}__{field_name}")),
+                );
             }
             continue;
         }

@@ -2252,6 +2252,15 @@ impl Bound<'_> {
                 crate::crate_source::field(&format!("{name}__{}", field.name), mutable),
             );
         }
+        // Its copy, which only a `Copy` field's binding calls.
+        self.key = format!("{name}.{}", field.name);
+        let binding = self.structural_name();
+        let opening = self.opening();
+        let _ = writeln!(
+            self.written,
+            "{opening}fn {binding}(__a0: &{ty}) {{\n    let _field = {}(__a0);\n}}",
+            rawr_lower::copier(&format!("{name}__{}", field.name)),
+        );
         // Its store, at the field's type there, when the binding can name
         // it, as `structure` names a public field's.
         let value = substituted(&field.ty, &arguments);
@@ -3471,6 +3480,10 @@ mod tests {
             "pub fn __rawr_set__Shell__event_status<'__rawr_this, 'a, M: Clone>(this: \
              &'__rawr_this mut super::Shell<'a, M>, value: Status) where M: Copy \
              { this.event_status = value; }",
+            // Its copy, which only a `Copy` field's call can make.
+            "pub fn __rawr_get__Shell__event_status<'__rawr_this, 'a, M: Clone>(this: \
+             &'__rawr_this super::Shell<'a, M>) -> Status where M: Copy, for<'__rawr_copy> \
+             Status: ::core::marker::Copy { this.event_status }",
             // One whose parameter may be unsized has accessors and no
             // literal or store.
             "pub fn __rawr_field__KeyWrapper__0<'__rawr_this, K: ?Sized>(this: &'__rawr_this \

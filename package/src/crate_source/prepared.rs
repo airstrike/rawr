@@ -158,7 +158,8 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// caller's parameter (`Walk::recorded`). Format 60 fixes the runner's
 /// class at a field touch's parameter its caller's inherent impl of the
 /// touched type leaves free (`reach::fixed::Fixed::Class`, D1159.3).
-const FORMAT: u32 = 60;
+/// Format 61 binds a private field's copy beside its accessors.
+const FORMAT: u32 = 61;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

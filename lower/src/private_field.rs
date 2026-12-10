@@ -25,6 +25,9 @@ struct Forwarders {
     mutable: Option<Forwarder>,
     /// A generic struct's store of it, `fn(&mut Owner, Field)`.
     store: Option<Forwarder>,
+    /// A generic struct's copy of it, `fn(&Owner) -> Field`, which only a
+    /// `Copy` field's call can make.
+    copy: Option<Forwarder>,
 }
 
 /// One forwarder: its items and their crate.
@@ -76,6 +79,29 @@ impl Parser<'_> {
             );
         }
         let changed = forwarders.mutable.as_ref().or(forwarders.shared.as_ref());
+        // A read of a `Copy` field of a generic struct is its copy's call.
+        if let Some(copy) = &forwarders.copy
+            && !(forwarders.mutable.is_some()
+                && !shared_receiver
+                && changed
+                    .is_some_and(|changed| self.changes_field(&receiver, changed, member_span)))
+        {
+            let checkpoint = self.inference.checkpoint();
+            let argument = self.lent_receiver(receiver.clone(), false);
+            match self.call_host_function(
+                &copy.items,
+                copy.owner.clone(),
+                vec![argument],
+                operation,
+            ) {
+                Ok(mut copied) => {
+                    self.inference.commit(checkpoint);
+                    copied.span = operation;
+                    return Ok(Ok(copied));
+                }
+                Err(_) => self.inference.rollback(checkpoint),
+            }
+        }
         let mutable = match (&forwarders.mutable, changed) {
             (Some(_), Some(changed)) => {
                 !shared_receiver && self.changes_field(&receiver, changed, member_span)
@@ -221,13 +247,17 @@ impl Parser<'_> {
         let store = generic
             .then(|| found(&|owner| super::naming::setter(&field(owner))))
             .flatten();
-        if shared.is_none() && mutable.is_none() && store.is_none() {
+        let copy = generic
+            .then(|| found(&|owner| super::naming::copier(&field(owner))))
+            .flatten();
+        if shared.is_none() && mutable.is_none() && store.is_none() && copy.is_none() {
             return None;
         }
         Some(Forwarders {
             shared,
             mutable,
             store,
+            copy,
         })
     }
 

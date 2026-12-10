@@ -25,6 +25,8 @@ const FIELD: &str = "__rawr_field__";
 const FIELD_MUT: &str = "__rawr_field_mut__";
 #[cfg(feature = "rust-import")]
 const SETTER: &str = "__rawr_set__";
+#[cfg(feature = "rust-import")]
+const COPIER: &str = "__rawr_get__";
 
 /// The forwarder that builds the struct `owner` from each of its `fields`,
 /// in declared order, which its name spells: a literal that names a
@@ -63,6 +65,14 @@ pub fn accessor(field: &str, mutable: bool) -> String {
 #[cfg(feature = "rust-import")]
 pub fn setter(field: &str) -> String {
     format!("{SETTER}{field}")
+}
+
+/// The copy of the `Copy` private field `field` of a generic struct in its
+/// crate's canonical copy, `fn(&Owner) -> Field`, named as [`setter`]
+/// names its store.
+#[cfg(feature = "rust-import")]
+pub fn copier(field: &str) -> String {
+    format!("{COPIER}{field}")
 }
 
 /// The forwarder that gives the concrete type `owner`'s real `TypeId`, as
