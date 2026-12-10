@@ -153,7 +153,8 @@ impl Program {
             return Err(LocatedError::primary(
                 source,
                 Error::UnsupportedNominalSyntax {
-                    construct: "a piece whose source isn't the program's next joining it".into(),
+                    construct: "loading dependency source out of order (this is a bug in rawr)"
+                        .into(),
                     source: Span::NONE,
                 },
             ));
@@ -391,7 +392,8 @@ impl Program {
                 return Err(LocatedError::primary(
                     shell.source,
                     Error::UnsupportedNominalSyntax {
-                        construct: "a type whose id the compiled program holds joining it".into(),
+                        construct: "declaring a type that is already in the compiled program"
+                            .into(),
                         source: shell.span,
                     },
                 ));

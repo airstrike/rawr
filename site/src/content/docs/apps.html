@@ -24,7 +24,7 @@
   <li>A supported field or variant edit migrates live values at the swap. The app keeps the values that match. <a href="#fields">A field change</a> says how.</li>
   <li>A change to a type whose layout native code reads requires a native build and restarts the app. A public field alone does not require a restart.</li>
   <li>An edit to a running <code>main</code> restarts the app. Native file and manifest changes require preparation.</li>
-  <li>A save that fails the check prints its error. The last good version keeps running.</li>
+  <li>A save that fails the check prints its error. The last good build is still running.</li>
 </ul>
 <p>A restart prints one line on stderr that says why:</p>
 <div class="block"><pre><code>rawr: restarting: `physics::Ball` changed its fields</code></pre></div>

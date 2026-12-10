@@ -1025,7 +1025,8 @@ impl<'a> Parser<'a> {
             }
             if witness.len() > placeholder.len() {
                 return Err(Error::UnsupportedNominalSyntax {
-                    construct: "a generic parameter name this long as a `Default` witness".into(),
+                    construct: "`Default::default()` for a generic parameter with a name this long"
+                        .into(),
                     source: span,
                 });
             }

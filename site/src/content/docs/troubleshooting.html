@@ -42,10 +42,10 @@
 <p>Dependency metadata is extracted with rawr&rsquo;s selected nightly. Shared crate records avoid repeating matching extraction work. An incompatible toolchain, feature set or build-script result needs separate records. <a href="/docs/imports#bindings">Imports</a> explains wheels and reuse.</p>
 
 <h2 id="reload">An iced app doesn&rsquo;t pick up a save</h2>
-<p>A failed save prints an error. The last good program keeps running. An admitted view edit appears when iced next builds the view after a message. <a href="/docs/apps#iced-reload">Apps and libraries</a> describes reload timing.</p>
+<p>A failed save prints an error. The last good build is still running. An admitted view edit appears when iced next builds the view after a message. <a href="/docs/apps#iced-reload">Apps and libraries</a> describes reload timing.</p>
 
 <h2 id="source-call">A save reports an unsupported dependency operation</h2>
-<p>The runner interprets supported dependency code that a save first reaches. A resident native type keeps its native representation. An operation without a compatible adapter or source form is refused at its use. The last good program keeps running.</p>
+<p>The runner interprets supported dependency code that a save first reaches. A resident native type keeps its native representation. An operation without a compatible adapter or source form is refused at its use. The last good build is still running.</p>
 
 <h2 id="state">A field edit restarts the app</h2>
 <p>Supported program values held through handles migrate in place. Native code that reads a type&rsquo;s fields or layout needs a rebuild when that layout changes. Some types cannot use the handle path. <a href="/docs/apps#fields">Field changes</a> lists its conditions.</p>

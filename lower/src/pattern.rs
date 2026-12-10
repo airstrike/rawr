@@ -1027,7 +1027,7 @@ impl<'a> Parser<'a> {
                 )
                 .map_err(|error| syntax.declared(error.matched(|| origin), false));
         }
-        self.reject_invocation(&value.ty, value.span, "kept in a `let` binding")?;
+        self.reject_invocation(&value.ty, value.span, "stored in a `let` binding")?;
         if let Some(expected) = &annotation {
             self.coerce_expr(expected, &mut value)?;
         }

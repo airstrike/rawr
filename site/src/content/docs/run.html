@@ -194,7 +194,7 @@ pub fn line(tick: u64) -&gt; String {
   <li>A save that doesn&rsquo;t compile prints its error, and the program keeps running.</li>
 </ul>
 <p>A save sends changed file texts to the running program. The runner keeps parses and per-item compiler results across saves. It reuses a result while the inputs that result read remain unchanged.</p>
-<p>A save can first use code from a dependency. Where that code has a supported source form, the runner interprets it in the same process. Existing native types keep their native representation. A use that cannot run against that representation is reported at the operation. The last good program keeps running.</p>
+<p>A save can first use code from a dependency. Where that code has a supported source form, the runner interprets it in the same process. Existing native types keep their native representation. A use that cannot run against that representation is reported at the operation. The last good build is still running.</p>
 <p>The runner retains dependency items reached by successful compiles for its lifetime. Removing the last source reference to such an item does not remove a crate type that live values still use. A fresh run starts from the program&rsquo;s current uses.</p>
 <p>A compatible native extension can load as a piece in the running process. The piece must match the resident build. A dependency or profile change requires a new build. A preparation prints its reason:</p>
 <div class="block"><pre><code>rawr: rebuilding: `Cargo.toml` changed</code></pre></div>

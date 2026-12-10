@@ -534,8 +534,8 @@ impl<'a> Parser<'a> {
         // `draw`, is used only through the parameter that receives it.
         let lent_only = |ty: &Ty| Error::InvalidHostOperation {
             item: ty.name(&self.models),
-            reason: "it is lent only to the callback that receives it; calling its methods \
-                     except through that `&mut` parameter is not supported in Rawr yet"
+            reason: "calling its methods except through the callback's `&mut` parameter is \
+                     not supported in Rawr yet: it is valid only inside the callback"
                 .into(),
             operation,
         };
@@ -576,8 +576,8 @@ impl<'a> Parser<'a> {
         Err(Error::InvalidHostOperation {
             item: definition.path().into(),
             reason: format!(
-                "a `{}` {action} is not supported in Rawr yet; it is lent only to the callback \
-                 that receives it",
+                "a `{}` {action} is not supported in Rawr yet: it is valid only inside the \
+                 callback that receives it",
                 definition.path()
             )
             .into(),

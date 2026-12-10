@@ -66,7 +66,7 @@
   <li><code>swapped</code>: the save was admitted in place with its state kept.</li>
   <li><code>preparing</code>: the runner cannot take the save through its resident reload path. rawr prepares the program using the reason included in the event.</li>
   <li><code>restarting</code>: a save restarts the program, for the reason given.</li>
-  <li><code>failed</code>: a start or a save failed, with diagnostics. The last good program keeps running.</li>
+  <li><code>failed</code>: a start or a save failed, with diagnostics. The last good build is still running.</li>
   <li><code>ended</code>: the program ended with the reported status. A panic or nonzero exit leaves it waiting for a save to run again. Status 0 ends the session. Its status then reads <code>exited</code>. Use <code>start</code> to run it again.</li>
   <li><code>paused</code>: the program paused at a breakpoint or after a step, with its file, line and function. <code>wait</code> and <code>status</code> then say <code>paused</code>.</li>
   <li><code>resumed</code>: a paused program went on.</li>

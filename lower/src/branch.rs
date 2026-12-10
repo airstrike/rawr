@@ -426,7 +426,9 @@ impl<'a> Parser<'a> {
                     && (self.holds_stored(&place) || self.stored_temporary(&place))
                 {
                     return Err(Error::UnsupportedNominalSyntax {
-                        construct: "a `ref mut` binding of a whole value that holds `&mut`s".into(),
+                        construct:
+                            "a `ref mut` binding of a whole value that contains `&mut` references"
+                                .into(),
                         source: span,
                     });
                 }

@@ -116,13 +116,13 @@ impl Parser<'_> {
             && self.copied_parameter(lvalue.binding())
         {
             return Err(refused(
-                "a `&mut` parameter's place kept in a value",
+                "storing a borrow of a `&mut` parameter in a value",
                 value.span,
             ));
         }
         if !value.prelude.is_empty() {
             return Err(refused(
-                "a `&mut` of this place kept in a value",
+                "storing a `&mut` borrow of this place in a value",
                 value.span,
             ));
         }
@@ -134,7 +134,7 @@ impl Parser<'_> {
         }
         let Some((path, _)) = self.reborrow_source(value) else {
             return Err(refused(
-                "a `&mut` of this place kept in a value",
+                "storing a `&mut` borrow of this place in a value",
                 value.span,
             ));
         };
@@ -153,8 +153,8 @@ impl Parser<'_> {
     pub(super) fn view_of(&mut self, value: &ParsedExpr) -> Result<origin::Fragment, Error> {
         let refused = || Error::UnsupportedNominalSyntax {
             construct: rawr_resolve::Unsupported::said(
-                "a view of the elements of this place kept past its statement: not \
-                        supported in Rawr yet",
+                "a mutable slice of this place used after its statement: not supported \
+                        in Rawr yet",
             ),
             source: value.span,
         };
@@ -202,7 +202,7 @@ impl Parser<'_> {
         }
         let refused = Error::UnsupportedNominalSyntax {
             construct: rawr_resolve::Unsupported::said(
-                "an `Option<&mut T>` of this place kept in a value: not supported in \
+                "storing an `Option<&mut T>` of this place in a value: not supported in \
                         Rawr yet",
             ),
             source: value.span,

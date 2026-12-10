@@ -832,7 +832,7 @@ impl<'a> Parser<'a> {
             }
             let unlowered = self.unsupported(
                 "comparing a value of a type parameter with another type through its bound \
-                 outside an instance",
+                 in generic code",
             );
             self.gap(unlowered)?;
             return Ok(Some(Cross::Bound));

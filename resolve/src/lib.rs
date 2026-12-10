@@ -1177,8 +1177,8 @@ fn invocation_storage(shell: &item::Shell) -> Result<(), LocatedError> {
                     shell.source,
                     Error::InvalidHostOperation {
                         reason: format!(
-                            "`{path}` in {role} is not supported in Rawr yet; it is lent only \
-                             to the callback that receives it"
+                            "`{path}` in {role} is not supported in Rawr yet: it is valid only \
+                             inside the callback that receives it"
                         )
                         .into(),
                         item: path.into(),

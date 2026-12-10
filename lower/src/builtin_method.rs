@@ -2267,7 +2267,7 @@ impl<'a> Parser<'a> {
             Ty::Projection(..) if self.type_provides(&ty, capability::Kind::Default) => {
                 self.gap(Error::UnsupportedNominalSyntax {
                     construct: rawr_resolve::Unsupported::said(format!(
-                        "`Default::default()` of `{}` outside an instance",
+                        "`Default::default()` of `{}` in generic code",
                         ty.name(&self.models)
                     )),
                     source: span,

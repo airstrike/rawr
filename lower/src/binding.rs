@@ -702,8 +702,8 @@ impl<'a> Parser<'a> {
                 value.lvalue.clone()
             else {
                 return Err(Error::UnsupportedNominalSyntax {
-                    construct: "a `&mut` borrow kept in a local other than `let r = &mut place;`"
-                        .into(),
+                    construct:
+                        "storing a `&mut` borrow in a local other than `let r = &mut place;`".into(),
                     source: value.span,
                 });
             };
@@ -744,7 +744,7 @@ impl<'a> Parser<'a> {
                 .map(|_| ());
         }
 
-        self.reject_invocation(&value.ty, value.span, "kept in a `let` binding")?;
+        self.reject_invocation(&value.ty, value.span, "stored in a `let` binding")?;
 
         if let Some(expected) = &annotation {
             self.coerce_expr(expected, &mut value)?;

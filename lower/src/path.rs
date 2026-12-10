@@ -2283,8 +2283,7 @@ impl<'a> Parser<'a> {
         if !variant.constructible() {
             return Err(Error::InvalidConstruction {
                 owner: path,
-                reason: format!("private Rust fields make variant `{member}` non-constructible")
-                    .into(),
+                reason: format!("variant `{member}` has private fields").into(),
                 construction: member_span,
             });
         }

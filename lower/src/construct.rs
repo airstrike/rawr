@@ -1963,7 +1963,7 @@ impl<'a> Parser<'a> {
             }
             return Err(Error::InvalidConstruction {
                 owner: path,
-                reason: "private Rust fields make this struct non-constructible".into(),
+                reason: "this struct has private fields".into(),
                 construction: name_span,
             });
         }
