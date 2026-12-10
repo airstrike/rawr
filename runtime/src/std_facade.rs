@@ -1,11 +1,11 @@
-//! std's `path`, `ffi`, `io`, `env`, `fs`, `process`, `num`, `fmt`, `hash`,
-//! `char`, `panic`, `sync::atomic`, `sync::mpsc`, `thread` and `time` items
-//! for every program (D528.4). Every [`Engine`](crate::Engine) made by
-//! `Engine::new` declares them, and every runtime registry binds them, so a
-//! plain program, an embedding and an iced app all name
-//! `std::path::PathBuf` (`resolve::std_reexport` sends those modules
-//! here). The `fs` functions, `env::args` and `process::id` reach the
-//! operating system only as far as the calling program's
+//! std's `any`, `path`, `ffi`, `io`, `env`, `fs`, `process`, `num`, `fmt`,
+//! `hash`, `char`, `panic`, `sync::atomic`, `sync::mpsc`, `thread` and
+//! `time` items for every program (D528.4). Every
+//! [`Engine`](crate::Engine) made by `Engine::new` declares them, and every
+//! runtime registry binds them, so a plain program, an embedding and an
+//! iced app all name `std::path::PathBuf` (`resolve::std_reexport` sends
+//! those modules here). The `fs` functions, `env::args` and `process::id`
+//! reach the operating system only as far as the calling program's
 //! [`Access`](crate::Access) grants (D683.4).
 //!
 //! The facade states its binds and nothing else (D711 step 6): each module
@@ -15,6 +15,7 @@
 //! its final form ([`declared`]), which a new engine installs as it is
 //! ([`step`]): a start reads nothing of the table (#1526).
 
+mod any;
 mod atomic;
 mod buffered;
 mod case;
@@ -198,6 +199,7 @@ pub fn definition() -> facade::Definition {
 }
 
 fn build() -> Result<facade::Definition, host::Error> {
+    any::register_debug();
     path::register_debug();
     io::register_debug();
     env::register_debug();
@@ -224,6 +226,7 @@ fn build() -> Result<facade::Definition, host::Error> {
 /// Every module's held types.
 fn held() -> Vec<held::Held> {
     [
+        any::HELD.as_slice(),
         path::HELD.as_slice(),
         io::HELD.as_slice(),
         env::HELD.as_slice(),

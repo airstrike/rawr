@@ -8,6 +8,7 @@ use crate::host::type_ref::Builtin;
 use crate::receiver::Mode;
 
 pub(super) static STEPS: &[Step] = &[
+    Step::Module("any"),
     Step::Module("char"),
     Step::Module("collections"),
     Step::Module("collections::hash_map"),
@@ -26,6 +27,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Module("sync::mpsc"),
     Step::Module("thread"),
     Step::Module("time"),
+    Step::Held {
+        std: "std::any::TypeId",
+        capabilities: &[
+            capability::Kind::Debug,
+            capability::Kind::Clone,
+            capability::Kind::Copy,
+            capability::Kind::PartialEq,
+            capability::Kind::Eq,
+            capability::Kind::PartialOrd,
+            capability::Kind::Ord,
+            capability::Kind::Hash,
+            capability::Kind::Send,
+            capability::Kind::Static,
+        ],
+    },
     Step::Held {
         std: "std::path::PathBuf",
         capabilities: &[
@@ -7798,6 +7814,26 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Shared),
         inputs: &[],
         output: Ty::Builtin(Builtin::String),
+    },
+    Step::StdAlias {
+        path: "any::Any",
+        std: "std::any::Any",
+    },
+    Step::StdAlias {
+        path: "any::try_as_dyn",
+        std: "std::any::try_as_dyn",
+    },
+    Step::StdAlias {
+        path: "any::try_as_dyn_mut",
+        std: "std::any::try_as_dyn_mut",
+    },
+    Step::StdAlias {
+        path: "any::type_name",
+        std: "std::any::type_name",
+    },
+    Step::StdAlias {
+        path: "any::type_name_of_val",
+        std: "std::any::type_name_of_val",
     },
     Step::StdAlias {
         path: "char::CharCase",

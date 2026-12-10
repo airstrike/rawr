@@ -131,7 +131,7 @@ impl Unrun {
 }
 
 /// Each std definition rawr represents, by its definition path.
-pub(crate) const BINDING: [(&[&str], Std); 35] = [
+pub(crate) const BINDING: [(&[&str], Std); 36] = [
     (&["alloc", "borrow", "Cow"], Std::Cow),
     (&["alloc", "boxed", "Box"], Std::Box),
     (
@@ -146,6 +146,13 @@ pub(crate) const BINDING: [(&[&str], Std); 35] = [
     (&["alloc", "string", "String"], Std::String),
     (&["alloc", "sync", "Arc"], Std::Counted { arc: true }),
     (&["alloc", "vec", "Vec"], Std::Vec),
+    (
+        &["core", "any", "TypeId"],
+        Std::Held {
+            path: "any::TypeId",
+            clone: true,
+        },
+    ),
     (
         &["core", "cell", "Cell"],
         Std::Held {

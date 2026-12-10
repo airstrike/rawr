@@ -423,6 +423,7 @@ macro_rules! std_held {
 }
 
 std_held!(
+    std::any::TypeId,
     std::path::PathBuf,
     std::ffi::OsString,
     std::io::ErrorKind,
