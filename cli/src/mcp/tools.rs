@@ -177,7 +177,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": "start",
-            "description": "Start a program that keeps running, such as a window, and keep it running: a save reloads it, and one that panics or exits with an error runs again on the next save. One that exits with status 0 ends the session, and `start` runs it again. Returns once it runs, with `running`, or `failed` with diagnostics; a first start builds its Rust dependencies first, and tells its progress meanwhile. Starting a program again replaces it, also with another `bin`, other features or another `env`. `package`, `bin`, `features`, `no_default_features` and `all_features` choose what runs as `rawr run` takes them, and `env` sets variables for its builds and its program; every reload keeps them. Programs that draw a terminal UI are refused for now.",
+            "description": "Start a program that keeps running, such as a window, and keep it running: a save reloads it, and one that panics or exits with an error runs again on the next save. One that exits with status 0 ends the session, and `start` runs it again. Returns once it runs, with `running`, or `failed` with diagnostics; a first start builds its Rust dependencies first, and tells its progress meanwhile. Starting a program again replaces it, also with another `bin`, other features or another `env`. `package`, `bin`, `features`, `no_default_features` and `all_features` choose what runs as `rawr run` takes them, and `env` sets variables for its builds and its program; every reload uses them. Programs that draw a terminal UI are refused for now.",
             "inputSchema": program_schema(json!({
                 "args": arguments,
                 "stdin": { "type": "string", "description": "The program's input; it then reads end of input" },
@@ -185,7 +185,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": "wait",
-            "description": "Wait for what happens next to the started program: `running`, `paused` (at a breakpoint or after a step, with its file and line), `resumed`, `queued` (a save reached a program whose native loop takes it at its next call into script code), `swapped` (a save reloaded it in place, keeping its state), `restarting`, `failed` (with diagnostics; the last good program keeps running) or `ended`. Returns those events and the output since the last call, once either comes: a line the program prints returns it too, so a save may need a second `wait` for its `swapped`. Call it after each save.",
+            "description": "Wait for what happens next to the started program: `running`, `paused` (at a breakpoint or after a step, with its file and line), `resumed`, `queued` (the reload is deferred to the program's next call into its own code from a dependency's loop), `swapped` (a save reloaded it in place, with its state intact), `restarting`, `failed` (with diagnostics, and the last good build still running) or `ended`. Returns those events and the output since the last call, once either comes: a line the program prints returns it too, so a save may need a second `wait` for its `swapped`. Call it after each save.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -317,7 +317,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": "eval",
-            "description": "Evaluate Rust where the started program is paused, as if the code were a block written just before the statement it is paused at: it reads and can change the bindings in scope there, and rustc's rules for that line apply, so a type error or a borrow that conflicts with one the program holds is refused with rustc's error. Returns the value of its last expression as Rust's `{:?}` prints it, read through a borrow so nothing moves; bindings the code makes end with it. With `frame`, it runs in a caller instead, as a block written before the statement making the call the program is in: a binding that call borrows is refused while it runs.",
+            "description": "Evaluate Rust where the started program is paused, as if the code were a block written just before the statement it is paused at: it reads and can change the bindings in scope there, and rustc's rules for that line apply, so a type error or a borrow that conflicts with an active one is refused with rustc's error. Returns the value of its last expression as Rust's `{:?}` prints it, read through a borrow so nothing moves; bindings it creates are dropped at its end. With `frame`, it runs in a caller instead, as a block written before the statement making the call the program is in: a binding that call borrows is refused while it runs.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -330,7 +330,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": "break",
-            "description": "Set a breakpoint in the started program: on a `line` of a `file`, or on a `function`'s first statement. The program pauses when it reaches it, and `wait` returns the `paused` event with where; `inspect` then reads its values there, and `step` or `continue` resumes it. Returns once the breakpoint is set, with where the program is paused if it already is. A breakpoint stays across saves while its line's text is still in the file, and moves with that text. Code in Rust dependencies has no breakpoints. A pause inside a call from native code, such as a window's event loop, holds that loop: the window doesn't redraw or take input until the program goes on.",
+            "description": "Set a breakpoint in the started program: on a `line` of a `file`, or on a `function`'s first statement. The program pauses when it reaches it, and `wait` returns the `paused` event with where; `inspect` then reads its values there, and `step` or `continue` resumes it. Returns once the breakpoint is set, with where the program is paused if it already is. A breakpoint stays across saves while its line's text is still in the file, and moves with that text. Code in Rust dependencies has no breakpoints. A pause inside a call from a dependency, such as a window's event loop, pauses that loop too: the window doesn't redraw or take input until the program goes on.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -401,7 +401,7 @@ pub fn instructions(root: &Path) -> String {
             .map(|offered| offered.tool.name)
             .collect();
         text.push_str(&format!(
-            "{} ({}) serves programs that use {}",
+            "{} ({}) runs programs that use {}",
             binary.manifest.name,
             binary.path.display(),
             crate::base::uses(&binary.manifest.claims)
@@ -812,7 +812,7 @@ fn start(
     if !session.is_started() {
         summary.insert_str(
             0,
-            "A `rawr run` started elsewhere serves this program, so `start` attached to it. That run keeps its own arguments, features, environment and input.\n",
+            "Attached to a `rawr run` started elsewhere. That run uses its own arguments, features, environment and input.\n",
         );
         if let Some(others) = session.others() {
             summary.insert_str(0, &format!("{others}\n"));
@@ -900,7 +900,7 @@ fn stop(server: &Server, path: Option<&str>, call: &Call) -> Result<Value, Strin
         return Ok(content::success(
             json!({ "stopped": false, "detached": true, "root": session.root, "pid": session.pid() }),
             format!(
-                "detached from {}; the `rawr run` started elsewhere keeps running",
+                "detached from {}, the `rawr run` started elsewhere is still running",
                 session.root.display()
             ),
             Vec::new(),
@@ -1183,7 +1183,7 @@ fn input(server: &Server, tool: &str, arguments: &Value, call: &Call) -> Result<
         Some("paused") => {
             let paused = &answer["paused"];
             return Err(format!(
-                "the program is paused at {}:{}, which holds its window's event loop: it takes input once `continue` or `step` lets it go on",
+                "the program is paused at {}:{}, so its window's event loop is paused too: the window takes input after `continue` or `step`",
                 paused["file"].as_str().unwrap_or_default(),
                 paused["line"]
             ));
@@ -1298,7 +1298,7 @@ fn screenshot(
         Some("paused") => {
             let paused = &answer["paused"];
             reasons.push(format!(
-                "the program is paused at {}:{}, which holds its window's event loop: its window draws once `continue` or `step` lets it go on",
+                "the program is paused at {}:{}, so its window's event loop is paused too: the window draws again after `continue` or `step`",
                 paused["file"].as_str().unwrap_or_default(),
                 paused["line"]
             ));

@@ -258,7 +258,7 @@ pub fn claimed<'a>(
         (Some(first), Some(second)) => Err(diagnostic::Report::error(
             diagnostic::code::FRAMEWORK_EXTENSION,
             format!(
-                "cannot run a program that uses both {} and {}: {} serves the first and {} the second",
+                "cannot run a program that uses both {} and {}: the first needs {} and the second {}",
                 first.manifest.claims.reason(facts).unwrap_or_default(),
                 second.manifest.claims.reason(facts).unwrap_or_default(),
                 first.manifest.name,
@@ -579,7 +579,7 @@ mod tests {
         let report = claimed(&both, &mixed).unwrap_err();
         let rendered = rawr_runtime::diagnostic::render(&report);
         assert!(
-            rendered.contains("cannot run a program that uses both `alpha` and `beta`: rawr-one serves the first and rawr-two the second"),
+            rendered.contains("cannot run a program that uses both `alpha` and `beta`: the first needs rawr-one and the second rawr-two"),
             "{rendered}"
         );
     }

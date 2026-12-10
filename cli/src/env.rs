@@ -120,11 +120,11 @@ impl fmt::Display for Described {
         }
         let installed = self.env.installed().map_or(0, |installed| installed.len());
         let packages = if installed == 1 {
-            "package"
+            "package is"
         } else {
-            "packages"
+            "packages are"
         };
-        write!(formatter, "Its installed set holds {installed} {packages}.")
+        write!(formatter, "{installed} {packages} installed in it.")
     }
 }
 

@@ -115,7 +115,11 @@ impl Server {
                 ) => {}
             "textDocument/hover" => self.hover(id, &params),
             "textDocument/inlayHint" => self.inlay_hints(&id, &params),
-            method => self.refuse(&id, UNKNOWN, &format!("rawr lsp doesn't serve `{method}`")),
+            method => self.refuse(
+                &id,
+                UNKNOWN,
+                &format!("rawr lsp doesn't support `{method}`"),
+            ),
         }
     }
 

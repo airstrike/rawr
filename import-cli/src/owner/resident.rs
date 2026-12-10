@@ -164,7 +164,7 @@ impl std::fmt::Display for Reason {
             Self::Manifests(change) => formatter.write_str(change),
             Self::Owed => formatter.write_str("a rebuild from an earlier save is pending"),
             Self::Uncovered => {
-                formatter.write_str("the save uses crate items the current build lacks")
+                formatter.write_str("the save uses crate items not compiled into the current build")
             }
             Self::Unstarted => formatter.write_str("the program can't reload yet"),
         }

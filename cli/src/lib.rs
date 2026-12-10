@@ -629,7 +629,7 @@ fn help(installed: &[layer::Installed]) -> String {
             .any(|binary| binary.manifest.name == known.manifest.name)
         {
             help.push_str(&format!(
-                "\n{} is not installed. It serves programs that use {}. Install it with:\n{}\n",
+                "\n{} is not installed. Programs that use {} need it. Install it with:\n{}\n",
                 known.manifest.name,
                 base::uses(&known.manifest.claims),
                 layer::install_lines(&known),
@@ -726,10 +726,7 @@ fn served(
         Ok(Some(binary)) => {
             cells::keep("rawr", &loaded.cells, &loaded.graph);
             if cells::verbose() {
-                eprintln!(
-                    "rawr: {} serves this program; handing it over",
-                    binary.path.display()
-                );
+                eprintln!("rawr: handing this program to {}", binary.path.display());
             }
             return Ok(Served::Handed(hand_off(&binary.path, arguments, handed)));
         }
@@ -740,7 +737,7 @@ fn served(
         let report = rawr_runtime::diagnostic::Report::error(
             rawr_runtime::diagnostic::code::FRAMEWORK_EXTENSION,
             format!(
-                "this program uses {}, which {} serves, and it is not installed",
+                "this program uses {}, which needs {}, and it is not installed",
                 known.manifest.claims.reason(facts).unwrap_or_default(),
                 known.manifest.name
             ),

@@ -233,10 +233,10 @@ impl Runs {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
             if pids.is_empty() {
-                format!("no run of pid {pid} serves this program: none does")
+                format!("no run of this program has pid {pid}, and none is running")
             } else {
                 format!(
-                    "no run of pid {pid} serves this program: pid {} do",
+                    "no run of this program has pid {pid} (running: pid {})",
                     pids.join(", ")
                 )
             },

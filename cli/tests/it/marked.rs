@@ -576,7 +576,7 @@ fn a_cargo_script_runs_with_the_marker_after_its_frontmatter() {
     let text = stderr(&handed);
     assert!(
         text.contains(
-            "this program uses Rust dependencies in its frontmatter, which rawr-import serves, and it is not installed"
+            "this program uses Rust dependencies in its frontmatter, which needs rawr-import, and it is not installed"
         ),
         "{text}"
     );

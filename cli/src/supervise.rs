@@ -239,7 +239,7 @@ pub fn run(
             crate::layer::claimed(&crate::layer::installed(), loaded.sheet.facts())
         {
             eprintln!(
-                "rawr: {} now handles this program, restart `rawr run` to use it",
+                "rawr: this program now needs {}, restart `rawr run` to use it",
                 binary.manifest.name
             );
             continue;

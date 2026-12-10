@@ -399,7 +399,7 @@ fn a_program_using_iced_goes_to_rawr_import() {
         assert_eq!(output.status.code(), Some(1));
         let text = stderr(&output);
         assert!(
-            text.contains("this program uses Rust dependencies in Cargo.toml, which rawr-import serves, and it is not installed"),
+            text.contains("this program uses Rust dependencies in Cargo.toml, which needs rawr-import, and it is not installed"),
             "{text}"
         );
         assert_says_how_to_install_rawr_import(&text);
@@ -495,7 +495,7 @@ fn a_program_with_rust_dependencies_without_rawr_import_says_how_to_install_it()
     assert_eq!(output.status.code(), Some(1));
     let text = stderr(&output);
     assert!(
-        text.contains("this program uses Rust dependencies in Cargo.toml, which rawr-import serves, and it is not installed"),
+        text.contains("this program uses Rust dependencies in Cargo.toml, which needs rawr-import, and it is not installed"),
         "{text}"
     );
     assert_says_how_to_install_rawr_import(&text);
@@ -569,7 +569,7 @@ fn rawr_says_how_it_loaded_a_program_when_asked() {
     );
     assert!(first.contains("rawr: wrote 1 parse cells"), "{first}");
     assert!(
-        first.contains("rawr-fake serves this program; handing it over"),
+        first.contains("rawr: handing this program to") && first.contains("rawr-fake"),
         "{first}"
     );
     let second = stderr(&second);
@@ -612,7 +612,7 @@ fn help_lists_what_installed_binaries_add() {
 
     assert_success(&alone);
     assert!(stdout(&alone).contains(
-        "rawr-import is not installed. It serves programs that use Rust dependencies in Cargo.toml or a script's frontmatter. Install it with:"
+        "rawr-import is not installed. Programs that use Rust dependencies in Cargo.toml or a script's frontmatter need it. Install it with:"
     ));
     assert!(!stdout(&alone).contains("rawr-iced"));
     assert!(stdout(&alone).contains("rawr new <path>"));

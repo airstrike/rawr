@@ -156,7 +156,7 @@ impl Adapter {
     pub(super) fn handle(&self, arguments: &Value) -> Result<Handle, String> {
         let reference = arguments["variablesReference"].as_u64().unwrap_or(0);
         self.handles.get(reference).cloned().ok_or_else(|| {
-            "that reference no longer holds: the program went on since it was given".to_owned()
+            "that reference is stale: the program has run since it was given".to_owned()
         })
     }
 

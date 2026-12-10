@@ -119,9 +119,9 @@ impl Adapter {
             .as_u64()
             .and_then(|pid| u32::try_from(pid).ok());
         let none = match pid {
-            Some(pid) => format!("no `rawr run` of pid {pid} serves {}", place.root.display()),
+            Some(pid) => format!("no `rawr run` of {} has pid {pid}", place.root.display()),
             None => format!(
-                "no `rawr run` serves {}: start one in a terminal, or launch it",
+                "no `rawr run` of {} is running: start one in a terminal, or launch it",
                 place.root.display()
             ),
         };

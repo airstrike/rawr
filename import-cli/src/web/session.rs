@@ -328,7 +328,7 @@ fn said(answer: &Value) -> bool {
     match answer["kind"].as_str() {
         Some("error") if answer["uncovered"] == true => {
             rawr_import::process::say(
-                "rawr: rebuilding: the save uses crate items the current build lacks",
+                "rawr: rebuilding: the save uses crate items not compiled into the current build",
             );
             return true;
         }

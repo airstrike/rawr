@@ -50,7 +50,7 @@ pub enum Change {
 impl fmt::Display for Change {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Watcher => formatter.write_str("the file watcher lost its history"),
+            Self::Watcher => formatter.write_str("the file watcher's history was reset"),
             Self::Suspended => formatter.write_str("the file watcher stopped"),
             Self::Event {
                 path: Some(path), ..
