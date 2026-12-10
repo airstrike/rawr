@@ -39,7 +39,8 @@
         {"text":"A save that runs one crate method from source at two or more types declares it once, instead of logging a refused duplicate for each extra type.","issues":[2762]},
         {"text":"The first start after an upgrade of rawr no longer fails with \"the dependencies' extracted tables don't answer the program's demand\". A crate whose shared table lacks what the program needs reads the table the start just grew, and a narrowed probe that still doesn't answer makes the start probe every crate.","issues":[2776]},
         {"text":"Code that a save runs from source can read and set a private field of a generic crate struct at the program's own types, as iced's `Shell::capture_event` does.","issues":[2775],"refs":[2774]},
-        {"text":"A program whose build holds a crate's canonical copy links rawr's shared runtime, and a field token the copy mints reaches the runtime's scope frames. A project whose own rustflags or profile would split the two builds rawr's runtime in the project instead.","issues":[2783],"refs":[2777]}
+        {"text":"A program whose build holds a crate's canonical copy links rawr's shared runtime, and a field token the copy mints reaches the runtime's scope frames. A project whose own rustflags or profile would split the two builds rawr's runtime in the project instead.","issues":[2783],"refs":[2777]},
+        {"text":"A program that names an imported struct's private field gets rustc's E0616. A crate's own code that a save runs from source reads, sets and borrows a private field of a struct without lifetimes through one place path, instead of per-field functions.","issues":[2786],"refs":[2777]}
       ]
     },
     "releases": [
@@ -6755,8 +6756,13 @@
     {"issue":2781,"title":"Lend the fields of a struct with two lifetime parameters that differ","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2782,"title":"Place tests that build a witness fail Miri's Stacked Borrows inside smartstring","state":"open","category":"Health"},
     {"issue":2783,"title":"Make rawr-field one crate between a project's canonical copies and the shared runtime","state":"closed","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2784,"title":"Carry private fields through the facade and runtime definitions to one token-based field path","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2785,"title":"Keep the shared runtime for projects with tracked rustflags such as `-C target-cpu=native`","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2784,"title":"Carry private fields through the facade and runtime definitions to one token-based field path","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2785,"title":"Keep the shared runtime for projects with tracked rustflags such as `-C target-cpu=native`","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2786,"title":"Serve a private field of a struct with no lifetime through its copy's token, and E0616 for program code","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2787,"title":"Lend a lifetime-carrying struct under its copy's family so its fields take the token path","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2788,"title":"Name a private field's token through its defining crate when another crate re-exports the struct","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2789,"title":"Move public struct field rows onto the one token-based place path","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2790,"title":"Reach a private-typed field's place by its keyed token in the runner","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8550,7 +8556,9 @@
             {"number":2771,"title":"Give a type the same `TypeId` key and real id from both forms, generic instances included","state":"closed"},
             {"number":2775,"title":"Bind a generic crate type's private-field accessors at the runner's class instance","state":"closed"},
             {"number":2776,"title":"The first start after a canonical format change fails: tables don't answer the demand","state":"closed"},
-            {"number":2783,"title":"Make rawr-field one crate between a project's canonical copies and the shared runtime","state":"closed"}
+            {"number":2783,"title":"Make rawr-field one crate between a project's canonical copies and the shared runtime","state":"closed"},
+            {"number":2784,"title":"Carry private fields through the facade and runtime definitions to one token-based field path","state":"closed"},
+            {"number":2786,"title":"Serve a private field of a struct with no lifetime through its copy's token, and E0616 for program code","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8558,7 +8566,7 @@
           "id": "check-after-install",
           "name": "Check after an install",
           "start": 80,
-          "size": 0.8,
+          "size": 0.9,
           "state": "now",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8578,8 +8586,11 @@
             {"number":2780,"title":"Lend the referent of a reference or Box field whose target is unsized","state":"open"},
             {"number":2781,"title":"Lend the fields of a struct with two lifetime parameters that differ","state":"open"},
             {"number":2782,"title":"Place tests that build a witness fail Miri's Stacked Borrows inside smartstring","state":"open"},
-            {"number":2784,"title":"Carry private fields through the facade and runtime definitions to one token-based field path","state":"open"},
-            {"number":2785,"title":"Keep the shared runtime for projects with tracked rustflags such as `-C target-cpu=native`","state":"open"}
+            {"number":2785,"title":"Keep the shared runtime for projects with tracked rustflags such as `-C target-cpu=native`","state":"open"},
+            {"number":2787,"title":"Lend a lifetime-carrying struct under its copy's family so its fields take the token path","state":"open"},
+            {"number":2788,"title":"Name a private field's token through its defining crate when another crate re-exports the struct","state":"open"},
+            {"number":2789,"title":"Move public struct field rows onto the one token-based place path","state":"open"},
+            {"number":2790,"title":"Reach a private-typed field's place by its keyed token in the runner","state":"open"}
           ],
           "milestone": "0.6"
         },
