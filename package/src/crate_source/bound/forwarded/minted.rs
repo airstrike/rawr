@@ -169,6 +169,14 @@ impl Minted<'_> {
             })
     }
 
+    /// Whether `ty` names a type parameter that may be unsized, which may
+    /// leave it unsized, as futures-util's `Mutex<T: ?Sized>` is: a
+    /// pointer to it takes a family of its own.
+    fn names_maybe_unsized(&self, ty: &str) -> bool {
+        ty.split(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .any(|word| !word.is_empty() && self.names.contains(&word) && self.maybe_unsized(word))
+    }
+
     /// Its type and const parameters' names, as its family's arguments.
     fn arguments(&self) -> String {
         let named = self
@@ -340,7 +348,7 @@ impl Minted<'_> {
             return Some(format!("{CRATE}::Fixed<{ty}>"));
         }
         let mut pointer = |kind: &str, target: &str| {
-            if super::dynamically_sized(target) || self.maybe_unsized(target.trim()) {
+            if super::dynamically_sized(target) || self.names_maybe_unsized(target) {
                 return None;
             }
             let target = self.family_of(target, lifetimes, declare)?;

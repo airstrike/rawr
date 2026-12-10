@@ -452,6 +452,7 @@ mod tests {
                     struct Tag(pub u8, Inner);\n\
                     struct Kept<'a> { bytes: &'a [u8] }\n\
                     pub struct Recv<'a, St: ?Sized> { stream: &'a mut St }\n\
+                    pub struct Guard<'a, T: ?Sized> { mutex: &'a Mutex<T> }\n\
                     pub struct Pool<'p> {\n\
                     #[cfg(debug_assertions)]\n    inner: Option<&'p u8>,\n\
                     #[cfg(not(debug_assertions))]\n    inner: PhantomData<&'p u8>,\n}\n\
@@ -505,6 +506,7 @@ mod tests {
             // A borrow of a parameter that may be unsized is no pointer of
             // rawr's, whose referent is sized.
             "::__rawr_field::Member<__RawrFamily__Recv<St>, __RawrFamily__Recv__stream<St>>",
+            "::__rawr_field::Member<__RawrFamily__Guard<T>, __RawrFamily__Guard__mutex<T>>",
             // A field declared under each of two `cfg`s has a family under
             // each.
             "#[cfg(debug_assertions)]\n#[allow(non_camel_case_types)]\n\

@@ -114,6 +114,12 @@ pub struct Recv<'a, St: ?Sized> {
     stream: &'a mut St,
 }
 
+/// A borrow of a type that may be unsized through a parameter, as
+/// futures-util's `MutexGuard<'a, T: ?Sized>` holds `&'a Mutex<T>`.
+pub struct Guard<'a, T: ?Sized> {
+    held: &'a Tail<T>,
+}
+
 mod cache {
     /// A type of a private module.
     pub struct Cache;
