@@ -61,6 +61,15 @@ impl<'tcx> Sites<'tcx> {
         found: &mut Vec<Ty<'tcx>>,
     ) {
         let tcx = self.tcx;
+        // Only a function observes an identity or has a body to read: a
+        // constructor, a variant or an associated type a call names has
+        // neither.
+        if !matches!(
+            tcx.def_kind(def_id),
+            rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn
+        ) {
+            return;
+        }
         if let Some(observed) = identity_of(tcx, def_id, args) {
             found.push(observed);
             return;
