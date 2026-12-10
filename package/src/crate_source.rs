@@ -589,10 +589,21 @@ pub(crate) fn token(owner: &str, field: &str) -> String {
     format!("{TOKEN}{owner}__{field}")
 }
 
-/// The prefix of a field's token ([`token`]), which no name a crate
-/// writes starts with.
+/// The keyed token of the field `field` of the struct `owner` in its
+/// crate's canonical copy (`bound::minted`, D1194.3): `fn() ->
+/// rawr_field::Keyed`, [`token`]'s without its types, which names no type
+/// a crate may keep private.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn keyed(owner: &str, field: &str) -> String {
+    format!("{KEYED}{owner}__{field}")
+}
+
+/// The prefixes of a field's token and keyed token ([`token`], [`keyed`]),
+/// which no name a crate writes starts with.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 const TOKEN: &str = "__rawr_token__";
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const KEYED: &str = "__rawr_keyed__";
 
 /// The prefixes of a field's offset and projection (`offset`, `place`),
 /// which no name a crate writes starts with.

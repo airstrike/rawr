@@ -427,6 +427,12 @@ mod tests {
              where for<'__rawr_sized> Inner: ::core::marker::Sized \
              { ::__rawr_field::field!(super::Tag, 0, \"Tag.0\") }",
             "pub const fn __rawr_token__Tag__1() -> ::__rawr_field::Field<super::Tag, Inner>",
+            // Each token's keyed form names no type (D1194.3).
+            "pub fn __rawr_keyed__Shell__bus<M: Clone + 'static>() -> ::__rawr_field::Keyed \
+             where M: Copy, for<'__rawr_sized> u32: ::core::marker::Sized \
+             { __rawr_token__Shell__bus::<M>().keyed() }",
+            "pub fn __rawr_keyed__Tag__1() -> ::__rawr_field::Keyed where for<'__rawr_sized> \
+             Inner: ::core::marker::Sized { __rawr_token__Tag__1().keyed() }",
         ] {
             assert!(places.contains(expected), "{expected}\n{places}");
         }

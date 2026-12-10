@@ -101,7 +101,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // The families a value is lent under and the field tokens live in
 // rawr-field, which every canonical copy depends on, so a token a copy
 // mints in a struct's own module is the type `field` takes (D1194.1).
-pub use rawr_field::{Boxed, Family, Field, Fixed, Member, Mut, Pointer, Ref};
+pub use rawr_field::{Boxed, Family, Field, Fixed, Keyed, Member, Mut, Pointer, Ref};
 
 /// The identity of one lend. Never reused, so a stale nonce never names a
 /// later lend.
@@ -911,20 +911,28 @@ pub fn field<P: Family, F: Family>(
     parent: impl Into<Nonce>,
     field: Member<P, F>,
 ) -> Result<Option<Nonce>, Error> {
+    keyed_field(parent, field.keyed())
+}
+
+/// [`field`] of a keyed token, which names its families by their
+/// `TypeId`s alone, so code that can't name the field's type, as a
+/// private one outside its crate, holds the field's frame (D1194.3,
+/// D1191.1). It finds the frame a typed token of the field does.
+pub fn keyed_field(parent: impl Into<Nonce>, field: Keyed) -> Result<Option<Nonce>, Error> {
     let parent = parent.into();
     let own = Parent {
         nonce: parent,
         step: Step::Field {
             offset: field.offset(),
-            key: TypeId::of::<F>(),
-            size: size_of::<F::Of<'static>>(),
+            key: field.field(),
+            size: field.size(),
         },
     };
     FRAMES.with_borrow_mut(|frames| {
         let Some(at) = frames.iter().rposition(|frame| frame.nonce == parent) else {
             return Ok(None);
         };
-        if frames[at].key != TypeId::of::<P>() {
+        if frames[at].key != field.parent() {
             return Ok(None);
         }
         let siblings = || {
@@ -952,15 +960,15 @@ pub fn field<P: Family, F: Family>(
         }
         let place = frames[at].place.wrapping_byte_add(field.offset());
         debug_assert!(
-            span.end <= size_of::<P::Of<'static>>(),
+            span.end <= field.within(),
             "`member!` gives the offset of a field inside its struct"
         );
         debug_assert!(
-            place.cast::<F::Of<'static>>().is_aligned(),
+            place.addr().is_multiple_of(field.align()),
             "`member!` refuses a misaligned field, and a `P::Of<'_>` is aligned"
         );
         let nonce = fresh();
-        let mut child = Frame::new(nonce, TypeId::of::<F>(), place, frames[at].writable);
+        let mut child = Frame::new(nonce, field.field(), place, frames[at].writable);
         child.parent = Some(own);
         frames.insert(at + 1, child);
         Ok(Some(nonce))
@@ -4372,6 +4380,31 @@ mod tests {
 
     fn status_again(shell: Nonce) -> Nonce {
         super::field(shell, STATUS).unwrap().unwrap()
+    }
+
+    /// A field's keyed token, which names no type, finds the frame its
+    /// typed token does, so code that can't name a private field's type
+    /// holds the same place (D1194.3, D1163.3); a parent of another key
+    /// projects nothing.
+    #[test]
+    fn a_keyed_token_finds_its_typed_tokens_frame() {
+        let mut bus = Bus::default();
+        let mut shell = Shell {
+            bus: &mut bus,
+            status: 0,
+            redraw: 0,
+            clipboard: counted(0, &std::rc::Rc::default()),
+        };
+        super::lend::<ShellF, _>(&mut shell, |n| {
+            let status = super::field(n, STATUS).unwrap().unwrap();
+            assert_eq!(super::keyed_field(n, STATUS.keyed()), Ok(Some(status)));
+            let redraw = super::keyed_field(n, REDRAW.keyed()).unwrap().unwrap();
+            super::with::<Fixed<u32>, _>(redraw, |redraw| *redraw = 3).unwrap();
+            let status = super::field(n, STATUS).unwrap().unwrap();
+            assert_eq!(super::keyed_field(status, REDRAW.keyed()), Ok(None));
+        });
+        assert_eq!(shell.redraw, 3);
+        assert_eq!(depth(), 0);
     }
 
     /// `self.bus.push(m)` of a `&'a mut Bus` field: the field's referent is

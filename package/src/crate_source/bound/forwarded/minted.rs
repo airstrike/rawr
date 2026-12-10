@@ -238,6 +238,15 @@ impl Minted<'_> {
         };
         let name = format!("\"{}.{spelled}\"", self.name);
         let token = crate::crate_source::token(self.name, spelled);
+        // The token keyed by its families' `TypeId`s, whose signature names
+        // no type, so code outside the crate holds a private-typed field's
+        // frame by it (D1194.3).
+        let _ = writeln!(
+            written,
+            "{cfgs}pub fn {}{parameters}() -> {CRATE}::Keyed{clause} {{ {token}{}().keyed() }}",
+            crate::crate_source::keyed(self.name, spelled),
+            turbofish(&self.arguments()),
+        );
         if !self.carries() {
             let _ = writeln!(
                 written,
@@ -310,6 +319,15 @@ impl Minted<'_> {
             return pointer("Boxed", inner);
         }
         Some(declare(ty))
+    }
+}
+
+/// `arguments`, a list `<A, B>` or none, as a path's turbofish names them.
+fn turbofish(arguments: &str) -> String {
+    if arguments.is_empty() {
+        String::new()
+    } else {
+        format!("::{arguments}")
     }
 }
 

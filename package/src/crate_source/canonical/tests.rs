@@ -795,5 +795,17 @@ fn main() {
         r::__rawr_offset__Tail__tail::<[u8; 3]>()
     );
     assert_eq!(*r::nested::__rawr_token__Holder__level().of(&holder), 14);
+
+    // A private-typed field's keyed token names no type, so code outside
+    // the crate holds it, and it keys the frame its token's families do
+    // (D1194.3).
+    let secret: rawr_field::Keyed = r::__rawr_keyed__Concrete__secret();
+    assert_eq!(secret.offset(), r::__rawr_offset__Concrete__secret());
+    assert_eq!(secret.name(), "Concrete.secret");
+    assert_eq!(r::__rawr_keyed__Tagged__1().offset(), r::__rawr_offset__Tagged__1());
+    assert_eq!(r::nested::__rawr_keyed__Hidden__depth().offset(), 0);
+    let keyed = r::__rawr_keyed__Shell__bus::<u16>();
+    assert_eq!(keyed.parent(), std::any::TypeId::of::<r::__RawrFamily__Shell<u16>>());
+    assert_eq!(keyed.field(), bus.keyed().field());
 }
 "#;

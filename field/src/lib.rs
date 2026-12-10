@@ -16,6 +16,7 @@
 extern crate alloc;
 
 use alloc::boxed::Box;
+use core::any::TypeId;
 use core::marker::PhantomData;
 
 /// A family of types indexed by one lifetime: `Parser<'x>` for every `'x`.
@@ -206,6 +207,23 @@ impl<P, F> Member<P, F> {
 }
 
 impl<P: Family, F: Family> Member<P, F> {
+    /// The token without its families' types, which names them by their
+    /// `TypeId`s alone: what code that can't name the field's type, as a
+    /// private one outside its crate, holds a field's frame by (D1194.3,
+    /// D1191.1). Its frame is the typed token's (D1163.3).
+    #[must_use]
+    pub fn keyed(self) -> Keyed {
+        Keyed {
+            offset: self.offset,
+            name: self.name,
+            parent: TypeId::of::<P>(),
+            field: TypeId::of::<F>(),
+            size: size_of::<F::Of<'static>>(),
+            align: align_of::<F::Of<'static>>(),
+            within: size_of::<P::Of<'static>>(),
+        }
+    }
+
     /// The token of the field `place` reaches in a `P::Of<'x>` at every
     /// `'x`, at `offset` in it, named `name`. Called by [`member!`] alone.
     ///
@@ -242,6 +260,65 @@ impl<P: Family, F: Family> Member<P, F> {
                 .byte_add(self.offset)
                 .cast::<F::Of<'x>>()
         }
+    }
+}
+
+/// A field token keyed by its families' `TypeId`s, without their types ([`Member::keyed`]): only a
+/// typed token makes one, so it names one direct field of the struct whose
+/// family's `TypeId` is [`Keyed::parent`], of the family whose `TypeId`
+/// is [`Keyed::field`].
+#[derive(Clone, Copy, Debug)]
+pub struct Keyed {
+    offset: usize,
+    name: &'static str,
+    parent: TypeId,
+    field: TypeId,
+    size: usize,
+    align: usize,
+    within: usize,
+}
+
+impl Keyed {
+    /// Where the field sits in its struct, in bytes.
+    #[must_use]
+    pub const fn offset(&self) -> usize {
+        self.offset
+    }
+
+    /// The place's name, as `Shell.secret`.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The `TypeId` of the struct's family.
+    #[must_use]
+    pub const fn parent(&self) -> TypeId {
+        self.parent
+    }
+
+    /// The `TypeId` of the field's family.
+    #[must_use]
+    pub const fn field(&self) -> TypeId {
+        self.field
+    }
+
+    /// The field's size, in bytes.
+    #[must_use]
+    pub const fn size(&self) -> usize {
+        self.size
+    }
+
+    /// The field's alignment, in bytes.
+    #[must_use]
+    pub const fn align(&self) -> usize {
+        self.align
+    }
+
+    /// The struct's size, in bytes, which holds the field.
+    #[must_use]
+    pub const fn within(&self) -> usize {
+        self.within
     }
 }
 
