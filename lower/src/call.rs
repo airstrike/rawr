@@ -589,12 +589,19 @@ impl<'a> Parser<'a> {
             if !matches!(
                 self.inference.resolve(&place.ty),
                 Ty::Reference { mutable: true, .. }
-            ) || place.lvalue.is_none()
-            {
+            ) {
                 return Err(Error::TypeMismatch {
                     expected: "a `&mut` place".into(),
                     actual: place.ty.name(&self.models),
                     expression: place.span,
+                });
+            }
+            // A `&mut` Rust takes, whose place the lowering can't follow:
+            // the program is valid, so this is Rawr's gap, never E0308.
+            if place.lvalue.is_none() {
+                return Err(Error::UnsupportedNominalSyntax {
+                    construct: "passing a `&mut` borrow of this value to a function".into(),
+                    source: place.span,
                 });
             }
             let (name, parts) = self.borrowed_parts(place);

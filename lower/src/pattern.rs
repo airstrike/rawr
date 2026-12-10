@@ -4214,6 +4214,31 @@ impl<'a> Parser<'a> {
                 }
                 members
             }
+            // A variant the crate gives more fields than the build holds:
+            // a field of a type Rawr can't hold, as `Box<dyn Any>` of
+            // iced_core's `State::Some`. The program is valid Rust, so this
+            // is Rawr's gap, never an invalid pattern.
+            (rawr_identity::Form::Tuple { arity }, None)
+                if !pattern.payload.is_empty() && *arity as usize != fields.len() =>
+            {
+                let held = match variant.unsupported() {
+                    Some(unsupported) => {
+                        format!(
+                            " (its field `{}` is a `{}`)",
+                            unsupported.field, unsupported.ty
+                        )
+                    }
+                    None => String::new(),
+                };
+                return Err(Error::UnsupportedNominalSyntax {
+                    construct: format!(
+                        "matching the fields of `{path}::{}`{held}",
+                        pattern.variant
+                    )
+                    .into(),
+                    source: at,
+                });
+            }
             (rawr_identity::Form::Tuple { .. }, None) if !pattern.payload.is_empty() => {
                 let members = tuple_members(&pattern.payload, fields.len(), &discard)?;
                 if members.len() != fields.len() {
