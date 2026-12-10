@@ -7218,6 +7218,25 @@ main();
 }
 
 #[test]
+fn type_id_of_a_program_type_is_a_marker_of_its_own() {
+    // A program type has no real id, so its key takes a marker, the same
+    // at every read and apart from every other type's (D1191.3).
+    let output = printed(
+        r#"
+use std::any::TypeId;
+struct Seen;
+enum Other { One }
+fn main() {
+    let seen = TypeId::of::<Seen>();
+    println!("{} {} {}", seen == TypeId::of::<Seen>(), seen == TypeId::of::<Other>(), seen == TypeId::of::<u8>());
+}
+main();
+"#,
+    );
+    assert_eq!(output, "true false false\n");
+}
+
+#[test]
 fn std_env_var_and_exit_code_run() {
     // A program without the environment reads no variable, as `env!` has
     // none: `VarError::NotPresent`, which boxes as a `dyn Error` (#645).
