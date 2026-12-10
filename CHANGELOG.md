@@ -28,6 +28,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - `std::any::TypeId` is a value rawr holds, so a crate can take, give and store one, as iced's widget `Tag` does. `TypeId::of::<T>()` gives one id per type for the whole run: the type's real id where the build compiled it, and an id of its own otherwise. (#2769; part of #2764)
 - `dyn Any` and `dyn Error` downcasts compare type ids as Rust does, and a `Box<dyn Any>` a crate made reports its own type. (#2769; part of #2765)
 - A crate type gets the same `TypeId` whether rawr runs it from source or natively. An instance of a generic crate type, such as iced's `text::State<P>`, gets its real id, and so does a downcast written without its type. (#2771; part of #2764)
+- A save that first runs a method of a generic crate type from source, such as iced's `Shell::capture_event` called by a from-source `Button::update`, compiles that method into the save with the impl's parameters and where-clause. The save no longer stops with "not compiled into the running build". (#2770; part of #2764)
 
 ## 0.5.26 (2026-12-08)
 
