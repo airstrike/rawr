@@ -4,12 +4,14 @@
 //! build of rawr asks for a new entry. Compiled in a directory of its own,
 //! each new entry would compile every crate from scratch. Instead, every
 //! entry whose build agrees on the base key (the toolchain, the lockfile,
-//! the runtime's manifest with its features and opt-level, the hashing
-//! seeds) compiles in one build directory, `runtime-builds/<base>` in the
-//! runtime home. Its sources are a stable copy of the host's (`source`), so
-//! cargo's own fingerprints decide what an edit makes dirty. An entry keeps
-//! only copies of the libraries a runner links, never links to the build
-//! directory's, which the next build overwrites.
+//! the runtime's manifest with its features and opt-level, the runner's
+//! floor flags, the hashing seeds) compiles in one build directory,
+//! `runtime-builds/<base>` in the runtime home. Its sources are a stable
+//! copy of the host's (`source`), so cargo's own fingerprints decide what
+//! an edit makes dirty. An entry keeps only copies of the libraries a
+//! runner links, never links to the build directory's, which the next
+//! build overwrites. A runner whose build holds a canonical copy takes
+//! rawr-field from that copy of the sources too (D1195.1).
 //!
 //! A build directory goes once no entry names it, under the lock that every
 //! build of it holds, so nothing is removed by age.
@@ -31,6 +33,8 @@ const DOMAIN: &[u8] = b"rawr.runtime.build/v1";
 const BUILDS: &str = "runtime-builds";
 /// In an entry: the base key of the build directory that compiled it.
 const BASE: &str = "base";
+/// rawr-field's directory in rawr's sources.
+const FIELD: &str = "field";
 
 /// The build directory of one base key, with what a build there writes.
 pub(super) struct Build {
@@ -39,6 +43,13 @@ pub(super) struct Build {
     source: Source,
     wrapper: String,
     lock: Vec<u8>,
+    /// The flags every unit compiles with: a runner's floor's, so the
+    /// runner's rawr-field is the runtime's (D1195.1).
+    flags: Vec<String>,
+    /// The path rawr-field compiles from, which a runner patches it in at.
+    field: PathBuf,
+    /// The opt-level setting the runtime compiles at.
+    level: toml_edit::Item,
 }
 
 /// Where a build reads rawr's sources.
@@ -65,7 +76,7 @@ impl Build {
     }
 
     /// [`Build::plan`] with its build directories in `builds`.
-    fn plan_in(
+    pub(super) fn plan_in(
         builds: &Path,
         root: &Path,
         dependency: &dyn toml_edit::TableLike,
@@ -90,6 +101,13 @@ impl Build {
             source,
         })?;
         let checkout = *host == [0; 32];
+        // A runner on a floor compiles every unit with its flags, and
+        // rawr-field is one crate between the two only if both compile it
+        // with them (D1195.1).
+        let flags =
+            crate::runner::build::floor::Floor::new(toolchain, crate::cargo::toolchain::HOST)
+                .map(|floor| floor.flags().to_vec())
+                .unwrap_or_default();
         let mut key = Sha256::new();
         for part in [
             DOMAIN,
@@ -103,6 +121,7 @@ impl Build {
             // The manifest with no path: the build directory names its own.
             super::wrapper_manifest(Path::new(""), dependency, &level).as_bytes(),
             &profile,
+            flags.join("\u{1f}").as_bytes(),
         ] {
             key.update((part.len() as u64).to_le_bytes());
             key.update(part);
@@ -129,10 +148,13 @@ impl Build {
         };
         Ok(Self {
             wrapper: super::wrapper_manifest(&compiled, dependency, &level),
+            field: compiled.join(FIELD),
             directory,
             key,
             source,
             lock,
+            flags,
+            level,
         })
     }
 
@@ -278,8 +300,8 @@ impl Build {
             .current_dir(package)
             .env_clear()
             .envs(environment.entries().filter(|(key, _)| !overrides(key)))
-            // An empty value overrides every other source of rustflags.
-            .env("CARGO_ENCODED_RUSTFLAGS", "")
+            // This value overrides every other source of rustflags.
+            .env("CARGO_ENCODED_RUSTFLAGS", self.flags.join("\u{1f}"))
             .env("RUSTC", &toolchain.rustc)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -354,6 +376,16 @@ impl Build {
     /// This build's directory.
     pub(super) fn directory(&self) -> &Path {
         &self.directory
+    }
+
+    /// The path this build compiles rawr-field from.
+    pub(super) fn field(&self) -> &Path {
+        &self.field
+    }
+
+    /// The opt-level setting this build compiles at.
+    pub(super) fn level(&self) -> &toml_edit::Item {
+        &self.level
     }
 }
 

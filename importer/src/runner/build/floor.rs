@@ -49,7 +49,7 @@ const ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
 
 /// How a runner on a floor builds: the flags every image takes, and the
 /// compiler they are for.
-pub(super) struct Floor {
+pub(crate) struct Floor {
     flags: Vec<String>,
     /// `rustc -vV`.
     version: String,
@@ -68,7 +68,7 @@ pub(super) fn applies(target: &str) -> bool {
 impl Floor {
     /// The floor of a runner `toolchain` builds for `target`, when it
     /// [`applies`].
-    pub(super) fn new(toolchain: &crate::runner::runtime::Toolchain, target: &str) -> Option<Self> {
+    pub(crate) fn new(toolchain: &crate::runner::runtime::Toolchain, target: &str) -> Option<Self> {
         if !applies(target) {
             return None;
         }
@@ -293,6 +293,14 @@ impl Floor {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect()
+    }
+
+    /// The flags every unit of the build takes after the project's own.
+    /// rawr's shared runtime compiles with them too, so a crate both
+    /// compile from one source, rawr-field, is one crate (D1195.1):
+    /// `-C prefer-dynamic` enters a crate's hash.
+    pub(crate) fn flags(&self) -> &[String] {
+        &self.flags
     }
 
     /// `rustc --print cfg` under the floor's flags. Empty when it fails, as
