@@ -6742,7 +6742,9 @@
     {"issue":2771,"title":"Give a type the same `TypeId` key and real id from both forms, generic instances included","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2772,"title":"Refill markers from a piece on desktop and check exported ids at admission (D1191.3, D1191.7)","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2773,"title":"Give a marker, not a piece, to a save's `TypeId::of` at a generic instance the running build lacks","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2774,"title":"Reach a generic crate struct's private fields from source, at each instance a save touches","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2774,"title":"Reach a generic crate struct's private fields from source, at each instance a save touches","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2775,"title":"Bind a generic crate type's private-field accessors at the runner's class instance","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2776,"title":"The first start after a canonical format change fails: tables don't answer the demand","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8514,7 +8516,7 @@
           "id": "check-after-install-0-5",
           "name": "Check after an install",
           "start": 80,
-          "size": 1,
+          "size": 0.9,
           "state": "done",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8541,7 +8543,7 @@
           "id": "check-after-install",
           "name": "Check after an install",
           "start": 80,
-          "size": 0.6,
+          "size": 0.7,
           "state": "now",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8554,7 +8556,9 @@
             {"number":2765,"title":"Downcast from source a `Box<dyn Any>` whose content native code made","state":"open"},
             {"number":2772,"title":"Refill markers from a piece on desktop and check exported ids at admission (D1191.3, D1191.7)","state":"open"},
             {"number":2773,"title":"Give a marker, not a piece, to a save's `TypeId::of` at a generic instance the running build lacks","state":"open"},
-            {"number":2774,"title":"Reach a generic crate struct's private fields from source, at each instance a save touches","state":"open"}
+            {"number":2774,"title":"Reach a generic crate struct's private fields from source, at each instance a save touches","state":"open"},
+            {"number":2775,"title":"Bind a generic crate type's private-field accessors at the runner's class instance","state":"open"},
+            {"number":2776,"title":"The first start after a canonical format change fails: tables don't answer the demand","state":"open"}
           ],
           "milestone": "0.6"
         },
