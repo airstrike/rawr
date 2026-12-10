@@ -731,7 +731,7 @@ impl Plan {
             rawr_import_model::parallel::workers(),
             &entries,
             crate::input::bindings::Observed::default,
-            |observed, entry| Ok::<_, ()>(self.check_shared(entry, current, observed)),
+            |observed, entry| Ok::<_, ()>(self.check_shared(entry, current, observed, None)),
         );
         let checked = checked.map_err(|()| Unreplayed::Unanswered)?;
         let changed = checked
@@ -765,10 +765,33 @@ impl Plan {
             .map(|output| (output.semantic_key(), output))
             .collect::<BTreeMap<_, _>>();
         let kept: &replayed::Tables = tables;
-        let replayed = rawr_import_model::parallel::map(&held, |(index, held)| {
+        let mut replayed = rawr_import_model::parallel::map(&held, |(index, held)| {
             Some(self.replay_shared(*index, held, &artifacts, metadata, kept))
         })
         .ok_or(Unreplayed::Unanswered)?;
+        // A probe grows a table beside the settled one it read, and stages
+        // the grown copy: the settled one keeps what it held until the
+        // start settles. A crate whose settled table lacks a unit replays
+        // from the staged one when its inputs hold too (#2776).
+        let mut observed = crate::input::bindings::Observed::default();
+        for ((index, held), replay) in held.iter_mut().zip(&mut replayed) {
+            if replay.0.is_some() {
+                continue;
+            }
+            let Checked::Held(staged) = self.check_shared(
+                held.entry,
+                current,
+                &mut observed,
+                Some(held.bindings.as_path()),
+            ) else {
+                continue;
+            };
+            let again = self.replay_shared(*index, &staged, &artifacts, metadata, kept);
+            if again.0.is_some() {
+                *held = staged;
+                *replay = again;
+            }
+        }
         // A table replayed is kept even when another crate's is not: the
         // probe run again grows only the tables that lack a unit.
         for ((_, held), (replay, fresh)) in held.iter().zip(&replayed) {
@@ -873,21 +896,27 @@ impl Plan {
     /// the staged one this project made under its own (#1754). Only the
     /// entries' metadata is read, and their tables' files looked at: one
     /// whose table is gone, or is not the copy it names, holds nothing.
+    /// With `past`, only the entries after the one in that directory are
+    /// looked at: the staged one, after a settled one whose table lacks a
+    /// unit.
     fn check_shared<'plan>(
         &'plan self,
         entry: &'plan Entry<Prepared>,
         current: &crate::input::bindings::Current,
         observed: &mut crate::input::bindings::Observed,
+        past: Option<&Path>,
     ) -> Checked<'plan> {
         let Some(shared) = self.sharing.keys.get(&entry.unit_correlation) else {
             return Checked::Missing;
         };
         let mut recorded = false;
         let mut unread = false;
-        for bindings in [self.sharing.directory(shared), self.sharing.staged.as_ref()]
-            .into_iter()
-            .flatten()
-        {
+        let locations = [self.sharing.directory(shared), self.sharing.staged.as_ref()];
+        let mut locations = locations.into_iter().flatten();
+        if let Some(past) = past {
+            locations.find(|bindings| *bindings == past);
+        }
+        for bindings in locations {
             let Some(opened) = crate::bindings::open(bindings, &shared.key) else {
                 continue;
             };
