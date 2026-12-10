@@ -1277,7 +1277,13 @@ impl Evaluation {
                     return Err(node::Error::State(SHARED));
                 }
                 Err(unreplayed) => match unreplayed.narrowed() {
-                    Some(crates) if narrowing::first(self.cached.context.rawr(), crates) => {
+                    Some(crates)
+                        if narrowing::first(
+                            self.cached.context.rawr(),
+                            &self.request.demand,
+                            crates,
+                        ) =>
+                    {
                         narrowed = Some(Box::<[Box<str>]>::from(crates));
                     }
                     // A probe of every crate, and why, for a verbose run.
@@ -1528,25 +1534,58 @@ mod narrowing {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
+    use sha2::{Digest as _, Sha256};
+
     /// Whether this is the first narrowed probe of the crates `missing`
-    /// names for the project whose Rawr directory is `rawr`. One whose
-    /// tables still don't answer starts the run again, and that run probes
-    /// every crate.
-    pub(super) fn first(rawr: &Path, missing: &[Box<str>]) -> bool {
+    /// names for `demand` in the project whose Rawr directory is `rawr`.
+    /// One whose tables still don't answer starts the run again, and that
+    /// run probes every crate. A later demand that needs the same crates
+    /// probes them alone again: its tables lack other units.
+    pub(super) fn first(
+        rawr: &Path,
+        demand: &[crate::cargo::DemandPath],
+        missing: &[Box<str>],
+    ) -> bool {
         static TRIED: Mutex<BTreeSet<Probe>> = Mutex::new(BTreeSet::new());
+        let Ok(encoded) = serde_json::to_vec(demand) else {
+            return false;
+        };
         TRIED.lock().is_ok_and(|mut tried| {
             tried.insert(Probe {
                 rawr: rawr.to_path_buf(),
+                demand: Sha256::digest(&encoded).into(),
                 missing: missing.into(),
             })
         })
     }
 
-    /// One narrowed probe: the project and the crates it extracted.
+    /// One narrowed probe: the project, the demand it was for and the
+    /// crates it extracted.
     #[derive(Eq, Ord, PartialEq, PartialOrd)]
     struct Probe {
         rawr: PathBuf,
+        demand: [u8; 32],
         missing: Box<[Box<str>]>,
+    }
+
+    #[cfg(test)]
+    mod tests {
+        /// The same crates narrowed for another demand are probed alone
+        /// again; for the same demand, once.
+        #[test]
+        fn a_later_demand_of_the_same_crates_is_narrowed_again() {
+            let rawr = std::env::temp_dir().join(format!("rawr-narrowing-{}", std::process::id()));
+            let crates = [Box::<str>::from("iced_core")];
+            let path = |path: &str| crate::cargo::DemandPath {
+                path: path.split("::").map(Box::from).collect(),
+                level: rawr_import_model::crate_demand::Level::Selected,
+            };
+            let one = [path("iced::widget::button")];
+            let other = [path("iced::widget::text")];
+            assert!(super::first(&rawr, &one, &crates));
+            assert!(!super::first(&rawr, &one, &crates));
+            assert!(super::first(&rawr, &other, &crates));
+        }
     }
 }
 
