@@ -307,7 +307,7 @@ mod tests {
         let said = super::took_effect(&json!({ "event": "swapped" }), &mut saved)
             .expect("a swap is the save taking effect");
         assert!(said.starts_with("rawr: reloaded in "), "{said}");
-        assert!(said.ends_with(" s"), "{said}");
+        assert!(said.ends_with('s') && !said.ends_with(" s"), "{said}");
         let again = super::took_effect(&json!({ "event": "swapped" }), &mut saved);
         assert_eq!(again, None, "each save is said once");
         let mut failed = Some(Instant::now());
