@@ -1339,6 +1339,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.finish_formats()?;
+        self.finish_downcasts()?;
         for (placeholder, text) in std::mem::take(&mut self.settled_parses) {
             self.write_over(&placeholder, &text);
         }

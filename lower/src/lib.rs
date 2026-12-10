@@ -803,6 +803,9 @@ struct Parser<'a> {
     /// The `text.into()` calls, whose target `Err(..)` may box as `dyn
     /// Error` (`error_object.rs`) and the use site gives.
     text_into: Vec<TextInto>,
+    /// The downcasts written without their type, whose keys inference
+    /// settles (`any_object.rs`).
+    pending_downcasts: Vec<any_object::PendingDowncast>,
     /// Where each `Err(error)` starts, with its error's span: a `Result<_,
     /// Box<dyn Error>>` expected of it is a `Box<dyn Error>` expected of
     /// the error.
@@ -1422,6 +1425,7 @@ impl<'a> Parser<'a> {
             settled_parses: Vec::new(),
             parse_count: 0,
             text_into: Vec::new(),
+            pending_downcasts: Vec::new(),
             err_payloads: BTreeMap::new(),
             some_payloads: BTreeMap::new(),
             generics: BTreeMap::new(),

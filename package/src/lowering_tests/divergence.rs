@@ -7173,6 +7173,33 @@ main();
 }
 
 #[test]
+fn dyn_any_downcast_mut_changes_the_boxed_value() {
+    // `downcast_mut` lends the boxed value, which a change through it
+    // changes in the box. Written without its type, as iced's
+    // `tree::State::downcast_mut` writes it, the type is the one its use
+    // gives (#2761).
+    let output = printed(
+        r#"
+use std::any::Any;
+struct Counter { n: i64 }
+fn counter(state: &mut Box<dyn Any>) -> &mut Counter {
+    state.downcast_mut().expect("Downcast widget state")
+}
+fn main() {
+    let mut state: Box<dyn Any> = Box::new(Counter { n: 1 });
+    let lent = counter(&mut state);
+    lent.n += 1;
+    let again = state.downcast_mut::<Counter>().unwrap();
+    again.n *= 10;
+    println!("{} {}", state.downcast_ref::<Counter>().unwrap().n, state.downcast_mut::<i32>().is_none());
+}
+main();
+"#,
+    );
+    assert_eq!(output, "20 true\n");
+}
+
+#[test]
 fn std_env_var_and_exit_code_run() {
     // A program without the environment reads no variable, as `env!` has
     // none: `VarError::NotPresent`, which boxes as a `dyn Error` (#645).
