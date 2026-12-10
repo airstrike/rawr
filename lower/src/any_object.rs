@@ -7,7 +7,7 @@
 //! (`error_object.rs`). A crate's `Box<dyn Any>` crosses as the same
 //! object (`std_value::any`).
 
-use super::type_id::{Unkeyed, KEY_WIDTH};
+use super::type_id::{Unkeyed, KEY_WIDTH, NAMED_WIDTH};
 use super::{error_object, invariant, origin, span, Models, ParsedExpr, Parser, PreludeOp, Ty};
 use rawr_resolve::Error;
 use rawr_runtime::func::FnCallArgs;
@@ -238,13 +238,16 @@ impl Parser<'_> {
                     reference: pending.span,
                 });
             }
-            // The id by the key alone: the type's first read, where the
-            // floor exports its real id, is where the value was made.
-            let key = self.type_key(&target, Unkeyed::ByName);
-            let id = self.prelude_op(
-                PreludeOp::TypeIdOf,
-                [format!("{key:?}").into(), "\"\"".into(), "()".into()],
-            );
+            // The id with the real one the floor exports for the type, as
+            // a downcast written with its type reads it: a first read here
+            // fixes no marker where a real id exists (D1191.2).
+            let id = self.type_id_of(&target, Unkeyed::ByName, pending.span)?;
+            if id.as_str().len() > pending.placeholder.len() {
+                return Err(Error::NotYet {
+                    path: "a downcast without its type at a type this long".into(),
+                    reference: pending.span,
+                });
+            }
             self.write_over(&pending.placeholder, id.as_str());
         }
         Ok(())
@@ -260,10 +263,11 @@ pub(super) struct PendingDowncast {
 }
 
 /// The placeholder of the pending downcast numbered `index`, with room for
-/// the call of its id by any key ([`KEY_WIDTH`]).
+/// the call of its id by any key ([`KEY_WIDTH`]) with the type's name and
+/// the call of the floor's export of its real id ([`NAMED_WIDTH`]).
 fn downcast_key_placeholder(index: usize) -> String {
     let head = format!("__rawr_downcast_key_{index:010}");
-    format!("{head:_<width$}", width = KEY_WIDTH + 96)
+    format!("{head:_<width$}", width = KEY_WIDTH + NAMED_WIDTH + 192)
 }
 
 impl Parser<'_> {

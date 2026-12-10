@@ -26,6 +26,10 @@ pub(super) const SOURCE_CRATE: &str = "__rawr_source_";
 /// digest ([`Parser::type_key`]).
 pub(super) const KEY_WIDTH: usize = 96;
 
+/// The longest name of a type an id's read is written with, for the
+/// message of a read that has no id; a longer one is cut there.
+pub(super) const NAMED_WIDTH: usize = 96;
+
 /// What a type rawr can't key, as a parameter of a generic body lowered
 /// once (#2766), is in the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,7 +178,10 @@ impl Parser<'_> {
         call: Span,
     ) -> Result<origin::Fragment, Error> {
         let key = self.type_key(ty, unkeyed);
-        let name = ty.name(&self.models);
+        let mut name = ty.name(&self.models).to_string();
+        if let Some((cut, _)) = name.char_indices().nth(NAMED_WIDTH) {
+            name.truncate(cut);
+        }
         #[cfg(feature = "rust-import")]
         let real = self.real_id(ty, call)?;
         #[cfg(not(feature = "rust-import"))]
