@@ -6748,7 +6748,8 @@
     {"issue":2775,"title":"Bind a generic crate type's private-field accessors at the runner's class instance","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2776,"title":"The first start after a canonical format change fails: tables don't answer the demand","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2777,"title":"Lend a generic crate struct's private field `&mut` to a body run from source","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2778,"title":"Hold a generic type at the runner's class only with members rawr can write there","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2778,"title":"Hold a generic type at the runner's class only with members rawr can write there","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2779,"title":"it::support's cross-package capture test fails: a primitive impl keeps its associated type","state":"open","category":"Importer"}
   ],
   "groups": [
     {
@@ -8564,7 +8565,8 @@
             {"number":2773,"title":"Give a marker, not a piece, to a save's `TypeId::of` at a generic instance the running build lacks","state":"open"},
             {"number":2774,"title":"Reach a generic crate struct's private fields from source, at each instance a save touches","state":"open"},
             {"number":2777,"title":"Lend a generic crate struct's private field `&mut` to a body run from source","state":"open"},
-            {"number":2778,"title":"Hold a generic type at the runner's class only with members rawr can write there","state":"open"}
+            {"number":2778,"title":"Hold a generic type at the runner's class only with members rawr can write there","state":"open"},
+            {"number":2779,"title":"it::support's cross-package capture test fails: a primitive impl keeps its associated type","state":"open"}
           ],
           "milestone": "0.6"
         },
