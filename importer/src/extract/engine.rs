@@ -786,6 +786,9 @@ pub(crate) struct Extracted {
     /// The crates it reached, sysroot and external, in order.
     pub(crate) crates: BTreeSet<Crate>,
     inventory: Option<model::Inventory>,
+    /// The definitions whose own crate's trait impls it read whole, at
+    /// either level, sorted (`model::Body::implemented`).
+    implemented: Vec<Id>,
 }
 
 impl Extracted {
@@ -803,6 +806,7 @@ impl Extracted {
             scalar_predicate_proofs: self.scalar_predicate_proofs.iter().collect(),
             index: &self.index,
             inventory: self.inventory.as_ref(),
+            implemented: &self.implemented,
         })
         .map(|body| super::sidecar::intern(&body))
         .map_err(|error| format!("failed to encode compiler sidecar: {error}"))
@@ -1030,6 +1034,19 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 self.only_names = None;
             }
         }
+        // A definition whose impl tables a unit read, at `Selected` or the
+        // middle level, has every trait impl of its own crate that names it
+        // among the implementations (D1190).
+        let mut implemented = self
+            .definitions
+            .iter()
+            .filter(|(key, _)| {
+                self.implemented.contains(&key.hash) || self.headed.contains(&key.hash)
+            })
+            .map(|(_, defined)| defined.id.clone())
+            .collect::<Vec<_>>();
+        implemented.sort_unstable();
+        implemented.dedup();
         let mut definitions = std::mem::take(&mut self.definitions)
             .into_values()
             .collect::<Vec<_>>();
@@ -1056,6 +1073,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
             index,
             crates: std::mem::take(&mut self.crates),
             inventory: self.inventory,
+            implemented,
         })
     }
 

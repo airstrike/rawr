@@ -151,7 +151,10 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // the importer's `src/cargo/toolchain.rs` and `src/extract.rs` (`PROTOCOL`)
 // hold the same number and move with it. Schema 122 writes each elaborated supertrait of a crate's
 // trait by its crate and definition path, whichever crate extracts it.
-const PROTOCOL_SCHEMA: u32 = 124;
+// Schema 125 lists beside a body's implementations each definition whose
+// impl tables a unit read, so its own crate's trait impls are all there
+// (D1190).
+const PROTOCOL_SCHEMA: u32 = 125;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,

@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 356;
+const CLASSIFIER_VERSION: u32 = 357;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -10001,7 +10001,12 @@ impl<'graph> Context<'graph> {
             }
             model::Kind::Struct { fields, generics } => self
                 .structure(definition_index, fields, generics, None)
-                .map(|plan| Representability::Struct(plan.with_inherent(definition.inherent()))),
+                .map(|plan| {
+                    Representability::Struct(
+                        plan.with_inherent(definition.inherent())
+                            .with_implemented(self.implemented(definition)),
+                    )
+                }),
             model::Kind::Enum {
                 variants,
                 non_exhaustive,
@@ -10011,7 +10016,8 @@ impl<'graph> Context<'graph> {
                 .map(|plan| {
                     Representability::Enum(
                         plan.with_non_exhaustive(*non_exhaustive)
-                            .with_inherent(definition.inherent()),
+                            .with_inherent(definition.inherent())
+                            .with_implemented(self.implemented(definition)),
                     )
                 }),
             model::Kind::Const { ty, value } => {
@@ -15924,6 +15930,36 @@ impl<'graph> Context<'graph> {
         })
     }
 
+    /// The traits `definition`'s own crate implements for it, or for a
+    /// reference to it, at any arguments, by each trait's definition
+    /// identity: `None` unless every such impl is in the graph (D1190).
+    fn implemented(
+        &self,
+        definition: &model::Definition,
+    ) -> Option<representability::implemented::Implemented> {
+        if !definition.implementations_read() {
+            return None;
+        }
+        let traits = self
+            .graph
+            .relevant_implementations(definition.id())
+            .filter(|implementation| implementation.polarity() == model::Polarity::Positive)
+            .filter(|implementation| {
+                matches!(
+                    referent(implementation.self_type()),
+                    model::Type::Definition { id, .. } if id == definition.id()
+                )
+            })
+            .filter_map(|implementation| match implementation.trait_ref() {
+                model::Trait::Trait { id, .. } => {
+                    Some(*rawr_import_vocabulary::surface::identity::of(id).as_bytes())
+                }
+                model::Trait::Inherent => None,
+            })
+            .collect();
+        Some(representability::implemented::Implemented::new(traits))
+    }
+
     /// Whether the crate implements the `core` trait `name` for the
     /// definition with any arguments, as `impl<Tz> Debug for DateTime<Tz>`
     /// does. Bounds on the arguments are not read: `cargo check` holds the
@@ -15954,6 +15990,14 @@ impl<'graph> Context<'graph> {
                 core_trait && any_arguments(implementation.self_type(), definition.id())
             })
     }
+}
+
+/// The type `ty` refers to through any number of references.
+fn referent(mut ty: &model::Type) -> &model::Type {
+    while let model::Type::Reference { ty: inner, .. } = ty {
+        ty = inner;
+    }
+    ty
 }
 
 /// Whether every definition `ty` names is the target of an import.

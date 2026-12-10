@@ -46,6 +46,11 @@ pub struct Plan {
     /// though no level read an item of one (D1127.2).
     #[serde(default, skip_serializing_if = "crate::written::empty")]
     inherent: Vec<Box<str>>,
+    /// The traits its own crate implements for it, when the crate's impls
+    /// that name it were read whole; `None` when they may not all have
+    /// been (D1190).
+    #[serde(default, skip_serializing_if = "crate::written::none")]
+    implemented: Option<super::implemented::Implemented>,
     /// The crate implements `Iterator` for the type: a `for` loop walks it
     /// by its `next` (D558 slice 2).
     #[serde(default, skip_serializing_if = "crate::written::unset")]
@@ -164,6 +169,7 @@ impl Plan {
             covariant: false,
             given: Vec::new(),
             inherent: Vec::new(),
+            implemented: None,
             iterator: false,
             future: None,
             partial_ord: false,
@@ -300,6 +306,24 @@ impl Plan {
     #[must_use]
     pub fn inherent(&self) -> &[Box<str>] {
         &self.inherent
+    }
+
+    /// The plan, with the traits its type's own crate implements for it,
+    /// when its impls were read whole.
+    #[must_use]
+    pub fn with_implemented(
+        mut self,
+        implemented: Option<super::implemented::Implemented>,
+    ) -> Self {
+        self.implemented = implemented;
+        self
+    }
+
+    /// The traits the type's own crate implements for it, or `None` when
+    /// its crate's impls of it may not all have been read (D1190).
+    #[must_use]
+    pub const fn implemented(&self) -> Option<&super::implemented::Implemented> {
+        self.implemented.as_ref()
     }
 
     /// The plan, with the positions of the type parameters a field's boxed

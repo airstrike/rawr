@@ -87,6 +87,11 @@ pub struct Definition {
     /// a level that read none of them still knows (D1127.2).
     #[serde(default, skip_serializing_if = "crate::written::empty")]
     inherent: Box<[Box<str>]>,
+    /// A struct or enum whose own crate's trait impls that name it are all
+    /// among the graph's implementations, so a trait none of them
+    /// implements for it has no impl for it in its crate (D1190).
+    #[serde(default, skip_serializing_if = "crate::written::unset")]
+    implementations_read: bool,
 }
 
 /// A complete normal Rust definition shape.
@@ -1382,6 +1387,7 @@ impl Definition {
             && self.span.same_place(&other.span)
             && self.origin.same_place(&other.origin)
             && self.inherent == other.inherent
+            && self.implementations_read == other.implementations_read
     }
 
     pub fn new(
@@ -1402,6 +1408,7 @@ impl Definition {
             span,
             origin,
             inherent: Box::default(),
+            implementations_read: false,
         }
     }
 
@@ -1417,6 +1424,22 @@ impl Definition {
     /// read.
     pub fn inherent(&self) -> &[Box<str>] {
         &self.inherent
+    }
+
+    /// This definition, whose own crate's trait impls that name it are all
+    /// among the graph's implementations.
+    #[must_use]
+    pub fn with_implementations_read(mut self) -> Self {
+        self.implementations_read = true;
+        self
+    }
+
+    /// Whether every trait impl of the definition's own crate that names it
+    /// is among the graph's implementations, so one the graph lacks is no
+    /// impl of its crate's (D1190).
+    #[must_use]
+    pub const fn implementations_read(&self) -> bool {
+        self.implementations_read
     }
 
     /// The canonical rustc definition identity.

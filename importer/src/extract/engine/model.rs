@@ -199,6 +199,11 @@ pub(crate) struct Body<'body> {
     pub(crate) index: &'body [Box<RawValue>],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) inventory: Option<&'body Inventory>,
+    /// The nominal definitions whose impl tables a unit read, so every
+    /// trait impl of their own crate that names them is among
+    /// `implementations` (D1190).
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub(crate) implemented: &'body [Id],
 }
 
 /// A completed intrinsic traversal, separate from demand-selected tables.

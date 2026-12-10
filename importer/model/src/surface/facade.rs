@@ -19,7 +19,7 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-pub const SCHEMA: u32 = 99;
+pub const SCHEMA: u32 = 100;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -793,6 +793,10 @@ struct TypeBody {
     /// a trait's item of the name (D1127.2).
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     inherent: Box<[Box<str>]>,
+    /// The traits the type's own crate implements for it, when its impls
+    /// that name it were read whole (`implemented::Implemented`, D1190).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    implemented: Option<representability::implemented::Implemented>,
     shape: Shape,
 }
 
@@ -1689,6 +1693,7 @@ impl Plan {
                                 layout: None,
                                 dropped: 0,
                                 inherent: Box::default(),
+                                implemented: None,
                                 shape: Shape::Struct {
                                     form: Form::Record,
                                     constructor: None,
@@ -2090,6 +2095,7 @@ pub(crate) fn iced_semantic_fixture() -> Box<[u8]> {
                 layout: None,
                 dropped: 0,
                 inherent: Box::default(),
+                implemented: None,
                 shape: Shape::Struct {
                     form: Form::Unit,
                     constructor: None,
@@ -2181,6 +2187,7 @@ pub(crate) fn iced_text_module_fixture(bytes: &[u8]) -> Box<[u8]> {
                     layout: None,
                     dropped: 0,
                     inherent: Box::default(),
+                    implemented: None,
                     shape: Shape::Struct {
                         form: Form::Unit,
                         constructor: None,
@@ -2238,6 +2245,7 @@ pub(crate) fn iced_projection_fixture() -> Box<[u8]> {
             layout: None,
             dropped: 0,
             inherent: Box::default(),
+            implemented: None,
             shape: Shape::Struct {
                 form: Form::Unit,
                 constructor: None,
@@ -2405,6 +2413,7 @@ fn runner_fixture(foreign: bool) -> Box<[u8]> {
                     layout: None,
                     dropped: 0,
                     inherent: Box::default(),
+                    implemented: None,
                     shape: Shape::Struct {
                         form: Form::Unit,
                         constructible: constructor.is_some(),
@@ -3522,6 +3531,11 @@ impl TypeDefinition {
     pub fn inherent(&self) -> impl ExactSizeIterator<Item = &str> {
         self.body.inherent.iter().map(AsRef::as_ref)
     }
+    /// Return the traits the type's own crate implements for it, or `None`
+    /// when its crate's impls of it may not all have been read (D1190).
+    pub fn implemented(&self) -> Option<&representability::implemented::Implemented> {
+        self.body.implemented.as_ref()
+    }
     /// Return whether the native type is covariant in each of its
     /// lifetimes.
     pub fn covariant(&self) -> bool {
@@ -3974,6 +3988,11 @@ fn written_type_definition(
         Representability::Enum(plan) => plan.inherent(),
         _ => &[],
     };
+    let implemented = match outcome.representability() {
+        Representability::Struct(plan) => plan.implemented().cloned(),
+        Representability::Enum(plan) => plan.implemented().cloned(),
+        _ => None,
+    };
     let inherent = {
         let mut copied = Vec::new();
         copied
@@ -4092,6 +4111,7 @@ fn written_type_definition(
             layout,
             dropped,
             inherent,
+            implemented,
             shape,
         },
     )))
@@ -5044,6 +5064,39 @@ mod resolution_tests {
         assert_eq!(resolution.through(0), [([2; 32], 1)]);
         assert!(facade.type_aliases[0].declared(&set(&[2])));
         assert!(!facade.type_aliases[0].declared(&set(&[])));
+    }
+}
+
+#[cfg(test)]
+mod implemented_tests {
+    /// A type whose own crate's impls were read whole lists in its facade
+    /// type the traits its crate implements for it (D1190).
+    #[test]
+    fn a_type_read_whole_lists_the_traits_its_crate_implements() {
+        let (graph, _, shape) = crate::test_fixture::implemented_traits();
+        let contract = graph
+            .classify(
+                &crate::classify::Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
+            .expect("the fixture classifies");
+        let outcome = contract
+            .outcomes()
+            .find(|outcome| {
+                matches!(
+                    outcome.representability(),
+                    super::Representability::Struct(_)
+                )
+            })
+            .expect("the fixture's struct is classified");
+        let ty = super::type_definition("S0", outcome)
+            .expect("the struct's facade type is written")
+            .expect("the struct declares a facade type");
+        let implemented = ty.implemented().expect("the type's impls were read whole");
+        assert_eq!(
+            implemented.traits(),
+            [*rawr_import_vocabulary::surface::identity::of(&shape).as_bytes()]
+        );
     }
 }
 

@@ -3795,6 +3795,11 @@ impl Candidate {
         let mut invocations = Vec::new();
         let mut index = Vec::new();
         let mut edge_count = 0_usize;
+        // The definitions a fragment read every own-crate trait impl of, and
+        // those an impl the extractor can't model names, whose impls the
+        // graph then lacks one of (D1190).
+        let mut implemented = BTreeSet::new();
+        let mut incomplete = BTreeSet::new();
         for read in reads {
             let fragment::Read {
                 index: read_index,
@@ -3803,9 +3808,14 @@ impl Candidate {
                 reached,
                 implementations: read_implementations,
                 proofs,
+                implemented: read_implemented,
                 edges,
                 failure,
             } = read;
+            for id in read_implemented {
+                allocation.items(1)?;
+                implemented.insert(id);
+            }
             index.extend(read_index);
             let Some(fragment::Invocation {
                 invocation,
@@ -3914,8 +3924,12 @@ impl Candidate {
                         allocation.reserve(&mut implementations, 1)?;
                         implementations.push(implementation);
                     }
-                    fragment::Implementation::Unmodeled(id) => {
+                    fragment::Implementation::Unmodeled { id, relevance } => {
                         unmodeled.insert(id);
+                        for id in relevance {
+                            allocation.items(1)?;
+                            incomplete.insert(id);
+                        }
                     }
                 }
             }
@@ -3930,7 +3944,16 @@ impl Candidate {
         }
         let definitions: BTreeMap<_, _> = definitions
             .into_iter()
-            .map(|(id, sourced)| (id, sourced.value))
+            .map(|(id, sourced)| {
+                let read = implemented.contains(&id) && !incomplete.contains(&id);
+                let definition = match sourced.value.kind() {
+                    model::Kind::Struct { .. } | model::Kind::Enum { .. } if read => {
+                        sourced.value.with_implementations_read()
+                    }
+                    _ => sourced.value,
+                };
+                (id, definition)
+            })
             .collect();
         let rejected: BTreeMap<_, _> = rejected
             .into_iter()

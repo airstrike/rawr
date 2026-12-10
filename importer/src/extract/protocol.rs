@@ -58,6 +58,9 @@ pub(crate) struct Fragment {
     pub(crate) scalar_predicate_proofs: Vec<ScalarPredicateProof>,
     /// The selected crate's name index, published for demanded units.
     pub(crate) index: Vec<rawr_import_vocabulary::api::ledger::Name>,
+    /// The nominal definitions whose own crate's trait impls naming them
+    /// are all among `implementations` (D1190).
+    pub(crate) implemented: Vec<Id>,
 }
 
 /// A fragment as written: its body's ids lead its body's fields, which name
@@ -77,6 +80,8 @@ struct Written {
     scalar_predicate_proofs: Vec<ScalarPredicateProof>,
     #[serde(default)]
     index: Vec<rawr_import_vocabulary::api::ledger::Name>,
+    #[serde(default)]
+    implemented: Vec<Id>,
 }
 
 impl From<Written> for Fragment {
@@ -91,6 +96,7 @@ impl From<Written> for Fragment {
             implementations: written.implementations,
             scalar_predicate_proofs: written.scalar_predicate_proofs,
             index: written.index,
+            implemented: written.implemented,
         }
     }
 }
@@ -1103,6 +1109,8 @@ pub(crate) fn decode_handshakes(bytes: &[u8]) -> Result<Document> {
         scalar_predicate_proofs: IgnoredAny,
         #[serde(default)]
         index: IgnoredAny,
+        #[serde(default)]
+        implemented: IgnoredAny,
     }
     let shell: Shell = super::sidecar::read(bytes).map_err(|error| Error::Extraction {
         code: "sidecar-schema",
@@ -1126,6 +1134,7 @@ pub(crate) fn decode_handshakes(bytes: &[u8]) -> Result<Document> {
             implementations: Vec::new(),
             scalar_predicate_proofs: Vec::new(),
             index: Vec::new(),
+            implemented: Vec::new(),
         })
         .collect();
     Ok(Document {

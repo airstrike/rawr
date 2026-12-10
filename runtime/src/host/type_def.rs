@@ -13,6 +13,7 @@ pub type ImportedSelector = rawr_identity::Selector;
 /// Uninhabited symbolic selector when Rust import support is disabled.
 pub enum ImportedSelector {}
 
+pub mod implemented;
 pub mod import;
 pub mod layout;
 pub mod native;
@@ -148,6 +149,10 @@ struct Generics {
     /// check knows though no level read an item of one (D1127.2).
     #[cfg_attr(feature = "rust-import", serde(default))]
     inherent: Box<[ImmutableString]>,
+    /// The traits a crate type's own crate implements for it, when its
+    /// crate's impls that name it were read whole (D1190).
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    implemented: Option<implemented::Implemented>,
 }
 
 /// An associated type an opaque type binds: its trait's definition
@@ -368,6 +373,14 @@ impl Definition {
                         .inherent
                         .len()
                         .checked_mul(std::mem::size_of::<ImmutableString>())?,
+                )?
+                .checked_add(
+                    generics
+                        .implemented
+                        .as_ref()
+                        .map_or(Some(0), |implemented| {
+                            implemented.traits().len().checked_mul(32)
+                        })?,
                 )?,
         };
         std::mem::size_of::<Self>()
@@ -542,6 +555,7 @@ impl Definition {
                     future: None,
                     dropped: 0,
                     inherent: Box::default(),
+                    implemented: None,
                 })
             }),
         })
@@ -660,6 +674,27 @@ impl Definition {
             .is_ok()
     }
 
+    /// The type, with the traits its own crate implements for it, when its
+    /// crate's impls that name it were read whole.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub fn with_implemented(mut self, implemented: Option<implemented::Implemented>) -> Self {
+        if implemented.is_some() {
+            self.generics.get_or_insert_default().implemented = implemented;
+        }
+        self
+    }
+
+    /// The traits the crate type's own crate implements for it, or `None`
+    /// when its crate's impls of it may not all have been read, so no trait
+    /// is proven unimplemented by it (D1190).
+    #[must_use]
+    pub fn implemented(&self) -> Option<&implemented::Implemented> {
+        self.generics
+            .as_ref()
+            .and_then(|generics| generics.implemented.as_ref())
+    }
+
     /// The names of the crate type's public inherent items, sorted.
     fn inherent_names(&self) -> &[ImmutableString] {
         self.generics
@@ -770,6 +805,7 @@ impl Definition {
             && self.defaults() == other.defaults()
             && self.dropped() == other.dropped()
             && self.inherent_names() == other.inherent_names()
+            && self.implemented() == other.implemented()
     }
 
     pub fn contract(&self) -> Contract {

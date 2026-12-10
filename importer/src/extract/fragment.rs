@@ -30,6 +30,9 @@ pub(super) struct Read {
     pub(super) reached: Vec<Reached>,
     pub(super) implementations: Vec<Implementation>,
     pub(super) proofs: Vec<model::ScalarPredicateProof>,
+    /// The definitions whose own crate's trait impls that name them the
+    /// fragment holds whole (`protocol::Fragment::implemented`).
+    pub(super) implemented: Vec<identity::Definition>,
     /// The fragment's reachable paths, implementations and proofs, each
     /// counted as it is met.
     pub(super) edges: usize,
@@ -51,6 +54,7 @@ pub(super) struct Body {
     reached: Vec<Reached>,
     implementations: Vec<Implementation>,
     proofs: Vec<model::ScalarPredicateProof>,
+    implemented: Vec<identity::Definition>,
     edges: usize,
 }
 
@@ -87,6 +91,7 @@ pub(super) fn key(fragment: &protocol::Fragment) -> Option<[u8; 32]> {
     fragment.implementations.hash(&mut digest);
     fragment.scalar_predicate_proofs.hash(&mut digest);
     fragment.index.hash(&mut digest);
+    fragment.implemented.hash(&mut digest);
     Some(digest.0.finalize().into())
 }
 
@@ -183,8 +188,12 @@ pub(super) enum Reached {
 )]
 pub(super) enum Implementation {
     Modeled(model::Implementation),
-    /// Its shape is one the extractor cannot model.
-    Unmodeled(identity::Definition),
+    /// Its shape is one the extractor cannot model: with the definitions
+    /// it is relevant to, whose impls the graph then lacks one of.
+    Unmodeled {
+        id: identity::Definition,
+        relevance: Vec<identity::Definition>,
+    },
 }
 
 impl Read {
@@ -204,6 +213,7 @@ impl Read {
             reached: Vec::new(),
             implementations: Vec::new(),
             proofs: Vec::new(),
+            implemented: Vec::new(),
             edges: 0,
             failure: None,
         };
@@ -226,6 +236,7 @@ impl Read {
             reached,
             implementations,
             proofs,
+            implemented,
             edges,
         } = body.clone();
         let (invocation, failure) = match super::invocation(fragment, allocation) {
@@ -245,6 +256,7 @@ impl Read {
             reached,
             implementations,
             proofs,
+            implemented,
             edges,
             failure,
         }
@@ -261,6 +273,7 @@ impl Read {
             reached: self.reached.clone(),
             implementations: self.implementations.clone(),
             proofs: self.proofs.clone(),
+            implemented: self.implemented.clone(),
             edges: self.edges,
         })
     }
@@ -306,6 +319,7 @@ impl Read {
         let reachable = std::mem::take(&mut fragment.reachable);
         let implementations = std::mem::take(&mut fragment.implementations);
         let scalar_predicate_proofs = std::mem::take(&mut fragment.scalar_predicate_proofs);
+        let implemented = std::mem::take(&mut fragment.implemented);
         let handshake = &fragment.handshake;
         reserve(&mut self.definitions, definitions.len(), allocation)?;
         for raw in definitions {
@@ -339,6 +353,13 @@ impl Read {
             self.edges = self.edges.saturating_add(1);
             self.proofs
                 .push(super::scalar_predicate_proof(raw, catalog, allocation)?);
+        }
+        // A definition of a crate with no authority joins nothing.
+        reserve(&mut self.implemented, implemented.len(), allocation)?;
+        for raw in implemented {
+            if catalog.unavailable_identity(&raw, allocation)?.is_none() {
+                self.implemented.push(catalog.id_bounded(raw, allocation)?);
+            }
         }
         Ok(())
     }
@@ -420,13 +441,14 @@ fn read_implementation(
         return Ok(None);
     }
     // The relevance and span are read for their checks and charges; the
-    // implementation reads its own.
+    // implementation reads its own, and an unmodeled one keeps it.
     allocation.temporary_conversions(raw.relevance.len());
+    let mut relevance = Vec::new();
     for anchor in &raw.relevance {
         if catalog.unavailable_identity(anchor, allocation)?.is_none() {
             allocation.protocol_id(anchor)?;
             allocation.cloned_ownership(1);
-            catalog.id_bounded(anchor.clone(), allocation)?;
+            relevance.push(catalog.id_bounded(anchor.clone(), allocation)?);
             allocation.items(1)?;
         }
     }
@@ -448,9 +470,10 @@ fn read_implementation(
             | ShapeFailure::UnnameablePrivate,
         ) => {
             allocation.items(1)?;
-            Ok(Some(Implementation::Unmodeled(
-                catalog.id_bounded(id, allocation)?,
-            )))
+            Ok(Some(Implementation::Unmodeled {
+                id: catalog.id_bounded(id, allocation)?,
+                relevance,
+            }))
         }
         Err(ShapeFailure::Fatal(error)) => Err(error),
     }

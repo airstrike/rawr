@@ -8,6 +8,7 @@ pub mod convert;
 pub mod enumeration;
 pub mod exclude;
 pub mod function;
+pub mod implemented;
 pub mod method;
 pub mod object;
 pub mod origin;

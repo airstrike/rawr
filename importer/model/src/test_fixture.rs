@@ -7,21 +7,20 @@ pub fn graph() -> api::Graph {
     graph_with_support(false)
 }
 
-/// `graph` sealed again with only the exports `keep` keeps: the API an
-/// earlier demand round had, before a later one named more paths.
+/// `graph` built again from its parts, with `exports` for its exports and
+/// each definition as `definition` gives it.
 #[cfg(test)]
-pub(crate) fn with_exports(graph: &api::Graph, keep: impl Fn(usize) -> bool) -> api::Graph {
+pub(crate) fn rebuilt(
+    graph: &api::Graph,
+    exports: Vec<ledger::Path>,
+    definition: impl Fn(&model::Definition) -> model::Definition,
+) -> api::Graph {
     let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture(),
         Vec::new(),
-        graph.definitions().cloned().collect(),
-        graph
-            .exports()
-            .enumerate()
-            .filter(|(index, _)| keep(*index))
-            .map(|(_, path)| path.clone())
-            .collect(),
+        graph.definitions().map(definition).collect(),
+        exports,
         graph.implementations().cloned().collect(),
         graph.scalar_predicate_proofs().cloned().collect(),
         graph.support().cloned().collect(),
@@ -29,6 +28,47 @@ pub(crate) fn with_exports(graph: &api::Graph, keep: impl Fn(usize) -> bool) -> 
         &mut allocation,
     )
     .expect("the fixture's parts seal again")
+}
+
+/// `graph` built again with only the exports `keep` keeps: the API an
+/// earlier demand round had, before a later one named more paths.
+#[cfg(test)]
+pub(crate) fn with_exports(graph: &api::Graph, keep: impl Fn(usize) -> bool) -> api::Graph {
+    let exports = graph
+        .exports()
+        .enumerate()
+        .filter(|(index, _)| keep(*index))
+        .map(|(_, path)| path.clone())
+        .collect();
+    rebuilt(graph, exports, Clone::clone)
+}
+
+/// Return a unit struct `S0` its crate implements the trait `Shape` for,
+/// exported, whose own crate's impls were read whole, with the identities
+/// of `S0` and `Shape` (D1190).
+#[cfg(test)]
+pub(crate) fn implemented_traits() -> (api::Graph, identity::Definition, identity::Definition) {
+    let (graph, shape, _) = projected_implementations(1);
+    let target = definition("s0", identity::Namespace::Type);
+    let exports = vec![ledger::Path::Imported(ledger::Export::new(
+        identity::Export::new(
+            "fixture".into(),
+            Box::from([Box::<str>::from("S0")]),
+            identity::Namespace::Type,
+        ),
+        target.clone(),
+        Box::default(),
+        Box::default(),
+        span(100, 101),
+    ))];
+    let graph = rebuilt(&graph, exports, |definition| {
+        if definition.id() == &target {
+            definition.clone().with_implementations_read()
+        } else {
+            definition.clone()
+        }
+    });
+    (graph, target, shape)
 }
 
 /// Return classifier evidence with both complete and rejected recursive support.
