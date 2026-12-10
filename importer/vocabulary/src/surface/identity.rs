@@ -25,6 +25,7 @@ const JOIN_HANDLE_DOMAIN: &[u8] = b"rawr.identity.join-handle/v1";
 const CONTEXT_DOMAIN: &[u8] = b"rawr.identity.task-context/v1";
 const WAKER_DOMAIN: &[u8] = b"rawr.identity.task-waker/v1";
 const POLL_DOMAIN: &[u8] = b"rawr.identity.task-poll/v1";
+const ANY_DOMAIN: &[u8] = b"rawr.identity.any/v1";
 /// std's keyed collections, which cross as rawr's (#777).
 const KEYED: [&str; 4] = ["HashMap", "HashSet", "BTreeMap", "BTreeSet"];
 const TEXT_MEMBER_DOMAIN: &[u8] = b"rawr.identity.text-member/v1";
@@ -57,6 +58,7 @@ struct Projected {
     instant: [u8; 32],
     infallible: [u8; 32],
     value: [u8; 32],
+    any: [u8; 32],
     /// std's held types (`classify::std_binding`): each identity, its path
     /// under `std` and whether it is `Clone`, sorted by identity.
     held: Box<[([u8; 32], &'static str, bool)]>,
@@ -99,6 +101,7 @@ impl Projected {
             instant: digest(INSTANT_DOMAIN),
             infallible: digest(INFALLIBLE_DOMAIN),
             value: digest(VALUE_DOMAIN),
+            any: digest(ANY_DOMAIN),
             held: held.into_boxed_slice(),
         }
     }
@@ -353,6 +356,14 @@ pub fn infallible() -> Definition {
 #[must_use]
 pub fn value() -> Definition {
     Definition::authenticated(PROJECTED.value)
+}
+
+/// core's `Any`, the trait of a crate's `Box<dyn Any>` object, as
+/// iced_core's `tree::State::Some` holds: no crate's facade declares it,
+/// and its object crosses as rawr's own `dyn Any` (#2761).
+#[must_use]
+pub fn any() -> Definition {
+    Definition::authenticated(PROJECTED.any)
 }
 
 /// A value of the facade type at `path`, as `iced::Length`, which a

@@ -119,3 +119,35 @@ pub fn into_dynamic(native: Box<dyn Any>) -> Result<Dynamic, Native> {
         .map(|held| held.0)
         .map_err(|_| Native)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{boxed, into_dynamic, lent, shared, Object};
+    use crate::Dynamic;
+
+    /// A program's object boxed for native code crosses back as the same
+    /// object, through a lend, a copy of the box or the box itself; one
+    /// native code made is refused where it is downcast or taken (#2761).
+    #[test]
+    fn a_boxed_object_crosses_back_as_itself() {
+        let object = Object::new(Dynamic::from(7_i64), "i32".into());
+        let native: Box<dyn std::any::Any> = boxed(object);
+        for crossed in [
+            lent(&*native),
+            lent(&*shared(&*native)),
+            into_dynamic(native).expect("a program's object crosses back"),
+        ] {
+            let read = crossed.read_lock::<Object>().expect("a `dyn Any` object");
+            assert_eq!(
+                read.typed("i32").ok().flatten().map(Dynamic::as_int),
+                Some(Ok(7))
+            );
+            assert!(matches!(read.typed("u8"), Ok(None)));
+        }
+        let made: Box<dyn std::any::Any> = Box::new(3_u8);
+        let crossed = lent(&*made);
+        let read = crossed.read_lock::<Object>().expect("a `dyn Any` object");
+        assert!(read.typed("u8").is_err());
+        assert!(into_dynamic(made).is_err());
+    }
+}

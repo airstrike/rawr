@@ -2616,6 +2616,15 @@ impl<'a> Parser<'a> {
                 let arguments = object.arguments();
                 let bound = object.bound();
                 let auto = object.auto();
+                // A crate's `Box<dyn Any>` is rawr's own `dyn Any`, whose
+                // object crosses as the program's does (#2761).
+                if *identity == *rawr_import_vocabulary::surface::identity::any().as_bytes() {
+                    return Ok(Ty::Boxed(Box::new(Ty::Dyn(
+                        "Any".into(),
+                        Box::default(),
+                        ty::Auto::of_crate(auto, false),
+                    ))));
+                }
                 let name = self.models.host.trait_name(identity).ok_or_else(|| {
                     unnamed_signature_type(operation, span, Some("a trait object's trait"))
                 })?;

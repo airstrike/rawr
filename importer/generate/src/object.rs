@@ -590,9 +590,28 @@ pub(super) fn dyn_type(object: &Object) -> Option<String> {
     object_type(object).map(|dynamic| format!("({dynamic})"))
 }
 
+/// Whether `ty` is a crate's `Box<dyn Any>`, which crosses as rawr's own
+/// `dyn Any` (`std_value::any`, #2761).
+pub(super) fn is_any(ty: &convert::Type) -> bool {
+    matches!(ty, convert::Type::Object(object) if boxed_any(object))
+}
+
+/// Whether `object` is a `Box<dyn Any>` ([`is_any`]).
+fn boxed_any(object: &Object) -> bool {
+    *object.principal() == rawr_import_vocabulary::surface::identity::any()
+        && object.pointer() == Pointer::Boxed
+}
+
 /// `dyn Trait<..> + auto`, as the object names its trait.
 fn object_type(object: &Object) -> Option<String> {
     let mut text = String::from("dyn ");
+    if *object.principal() == rawr_import_vocabulary::surface::identity::any() {
+        text.push_str("::core::any::Any");
+        for auto in object.auto() {
+            write!(text, " + {}", auto.rust_path()).ok()?;
+        }
+        return Some(text);
+    }
     text.push_str(
         &TYPE_PATHS.with_borrow(|paths| paths.get(object.principal().as_bytes()).cloned())?,
     );
@@ -679,6 +698,14 @@ pub(super) fn render_owned(
     output: &mut String,
 ) -> Result<(), request::Error> {
     let rust = rust_type(object).ok_or_else(|| request::drift("a trait object's type"))?;
+    // A program's `dyn Any`, boxed as the handle native code keeps.
+    if boxed_any(object) {
+        return write!(
+            output,
+            "Ok::<{rust}, Error>(__rawr_runtime::std_value::any::boxed({value}))"
+        )
+        .map_err(request::unwritable);
+    }
     // The stand-in holds a program's value, which only the program makes.
     if object.pointer() == Pointer::StandIn {
         return write!(

@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        548,
+        549,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -11598,7 +11598,11 @@ fn render_matcher(
         .map(|(field, local)| {
             // A type with lifetimes, as quick-xml's `Event<'a>`, has fields
             // `copied` can't take, which are `Clone` as Rust reads them.
-            if shared_field(field.ty())
+            // A `Box<dyn Any>` is copied as a box sharing what it holds,
+            // as rawr's `dyn Any` is the object it holds (#2761).
+            if object::is_any(field.ty()) {
+                format!("__rawr_runtime::std_value::any::shared(&**{local})")
+            } else if shared_field(field.ty())
                 || carries_lifetimes(&path)
                 || container_family(&path, &ty).is_some()
             {
@@ -24582,6 +24586,11 @@ fn render_give(
                 "    insert_native!(arguments.arena, {value}).map(Dynamic::from)"
             )
         }
+        // A crate's `Box<dyn Any>`: rawr's own `dyn Any` it holds (#2761).
+        ty @ convert::Type::Object(_) if object::is_any(ty) => writeln!(
+            output,
+            "    __rawr_runtime::std_value::any::into_dynamic({value}).map_err(|native| Error::Value(native.to_string()))"
+        ),
         // A crate's trait object native code gives (D872): held as itself.
         // A borrowed one lives no longer than its call.
         convert::Type::Object(object)
@@ -25288,6 +25297,11 @@ fn render_to_dynamic(
         convert::Type::Nominal { .. } | convert::Type::Parameter(_) => write!(
             output,
             "insert_native!(arguments.arena, {value}).map(Dynamic::from)"
+        ),
+        // A crate's `Box<dyn Any>`: rawr's own `dyn Any` it holds (#2761).
+        ty @ convert::Type::Object(_) if object::is_any(ty) => write!(
+            output,
+            "__rawr_runtime::std_value::any::into_dynamic({value}).map_err(|native| Error::Value(native.to_string()))"
         ),
         // A crate's trait object native code gives (D872): held as itself.
         convert::Type::Object(object)

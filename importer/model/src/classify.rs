@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 358;
+const CLASSIFIER_VERSION: u32 = 359;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -13044,6 +13044,52 @@ impl<'graph> Context<'graph> {
         )))
     }
 
+    /// `dyn Any + auto` of the object `bounds` at `'static`, boxed: core's
+    /// `Any` and `Send` or `Sync`, as a `Box<dyn Any>` of iced_core's
+    /// `tree::State::Some` (#2761). `None` for any other object.
+    fn any_object(
+        &self,
+        bounds: &[model::ObjectBound],
+        lifetime: &model::Lifetime,
+    ) -> Option<representability::convert::Type> {
+        use rawr_identity::object::Auto;
+        if !matches!(lifetime, model::Lifetime::Static) {
+            return None;
+        }
+        let mut any = false;
+        let mut auto = Vec::new();
+        for bound in bounds {
+            let model::ObjectBound::Trait(model::Bound::Trait {
+                trait_id,
+                arguments,
+                polarity: model::Polarity::Positive,
+                ..
+            }) = bound
+            else {
+                return None;
+            };
+            if self.is_core_trait(trait_id, "Send") {
+                auto.push(Auto::Send);
+            } else if self.is_core_trait(trait_id, "Sync") {
+                auto.push(Auto::Sync);
+            } else if self.is_core_trait(trait_id, "Any") && arguments.is_empty() && !any {
+                any = true;
+            } else {
+                return None;
+            }
+        }
+        any.then(|| {
+            representability::convert::Type::Object(Box::new(
+                representability::object::Object::new(
+                    rawr_identity::object::Pointer::Boxed,
+                    rawr_import_vocabulary::surface::identity::any(),
+                    Box::default(),
+                    auto,
+                ),
+            ))
+        })
+    }
+
     /// `Box<dyn Fn(A..) -> B>` of the object `bounds`, with no bound beside
     /// core's `Fn` and its `Output`: a `Box` of core's callable at its
     /// inputs, as a closure takes them, and its output, which the runner
@@ -13811,6 +13857,15 @@ impl<'graph> Context<'graph> {
                             && let Some(callable) = self.boxed_callable(bounds) =>
                     {
                         callable
+                    }
+                    // A `Box<dyn Any>`, as iced_core's `tree::State::Some`
+                    // holds: rawr's own `dyn Any` (#2761).
+                    Some(Std::Box)
+                        if let Some(model::Type::TraitObject { bounds, lifetime }) =
+                            std_binding::type_argument(arguments, 0)
+                            && let Some(object) = self.any_object(bounds, lifetime) =>
+                    {
+                        object
                     }
                     // A `Box<dyn Trait>` of a crate's trait (D872).
                     Some(Std::Box)
