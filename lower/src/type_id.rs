@@ -2,9 +2,10 @@
 //! read by `T`'s key (`rawr_runtime::std_value::type_id`). The key is the
 //! type's canonical identity with its arguments (D1143.5), the same text
 //! however the program names the type: a program type by its path from
-//! the program's root, a crate type rawr reads from source by its path
-//! from its crate's root, a crate type that stays native by its
-//! definition's identity, and a builtin as rustc spells it. The id is
+//! the program's root, a crate type the floor holds by its definition's
+//! identity whether rawr reads it from source or it stays native, one the
+//! floor doesn't hold by its path from its crate's root, and a builtin as
+//! rustc spells it. The id is
 //! Rust's own `TypeId`, which native code compares, as iced's `Tree::diff`
 //! compares a widget's `Tag` with the one its tree holds.
 
@@ -211,6 +212,36 @@ impl Parser<'_> {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect()
+    }
+
+    /// The identity of the crate type rawr reads from source at `modules`,
+    /// from the program's hidden dependency on its crate, and `name`, when
+    /// the floor holds it: the identity its native form is keyed by
+    /// ([`identity_key`]), so both forms of it read one entry (D1191.1). A
+    /// type of a module no other crate names is held at its registry's
+    /// [`rawr_runtime::naming::ITEMS`].
+    #[cfg(feature = "rust-import")]
+    pub(super) fn floor_identity(
+        &self,
+        modules: &[ImmutableString],
+        name: &str,
+    ) -> Option<rawr_runtime::host::type_def::import::Identity> {
+        let (root, inner) = modules.split_first()?;
+        let inner = inner.iter().map(ImmutableString::as_str);
+        let public = std::iter::once(root.as_str())
+            .chain(inner.clone())
+            .chain(std::iter::once(name))
+            .collect::<Vec<_>>()
+            .join("::");
+        let registry = std::iter::once(root.as_str())
+            .chain(std::iter::once(rawr_runtime::naming::REGISTRY))
+            .chain(inner)
+            .chain([rawr_runtime::naming::ITEMS, name])
+            .collect::<Vec<_>>()
+            .join("::");
+        [public, registry]
+            .iter()
+            .find_map(|path| self.models.host.type_(path)?.identity().imported().copied())
     }
 
     /// The floor's export of `ty`'s real id: the forwarder its module's

@@ -495,15 +495,23 @@ impl<'a> Parser<'a> {
                 let modules = key.modules();
                 // A crate module's item rawr reads from source is under the
                 // program's hidden dependency on its crate, whose path from
-                // the crate's root is the item's own: one type, whether it
-                // runs from source or natively (D1191.1). rustc's
-                // `type_name` has no such module.
+                // the crate's root is the item's own. rustc's `type_name`
+                // has no such module.
                 let root = match modules.first().map(ImmutableString::as_str) {
                     Some(first) if spelling == Spelling::Key => first
                         .strip_prefix(super::type_id::SOURCE_CRATE)
                         .map(|krate| (krate.to_owned(), 1)),
                     _ => None,
                 };
+                // One that the floor holds is its definition's identity, as
+                // its native form is keyed: one key for every form of a
+                // type (D1191.1).
+                #[cfg(feature = "rust-import")]
+                if root.is_some()
+                    && let Some(identity) = self.floor_identity(&modules, key.name())
+                {
+                    return applied(&super::type_id::identity_key(&identity), arguments);
+                }
                 let (root, skipped) = root.unwrap_or_else(|| (self.crate_root(), 0));
                 if modules[skipped..]
                     .iter()

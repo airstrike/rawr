@@ -220,6 +220,51 @@ fn one_type_spelled_two_ways_is_one_instance_under_one_name() {
     });
 }
 
+/// A crate type rawr reads from source is keyed by its definition's
+/// identity where the floor holds it, as its native form is, so both forms
+/// read one entry of the process's table of ids (D1191.1). One the floor
+/// doesn't hold has no identity, and is keyed by its path.
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_type_read_from_source_is_keyed_as_its_native_form() {
+    let theme = host::type_def::import::Identity::new([0x51; 32]);
+    let mut registry = host::Registry::new();
+    for root in ["iced", "__rawr_source_iced_widget"] {
+        let mut allocation = host::TestImportAllocation::default();
+        let mut builder =
+            facade::Builder::new_imported(root, facade::Abi::new(1).unwrap(), &mut allocation)
+                .unwrap();
+        builder
+            .imported_type(
+                "Theme",
+                theme,
+                &[],
+                Box::default(),
+                Box::default(),
+                host::type_def::Shape::Opaque.into(),
+                &mut allocation,
+            )
+            .unwrap();
+        registry.install(builder.finish().unwrap()).unwrap();
+    }
+    let engine = Engine::new_raw();
+    let program = rawr_resolve::resolve(engine.parse_unit("").unwrap(), &registry).unwrap();
+    let runtime = rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+    let models = Models::new(
+        &program,
+        &Default::default(),
+        runtime,
+        Shared::new(registry),
+        &engine,
+    );
+    let parser = super::Parser::new_with_offset(&engine, "", models, 0, 0, None);
+    let modules = [rawr_runtime::ImmutableString::from(
+        "__rawr_source_iced_widget",
+    )];
+    assert_eq!(parser.floor_identity(&modules, "Theme"), Some(theme));
+    assert_eq!(parser.floor_identity(&modules, "Color"), None);
+}
+
 #[test]
 fn executable_ops_remain_send_and_sync() {
     const fn assert_send_sync<T: Send + Sync>() {}
