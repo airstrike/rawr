@@ -31,7 +31,8 @@
       {"text":"A save that first runs a method of a generic crate type from source, such as iced's `Shell::capture_event` called by a from-source `Button::update`, compiles that method into the save with the impl's parameters and where-clause. The save no longer stops with \"not compiled into the running build\".","issues":[2770],"refs":[2764]},
       {"text":"A save that runs one crate method from source at two or more types declares it once, instead of logging a refused duplicate for each extra type.","issues":[2762]},
       {"text":"The first start after an upgrade of rawr no longer fails with \"the dependencies' extracted tables don't answer the program's demand\". A crate whose shared table lacks what the program needs reads the table the start just grew, and a narrowed probe that still doesn't answer makes the start probe every crate.","issues":[2776]},
-      {"text":"Code that a save runs from source can read and set a private field of a generic crate struct at the program's own types, as iced's `Shell::capture_event` does.","issues":[2775],"refs":[2774]}
+      {"text":"Code that a save runs from source can read and set a private field of a generic crate struct at the program's own types, as iced's `Shell::capture_event` does.","issues":[2775],"refs":[2774]},
+      {"text":"A program whose build holds a crate's canonical copy links rawr's shared runtime, and a field token the copy mints reaches the runtime's scope frames. A project whose own rustflags or profile would split the two builds rawr's runtime in the project instead.","issues":[2783],"refs":[2777]}
     ]
   },
   "releases": [

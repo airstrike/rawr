@@ -32,6 +32,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A save that runs one crate method from source at two or more types declares it once, instead of logging a refused duplicate for each extra type. (#2762)
 - The first start after an upgrade of rawr no longer fails with "the dependencies' extracted tables don't answer the program's demand". A crate whose shared table lacks what the program needs reads the table the start just grew, and a narrowed probe that still doesn't answer makes the start probe every crate. (#2776)
 - Code that a save runs from source can read and set a private field of a generic crate struct at the program's own types, as iced's `Shell::capture_event` does. (#2775; part of #2774)
+- A program whose build holds a crate's canonical copy links rawr's shared runtime, and a field token the copy mints reaches the runtime's scope frames. A project whose own rustflags or profile would split the two builds rawr's runtime in the project instead. (#2783; part of #2777)
 
 ## 0.5.26 (2026-12-08)
 
