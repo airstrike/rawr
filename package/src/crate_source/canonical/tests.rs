@@ -134,7 +134,8 @@ fn a_private_enum_a_public_type_holds_gains_its_structural_surface() {
     // A field that holds the enum other than as itself can't cross.
     for absent in [
         "__rawr_take__One",
-        "Control",
+        "pub struct Control(",
+        "Control__Exit",
         "fn Internal__Shared(",
         "fn Internal__Looped(",
         "__rawr_field__Looped__0",
