@@ -345,6 +345,7 @@ fn trait_header(
         associated_bounds: header.associated_bounds,
         supertraits: header.supertraits,
         reference_forwards: header.reference_forwards,
+        methods: header.methods,
     }))
 }
 

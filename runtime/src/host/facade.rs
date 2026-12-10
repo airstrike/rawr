@@ -217,6 +217,10 @@ pub struct TraitHeader {
     /// (`true`) whose associated types are each `T`'s, as iced's `impl<T:
     /// Program> Program for &T` gives `type State = T::State`.
     pub(crate) reference_forwards: Box<[bool]>,
+    /// The names of every associated function it declares, sorted, as
+    /// `size` of iced's `Widget`: `None` when the list may be incomplete
+    /// (D1190).
+    pub(crate) methods: Option<Box<[ImmutableString]>>,
 }
 
 #[cfg(feature = "rust-import")]
@@ -245,7 +249,16 @@ impl TraitHeader {
             associated_bounds,
             supertraits,
             reference_forwards,
+            methods: None,
         }
+    }
+
+    /// The header, with the names of every associated function the trait
+    /// declares, when they are known whole.
+    #[must_use]
+    pub fn with_methods(mut self, methods: Option<Box<[ImmutableString]>>) -> Self {
+        self.methods = methods;
+        self
     }
 }
 
@@ -300,6 +313,13 @@ impl TraitHeader {
     /// `T`'s associated types.
     pub fn reference_forwards(&self) -> &[bool] {
         &self.reference_forwards
+    }
+
+    /// The sorted names of every associated function the trait declares,
+    /// as `size` of iced's `Widget`: `None` when the list may be
+    /// incomplete, so no method of the trait is proven absent (D1190).
+    pub fn methods(&self) -> Option<&[ImmutableString]> {
+        self.methods.as_deref()
     }
 }
 
@@ -513,6 +533,7 @@ impl TraitHeader {
             associated_bounds: self.associated_bounds.clone(),
             supertraits: self.supertraits.clone(),
             reference_forwards: self.reference_forwards.clone(),
+            methods: self.methods.clone(),
         })
     }
 }
@@ -598,6 +619,7 @@ impl TraitHeader {
             associated_bounds: self.associated_bounds.clone(),
             supertraits: self.supertraits.clone(),
             reference_forwards: self.reference_forwards.clone(),
+            methods: self.methods.clone(),
         })
     }
 }
@@ -1182,8 +1204,25 @@ impl Builder {
             associated_bounds: Box::default(),
             supertraits,
             reference_forwards: Box::default(),
+            methods: None,
         });
         Ok(self)
+    }
+
+    /// Give the crate trait header recorded last the names of every
+    /// associated function it declares, when they are known whole
+    /// (`TraitHeader::methods`).
+    #[cfg(feature = "rust-import")]
+    pub fn trait_methods(&mut self, methods: Option<&[Box<str>]>) -> &mut Self {
+        if let Some(header) = self.trait_headers.last_mut() {
+            header.methods = methods.map(|names| {
+                names
+                    .iter()
+                    .map(|name| ImmutableString::from(&**name))
+                    .collect()
+            });
+        }
+        self
     }
 
     /// Give the crate trait header recorded last the mutability of each

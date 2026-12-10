@@ -48,6 +48,11 @@ pub struct TraitHeader {
     /// iced's `impl<T: Program> Program for &T` gives `type State =
     /// T::State`: `<&X as Trait>::Name` is `<X as Trait>::Name`.
     pub reference_forwards: Box<[bool]>,
+    /// The names of every associated function it declares, sorted, as
+    /// `size` and `layout` of iced's `Widget`: the methods a call through
+    /// the trait in scope may name (D1190). `None` when the graph lacks
+    /// one of its associated items, so the list may be incomplete.
+    pub methods: Option<Box<[Box<str>]>>,
 }
 
 /// The std traits each associated type of a trait is bounded by, by the
@@ -686,7 +691,41 @@ impl<'g> Headers<'g, '_> {
             associated_bounds: self.associated_bounds(definition.kind()),
             supertraits: elaborated.clone(),
             reference_forwards: self.reference_forwards(definition.id()),
+            methods: self.methods(definition.kind()),
         })
+    }
+
+    /// The sorted names of the associated functions a trait of `kind`
+    /// declares ([`TraitHeader::methods`]): `None` when one of its
+    /// associated items is not in the graph, or is a rejected declaration
+    /// whose class doesn't say whether it is a function.
+    fn methods(&self, kind: &model::Kind) -> Option<Box<[Box<str>]>> {
+        let model::Kind::Trait { associated, .. } = kind else {
+            return None;
+        };
+        let mut names = Vec::new();
+        for associated in associated.iter() {
+            let definition = self.model(&identity(associated))?;
+            let function = match definition.kind() {
+                model::Kind::Function { .. } => true,
+                model::Kind::Rejected { class, .. } => match class {
+                    model::RejectedClass::Function
+                    | model::RejectedClass::Method(_)
+                    | model::RejectedClass::AssociatedFunction => true,
+                    model::RejectedClass::Unavailable => return None,
+                    model::RejectedClass::Declaration
+                    | model::RejectedClass::Constant
+                    | model::RejectedClass::AssociatedConstant => false,
+                },
+                _ => false,
+            };
+            if function {
+                names.push(Box::<str>::from(definition.display_path().last()?));
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        Some(names.into_boxed_slice())
     }
 
     /// The mutability of each impl of the trait `trait_id` for a reference
@@ -1436,6 +1475,20 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::{Index, Models};
+
+    /// A trait's header lists the names of the associated functions it
+    /// declares, and none of its associated types (D1190).
+    #[test]
+    fn a_trait_header_lists_the_traits_methods() {
+        let (graph, shape) = crate::test_fixture::trait_methods();
+        let models = Models::new(&graph);
+        let identity = super::identity(&shape);
+        let header = models
+            .facade(&BTreeSet::new(), &BTreeMap::new())
+            .trait_header("Shape", &identity)
+            .expect("the fixture's trait has a header");
+        assert_eq!(header.methods.as_deref(), Some(&[Box::from("area")][..]));
+    }
 
     /// An [`Index`] gives a facade the headers a scan of every impl and
     /// every function of the graph gives it, whatever the facade declares.

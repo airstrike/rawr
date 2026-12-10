@@ -2270,6 +2270,85 @@ pub fn representability_generic() -> api::Graph {
     .expect("generic free-function fixture seals")
 }
 
+/// Return a trait `Shape` that declares the associated function `area`
+/// and the associated type `Out`, with the trait's identity: what a
+/// trait header lists as the trait's methods (D1190).
+pub fn trait_methods() -> (api::Graph, identity::Definition) {
+    let shape = definition("methods-shape", identity::Namespace::Type);
+    let area = definition("methods-area", identity::Namespace::Value);
+    let out = definition("methods-out", identity::Namespace::Type);
+    let mut definitions = vec![
+        model::Definition::new(
+            shape.clone(),
+            path(&["fixture", "Shape"]),
+            model::Owner::Free,
+            model::Visibility::Public,
+            model::Kind::Trait {
+                unsafe_trait: false,
+                auto_trait: false,
+                supertraits: Box::default(),
+                associated: Box::from([area.clone(), out.clone()]),
+                provided: Box::default(),
+                generics: generics(),
+                visible_path: Box::default(),
+                elaborated: Box::default(),
+            },
+            span(0, 1),
+            model::Origin::Source,
+        ),
+        model::Definition::new(
+            area,
+            path(&["fixture", "Shape", "area"]),
+            model::Owner::Definition(shape.clone()),
+            model::Visibility::Public,
+            model::Kind::Function {
+                signature: model::Signature::new(
+                    model::Safety::Safe,
+                    false,
+                    false,
+                    "\"Rust\"".into(),
+                    false,
+                    Box::default(),
+                    model::Receiver::None,
+                    Box::default(),
+                    model::Type::Primitive("i64".into()),
+                ),
+                generics: generics(),
+            },
+            span(2, 3),
+            model::Origin::Source,
+        ),
+        model::Definition::new(
+            out,
+            path(&["fixture", "Shape", "Out"]),
+            model::Owner::Definition(shape.clone()),
+            model::Visibility::Public,
+            model::Kind::AssociatedType {
+                bounds: Box::default(),
+                default: model::Default::Absent,
+                generics: generics(),
+            },
+            span(4, 5),
+            model::Origin::Source,
+        ),
+    ];
+    definitions.sort_by(|left, right| left.id().cmp(right.id()));
+    let mut allocation = api::Account::new();
+    let graph = api::Graph::seal(
+        &api::Context::fixture(),
+        Vec::new(),
+        definitions,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        &mut allocation,
+    )
+    .expect("trait methods fixture seals");
+    (graph, shape)
+}
+
 /// Return a trait `Shape` with an associated type `Out` and `count` unit
 /// structs `S0`.. each implementing it with `type Out = u8`, as a crate's
 /// trait implemented for many of its types is, with the trait's and its

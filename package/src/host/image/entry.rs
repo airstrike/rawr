@@ -185,6 +185,12 @@ impl Held {
                     header.supertraits().map(ImmutableString::from).collect(),
                     header.reference_forwards().into(),
                 )
+                .with_methods(header.methods().map(|names| {
+                    names
+                        .iter()
+                        .map(|name| ImmutableString::from(&**name))
+                        .collect()
+                }))
                 .resolve(self.root(), self)
             })
             .as_ref()

@@ -19,7 +19,7 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-pub const SCHEMA: u32 = 98;
+pub const SCHEMA: u32 = 99;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -257,9 +257,20 @@ pub struct TraitHeader {
     /// types are the referent's (`headers::TraitHeader::reference_forwards`).
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     reference_forwards: Box<[bool]>,
+    /// The names of every associated function it declares, when the graph
+    /// held them all (`headers::TraitHeader::methods`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    methods: Option<Box<[Box<str>]>>,
 }
 
 impl TraitHeader {
+    /// The sorted names of every associated function the trait declares,
+    /// as `size` of iced's `Widget`: `None` when the list may be
+    /// incomplete (D1190).
+    #[must_use]
+    pub fn methods(&self) -> Option<&[Box<str>]> {
+        self.methods.as_deref()
+    }
     /// The mutability of each impl of the trait for `&T` (`false`) or
     /// `&mut T` (`true`) whose associated types are each `T`'s, as iced's
     /// `impl<T: Program> Program for &T` gives `type State = T::State`.
