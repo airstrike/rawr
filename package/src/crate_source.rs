@@ -652,9 +652,10 @@ const KEPT: &str = "crate-source-modules";
 /// read as none and goes at the next write ([`keep_in`]). Format 1 records
 /// a callee's seed at its own name's module, not its inclusion's first.
 /// Format 2 keeps a crate module's record by the sources of the rawr whose
-/// check found it ([`Cause::field`]).
+/// check found it ([`Cause::field`]). Format 3 keeps a program item's
+/// record by them too.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const RECORDS: &str = "records.2";
+const RECORDS: &str = "records.3";
 
 /// The key of the program whose own sources are `sources`, each by its
 /// path and text: the modules a check finds are a function of it.
@@ -699,22 +700,31 @@ pub(crate) enum Cause {
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 impl Cause {
     /// The record line's first field, written by rawr whose sources'
-    /// digest is `build` (`import::BUILD`). A crate module's record is
-    /// that rawr's check's reading of the module's body, so it carries the
-    /// digest: the next write by rawr built from other sources, which may
-    /// read the body otherwise, drops it, and so does a check by such rawr
-    /// as it reads ([`records_read`]). A runner's prebuilt rawr has a
-    /// digest of its own, so it reads the text its check read, from its
-    /// snapshot, and keeps its rounds' records under its check's digest
-    /// ([`RECORDS_BUILD`]). A program item's record
-    /// is kept by the item's own text, which its key covers (D1140).
+    /// digest is `build` (`import::BUILD`). A record is that rawr's
+    /// check's reading of a program item or a crate module's body, so it
+    /// carries the digest: the next write by rawr built from other
+    /// sources, which may read the item or body otherwise, drops it, and so
+    /// does a check by such rawr as it reads ([`records_read`]). A program
+    /// item's record is kept by the item's own text too, which its key
+    /// covers (D1140). A runner's prebuilt rawr has a digest of its own, so
+    /// it reads the text its check read, from its snapshot, and keeps its
+    /// rounds' records under its check's digest ([`RECORDS_BUILD`]).
     fn field(&self, build: &str) -> String {
         match self {
-            Self::Item(key) => format!("item {key}"),
+            Self::Item(key) => format!("item {build} {key}"),
             Self::Module(path) => format!("module {build} {}", path.join("::")),
             Self::Failed(path) => format!("failed {build} {}", path.join("::")),
         }
     }
+}
+
+/// The program item's key a record line's first field `cause` names,
+/// when rawr of the sources' digest `build` wrote it, or any rawr for
+/// `None` ([`Cause::Item`]).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn item_cause<'c>(cause: &'c str, build: Option<&str>) -> Option<&'c str> {
+    let (made, key) = cause.strip_prefix("item ")?.split_once(' ')?;
+    build.is_none_or(|build| made == build).then_some(key)
 }
 
 /// The module a failed item's record line's first field `cause` names,
@@ -1008,13 +1018,13 @@ fn records_read_by(rawr: &std::path::Path, build: &str) -> String {
 }
 
 /// The records of `text` rawr of the sources' digest `build` reads: each
-/// item's, and each crate module's and failed item's that rawr wrote.
+/// item's, crate module's and failed item's that rawr wrote.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 fn readable_by(text: &str, build: &str) -> String {
     text.lines()
         .filter(|line| {
             let cause = line.split('\t').next().unwrap_or_default();
-            cause.starts_with("item ")
+            item_cause(cause, Some(build)).is_some()
                 || module_cause(cause, Some(build)).is_some()
                 || failed_cause(cause, Some(build)).is_some()
         })
@@ -1107,10 +1117,7 @@ pub(crate) fn seeds_carrying(
         }
     }
     for (cause, seed, module) in &records {
-        if cause
-            .strip_prefix("item ")
-            .is_some_and(|key| items.contains(key))
-        {
+        if item_cause(cause, None).is_some_and(|key| items.contains(key)) {
             add(seed, module, &mut seeds);
         }
     }
@@ -1174,9 +1181,9 @@ pub(crate) fn keep_in(
     keep_by(rawr, items, cause, found, &RECORDS_BUILD)
 }
 
-/// [`keep_in`] by rawr of the sources' digest `build`: a crate module's
-/// record rawr of other sources wrote is dropped, as one of an item the program no
-/// longer has is.
+/// [`keep_in`] by rawr of the sources' digest `build`: a record rawr of
+/// other sources wrote is dropped, as one of an item the program no longer
+/// has is.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 fn keep_by(
     rawr: &std::path::Path,
@@ -1192,13 +1199,9 @@ fn keep_by(
         .lines()
         .filter(|line| {
             let cause = line.split('\t').next().unwrap_or_default();
-            match cause.strip_prefix("item ") {
-                Some(key) => items.contains(key),
-                None => {
-                    module_cause(cause, Some(build)).is_some()
-                        || failed_cause(cause, Some(build)).is_some()
-                }
-            }
+            item_cause(cause, Some(build)).is_some_and(|key| items.contains(key))
+                || module_cause(cause, Some(build)).is_some()
+                || failed_cause(cause, Some(build)).is_some()
         })
         .map(str::to_owned)
         .collect::<Vec<_>>();
@@ -1530,12 +1533,13 @@ mod records_tests {
         let _ = std::fs::remove_dir_all(&rawr);
     }
 
-    /// A crate module's record carries the digest of the sources of the
-    /// rawr whose check found it: a check by rawr of other sources drops
-    /// it as it reads, while a program item's record stands, and a runner
-    /// reads the text its check read (D1140).
+    /// Every record carries the digest of the sources of the rawr whose
+    /// check found it: a check by rawr of other sources drops a program
+    /// item's record and a crate module's as it reads, so an instance an
+    /// older rawr couldn't hold natively doesn't stay run from source, and
+    /// a runner reads the text its check read (D1140).
     #[test]
-    fn a_crate_modules_record_by_other_sources_goes_at_a_checks_read() {
+    fn a_record_by_other_sources_goes_at_a_checks_read() {
         let rawr = std::env::temp_dir().join(format!("rawr-records-built-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&rawr);
         let main = Path::new("/p/src/main.rs");
@@ -1569,17 +1573,26 @@ mod records_tests {
             seeds("0123"),
             ["events|canvas|canvas", "parts|channel|Noted"]
         );
-        // The rawr that fixed it reads none of the other rawr's module
-        // records, and they go from the file as it reads, though it found
-        // nothing new to write.
-        assert_eq!(seeds("4567"), ["events|canvas|canvas"]);
+        // The rawr that fixed it reads none of the other rawr's records,
+        // and they go from the file as it reads, though it found nothing
+        // new to write.
+        assert!(seeds("4567").is_empty());
         assert!(
-            !std::fs::read_to_string(rawr.join(super::KEPT).join(super::RECORDS))
+            std::fs::read_to_string(rawr.join(super::KEPT).join(super::RECORDS))
                 .unwrap()
-                .contains("Noted")
+                .is_empty()
         );
-        // It keeps its own records of `canvas`.
+        // It keeps its own records of `view` and `canvas`.
+        let canvas = (path("events::canvas"), "events|canvas|canvas".to_owned());
         let pen = (path("events::pen"), "events|pen|Pen".to_owned());
+        let view = program_item(main, text, text.find("canvas").unwrap()).unwrap();
+        assert!(keep_by(
+            &rawr,
+            &items,
+            &Cause::Item(view),
+            &[canvas],
+            "4567"
+        ));
         assert!(keep_by(
             &rawr,
             &items,

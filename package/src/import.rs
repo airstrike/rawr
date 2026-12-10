@@ -7570,7 +7570,7 @@ mod tests {
         };
         let kept = |project: &std::path::Path| {
             let rawr = rawr_location::rawr_directory_here(project);
-            std::fs::read_to_string(rawr.join("crate-source-modules/records.2"))
+            std::fs::read_to_string(rawr.join("crate-source-modules/records.3"))
                 .expect("the round kept records")
         };
         let together = project("together");
