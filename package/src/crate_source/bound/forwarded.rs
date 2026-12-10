@@ -192,6 +192,7 @@ pub(in crate::crate_source) fn forwarders(text: &str, tokens: &[(Token<'_>, usiz
         }
         let cfgs = cfgs(text, tokens, item);
         let public = public(tokens, item);
+        identity(&mut written, &private, tokens, item, &cfgs);
         match (item.keyword, item.name) {
             ("fn", Some(name)) if !public && !raw(name) => {
                 if let Some(binding) = bound.binding(tokens, item, None) {
@@ -270,6 +271,34 @@ pub(in crate::crate_source) fn forwarders(text: &str, tokens: &[(Token<'_>, usiz
     }
     private.wrappers(&mut written);
     written
+}
+
+/// The forwarder that gives the real `TypeId` of `item` when it is a
+/// concrete struct, enum or union, public or private: the floor's export
+/// of its id, which a body run from source reads as the type's own, so its
+/// id is the one native code has (D1191.2). A type with a lifetime or type
+/// parameter has none, nor does a name the module declares more than once.
+fn identity(
+    written: &mut String,
+    private: &Private<'_>,
+    tokens: &[(Token<'_>, usize)],
+    item: &ModuleItem<'_>,
+    cfgs: &str,
+) {
+    let (Some(name), "struct" | "enum" | "union") = (item.name, item.keyword) else {
+        return;
+    };
+    let parameters = tokens
+        .get(item.header.start)
+        .is_some_and(|(token, _)| *token == Token::Punct(b'<'));
+    if item.generic || parameters || raw(name) || private.unsettled.contains(name) {
+        return;
+    }
+    let _ = writeln!(
+        written,
+        "{cfgs}pub fn {}() -> ::core::any::TypeId {{ ::core::any::TypeId::of::<super::{name}>() }}",
+        rawr_lower::type_id_of(name),
+    );
 }
 
 /// The `#[cfg(..)]` attributes of `item`, each on a line of its own, so a

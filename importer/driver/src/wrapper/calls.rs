@@ -23,6 +23,11 @@
 //! variant's name. A body run from source that touches a type the runner
 //! holds natively needs that type's structural rows, which only code
 //! compiled for the type has.
+//!
+//! An `identity` touch, with no member, is a concrete type whose `TypeId`
+//! a body's call at concrete arguments observes through its closure
+//! (`identity`, D1191.2), in a generic body or a concrete one: the floor
+//! exports that type's real id, which a body run from source reads.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -46,11 +51,11 @@ pub(super) fn named(manifest: &std::path::Path) -> Option<String> {
 /// The record of the crate `tcx` checks, as its file holds it.
 pub(super) fn recorded(tcx: TyCtxt<'_>) -> String {
     let mut rows = BTreeSet::new();
+    let mut sites = super::identity::Sites::new(tcx);
     for owner in tcx.hir_body_owners() {
         let def_id = owner.to_def_id();
         if tcx.typeck_root_def_id(def_id) != def_id
             || !matches!(tcx.def_kind(def_id), DefKind::Fn | DefKind::AssocFn)
-            || !tcx.generics_of(def_id).requires_monomorphization(tcx)
         {
             continue;
         }
@@ -59,7 +64,15 @@ pub(super) fn recorded(tcx: TyCtxt<'_>) -> String {
             results: tcx.typeck(owner),
             caller: identity(tcx, def_id),
             rows: &mut rows,
+            sites: &mut sites,
         };
+        // A concrete body's own calls are native code's, but a module run
+        // from source runs it too: only its identity sites are recorded.
+        if !tcx.generics_of(def_id).requires_monomorphization(tcx) {
+            let args = ty::GenericArgs::identity_for_item(tcx, def_id);
+            calls.identities(def_id, args);
+            continue;
+        }
         calls.visit_body(tcx.hir_body_owned_by(owner));
     }
     let mut text = String::new();
@@ -113,6 +126,7 @@ struct Calls<'tcx, 'r> {
     results: &'tcx ty::TypeckResults<'tcx>,
     caller: String,
     rows: &'r mut BTreeSet<String>,
+    sites: &'r mut super::identity::Sites<'tcx>,
 }
 
 impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
@@ -180,6 +194,7 @@ impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
                 receiver.map(written).unwrap_or_default(),
                 opaques.into_iter().collect::<Vec<_>>().join(", ")
             ));
+            self.identities(callee, args);
         }
         intravisit::walk_expr(self, expr);
     }
@@ -191,6 +206,16 @@ impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
 }
 
 impl<'tcx> Calls<'tcx, '_> {
+    /// The `identity` touch of each struct or enum whose `TypeId` the call
+    /// of `callee` at `args` observes, when `args` are concrete.
+    fn identities(&mut self, callee: DefId, args: ty::GenericArgsRef<'tcx>) {
+        for observed in self.sites.observed(callee, args) {
+            if let ty::Adt(adt, args) = observed.kind() {
+                self.touch("identity", adt.did(), args, "");
+            }
+        }
+    }
+
     /// The touch row of `kind` of the struct or enum `adt` at `args`, at
     /// its `member`. A std type's structure is rawr's own, so it is never
     /// recorded.

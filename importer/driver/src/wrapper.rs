@@ -11,6 +11,8 @@
 
 #[path = "wrapper/calls.rs"]
 mod calls;
+#[path = "wrapper/identity.rs"]
+mod identity;
 #[path = "wrapper/rule_c.rs"]
 mod rule_c;
 #[path = "wrapper/script.rs"]

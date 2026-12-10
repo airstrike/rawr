@@ -528,6 +528,15 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
         let Some(key) = module_key(touched.package, &touched.module) else {
             continue;
         };
+        // A concrete type whose `TypeId` a body observes opens its module,
+        // whose `__rawr` child exports the type's real id (D1191.2); it
+        // binds nothing of the type's structure.
+        if touched.kind == "identity" {
+            if touched.arguments.is_empty() {
+                prepared.modules.entry(key).or_default();
+            }
+            continue;
+        }
         prepared
             .modules
             .entry(key.clone())

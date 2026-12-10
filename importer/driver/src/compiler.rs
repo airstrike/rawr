@@ -154,8 +154,9 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // Schema 126 gives a crate trait the types its own crate implements it
 // for (D1190). Schema 125 lists beside a body's implementations each definition whose
 // impl tables a unit read, so its own crate's trait impls are all there
-// (D1190).
-const PROTOCOL_SCHEMA: u32 = 126;
+// (D1190). Schema 127 records beside a crate's calls the concrete types
+// whose `TypeId` its bodies observe at concrete arguments (D1191.2).
+const PROTOCOL_SCHEMA: u32 = 127;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,

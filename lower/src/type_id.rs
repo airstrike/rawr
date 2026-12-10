@@ -41,12 +41,14 @@ pub(super) fn identity_key(identity: &rawr_runtime::host::type_def::import::Iden
     key
 }
 
-/// `TypeIdOf(key, name)`: the id of the type `key` names, which the
-/// program writes as `name`.
+/// `TypeIdOf(key, name, real)`: the id of the type `key` names, which the
+/// program writes as `name`, with the real id the floor exports for it, or
+/// `()` where it exports none.
 pub(super) fn invoke(args: &mut FnCallArgs) -> RawrResult {
     let key = args[0].clone_cast::<ImmutableString>();
     let name = args[1].clone_cast::<ImmutableString>();
-    type_id::of(&type_id::Key::new(&key), &name)
+    let real = args[2].clone().try_cast::<std::any::TypeId>();
+    type_id::of(&type_id::Key::new(&key), &name, real)
         .map(Dynamic::from)
         .map_err(|unbound| {
             EvalAltResult::ErrorRuntime(unbound.to_string().into(), Position::NONE).into()
@@ -140,18 +142,109 @@ impl Parser<'_> {
                 reference: call,
             });
         };
-        let source = self.type_id_of(&ty);
+        let source = self.type_id_of(&ty, call)?;
         self.flow().set_origins(call, Vec::new());
         Ok(self.operator_expr(source, type_id, call))
     }
 
-    /// The id of `ty` at runtime, by its key.
-    pub(super) fn type_id_of(&mut self, ty: &Ty) -> origin::Fragment {
+    /// The id of `ty` at runtime, by its key, with the real id the floor
+    /// exports for it where the floor compiled it (D1191.2): the table
+    /// fixes that one at its first read, so native code and a body run
+    /// from source compare one id. `call` is where the program asks.
+    pub(super) fn type_id_of(&mut self, ty: &Ty, call: Span) -> Result<origin::Fragment, Error> {
         let key = self.spelled(ty, Spelling::Key).unwrap_or_default();
         let name = ty.name(&self.models);
-        self.prelude_op(
+        #[cfg(feature = "rust-import")]
+        let real = match self.exported(ty) {
+            Some((items, owner)) => self
+                .call_host_function(&items, owner, Vec::new(), call)?
+                .rendered_source(),
+            None => origin::Fragment::plain("()"),
+        };
+        #[cfg(not(feature = "rust-import"))]
+        let real = {
+            let _ = call;
+            origin::Fragment::plain("()")
+        };
+        Ok(self.prelude_op(
             PreludeOp::TypeIdOf,
-            [format!("{key:?}").into(), format!("{name:?}").into()],
-        )
+            [format!("{key:?}").into(), format!("{name:?}").into(), real],
+        ))
     }
+
+    /// The floor's export of `ty`'s real id: the forwarder its module's
+    /// `__rawr` child declares for a concrete type (`crate_source::
+    /// forwarded::identity`), at its crate's registry, when the runner
+    /// binds it. A crate type read from source names it through the
+    /// program's hidden dependency on its crate; a native one through any
+    /// of its paths whose module is the one declaring it.
+    #[cfg(feature = "rust-import")]
+    fn exported(
+        &self,
+        ty: &Ty,
+    ) -> Option<(
+        Vec<rawr_runtime::host::item::Definition>,
+        Option<rawr_runtime::host::facade::Dependency>,
+    )> {
+        let paths: Vec<String> = match ty {
+            Ty::Script(definition, arguments) if arguments.is_empty() => {
+                let key = self
+                    .models
+                    .definition(*definition)
+                    .definition()
+                    .key()
+                    .clone();
+                let modules = key.modules();
+                if !modules
+                    .first()
+                    .is_some_and(|root| root.starts_with(SOURCE_CRATE))
+                {
+                    return None;
+                }
+                let path = modules
+                    .iter()
+                    .map(ImmutableString::as_str)
+                    .chain(std::iter::once(key.name()))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                vec![path]
+            }
+            Ty::Host { proof, arguments } if arguments.is_empty() => {
+                let identity = proof.definition.identity().imported()?;
+                std::iter::once(proof.definition.path().to_string())
+                    .chain(self.models.host.imported_type_paths_anywhere(identity))
+                    .collect()
+            }
+            _ => return None,
+        };
+        paths.iter().find_map(|path| {
+            let forwarder = export_path(path)?;
+            let items = self.models.host_items(&forwarder)?.to_vec();
+            Some((items, self.models.item_owner(&forwarder).cloned()))
+        })
+    }
+}
+
+/// The path of the floor's export of the id of the type at `path`, a path
+/// from its crate's root through its declaring module: that module's at
+/// its crate's registry, `iced_widget::__rawr_registry::button::
+/// __rawr_type_id__State` of `iced_widget::button::State`.
+#[cfg(feature = "rust-import")]
+fn export_path(path: &str) -> Option<String> {
+    let segments = path
+        .split("::")
+        .filter(|segment| {
+            *segment != rawr_runtime::naming::REGISTRY && *segment != rawr_runtime::naming::ITEMS
+        })
+        .collect::<Vec<_>>();
+    let (name, rest) = segments.split_last()?;
+    let (root, modules) = rest.split_first()?;
+    let mut export = format!("{root}::{}", rawr_runtime::naming::REGISTRY);
+    for module in modules {
+        export.push_str("::");
+        export.push_str(module);
+    }
+    export.push_str("::");
+    export.push_str(&super::naming::type_id_of(name));
+    Some(export)
 }

@@ -3205,6 +3205,33 @@ mod tests {
         assert!(bound.contains("layer_mut"), "{bound}");
     }
 
+    /// Each concrete struct and enum, public or private, has a forwarder
+    /// that gives its real `TypeId`, the floor's export of it (D1191.2); a
+    /// type with a lifetime or type parameter has none.
+    #[test]
+    fn a_concrete_type_exports_its_type_id() {
+        let text = "#[derive(Default)]\nstruct State { is_pressed: bool }\n\
+                    pub enum Status { Active }\n\
+                    struct Borrowed<'a>(&'a u8);\n\
+                    pub struct Held<T>(T);\n";
+        let forwarders = super::forwarders(text, &rawr_resolve::project::polyglot::placed(text));
+        assert!(
+            forwarders.contains(
+                "pub fn __rawr_type_id__State() -> ::core::any::TypeId { ::core::any::TypeId::of::<super::State>() }"
+            ),
+            "{forwarders}"
+        );
+        assert!(
+            forwarders.contains("__rawr_type_id__Status()"),
+            "{forwarders}"
+        );
+        assert!(
+            !forwarders.contains("__rawr_type_id__Borrowed"),
+            "{forwarders}"
+        );
+        assert!(!forwarders.contains("__rawr_type_id__Held"), "{forwarders}");
+    }
+
     /// A method that borrows its receiver at an elided lifetime and gives
     /// an elided borrow is bound with the receiver's lifetime named, as
     /// rustc's elision gives the output the receiver's; a macro call's

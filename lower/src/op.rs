@@ -310,7 +310,8 @@ pub(super) enum PreludeOp {
     AnyNew,
     Downcast,
     /// `TypeId::of::<T>()`: the id the process's table holds for `T`'s
-    /// key (`type_id.rs`): `type_id(key, name)`.
+    /// key, with the floor's real id of it (`type_id.rs`): `type_id(key,
+    /// name, real)`.
     TypeIdOf,
     /// A program trait's object of a value, keyed by its type, and the key
     /// a trait dispatcher reads of one (`trait_object.rs`).
@@ -774,7 +775,11 @@ impl PreludeOp {
                 TypeId::of::<ImmutableString>(),
                 TypeId::of::<INT>(),
             ],
-            Self::TypeIdOf => vec![TypeId::of::<ImmutableString>(); 2],
+            Self::TypeIdOf => vec![
+                TypeId::of::<ImmutableString>(),
+                TypeId::of::<ImmutableString>(),
+                TypeId::of::<Dynamic>(),
+            ],
             Self::ErrorNew => vec![TypeId::of::<Dynamic>(); 5],
             Self::CellUpdate => vec![
                 TypeId::of::<Dynamic>(),

@@ -15,6 +15,8 @@ pub const ENTRY_MODULE: &str = "__rawr_entry";
 const LITERAL: &str = "__rawr_new__";
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 const UPDATED: &str = "__rawr_with__";
+#[cfg(feature = "rust-import")]
+const TYPE_ID: &str = "__rawr_type_id__";
 
 /// The forwarder that builds the struct `owner` from each of its `fields`,
 /// in declared order, which its name spells: a literal that names a
@@ -34,6 +36,13 @@ pub fn literal(owner: &str, fields: &[&str]) -> String {
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub fn updated(owner: &str, field: &str) -> String {
     format!("{UPDATED}{owner}__{field}")
+}
+
+/// The forwarder that gives the concrete type `owner`'s real `TypeId`, as
+/// the build that compiled it has it (D1191.2).
+#[cfg(feature = "rust-import")]
+pub fn type_id_of(owner: &str) -> String {
+    format!("{TYPE_ID}{owner}")
 }
 
 pub(super) const SENTINEL: &str = "__rawr_nominal_op_";

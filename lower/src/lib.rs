@@ -279,7 +279,7 @@ use naming::{
     METHOD_SENTINEL, PRIVATE_PREFIX, SENTINEL,
 };
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub use naming::{literal, updated};
+pub use naming::{literal, type_id_of, updated};
 use obligation::Obligation;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use op::builtin_type_key;

@@ -7,8 +7,9 @@
 //!
 //! An id is always Rust's own `TypeId::of` of a type some build compiled:
 //! rawr never makes an id's bits (D1191.5). A key reads, in order, the
-//! entry its first read fixed, then the real id of a type the runtime
-//! itself compiled ([`Known`]).
+//! entry its first read fixed, the real id the floor exports for its type
+//! (D1191.2), then the real id of a type the runtime itself compiled
+//! ([`Known`]).
 
 use std::any::TypeId;
 use std::collections::HashMap;
@@ -54,14 +55,15 @@ impl std::error::Error for Unbound {}
 static TABLE: LazyLock<RwLock<HashMap<Key, TypeId>>> = LazyLock::new(RwLock::default);
 
 /// The id of the type `key`, which the program writes as `name`: the one
-/// its first read fixed, else the one this read fixes. A key with no text
-/// is a type the lowering can't key, as a parameter of an erased body,
-/// which has none.
+/// its first read fixed, else the one this read fixes, `real` where the
+/// floor exported the type's real id (D1191.2). A key with no text is a
+/// type the lowering can't key, as a parameter of an erased body, which
+/// has none.
 ///
 /// # Errors
 ///
 /// When the type has no id rawr can give.
-pub fn of(key: &Key, name: &str) -> Result<TypeId, Unbound> {
+pub fn of(key: &Key, name: &str, real: Option<TypeId>) -> Result<TypeId, Unbound> {
     if key.text().is_empty() {
         return Err(Unbound { name: name.into() });
     }
@@ -77,7 +79,9 @@ pub fn of(key: &Key, name: &str) -> Result<TypeId, Unbound> {
     if let Some(fixed) = table.get(key) {
         return Ok(*fixed);
     }
-    let id = Known::of(key).ok_or_else(|| Unbound { name: name.into() })?;
+    let id = real
+        .or_else(|| Known::of(key))
+        .ok_or_else(|| Unbound { name: name.into() })?;
     table.insert(key.clone(), id);
     Ok(id)
 }
