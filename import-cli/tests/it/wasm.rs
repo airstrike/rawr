@@ -76,9 +76,7 @@ fn a_runner_built_for_wasm32_is_built_and_not_started() {
     let stderr = text(&ran.stderr);
     assert!(ran.status.success(), "stderr:\n{stderr}");
     assert!(
-        stderr.contains(
-            "the runner is built for `wasm32-unknown-unknown`, which this machine can't run"
-        ),
+        stderr.contains("rawr: built for `wasm32-unknown-unknown`, which this machine can't run"),
         "{stderr}"
     );
     assert!(!text(&ran.stdout).contains("built for"), "it never started");

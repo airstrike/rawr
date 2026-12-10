@@ -33,9 +33,7 @@ pub(super) fn tool(runner: &Path, home: &Path, scratch: &Path) -> Result<PathBuf
     if is_version(&installed, version) {
         return Ok(installed);
     }
-    rawr_import::process::say(format_args!(
-        "rawr: installing wasm-bindgen-cli {version}, which packs the runner for a page"
-    ));
+    rawr_import::process::say(format_args!("rawr: installing wasm-bindgen-cli {version}"));
     let status = Command::new("cargo")
         .args([
             "install",

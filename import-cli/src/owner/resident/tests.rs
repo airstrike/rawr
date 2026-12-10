@@ -53,10 +53,7 @@ fn a_forced_full_preparation_names_its_reason() {
     );
     assert_eq!(
         reason.unwrap().to_string(),
-        format!(
-            "`{}` changed since the running native build was checked",
-            native.display()
-        ),
+        format!("`{}` changed", native.display()),
         "a native event comes before what native code sees"
     );
 

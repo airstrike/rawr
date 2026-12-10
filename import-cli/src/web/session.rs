@@ -108,7 +108,7 @@ impl Session {
             std::fs::write(&path, package.program().to_string())
                 .map_err(|source| Error::File { path, source })?;
             rawr_import::process::say(format_args!(
-                "rawr: the program's page is in {}",
+                "rawr: wrote the page to {}",
                 build.site().display()
             ));
             return Ok(None);
@@ -126,7 +126,7 @@ impl Session {
             program(&package, built),
             reports,
         )?;
-        rawr_import::process::say(format_args!("rawr: the program runs at {}", server.url()));
+        rawr_import::process::say(format_args!("rawr: running at {}", server.url()));
         let handle = server.handle();
         server.spawn();
         let built = Arc::new(AtomicBool::new(built));
@@ -202,9 +202,7 @@ impl Session {
             let built = self.built.load(Ordering::Acquire);
             self.handle.set_program(program(&self.package, built));
             if built && !same_cfg {
-                rawr_import::process::say(
-                    "rawr: the program's features changed; restarting the program",
-                );
+                rawr_import::process::say("rawr: restarting: features changed");
                 self.handle.send(&Event::Reload);
             } else if built {
                 self.handle.send(&Event::Files(self.package.files()));
@@ -263,9 +261,7 @@ fn builder(
                         handle.set_program(program(&package, true));
                     }
                     built.store(true, Ordering::Release);
-                    rawr_import::process::say(
-                        "rawr: the runner is built again; the page restarts on it",
-                    );
+                    rawr_import::process::say("rawr: rebuilt, reloading the page");
                     handle.send(&Event::Reload);
                 }
                 Ok(Built::Unchanged) => {}
@@ -332,7 +328,7 @@ fn said(answer: &Value) -> bool {
     match answer["kind"].as_str() {
         Some("error") if answer["uncovered"] == true => {
             rawr_import::process::say(
-                "rawr: preparing again: the program uses an API its runner doesn't cover",
+                "rawr: rebuilding: the save uses crate items the current build lacks",
             );
             return true;
         }
@@ -343,15 +339,12 @@ fn said(answer: &Value) -> bool {
                 eprintln!();
             }
         }
-        Some("restart") => rawr_import::process::say(format_args!(
-            "rawr: {}; restarting the program",
-            text("reason")
-        )),
-        Some("panic") => {
-            rawr_import::process::say("rawr: the program panicked; a save runs it again")
+        Some("restart") => {
+            rawr_import::process::say(format_args!("rawr: restarting: {}", text("reason")))
         }
+        Some("panic") => rawr_import::process::say("rawr: program panicked, waiting for changes"),
         Some("text") if answer["status"] != 0 => rawr_import::process::say(format_args!(
-            "rawr: the program's `main` ended with status {}",
+            "rawr: program exited with status {}",
             answer["status"]
         )),
         _ => {}

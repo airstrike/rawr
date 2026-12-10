@@ -86,7 +86,7 @@ fn a_marked_main_in_a_native_loop_takes_a_body_edit_at_its_next_call() {
     assert!(
         run.seen
             .iter()
-            .any(|line| line == "stderr: rawr: `main` changed; restarting the program"),
+            .any(|line| line == "stderr: rawr: restarting: `main` changed"),
         "{}",
         run.seen.join("\n")
     );
@@ -133,7 +133,7 @@ fn a_body_edit_after_a_start_reaches_the_runner_with_no_load_of_the_program() {
     loads(&mut run, "0");
     let seen = run.seen.join("\n");
     assert!(!seen.contains("restarting"), "{seen}");
-    assert!(!seen.contains("preparing again"), "{seen}");
+    assert!(!seen.contains("rawr: rebuilding: "), "{seen}");
 
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
@@ -177,7 +177,7 @@ fn a_marked_main_keeps_running_while_its_new_runner_builds() {
     let seen = run.seen.clone();
     let text = seen.join("\n");
     let at = |wanted: &dyn Fn(&str) -> bool| seen.iter().position(|line| wanted(line));
-    let restarting = at(&|line| line == "stderr: rawr: the source changed; restarting the program")
+    let restarting = at(&|line| line == "stderr: rawr: restarting: the source changed")
         .unwrap_or_else(|| panic!("no restart line:\n{text}"));
     let started = at(&|line| line == next).unwrap();
     // The old program ticked on, unbroken, as the new runner built.
@@ -213,7 +213,7 @@ fn a_marked_main_keeps_running_while_its_new_runner_builds() {
         "    unsafe extern \"C\" {\n        fn rawr_ticker_missing();\n    }\n    \
          unsafe { rawr_ticker_missing() };\n    println!(\"pid {}\", std::process::id());",
     );
-    let failed = "the save failed; the last good program keeps running";
+    let failed = "reload failed, previous build still running";
     let mut last = 0;
     while !run.seen.iter().any(|line| line.contains(failed)) {
         last = rebuilt(&run.until(|line| rebuilt(line).is_some())).unwrap();
@@ -471,7 +471,7 @@ fn a_restart_after_a_piece_grew_the_runner_loads_the_piece_again() {
     run.until(|line| line.starts_with("pid "));
     run.until(|line| line.ends_with(" minor 2"));
     let after = run.seen[heard..].join("\n");
-    assert!(after.contains("restarting the program"), "{after}");
+    assert!(after.contains("rawr: restarting: "), "{after}");
     assert!(after.contains("respawned its runner"), "{after}");
     assert!(!after.contains("couldn't respawn"), "{after}");
     assert!(!after.contains("runner build compiled"), "{after}");

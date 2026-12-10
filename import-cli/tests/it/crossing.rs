@@ -3603,9 +3603,7 @@ fn an_edit_to_a_script_impl_takes_effect_at_its_next_call() {
     // its last.
     let edited = run.until_unless(
         |line| line.contains(" edited#1"),
-        |line| {
-            line.contains("keeps running the previous generation") || line.starts_with("1000 view ")
-        },
+        |line| line.contains("previous build still running") || line.starts_with("1000 view "),
     );
     let presses = edited
         .split("plain ")
@@ -3898,9 +3896,9 @@ fn the_state_a_native_run_holds_keeps_its_count_as_its_fields_change() {
     assert_eq!(
         kept,
         [
-            "`Counter` gained `step` (default); state kept",
-            "`Counter` reordered its fields; state kept",
-            "`Counter` dropped `step`; state kept",
+            "`Counter` gained `step` (default), state kept",
+            "`Counter` reordered its fields, state kept",
+            "`Counter` dropped `step`, state kept",
         ],
         "{seen}"
     );
@@ -4151,7 +4149,7 @@ fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source
         .fold(String::new(), |text, line| text + line.as_str() + "\n");
     let uncovered = lines
         .iter()
-        .filter(|line| line.contains("not covered") || line.contains("preparing again"))
+        .filter(|line| line.contains("not covered") || line.contains("rawr: rebuilding: "))
         .collect::<Vec<_>>();
     fs::write(&stop, "").unwrap();
     let status = run.child.wait().unwrap();
@@ -4256,14 +4254,14 @@ fn a_save_that_adds_a_container_to_a_boxed_column_takes_effect() {
     fs::write(&main, saved).unwrap();
     run.until_unless(
         |line| line.contains(" view ") && line.contains("container 20"),
-        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
     assert!(status.success(), "{}", run.seen.join("\n"));
     let rebuilt = run.seen[heard..]
         .iter()
-        .filter(|line| line.contains("preparing again") || line.contains("rawr_proxies"))
+        .filter(|line| line.contains("rawr: rebuilding: ") || line.contains("rawr_proxies"))
         .collect::<Vec<_>>();
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
     // A use of the resident `Element`'s constructor is native, never one a
@@ -4307,7 +4305,7 @@ fn a_save_that_adds_a_styled_container_to_a_boxed_column_takes_effect() {
     fs::write(&main, saved).unwrap();
     run.until_unless(
         |line| line.contains(" view ") && line.contains("container 20 shade 7"),
-        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
@@ -4315,7 +4313,7 @@ fn a_save_that_adds_a_styled_container_to_a_boxed_column_takes_effect() {
     let rebuilt = run.seen[heard..]
         .iter()
         .filter(|line| {
-            line.contains("preparing again")
+            line.contains("rawr: rebuilding: ")
                 || line.contains("restarting")
                 || line.contains("not covered")
         })
@@ -4355,7 +4353,7 @@ fn a_save_that_adds_a_container_through_a_reexporting_module_takes_effect() {
     fs::write(&main, saved).unwrap();
     run.until_unless(
         |line| line.contains(" view ") && line.contains("container 20 shade 7"),
-        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
@@ -4363,7 +4361,7 @@ fn a_save_that_adds_a_container_through_a_reexporting_module_takes_effect() {
     let rebuilt = run.seen[heard..]
         .iter()
         .filter(|line| {
-            line.contains("preparing again")
+            line.contains("rawr: rebuilding: ")
                 || line.contains("restarting")
                 || line.contains("not covered")
         })
@@ -4404,7 +4402,7 @@ fn a_save_that_styles_a_container_by_a_crate_function_takes_effect() {
     fs::write(&main, saved).unwrap();
     run.until_unless(
         |line| line.contains(" view ") && line.contains("container 20 shade 9"),
-        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
@@ -4447,7 +4445,7 @@ fn a_save_that_imports_a_container_the_base_never_named_takes_effect() {
     fs::write(&main, saved).unwrap();
     run.until_unless(
         |line| line.contains(" view ") && line.contains("container 20 shade 9"),
-        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
@@ -4455,7 +4453,7 @@ fn a_save_that_imports_a_container_the_base_never_named_takes_effect() {
     let rebuilt = run.seen[heard..]
         .iter()
         .filter(|line| {
-            line.contains("preparing again")
+            line.contains("rawr: rebuilding: ")
                 || line.contains("restarting")
                 || line.contains("not covered")
         })
@@ -4505,14 +4503,14 @@ fn a_save_whose_widget_diffs_through_a_resident_generic_method_takes_effect() {
     fs::write(&main, saved).unwrap();
     run.until_unless(
         |line| line.contains(" view ") && line.contains("holds 1 framer 2 framed@16"),
-        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
     assert!(status.success(), "{}", run.seen.join("\n"));
     let rebuilt = run.seen[heard..]
         .iter()
-        .filter(|line| line.contains("preparing again") || line.contains("restarting"))
+        .filter(|line| line.contains("rawr: rebuilding: ") || line.contains("restarting"))
         .collect::<Vec<_>>();
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
@@ -4549,7 +4547,7 @@ fn a_save_that_stops_naming_a_crate_type_a_native_loop_holds_keeps_state() {
     );
     run.until(|line| line.starts_with("2 view "));
     let refused = |line: &str| {
-        line.contains("keeps running")
+        line.contains("previous build still running")
             || line.contains("restarting")
             || line.starts_with("2000 view ")
     };
@@ -4635,7 +4633,7 @@ fn a_save_to_the_view_a_native_loop_holds_through_a_from_source_entry_takes_effe
     run.until_unless(
         |line| line.contains(" view lots"),
         |line| {
-            line.contains("keeps running")
+            line.contains("previous build still running")
                 || line.contains("restarting")
                 || line.starts_with("200 view ")
         },
@@ -4677,7 +4675,7 @@ fn a_save_that_calls_a_macro_its_module_import_binds_takes_effect() {
     fs::write(&main, saved).unwrap();
     run.until_unless(
         |line| line.contains(" view ") && line.contains("left@"),
-        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     let macros = run.seen[heard..]
         .iter()

@@ -301,7 +301,8 @@ pub fn run_program(
     let reload = rawr_cli::events::reload::Stream::open()
         .inspect_err(|error| {
             rawr_import::process::say(format_args!(
-                "rawr: the program won't hear its reload outcomes: {error}"
+                "{}: couldn't open the reload event stream: {error}",
+                rawr_cli::color::label(rawr_cli::color::Level::Warning)
             ));
         })
         .ok();
@@ -370,7 +371,7 @@ pub fn run_program(
                     return Ok(code);
                 }
                 Ok(_) => rawr_import::process::say(format_args!(
-                    "rawr: the program ended; a save runs it again"
+                    "rawr: program exited, waiting for changes"
                 )),
                 Err(report) if !interactive || watcher.is_none() => return Err(report),
                 Err(Some(report)) => {
@@ -435,14 +436,14 @@ pub fn run_program(
 }
 
 /// Why a save starts a program that ended.
-const SAVED_AFTER_END: &str = "a save after the program ended";
+const SAVED_AFTER_END: &str = "file saved after the program exited";
 
 /// A save reached a program that ended: say at once that it starts again,
 /// before its preparation, so a shell waiting on the save hears from it
 /// whether the start then runs or fails. The new program's reload
 /// connections hear `restarted` first.
 fn start_again(reload: Option<&rawr_cli::events::reload::Stream>) {
-    rawr_import::process::say(format_args!("rawr: {SAVED_AFTER_END}; starting it again"));
+    rawr_import::process::say(format_args!("rawr: restarting: {SAVED_AFTER_END}"));
     rawr_cli::events::restarting(SAVED_AFTER_END);
     if let Some(reload) = reload {
         reload.starting(Some(SAVED_AFTER_END));
@@ -823,9 +824,7 @@ fn session(
                     // compiled the save against its own build, so a new
                     // process of it runs the save.
                     Ok(resident::Attempt::Restart(reason, save, staged)) => {
-                        rawr_import::process::say(format_args!(
-                            "rawr: {reason}; restarting the program"
-                        ));
+                        rawr_import::process::say(format_args!("rawr: restarting: {reason}"));
                         rawr_cli::events::restarting(&reason);
                         // A native input that changed since the compile
                         // takes a new native build, which prepares and
@@ -856,7 +855,7 @@ fn session(
                         }
                     }
                     Ok(resident::Attempt::Prepare(staged, reason, loaded)) => {
-                        rawr_import::process::say(format_args!("rawr: preparing again: {reason}"));
+                        rawr_import::process::say(format_args!("rawr: rebuilding: {reason}"));
                         rawr_cli::events::preparing(&reason.to_string());
                         kept.offer(cells, *loaded);
                         staged
@@ -931,9 +930,7 @@ fn session(
                         Err(crate::native::Error::Process(
                             rawr_import::process::RunnerError::ProfileRejected(reason),
                         )) if admits => {
-                            rawr_import::process::say(format_args!(
-                                "rawr: {reason}; restarting the program"
-                            ));
+                            rawr_import::process::say(format_args!("rawr: restarting: {reason}"));
                             rawr_cli::events::restarting(&reason);
                             // The runner compiled the save against its own
                             // build, whose request key the preparation kept:
@@ -1053,9 +1050,7 @@ fn session(
                         let record = request.kept().ok();
                         let generated = request.generate(rawr_import_generate::generator());
                         if let Some(reason) = &reason {
-                            rawr_import::process::say(format_args!(
-                                "rawr: {reason}; restarting the program"
-                            ));
+                            rawr_import::process::say(format_args!("rawr: restarting: {reason}"));
                             rawr_cli::events::restarting(reason);
                             announced = Some(next_manifests.clone());
                         }
@@ -1342,7 +1337,7 @@ fn reaped(
             rawr_runtime::future::PANICKED_AFTER_SAVE,
         )))) if swapped_marked && lifecycle == rawr_import::process::Lifecycle::Run => {
             let reason = "the program panicked after a save";
-            rawr_import::process::say(format_args!("rawr: {reason}; restarting the program"));
+            rawr_import::process::say(format_args!("rawr: restarting: {reason}"));
             rawr_cli::events::restarting(reason);
             Ok(Some(Ended::Restart(reason.to_owned(), None)))
         }
@@ -1352,7 +1347,7 @@ fn reaped(
         Err(crate::native::Error::Process(rawr_import::process::RunnerError::Exit(Some(
             rawr_runtime::island::REFUSED,
         )))) if swapped_marked && lifecycle == rawr_import::process::Lifecycle::Run => {
-            let reason = "a value made before a save took effect holds its old types";
+            let reason = "a live value has a type the save changed";
             rawr_cli::events::restarting(reason);
             Ok(Some(Ended::Restart(reason.to_owned(), None)))
         }
@@ -1361,7 +1356,7 @@ fn reaped(
         Err(crate::native::Error::Process(rawr_import::process::RunnerError::Exit(Some(
             rawr_runtime::process::RESTART,
         )))) if lifecycle == rawr_import::process::Lifecycle::Run => {
-            let reason = "its menu asked for a restart";
+            let reason = "restart requested from the menu";
             rawr_cli::events::restarting(reason);
             Ok(Some(Ended::Restart(reason.to_owned(), None)))
         }
@@ -1448,8 +1443,7 @@ fn initial_watched_program(
         // A caller that takes the runner says where it runs.
         if !rawr_import::universe::delivery::delivers() {
             rawr_import::process::say(format_args!(
-                "rawr: the runner is built for `{foreign}`, which this machine can't run, so it \
-                 doesn't start"
+                "rawr: built for `{foreign}`, which this machine can't run"
             ));
         }
         drop(lane.shutdown());
@@ -1830,8 +1824,8 @@ fn held_pass<T>(
 /// prepared again (D531.9): on stderr, every time, and to a supervising
 /// shell, whose status then says the session prepares.
 fn prepare_again(changed: &Path) {
-    let reason = format!("`{}` changed as the program started", changed.display());
-    rawr_import::process::say(format_args!("rawr: {reason}; preparing it again"));
+    let reason = format!("`{}` changed during startup", changed.display());
+    rawr_import::process::say(format_args!("rawr: rebuilding: {reason}"));
     rawr_cli::events::preparing(&reason);
     rawr_import::progress::again("loading the program");
 }
@@ -1889,7 +1883,7 @@ fn settle_failure(
 fn retain_report(lane: &mut Lane, report: diagnostic::Report) -> Result<(), diagnostic::Report> {
     rawr_cli::events::failed(&report);
     rawr_import::process::say(format_args!(
-        "rawr: the save failed; the last good program keeps running\n{}",
+        "rawr: reload failed, previous build still running\n{}",
         rawr_cli::diagnostic::render(&report)
     ));
     lane.report(&diagnostic::render(&report))

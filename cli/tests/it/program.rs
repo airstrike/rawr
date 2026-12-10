@@ -109,7 +109,7 @@ fn a_save_restarts_a_running_program_and_a_broken_one_leaves_it_running() {
     run.until(|line| line.ends_with("version 1"));
 
     fs::write(&file, TICKS.replace("VERSION: i64 = 1", "VERSION: i64 = 2")).unwrap();
-    run.until(|line| line == "stderr: rawr: the source changed; restarting the program");
+    run.until(|line| line == "stderr: rawr: restarting: the source changed");
     run.until(|line| line == "tick 1 version 2");
 }
 

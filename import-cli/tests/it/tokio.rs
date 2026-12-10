@@ -271,7 +271,7 @@ fn an_async_main_takes_a_save_where_its_loop_resumes_and_restarts_for_its_own_ed
     assert!(
         run.seen
             .iter()
-            .any(|line| line == "stderr: rawr: `main` changed; restarting the program"),
+            .any(|line| line == "stderr: rawr: restarting: `main` changed"),
         "{}",
         run.seen.join("\n")
     );

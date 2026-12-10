@@ -27,7 +27,7 @@
   <li>A save that fails the check prints its error. The last good version keeps running.</li>
 </ul>
 <p>A restart prints one line on stderr that says why:</p>
-<div class="block"><pre><code>rawr: `physics::Ball` changed its fields; restarting the program</code></pre></div>
+<div class="block"><pre><code>rawr: restarting: `physics::Ball` changed its fields</code></pre></div>
 <h3 id="fields">A field change</h3>
 <p>A supported field edit migrates live values at admission. Fields match by name and type.</p>
 <p>Native code can hold a marked struct or enum through a fixed-layout handle. The value stays in the interpreter. A field edit changes that value without changing the handle held by native code.</p>
@@ -42,7 +42,7 @@
 </ul>
 <p>A value borrowed by an active call can delay migration until the next admission point. The program keeps running while admission waits.</p>
 <p>One line on stderr says what changed:</p>
-<div class="block"><pre><code>rawr: `tally::Tally` gained `best` (default), dropped `old`; state kept</code></pre></div>
+<div class="block"><pre><code>rawr: `tally::Tally` gained `best` (default), dropped `old`, state kept</code></pre></div>
 <p>The save restarts the app instead, with one line that says why, in these cases:</p>
 <ul>
   <li>A new field&rsquo;s type has no <code>Default</code>.</li>
@@ -278,7 +278,7 @@ pub fn draw(frame: &amp;mut Frame, state: &amp;mut ListState) {
   <li>An edit to a function body or private item swaps in place. The app&rsquo;s state stays in native memory.</li>
   <li>An edit to a signature or constant used by native code requires a native build. So does a field edit when native code opens the type. Supported types held through handles migrate in place. A restart prints its reason on the restored screen:</li>
 </ul>
-<div class="block"><pre><code>rawr: `app::App` changed its fields; restarting the program</code></pre></div>
+<div class="block"><pre><code>rawr: restarting: `app::App` changed its fields</code></pre></div>
 <ul>
   <li>An edit to a native file restarts the program.</li>
   <li>A save that does not compile leaves the program running with its last good code.</li>

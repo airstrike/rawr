@@ -67,7 +67,7 @@ fn main() {}</code></pre></div>
 <h2 id="web">In a browser</h2>
 <p><code>rawr run --web</code> runs a crate in a browser. The crate uses crates from its <code>Cargo.toml</code> that draw into a page, such as iced on its web shell, or ratatui through ratzilla&rsquo;s DOM backend. A <a href="#scripts">cargo script</a> with dependencies in its frontmatter runs there too, as <code>rawr run --web script.rs</code>. So does a program with no dependencies, such as one marked <code>.rs</code> file. Its output shows on the page:</p>
 <div class="block"><pre><code>rawr run --web
-rawr: the program runs at http://127.0.0.1:7878/</code></pre></div>
+rawr: running at http://127.0.0.1:7878/</code></pre></div>
 <p>rawr builds browser runners for <code>wasm32-unknown-unknown</code>. Project web products live under <code>target/rawr/web</code>. A program without dependencies can use a shared runner containing rawr and the standard library.</p>
 <p>Install the target with <code>rustup target add wasm32-unknown-unknown</code>. rawr packages the runner with <code>wasm-bindgen</code>. It uses a matching version from <code>PATH</code> or installs that version in rawr&rsquo;s home.</p>
 <p>The page runs the marked files against the browser runner. A save sends their text to the page. An accepted swap keeps the program&rsquo;s state. A compile error leaves the last good program running.</p>
@@ -130,7 +130,7 @@ pub fn line(tick: u64) -&gt; String {
 </table>
 <p>A new public item swaps in place, because the running native code was built without it. It restarts the program only when native code already looks up that name in the module, as a glob import of the module does.</p>
 <p>A native build that fails prints rustc&rsquo;s error. The program keeps running its last good code. A restart prints why in one line:</p>
-<div class="block"><pre><code>rawr: `physics::Ball` changed its fields; restarting the program</code></pre></div>
+<div class="block"><pre><code>rawr: restarting: `physics::Ball` changed its fields</code></pre></div>
 
 <h3 id="crossing">What crosses between native and marked code</h3>
 <table class="wide">
@@ -197,7 +197,7 @@ pub fn line(tick: u64) -&gt; String {
 <p>A save can first use code from a dependency. Where that code has a supported source form, the runner interprets it in the same process. Existing native types keep their native representation. A use that cannot run against that representation is reported at the operation. The last good program keeps running.</p>
 <p>The runner retains dependency items reached by successful compiles for its lifetime. Removing the last source reference to such an item does not remove a crate type that live values still use. A fresh run starts from the program&rsquo;s current uses.</p>
 <p>A compatible native extension can load as a piece in the running process. The piece must match the resident build. A dependency or profile change requires a new build. A preparation prints its reason:</p>
-<div class="block"><pre><code>rawr: preparing again: `Cargo.toml` changed</code></pre></div>
+<div class="block"><pre><code>rawr: rebuilding: `Cargo.toml` changed</code></pre></div>
 <p>A held closure can run its saved body when its identity and captures remain compatible. An incompatible held closure keeps its existing body until it is replaced. A function passed by name runs its saved body when its signature remains compatible.</p>
 <p>Some saves restart the program with one line that says why:</p>
 <ul>
@@ -209,7 +209,7 @@ pub fn line(tick: u64) -&gt; String {
   <li>an edit to <code>Cargo.toml</code> or a native file;</li>
   <li>a panic in the first call from native code after a swap. A later panic is the program&rsquo;s own failure.</li>
 </ul>
-<div class="block"><pre><code>rawr: `Scale` changed its fields; restarting the program</code></pre></div>
+<div class="block"><pre><code>rawr: restarting: `Scale` changed its fields</code></pre></div>
 <p>A replacement native build runs while the existing program continues. The existing process ends before its replacement starts. Its terminal, ports and locks are released for the replacement. A failed build leaves the existing program running. A successful program exit during the build ends the run. A restart begins with fresh program state.</p>
 
 <h3 id="next-event">When the edit shows</h3>
@@ -306,7 +306,7 @@ sum 5050</span></div>
   <li>A <a href="#swap">marked main</a> in a native loop picks up a body edit at the loop&rsquo;s next call into marked code, and keeps running.</li>
   <li>Any other running program restarts when you save, with the same arguments. One line on stderr says so:</li>
 </ul>
-<div class="block"><pre><code>rawr: the source changed; restarting the program</code></pre></div>
+<div class="block"><pre><code>rawr: restarting: the source changed</code></pre></div>
 <p>A save that doesn&rsquo;t compile prints its error, and the program keeps running.</p>
 <p>A restarted program reads stdin on from where the old one stopped. Input the old program had already read doesn&rsquo;t come back.</p>
 <p>After the program ends at a terminal, <code>rawr run</code> waits for a save. The next save runs the program with the same arguments. Ctrl-C ends the wait. With nonterminal stdin, <code>rawr run</code> exits with the program&rsquo;s status.</p>

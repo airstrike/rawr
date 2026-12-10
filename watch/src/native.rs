@@ -49,34 +49,24 @@ pub enum Change {
 
 impl fmt::Display for Change {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let registered = match self {
-            Self::Watcher => {
-                return formatter.write_str(
-                    "the file watcher's history no longer reaches the running native build",
-                );
+        match self {
+            Self::Watcher => formatter.write_str("the file watcher lost its history"),
+            Self::Suspended => formatter.write_str("the file watcher stopped"),
+            Self::Event {
+                path: Some(path), ..
+            } => write!(formatter, "`{}` changed", path.display()),
+            Self::Event { path: None, .. } => formatter.write_str("a build input changed"),
+            Self::Dropped {
+                path: Some(path), ..
+            } => write!(
+                formatter,
+                "`{}` changed while the file watcher dropped events",
+                path.display()
+            ),
+            Self::Dropped { path: None, .. } => {
+                formatter.write_str("a build input changed while the file watcher dropped events")
             }
-            Self::Suspended => return formatter.write_str("the file watcher stopped"),
-            Self::Event { path, registered } => {
-                match path {
-                    Some(path) => write!(formatter, "`{}` changed", path.display())?,
-                    None => formatter.write_str("a native input changed")?,
-                }
-                *registered
-            }
-            Self::Dropped { path, registered } => {
-                formatter.write_str("the file watcher dropped events and ")?;
-                match path {
-                    Some(path) => write!(formatter, "`{}` differs", path.display())?,
-                    None => formatter.write_str("a native input differs")?,
-                }
-                *registered
-            }
-        };
-        formatter.write_str(" since the running native build was checked")?;
-        if registered {
-            formatter.write_str(", after the file watcher registered new inputs")?;
         }
-        Ok(())
     }
 }
 
@@ -336,8 +326,8 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// What changed names its path, and says when the watcher registered
-    /// new inputs since the baseline.
+    /// What changed names its path, and records whether the watcher
+    /// registered new inputs since the baseline.
     #[test]
     fn a_change_names_its_path_and_a_registration_since_the_baseline() {
         let root = std::env::temp_dir().join(format!("rawr-watch-change-{}", std::process::id()));
@@ -364,14 +354,7 @@ mod tests {
         history.registered();
         history.invalidate(Some(&file));
         let change = history.change(&baseline).expect("an event changed it");
-        assert_eq!(
-            change.to_string(),
-            format!(
-                "`{}` changed since the running native build was checked, \
-                 after the file watcher registered new inputs",
-                file.display()
-            )
-        );
+        assert_eq!(change.to_string(), format!("`{}` changed", file.display()));
         assert_eq!(
             History::default().change(&baseline),
             Some(Change::Watcher),

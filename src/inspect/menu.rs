@@ -126,7 +126,7 @@ fn name() -> Option<String> {
 /// Start the program again: the runner ends with the status `rawr run`
 /// restarts on.
 fn restart() -> ! {
-    eprintln!("rawr: restarting the program, as its menu asked");
+    eprintln!("rawr: restarting: restart requested from the menu");
     rawr_runtime::process::leave(rawr_runtime::process::RESTART)
 }
 

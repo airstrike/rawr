@@ -5860,7 +5860,7 @@ fn inspector() -> Option<&'static __rawr_internal::inspect::Inspector> {
                     .unwrap_or(Some(__rawr_runtime::debugger::Unreadable::Held))
             });
             let inspector = __rawr_internal::inspect::Inspector::bind(std::path::Path::new(&socket))
-                .map_err(|error| eprintln!("rawr: values can't be read from this run: {error}"))
+                .map_err(|error| eprintln!("warning: `inspect` is unavailable in this run: {error}"))
                 .ok()?;
             if std::env::var_os("RAWR_DEBUGGER_ON_REQUEST").is_some_and(|value| !value.is_empty()) {
                 // The request that registers it is answered once the
@@ -6658,7 +6658,7 @@ mod __rawr_profile {
                 __rawr_runtime::future::defer(move || admit_bound(program, bootstrap));
             }
             __rawr_runtime::island::Admission::Refused(reason) => {
-                eprintln!("rawr: {reason}; restarting the program");
+                eprintln!("rawr: restarting: {reason}");
                 // An owner restarts it; a runner with no owner, as a
                 // browser's, only ends.
                 #[cfg(unix)]
@@ -6928,7 +6928,7 @@ fn offer(
     }
     __rawr_runtime::future::offer(move || {
         if let Err(error) = __rawr_profile::admit(program) {
-            eprintln!("rawr: the program keeps running the previous generation: {error}");
+            eprintln!("rawr: reload failed, previous build still running: {error}");
         }
     });
     Ok(())

@@ -203,7 +203,12 @@ pub fn run(loaded: Loaded) -> Result<rawr_runtime::program::Termination, Failed>
     // (#490).
     let snapshot = served.as_ref().and_then(|_| {
         rawr_package::snapshot::Snapshot::of(&graph)
-            .map_err(|error| eprintln!("rawr: code can't be evaluated in this run: {error}"))
+            .map_err(|error| {
+                eprintln!(
+                    "{}: `eval` is unavailable in this run: {error}",
+                    crate::color::label(crate::color::Level::Warning)
+                )
+            })
             .ok()
     });
     let (ast, main, positions) = rawr_package::Compiler::new(engine)
@@ -329,7 +334,10 @@ impl Served {
                 })
             }
             Err(error) => {
-                eprintln!("rawr: values can't be read from this run: {error}");
+                eprintln!(
+                    "{}: `inspect` is unavailable in this run: {error}",
+                    crate::color::label(crate::color::Level::Warning)
+                );
                 None
             }
         }

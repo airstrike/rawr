@@ -283,9 +283,9 @@ impl Reached {
         }
         let others: Vec<String> = self.others.iter().map(u32::to_string).collect();
         Some(format!(
-            "rawr: other runs serve this program too (pid {}), so this attached to the newest, pid {}. {pick}",
-            others.join(", "),
+            "rawr: attached to pid {}, the newest of several runs (also pid {}). {pick}",
             self.pid(),
+            others.join(", "),
         ))
     }
 }

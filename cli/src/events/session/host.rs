@@ -315,7 +315,10 @@ pub fn open(root: &Path, handed: Option<handover::Handed>) -> Option<Host> {
         }
         Ok(None) => None,
         Err(error) => {
-            eprintln!("rawr: shells can't attach to this run: {error}");
+            eprintln!(
+                "{}: debuggers and agents can't attach to this run: {error}",
+                crate::color::label(crate::color::Level::Warning)
+            );
             None
         }
     }

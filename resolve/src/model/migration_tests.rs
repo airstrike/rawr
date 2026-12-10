@@ -64,7 +64,7 @@ fn a_renamed_field_keeps_its_value_unless_its_type_changed_too() {
         "Gauge2698",
         vec![Dynamic::from(4_i64), Dynamic::from(7_i64)],
     );
-    assert_eq!(report, "`Gauge2698` renamed `step` to `stride`; state kept");
+    assert_eq!(report, "`Gauge2698` renamed `step` to `stride`, state kept");
     assert_eq!(
         fields.iter().map(Dynamic::as_int).collect::<Vec<_>>(),
         [Ok(4), Ok(7)]
@@ -77,7 +77,7 @@ fn a_renamed_field_keeps_its_value_unless_its_type_changed_too() {
     );
     assert_eq!(
         report,
-        "`Gauge2698` gained `stride` (default), dropped `step`; state kept"
+        "`Gauge2698` gained `stride` (default), dropped `step`, state kept"
     );
     assert_eq!(fields[0].as_int(), Ok(4));
     assert_eq!(fields[1].as_int(), Ok(0));

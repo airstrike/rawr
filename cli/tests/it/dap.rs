@@ -492,7 +492,7 @@ fn a_dap_client_hears_rawr_s_lines_as_console_and_the_program_s_stderr_as_stderr
     client.request("configurationDone", json!({}));
     // A program that failed under a shell waits for a save, which rawr
     // says on its own stderr.
-    let lines = ["to stdout", "to stderr", "a save runs it again"];
+    let lines = ["to stdout", "to stderr", "waiting for changes"];
     let mut heard = Vec::new();
     while !lines.iter().all(|line| {
         heard
@@ -514,7 +514,7 @@ fn a_dap_client_hears_rawr_s_lines_as_console_and_the_program_s_stderr_as_stderr
     assert_eq!(category("to stdout"), Some("stdout"), "{heard:?}");
     assert_eq!(category("to stderr"), Some("stderr"), "{heard:?}");
     assert_eq!(
-        category("a save runs it again"),
+        category("waiting for changes"),
         Some("console"),
         "{heard:?}"
     );

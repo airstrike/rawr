@@ -188,7 +188,7 @@ pub fn run(
                     if !interactive || watcher.is_none() || status.success() {
                         return exit_code(status);
                     }
-                    eprintln!("rawr: the program ended; a save runs it again");
+                    eprintln!("rawr: program exited, waiting for changes");
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -239,7 +239,7 @@ pub fn run(
             crate::layer::claimed(&crate::layer::installed(), loaded.sheet.facts())
         {
             eprintln!(
-                "rawr: {} serves this program now; stop it and run it again with `rawr run`",
+                "rawr: {} now handles this program, restart `rawr run` to use it",
                 binary.manifest.name
             );
             continue;
@@ -250,7 +250,7 @@ pub fn run(
             continue;
         }
         if let Some(mut running) = child.take() {
-            eprintln!("rawr: the source changed; restarting the program");
+            eprintln!("rawr: restarting: the source changed");
             crate::events::restarting("the source changed");
             let _ = running.kill();
             let _ = running.wait();
@@ -332,7 +332,12 @@ impl Watcher {
         let source = rawr_package::reload::source::Graph::from_package(graph);
         rawr_watch::Adapter::open(&source, DEBOUNCE)
             .map(Self)
-            .map_err(|error| eprintln!("rawr: saves won't restart the program: {error}"))
+            .map_err(|error| {
+                eprintln!(
+                    "{}: couldn't watch for changes: {error}",
+                    crate::color::label(crate::color::Level::Warning)
+                );
+            })
             .ok()
     }
 

@@ -79,7 +79,7 @@ impl Adapter {
             adapter.begin(reached);
             adapter.output(
                 "console",
-                "rawr: a `rawr run` started elsewhere serves this program, so the adapter attached to it\n",
+                "rawr: attached to a `rawr run` started elsewhere\n",
             );
             adapter.out.respond(&request, Ok(json!({})));
         });

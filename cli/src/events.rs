@@ -125,7 +125,7 @@ fn took_effect(event: &Value, saved: &mut Option<Instant>) -> Option<String> {
         Some("swapped" | "running") => {
             let at = saved.take()?;
             Some(format!(
-                "rawr: the save took effect in {:.1} s",
+                "rawr: reloaded in {:.1}s",
                 at.elapsed().as_secs_f64()
             ))
         }
@@ -306,7 +306,7 @@ mod tests {
         assert_eq!(said, None, "a queued save hasn't taken effect yet");
         let said = super::took_effect(&json!({ "event": "swapped" }), &mut saved)
             .expect("a swap is the save taking effect");
-        assert!(said.starts_with("rawr: the save took effect in "), "{said}");
+        assert!(said.starts_with("rawr: reloaded in "), "{said}");
         assert!(said.ends_with(" s"), "{said}");
         let again = super::took_effect(&json!({ "event": "swapped" }), &mut saved);
         assert_eq!(again, None, "each save is said once");

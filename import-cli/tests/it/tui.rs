@@ -547,7 +547,7 @@ impl Terminal {
     fn ended(&mut self, times: usize) {
         self.told("ended");
         self.until("the program's end", |screen| {
-            screen.main.matches("a save runs it again").count() >= times
+            screen.main.matches("waiting for changes").count() >= times
         });
     }
 }
@@ -623,7 +623,7 @@ fn a_terminal_program_repaints_on_a_save_and_leaves_the_terminal_as_it_found_it(
     assert!(rows.iter().any(|row| row.contains("> beta")), "{rows:#?}");
     assert!(rows.iter().any(|row| row.contains("keys=1:x")), "{rows:#?}");
     assert!(
-        !terminal.main_text().contains("restarting the program"),
+        !terminal.main_text().contains("rawr: restarting: "),
         "{}",
         terminal.main_text()
     );

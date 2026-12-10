@@ -508,7 +508,7 @@ impl Migration<'_> {
             .map(|plan| plan.change())
             .collect::<Vec<_>>();
         Ok(Rewritten {
-            report: format!("{}; state kept", changes.join(", ")),
+            report: format!("{}, state kept", changes.join(", ")),
             dropped,
         })
     }

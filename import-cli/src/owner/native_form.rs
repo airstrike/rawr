@@ -289,7 +289,7 @@ impl Growth {
     fn grew(&mut self, root: &Path, building: Building) {
         if let Err(error) = rawr_package::records::forget(root, &building.seeds) {
             rawr_import::process::say(format_args!(
-                "{}: the records of what ran from source weren't updated: {error}",
+                "{}: couldn't update rawr's build cache: {error}",
                 rawr_cli::color::label(rawr_cli::color::Level::Warning)
             ));
         }

@@ -67,8 +67,9 @@ fn a_native_main_sees_a_body_edit_at_its_next_call_and_restarts_on_a_new_field()
     let restarted = run.until(|line| parse(line) == Some((1, 100)));
     assert_eq!(restarted, "1 value 100");
     assert!(
-        run.seen.iter().any(|line| line
-            == "stderr: rawr: `physics::Counter` changed its fields; restarting the program"),
+        run.seen
+            .iter()
+            .any(|line| line == "stderr: rawr: restarting: `physics::Counter` changed its fields"),
         "{}",
         run.seen.join("\n")
     );
@@ -126,7 +127,7 @@ fn a_save_back_from_a_failed_native_build_swaps_in_place() {
     let after = &run.seen[failed..];
     assert!(
         !after.iter().any(|line| line.contains("restarting")
-            || line.contains("still owed")
+            || line.contains("rebuild from an earlier save is pending")
             || parse(line).is_some_and(|(tick, _)| tick == 1)),
         "{seen}"
     );
@@ -163,10 +164,10 @@ fn a_held_type_s_private_field_restarts_the_program_once_with_the_save() {
     let after = &run.seen[saved..];
     let said = |text: &str| after.iter().filter(|line| line.contains(text)).count();
     assert!(
-        said("rawr: preparing again: `physics::Counter` changed its fields") > 0,
+        said("rawr: rebuilding: `physics::Counter` changed its fields") > 0,
         "{seen}"
     );
-    assert_eq!(said("restarting the program"), 1, "{seen}");
+    assert_eq!(said("rawr: restarting: "), 1, "{seen}");
 }
 
 /// Native code built without a derive's impl doesn't call it: a native
@@ -199,7 +200,7 @@ fn a_pub_type_s_new_derives_swap_and_a_native_use_or_lost_derive_builds_again() 
     assert!(
         run.seen
             .iter()
-            .all(|line| !line.contains("preparing again") && !line.contains("restarting")),
+            .all(|line| !line.contains("rawr: rebuilding: ") && !line.contains("restarting")),
         "{seen}"
     );
 
@@ -217,8 +218,10 @@ fn a_pub_type_s_new_derives_swap_and_a_native_use_or_lost_derive_builds_again() 
     run.until(|line| parse(line) == Some((1, 100)));
     let seen = run.seen.join("\n");
     assert!(
-        run.seen[restarts..].iter().any(|line| line
-            == "stderr: rawr: `physics::Counter` no longer derives Debug; restarting the program"),
+        run.seen[restarts..]
+            .iter()
+            .any(|line| line
+                == "stderr: rawr: restarting: `physics::Counter` no longer derives Debug"),
         "{seen}"
     );
 
@@ -259,7 +262,7 @@ fn a_new_pub_item_swaps_and_a_lost_one_native_code_doesn_t_name_swaps() {
     assert!(
         run.seen
             .iter()
-            .all(|line| !line.contains("preparing again") && !line.contains("restarting")),
+            .all(|line| !line.contains("rawr: rebuilding: ") && !line.contains("restarting")),
         "{seen}"
     );
 
@@ -289,7 +292,7 @@ fn a_new_pub_item_swaps_and_a_lost_one_native_code_doesn_t_name_swaps() {
     assert!(
         run.seen[restarts..]
             .iter()
-            .all(|line| !line.contains("preparing again") && !line.contains("restarting")),
+            .all(|line| !line.contains("rawr: rebuilding: ") && !line.contains("restarting")),
         "{seen}"
     );
 
@@ -327,7 +330,7 @@ fn removing_a_pub_item_native_code_names_builds_again_naming_it() {
     let seen = run.seen.join("\n");
     assert!(
         run.seen.iter().any(|line| line
-            == "stderr: rawr: preparing again: native code can no longer see `physics::label`"),
+            == "stderr: rawr: rebuilding: native code can no longer see `physics::label`"),
         "{seen}"
     );
     assert!(!seen.contains("restarting"), "{seen}");
@@ -381,13 +384,13 @@ fn a_new_name_a_glob_import_of_a_marked_module_shadows_builds_again() {
     assert!(
         run.seen[..restarts]
             .iter()
-            .all(|line| !line.contains("preparing again") && !line.contains("restarting")),
+            .all(|line| !line.contains("rawr: rebuilding: ") && !line.contains("restarting")),
         "{seen}"
     );
     assert!(
         run.seen[restarts..].iter().any(|line| line
-            == "stderr: rawr: native code now finds `physics::Result` through a glob import; \
-                restarting the program"),
+            == "stderr: rawr: restarting: native code now finds `physics::Result` through a glob \
+                import"),
         "{seen}"
     );
 
@@ -447,7 +450,7 @@ fn a_program_that_returns_from_main_ends_the_run_with_status_0() {
         told.contains("{\"event\":\"ended\",\"status\":0}"),
         "{told}"
     );
-    assert!(!seen.contains("a save runs it again"), "{seen}");
+    assert!(!seen.contains("waiting for changes"), "{seen}");
 }
 
 /// A package whose `target` holds a big subtree that git ignores, as a
@@ -1448,7 +1451,7 @@ fn a_held_private_type_s_new_field_keeps_the_state_and_its_removal_restarts() {
     assert!(tick > 3 && count == tick, "{}", run.seen.join("\n"));
     assert!(
         run.seen.iter().any(|line| line
-            == "stderr: rawr: `component::badge::Step` gained `twice` (default); state kept"),
+            == "stderr: rawr: `component::badge::Step` gained `twice` (default), state kept"),
         "{}",
         run.seen.join("\n")
     );
@@ -1473,18 +1476,18 @@ fn a_held_private_type_s_new_field_keeps_the_state_and_its_removal_restarts() {
     let restarts = run
         .seen
         .iter()
-        .filter(|line| line.contains("restarting the program"))
+        .filter(|line| line.contains("rawr: restarting: "))
         .map(String::as_str)
         .collect::<Vec<_>>();
     assert_eq!(
         restarts,
         [
-            "stderr: rawr: `component::badge::Step` was removed, but a live value holds it; \
-          restarting the program"
+            "stderr: rawr: restarting: `component::badge::Step` was removed, but a live value \
+          holds it"
         ],
         "{seen}"
     );
-    assert!(!seen.contains("preparing again"), "{seen}");
+    assert!(!seen.contains("rawr: rebuilding: "), "{seen}");
 }
 
 /// A marked struct native code holds by value but never opens, as inboard's
@@ -1555,11 +1558,11 @@ fn a_held_struct_native_code_never_opens_takes_a_new_field_in_place() {
     assert!(
         run.seen
             .iter()
-            .any(|line| line == "stderr: rawr: `home::State` gained `held` (default); state kept"),
+            .any(|line| line == "stderr: rawr: `home::State` gained `held` (default), state kept"),
         "{seen}"
     );
     assert!(!seen.contains("restarting"), "{seen}");
-    assert!(!seen.contains("preparing again"), "{seen}");
+    assert!(!seen.contains("rawr: rebuilding: "), "{seen}");
     let said = |text: &str| run.seen.iter().filter(|line| line.contains(text)).count();
     assert_eq!(said("rawr-import: a start ran"), 1, "{seen}");
 }
@@ -1643,7 +1646,7 @@ fn a_held_struct_with_pub_fields_gains_renames_and_drops_fields_with_its_count_k
             ("format!(\"ticks {} {}\"", "format!(\"gained {} {}\""),
         ],
         "gained",
-        "stderr: rawr: `home::State` gained `held` (default); state kept",
+        "stderr: rawr: `home::State` gained `held` (default), state kept",
     );
     save(
         &[
@@ -1656,7 +1659,7 @@ fn a_held_struct_with_pub_fields_gains_renames_and_drops_fields_with_its_count_k
             ),
         ],
         "renamed",
-        "stderr: rawr: `home::State` renamed `ticks` to `count`; state kept",
+        "stderr: rawr: `home::State` renamed `ticks` to `count`, state kept",
     );
     save(
         &[
@@ -1665,14 +1668,14 @@ fn a_held_struct_with_pub_fields_gains_renames_and_drops_fields_with_its_count_k
             ("format!(\"renamed {} {}\"", "format!(\"dropped {} {}\""),
         ],
         "dropped",
-        "stderr: rawr: `home::State` dropped `held`; state kept",
+        "stderr: rawr: `home::State` dropped `held`, state kept",
     );
     fs::write(&stop, "").unwrap();
     let status = run.wait();
     let seen = run.seen.join("\n");
     assert!(status.success(), "{status}\n{seen}");
     assert!(!seen.contains("restarting"), "{seen}");
-    assert!(!seen.contains("preparing again"), "{seen}");
+    assert!(!seen.contains("rawr: rebuilding: "), "{seen}");
 }
 
 /// Native code that reads the layout of a type holding the marked screen,
@@ -1847,7 +1850,7 @@ fn a_panic_after_a_swap_restarts_the_program_in_a_new_process_of_its_runner() {
     assert!(status.success(), "{status}\n{seen}");
     let said = |text: &str| run.seen.iter().filter(|line| line.contains(text)).count();
     assert_eq!(
-        said("rawr: the program panicked after a save; restarting the program"),
+        said("rawr: restarting: the program panicked after a save"),
         1,
         "{seen}"
     );
@@ -2351,7 +2354,7 @@ fn a_save_that_changes_a_literal_a_native_call_takes_swaps_in_place() {
     run.child.kill().unwrap();
     run.wait();
     let seen = run.seen.join("\n");
-    assert!(!seen.contains("preparing again"), "{seen}");
+    assert!(!seen.contains("rawr: rebuilding: "), "{seen}");
 }
 
 /// A crate item two `pub use` routes reach is one native use whatever
@@ -2393,7 +2396,7 @@ fn a_save_beside_an_item_two_routes_reach_swaps_in_place() {
     // Under `RAWR_VERBOSE` the runner says which use its build lacks.
     let seen = run.seen.join("\n");
     assert!(
-        !told.contains("\"event\":\"preparing\"") && !seen.contains("preparing again"),
+        !told.contains("\"event\":\"preparing\"") && !seen.contains("rawr: rebuilding: "),
         "{told}\n{seen}"
     );
 }
@@ -2564,7 +2567,7 @@ fn saves_of_a_marked_file_reach_the_running_program_and_an_error_names_its_line(
     let seen = run.seen.join("\n");
     assert!(
         run.seen.iter().any(|line| line
-            == "stderr: rawr: `home::State` gained `visits` (default); state kept"),
+            == "stderr: rawr: `home::State` gained `visits` (default), state kept"),
         "{seen}"
     );
     // The field builds nothing native: native code holds `State` by its
@@ -2574,7 +2577,7 @@ fn saves_of_a_marked_file_reach_the_running_program_and_an_error_names_its_line(
     let prepared = run
         .seen
         .iter()
-        .filter_map(|line| line.strip_prefix("stderr: rawr: preparing again: "))
+        .filter_map(|line| line.strip_prefix("stderr: rawr: rebuilding: "))
         .collect::<Vec<_>>();
     assert!(
         !prepared.iter().any(|reason| reason.contains("home::State")),
@@ -2664,7 +2667,7 @@ fn saves_of_private_items_a_child_module_names_swap_in_place() {
     assert!(
         run.seen
             .iter()
-            .all(|line| !line.contains("preparing again") && !line.contains("restarting")),
+            .all(|line| !line.contains("rawr: rebuilding: ") && !line.contains("restarting")),
         "{seen}"
     );
 }
@@ -2773,7 +2776,7 @@ fn a_private_struct_nothing_holds_swaps_its_derives_fields_and_removal() {
     assert!(
         run.seen
             .iter()
-            .all(|line| !line.contains("restarting") && !line.contains("preparing again")),
+            .all(|line| !line.contains("restarting") && !line.contains("rawr: rebuilding: ")),
         "{seen}"
     );
 }
@@ -2933,7 +2936,7 @@ fn a_held_pub_type_s_private_fields_and_their_undos_swap_and_a_public_one_restar
     let seen = run.seen.join("\n");
     assert!(
         told.contains("{\"event\":\"ended\",\"status\":0}")
-            && seen.contains("rawr: preparing again: `home::State` changed its fields"),
+            && seen.contains("rawr: rebuilding: `home::State` changed its fields"),
         "{told}\n{seen}"
     );
 }
@@ -4571,8 +4574,8 @@ fn a_save_whose_into_needs_a_crate_s_from_impl_at_its_own_theme_swaps_in_place()
     run.child.kill().unwrap();
     run.wait();
     let seen = run.seen.join("\n");
-    assert!(!seen.contains("preparing again"), "{seen}");
-    assert!(!seen.contains("restarting the program"), "{seen}");
+    assert!(!seen.contains("rawr: rebuilding: "), "{seen}");
+    assert!(!seen.contains("rawr: restarting: "), "{seen}");
 }
 
 /// A save that first converts a widget into an element by `.into()` at
@@ -4616,6 +4619,6 @@ fn a_save_whose_into_needs_a_crate_s_from_impl_at_a_program_theme_swaps_in_place
     run.child.kill().unwrap();
     run.wait();
     let seen = run.seen.join("\n");
-    assert!(!seen.contains("preparing again"), "{seen}");
-    assert!(!seen.contains("restarting the program"), "{seen}");
+    assert!(!seen.contains("rawr: rebuilding: "), "{seen}");
+    assert!(!seen.contains("rawr: restarting: "), "{seen}");
 }

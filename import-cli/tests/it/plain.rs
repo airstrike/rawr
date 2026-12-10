@@ -1623,7 +1623,7 @@ fn main() {
         remembered
             .seen
             .iter()
-            .any(|line| line.contains("restarting the program")),
+            .any(|line| line.contains("rawr: restarting: ")),
         "{}",
         remembered.seen.join("\n")
     );
@@ -2129,7 +2129,7 @@ fn a_marked_main_gets_its_arguments_and_stdin_and_restarts_on_a_save() {
     assert!(
         run.seen
             .iter()
-            .any(|line| line.ends_with("rawr: the source changed; restarting the program")),
+            .any(|line| line.ends_with("rawr: restarting: the source changed")),
         "{}",
         run.seen.join("\n")
     );

@@ -134,7 +134,7 @@ impl Coverage {
 /// What a shell says of a run at a terminal, whose session hears only
 /// what the engine prints.
 pub const AT_TERMINAL: &str =
-    "this run was started at a terminal: shells hear rawr's prints, not a dependency's own writes";
+    "run started in a terminal: output that dependencies write directly isn't captured";
 
 /// Why a request to the program has no answer.
 #[derive(Debug)]

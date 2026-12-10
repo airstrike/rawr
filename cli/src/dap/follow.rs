@@ -118,16 +118,13 @@ impl Adapter {
                 );
             }
             "resumed" => self.went_on(),
-            "running" => self.output("console", "rawr: the program runs\n"),
-            "swapped" => self.output(
-                "console",
-                "rawr: reloaded: the running program took the save\n",
-            ),
+            "running" => self.output("console", "rawr: running\n"),
+            "swapped" => self.output("console", "rawr: reloaded\n"),
             "queued" => self.output(
                 "console",
-                "rawr: a save waits for the program's next call into its own code\n",
+                "rawr: reload pending until the program next calls its own code\n",
             ),
-            "preparing" => self.output("console", &format!("rawr: preparing a save: {reason}\n")),
+            "preparing" => self.output("console", &format!("rawr: rebuilding: {reason}\n")),
             "restarting" => {
                 self.went_on();
                 self.output("console", &format!("rawr: restarting: {reason}\n"));
@@ -140,7 +137,7 @@ impl Adapter {
             }
             "ended" => self.output(
                 "console",
-                &format!("rawr: the program ended with status {}\n", event["status"]),
+                &format!("rawr: program exited with status {}\n", event["status"]),
             ),
             _ => {}
         }
