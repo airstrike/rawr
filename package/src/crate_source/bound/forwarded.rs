@@ -850,10 +850,19 @@ fn fields(
                 }
                 continue;
             }
+            // The borrow its output takes, named: the struct's own
+            // lifetimes leave elision none to pick, as log's
+            // `RecordBuilder<'a>`'s `&Record<'a>`.
+            let declared = declared.replacen('<', "<'__rawr_this, ", 1);
+            let declared = if declared.is_empty() {
+                "<'__rawr_this>".to_owned()
+            } else {
+                declared
+            };
             let _ = writeln!(
                 written,
-                "{cfgs}pub fn {}{declared}(this: &{own}) -> &{ty}{clause} {{ &this.{field_name} }}\n\
-                 {cfgs}pub fn {}{declared}(this: &mut {own}) -> &mut {ty}{clause} {{ &mut this.{field_name} }}",
+                "{cfgs}pub fn {}{declared}(this: &'__rawr_this {own}) -> &'__rawr_this {ty}{clause} {{ &this.{field_name} }}\n\
+                 {cfgs}pub fn {}{declared}(this: &'__rawr_this mut {own}) -> &'__rawr_this mut {ty}{clause} {{ &mut this.{field_name} }}",
                 accessor(false),
                 accessor(true),
             );

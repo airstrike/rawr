@@ -3359,10 +3359,11 @@ mod tests {
                     struct Bomb<F: FnOnce(&Polled)>(F);\n";
         let forwarders = super::forwarders(text, &rawr_resolve::project::polyglot::placed(text));
         for expected in [
-            "pub fn __rawr_field__Shell__bus<'a, M: Clone>(this: &super::Shell<'a, M>) \
-             -> &&'a mut Vec<M> where M: Copy { &this.bus }",
-            "pub fn __rawr_field_mut__Shell__event_status<'a, M: Clone>(this: &mut super::Shell<'a, M>) \
-             -> &mut Status where M: Copy { &mut this.event_status }",
+            "pub fn __rawr_field__Shell__bus<'__rawr_this, 'a, M: Clone>(this: &'__rawr_this \
+             super::Shell<'a, M>) -> &'__rawr_this &'a mut Vec<M> where M: Copy { &this.bus }",
+            "pub fn __rawr_field_mut__Shell__event_status<'__rawr_this, 'a, M: Clone>(this: \
+             &'__rawr_this mut super::Shell<'a, M>) -> &'__rawr_this mut Status where M: Copy \
+             { &mut this.event_status }",
             "pub fn __rawr_new__Shell__bus__event_status__count<'a, M: Clone>(__a0: &'a mut Vec<M>, \
              __a1: Status, __a2: u32) -> super::Shell<'a, M> where M: Copy \
              { super::Shell { bus: __a0, event_status: __a1, count: __a2 } }",
@@ -3370,7 +3371,8 @@ mod tests {
              value: u32) -> super::Shell<'a, M> where M: Copy { base.count = value; base }",
             // One whose parameter may be unsized has accessors and no
             // literal.
-            "pub fn __rawr_field__KeyWrapper__0<K: ?Sized>(this: &super::KeyWrapper<K>) -> &K { &this.0 }",
+            "pub fn __rawr_field__KeyWrapper__0<'__rawr_this, K: ?Sized>(this: &'__rawr_this \
+             super::KeyWrapper<K>) -> &'__rawr_this K { &this.0 }",
         ] {
             assert!(forwarders.contains(expected), "{expected}\n{forwarders}");
         }
