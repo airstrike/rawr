@@ -1316,6 +1316,85 @@ fn a_second_project_probes_only_its_crates_with_no_table() {
     );
 }
 
+/// A start whose demand reaches past a settled table, with a crate of its
+/// own that has no table, probes both, and reads the table the probe grew,
+/// which is staged beside the settled one until the start settles: the
+/// round answers with no preparation again, as after an upgrade whose
+/// copies name more of a crate (#2776, D1153.1).
+#[test]
+fn a_narrowed_probe_reads_the_table_it_grew_past_the_settled_one() {
+    let shared_home = crate::support::fresh("grown-home");
+    let projects = ["first", "second"].map(|name| crate::support::fresh(format!("grown-{name}")));
+    for root in &projects {
+        copy(Path::new(FIXTURE), root);
+    }
+    let [first, second] = &projects;
+    fs::write(
+        first.join("src/main.rs"),
+        "// rawr\nuse semver::Version;\n\nfn main() {\n    let version = Version::parse(\"1.2.3\").unwrap();\n    println!(\"major {}\", version.major);\n}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(second.join("nearby/src")).unwrap();
+    fs::write(
+        second.join("nearby/Cargo.toml"),
+        "[package]\nname = \"nearby\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    fs::write(
+        second.join("nearby/src/lib.rs"),
+        "pub fn label(major: u64) -> String {\n    format!(\"major {major}\")\n}\n",
+    )
+    .unwrap();
+    let manifest = fs::read_to_string(second.join("Cargo.toml")).unwrap();
+    fs::write(
+        second.join("Cargo.toml"),
+        manifest.replace(
+            "semver = \"1\"\n",
+            "semver = \"1\"\nnearby = { path = \"nearby\" }\n",
+        ),
+    )
+    .unwrap();
+    // The second program names a semver type the first one's table lacks.
+    fs::write(
+        second.join("src/main.rs"),
+        "// rawr\nuse semver::{Version, VersionReq};\n\nfn main() {\n    let version = Version::parse(\"1.2.3\").unwrap();\n    let required = VersionReq::parse(\">=1\").unwrap();\n    if required.matches(&version) {\n        println!(\"{}\", nearby::label(version.major));\n    }\n}\n",
+    )
+    .unwrap();
+    // Run the project at `root` on the shared home, and give its verbose
+    // report.
+    let run = |root: &Path| {
+        let output = crate::support::rawr_import()
+            .args(["run"])
+            .arg(root)
+            .env("RAWR_HOME", &shared_home)
+            .env("RAWR_RUNTIME_HOME", crate::support::runtime_home())
+            .env("RAWR_VERBOSE", "1")
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("RUSTFLAGS")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "stdout:\n{}\nstderr:\n{}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+        assert_eq!(text(&output.stdout).trim(), "major 1");
+        text(&output.stderr)
+    };
+    let _ = run(first);
+    let report = run(second);
+    assert!(
+        report.contains("the tables of semver don't replay this demand"),
+        "the settled table lacks the second program's demand:\n{report}"
+    );
+    assert!(
+        report.contains("was answered by a probe of the crates with no table")
+            && !report.contains("the narrowed probe's tables don't answer"),
+        "the narrowed probe's round reads the table it grew:\n{report}"
+    );
+}
+
 /// A shared crate's table holds only what its key covers: the crates its
 /// own closure reaches. `feet` implements `From<Feet>` for `meters`'s
 /// `Meters`, which `meters::total(impl Into<Meters>)` names, but `meters`
