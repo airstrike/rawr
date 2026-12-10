@@ -664,7 +664,8 @@ impl Revealed {
             &mut models,
             allocation,
             (kept, sourcing),
-        )?;
+        )
+        .map_err(|failure| failure.placed(program.source()))?;
         rawr_resolve::steps::next("reveal › extending with the last instances");
         models.extend(engine, &program, &instances);
         Ok(Self {

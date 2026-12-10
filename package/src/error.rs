@@ -633,18 +633,19 @@ impl Error {
                 error,
             ),
             // A piece a compile's reveal appended is no source the load
-            // read (D1187.3): its failure is reported with no position.
+            // read (D1187.3): its failure is reported where the program
+            // placed it in the piece's crate file (#2747).
             Kind::Compilation { evidence, error } => match evidence {
                 rawr_resolve::LoweringEvidence::Original(source) => {
                     match self.sources.get(source.index()) {
                         Some(file) => error.report(file.clone()),
-                        None => Ok(error.report_unpositioned(PIECE)),
+                        None => Ok(piece(error)),
                     }
                 }
                 rawr_resolve::LoweringEvidence::Generated { source, span } => {
                     match self.sources.get(source.index()) {
                         Some(file) => error.report_at(file.clone(), *span),
-                        None => Ok(error.report_unpositioned(PIECE)),
+                        None => Ok(piece(error)),
                     }
                 }
                 rawr_resolve::LoweringEvidence::Unmapped(reason) => {
@@ -688,6 +689,16 @@ impl Error {
 
 /// A failure with no position in the file, as the single-file compiler
 /// reports it.
+/// The report of `error`, a failure in a piece of crate source a compile
+/// appended: the one the program kept against the piece's crate file, or
+/// one with no position when it kept none.
+fn piece(error: &compile::Error) -> diagnostic::Report {
+    error
+        .kept()
+        .cloned()
+        .unwrap_or_else(|| error.report_unpositioned(PIECE))
+}
+
 fn refused_message(message: String) -> compile::Error {
     compile::Error::from(rawr_resolve::Error::UnsupportedNominalSyntax {
         construct: rawr_resolve::Unsupported::said(message),

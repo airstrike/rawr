@@ -302,6 +302,7 @@ impl Executable {
                 scope,
                 optimization_level,
             )
+            .map_err(|failure| failure.placed(program.source()))
         })?;
         executable.kept = owner;
         Ok((executable, imported))

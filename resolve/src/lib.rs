@@ -479,6 +479,37 @@ impl LoweringFailure {
         )
     }
 
+    /// This failure with the report rustc prints for it kept against its
+    /// own source in `sources`, the compiled program's: a piece of crate
+    /// source a compile appended (D1187.3) is no source the load read, so
+    /// only the program can say where in that crate's file the failure is
+    /// (#2747). A miss a crate may answer is asked for, never printed, and
+    /// keeps no report.
+    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+    #[must_use]
+    pub fn placed(mut self, sources: &rawr_runtime::program::Source) -> Self {
+        if self.missed() || self.error.kept().is_some() {
+            return self;
+        }
+        let Some(source) = self.evidence.source() else {
+            return self;
+        };
+        if source.index() >= sources.len() {
+            return self;
+        }
+        let Ok(file) = sources.table().resolve(sources.key(source)) else {
+            return self;
+        };
+        let report = match &self.evidence {
+            LoweringEvidence::Generated { span, .. } => self.error.report_at(file.clone(), *span),
+            _ => self.error.report(file.clone()),
+        };
+        if let Ok(report) = report {
+            self.error = self.error.with_report(report);
+        }
+        self
+    }
+
     #[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
     pub fn into_error(self) -> compile::Error {
         match self.evidence {
@@ -858,6 +889,16 @@ pub enum ImportedFailure {
 
 #[cfg(feature = "rust-import")]
 impl ImportedFailure {
+    /// This failure's report kept against its source in `sources`
+    /// ([`LoweringFailure::placed`]).
+    #[must_use]
+    pub fn placed(self, sources: &rawr_runtime::program::Source) -> Self {
+        match self {
+            Self::Lowering(failure) => Self::Lowering(failure.placed(sources)),
+            Self::Surface(error) => Self::Surface(error),
+        }
+    }
+
     #[cfg(any(test, feature = "test-fixtures"))]
     pub fn into_error(self) -> compile::Error {
         match self {
@@ -8550,6 +8591,42 @@ mod tests {
     use rawr_runtime::resolved::{Target, Type};
     use rawr_runtime::{host, program, type_def, Engine};
     use std::any::TypeId;
+
+    /// A failure in a piece of crate source a compile appended (D1187.3)
+    /// keeps the report rustc prints against the piece's crate file: its
+    /// path, line and expected and found types, which no source the load
+    /// read could give it (#2747).
+    #[test]
+    fn a_failure_in_an_appended_piece_keeps_its_place_in_the_crate_file() {
+        use rawr_runtime::{diagnostic, source, Position, Span};
+        let evidence =
+            |identity: &str, text: &str| diagnostic::Source::new(identity, text).unwrap();
+        let loaded = program::Source::from_resolved(
+            source::Map::new("fn main() {}\n"),
+            evidence("src/main.rs", "fn main() {}\n"),
+        );
+        let text = "fn f() {\n    let state = tree.state;\n}\n";
+        let (sources, piece) = loaded.appended(
+            source::Map::new(text),
+            evidence("widget/src/button.rs#Button", text),
+        );
+        let error = Error::TypeMismatch {
+            expected: "a `&mut` place".into(),
+            actual: "&mut State".into(),
+            expression: Span::new(Position::new(2, 17), Position::new(2, 26)),
+        };
+        let failure = super::LoweringFailure::original(piece, error.into()).placed(&sources);
+        let (_, error) = failure.into_parts();
+        let rendered = diagnostic::render(error.kept().expect("the piece's report is kept"));
+        for expected in [
+            "error[E0308]: mismatched types",
+            "widget/src/button.rs#Button:2:17",
+            "let state = tree.state;",
+            "found `&mut State`",
+        ] {
+            assert!(rendered.contains(expected), "{expected}: {rendered}");
+        }
+    }
 
     #[test]
     fn forward_item_names_resolve_in_headers() {
