@@ -18,7 +18,7 @@ mod forwarded;
 mod projected;
 
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(super) use forwarded::{cfgs, forwarders};
+pub(super) use forwarded::{cfgs, forwarders, places};
 
 /// What starts the key of a trait object's plan (`reach::fixed::DYN`).
 const DYN: &str = "dyn#";

@@ -2,7 +2,8 @@
 //! (D1120.3): the crate as it is written, its visibility its own, with a
 //! generated child `__rawr` in each module that holds the forwarders of
 //! the module's concrete items other crates can't name
-//! (`bound::forwarders`), and a hidden `__rawr_registry` at its root that
+//! (`bound::forwarders`) and each struct's field places
+//! (`bound::places`, D1193.2), and a hidden `__rawr_registry` at its root that
 //! joins them, each module's at its path. Each parent's `__rawr` names
 //! its children's, so the chain reaches the root without changing any
 //! written item's visibility. The copy is a function of the crate's
@@ -24,7 +25,7 @@ use rawr_runtime::naming::{ITEMS, REGISTRY};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 42;
+pub(crate) const FORMAT: u32 = 43;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -574,7 +575,12 @@ fn module(
         .filter(|item| item.keyword == "mod")
         .filter_map(|item| item.name)
         .collect::<Vec<_>>();
-    let mut body = through_parent(&super::bound::forwarders(text, tokens), &declared);
+    // Each struct's field places follow the forwarders. They are no
+    // forwarders a body's demand names (`bound::forwarder_names`): a field
+    // is a place, never an API item (D1144.2, D1193.2).
+    let mut written = super::bound::forwarders(text, tokens);
+    written.push_str(&super::bound::places(text, tokens));
+    let mut body = through_parent(&written, &declared);
     for item in polyglot::module_items(text, tokens) {
         let ("mod", Some(name)) = (item.keyword, item.name) else {
             continue;

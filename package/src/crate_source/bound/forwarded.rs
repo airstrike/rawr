@@ -25,6 +25,10 @@ use std::fmt::Write as _;
 use super::{attribute_close, closing, first, ident, public, raw, split, top_colon, Bound, Owner};
 use rawr_resolve::project::polyglot::{self, ModuleItem, Token};
 
+mod placed;
+
+pub(in crate::crate_source) use placed::places;
+
 /// The private types of a module that a forwarder may take or give as
 /// their wrappers, and those the forwarders written so far do.
 struct Private<'t> {
