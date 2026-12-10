@@ -274,21 +274,7 @@ impl Type {
                 mutable: *mutable,
                 ty: one(ty)?,
             },
-            // Rawr's range holds a float, an integer or a char (#707): a
-            // parameter given anything else, as a crate's `Range<K>` at the
-            // class or at a crate type, gives no type.
-            Self::Range(element) => {
-                let element = one(element)?;
-                if !matches!(
-                    *element,
-                    Self::Parameter(_)
-                        | Self::Builtin(Builtin::F32 | Builtin::F64 | Builtin::Char | Builtin::I64)
-                ) && !matches!(*element, Self::Builtin(builtin) if builtin.is_narrow_integer())
-                {
-                    return None;
-                }
-                Self::Range(element)
-            }
+            Self::Range(element) => Self::Range(one(element)?),
             Self::FunctionItem { input, output } => Self::FunctionItem {
                 input: one(input)?,
                 output: one(output)?,
@@ -517,26 +503,5 @@ impl Constant {
     #[must_use]
     pub fn value(&self) -> &str {
         &self.value
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Builtin, Holder, Type};
-
-    /// A `Range<K>` given an integer is a range, and given the class, which
-    /// rawr's range can't hold, is no type (#707).
-    #[test]
-    fn a_range_holds_only_a_scalar() {
-        let range = Type::Range(Box::new(Type::Parameter(0)));
-        let class = Type::Script {
-            path: Box::default(),
-            arguments: Box::default(),
-            holder: Holder::Proxy,
-        };
-        assert!(range
-            .with_parameters(&|_| Some(Type::Builtin(Builtin::Usize)))
-            .is_some());
-        assert!(range.with_parameters(&|_| Some(class.clone())).is_none());
     }
 }
