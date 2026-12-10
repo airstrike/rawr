@@ -2067,6 +2067,7 @@ impl Bound<'_> {
             && !refused.contains(&only)
         {
             self.accessors(name, &shape, field, arguments, unnamed);
+            self.places(name, &shape, field, arguments, unnamed);
             return;
         }
         // A public member's row at the class is no binding yet: only a
@@ -2290,6 +2291,81 @@ impl Bound<'_> {
             "{opening}fn {binding}(__a0: &mut {ty}, __a1: {value}) {{\n    {}(__a0, __a1);\n}}",
             rawr_lower::setter(&format!("{name}__{}", field.name)),
         );
+    }
+
+    /// The rows of the private `field` of the struct `name` at
+    /// `arguments` that reach it as one place through the token its copy
+    /// mints (D1193.1, D1193.3): its read and its borrows, and its store
+    /// where the binding can name its type, so the floor holds them at
+    /// the class where a body run from source reads, lends or sets it, as
+    /// iced_core's `Shell::capture_event` sets `self.event_status` of a
+    /// `Shell<'_, Message>`. A lifetime parameter is any lifetime.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    fn places(
+        &mut self,
+        name: &str,
+        shape: &Shape,
+        field: &Field,
+        arguments: &[(String, String)],
+        unnamed: &dyn Fn(&str) -> bool,
+    ) {
+        // A marker holds no value a body reads.
+        let marker = field.ty.split('<').next().unwrap_or_default();
+        if marker.rsplit("::").next() == Some("PhantomData") {
+            return;
+        }
+        if arguments
+            .iter()
+            .any(|(parameter, ty)| ty == CLASS && shape.constrained.contains(parameter))
+        {
+            return;
+        }
+        let lifetimes = shape
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.starts_with('\''))
+            .map(|lifetime| (lifetime.clone(), "'_".to_owned()));
+        let arguments = lifetimes
+            .chain(arguments.iter().cloned())
+            .collect::<Vec<_>>();
+        let Some(ty) = instance_of(name, &shape.parameters, &arguments) else {
+            return;
+        };
+        self.classed |= arguments.iter().any(|(_, ty)| ty == CLASS);
+        for (borrow, place) in [("&", "&"), ("&mut ", "&mut ")] {
+            self.key = format!("{name}.{}", field.name);
+            let binding = self.structural_name();
+            let opening = self.opening();
+            let _ = writeln!(
+                self.written,
+                "{opening}fn {binding}(__a0: {borrow}{ty}) {{\n    let _field = {place}__a0.{};\n}}",
+                field.name,
+            );
+        }
+        // No rawr value is at the class itself (#707).
+        let value = substituted(&field.ty, &arguments);
+        if unnamed(&value) || raw_pointer(&value) || value.contains('\'') || value.contains(CLASS) {
+            return;
+        }
+        self.key = format!("{name}.{}", field.name);
+        let binding = self.structural_name();
+        let opening = self.opening();
+        let _ = writeln!(
+            self.written,
+            "{opening}fn {binding}(__a0: &mut {ty}, __a1: {value}) {{\n    __a0.{} = __a1;\n}}",
+            field.name,
+        );
+    }
+
+    #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
+    fn places(
+        &mut self,
+        _: &str,
+        _: &Shape,
+        _: &Field,
+        _: &[(String, String)],
+        _: &dyn Fn(&str) -> bool,
+    ) {
     }
 
     #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
@@ -3468,7 +3544,8 @@ mod tests {
     /// over its parameters, a lifetime among them, and its literal and
     /// updates are generic too; the demand names each, and the runner binds
     /// both accessors at each instance a recorded touch of the field names,
-    /// of a struct with no lifetime parameter (D1157.2).
+    /// of a struct with no lifetime parameter (D1157.2), and the field as
+    /// one place, of any struct (D1193.3).
     #[test]
     fn a_generic_struct_forwards_its_private_fields() {
         let text = "pub struct Shell<'a, M: Clone = u8> where M: Copy {\n\
@@ -3547,11 +3624,19 @@ mod tests {
             "(__a0: &mut Shell<'_, u16>) {\n    let _field = __rawr_field_mut__Shell__event_status(__a0);\n}",
             "(__a0: &mut Held<__RawrClassed>, __a1: u32) {\n    __rawr_set__Held__count(__a0, __a1);\n}",
             "\nstruct __RawrClassed;\n",
+            // Each touched private field is one place too, reached through
+            // the token its copy mints (D1193.3): its borrows, a borrowing
+            // struct's at any lifetime, and its store where its type
+            // borrows nothing.
+            "(__a0: &mut Shell<'_, u16>) {\n    let _field = &mut __a0.bus;\n}",
+            "(__a0: &Held<__RawrClassed>) {\n    let _field = &__a0.count;\n}",
+            "(__a0: &mut Held<__RawrClassed>, __a1: u32) {\n    __a0.count = __a1;\n}",
         ] {
             assert!(bound.contains(expected), "{expected}\n{bound}");
         }
         for absent in [
-            "Shell__bus",
+            "__rawr_field__Shell__bus",
+            "__a0.bus = ",
             "Shell<'_, __RawrClassed>",
             "Held<__RawrClassed>, __a1: __RawrClassed",
         ] {
