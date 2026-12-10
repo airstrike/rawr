@@ -142,13 +142,27 @@ impl Minted<'_> {
     /// associated type to a type that names one of its lifetimes, as
     /// rangemap's `L: Iterator<Item = &'a T>` does, which no `for<'x>`
     /// bound may (E0582).
-    pub(super) fn expressible(&self) -> bool {
+    ///
+    /// Nor where a bound that names one of its lifetimes, which holds of a
+    /// family at every `'x`, is the only one a field's type `C::State`
+    /// projects through, as iced_widget's `Overlay<'a, 'b, C, ..>` where
+    /// `C: Component<'a, ..>` holds `&'b RefCell<Internal<C::State, ..>>`:
+    /// rustc can't pick that bound's `'x` (E0212). `fields` are its fields'
+    /// types.
+    pub(super) fn expressible(&self, fields: &[String]) -> bool {
         let lifetimes = self.lifetimes();
-        !self
-            .declared
-            .iter()
-            .chain(&self.predicates)
-            .any(|written| written.contains('=') && mentions(written, &lifetimes))
+        let bounds = || self.declared.iter().chain(&self.predicates);
+        if bounds().any(|written| written.contains('=') && mentions(written, &lifetimes)) {
+            return false;
+        }
+        let bounded = bounds().any(|written| mentions(written, &lifetimes));
+        let projects = fields.iter().any(|ty| {
+            self.names
+                .iter()
+                .filter(|name| !name.starts_with('\''))
+                .any(|name| projected(ty, name))
+        });
+        !(bounded && projects)
     }
 
     /// Whether the type parameter `name` may be unsized (`?Sized`), so no
@@ -376,6 +390,16 @@ impl Minted<'_> {
         }
         Some(declare(ty))
     }
+}
+
+/// Whether `ty` names an associated type of the parameter `name` by its
+/// shorthand, `name::Item`.
+fn projected(ty: &str, name: &str) -> bool {
+    ty.match_indices(&format!("{name}::")).any(|(at, _)| {
+        !ty[..at].chars().next_back().is_some_and(|character| {
+            character.is_alphanumeric() || character == '_' || character == ':'
+        })
+    })
 }
 
 /// `arguments`, a list `<A, B>` or none, as a path's turbofish names them.

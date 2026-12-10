@@ -120,6 +120,19 @@ pub struct Guard<'a, T: ?Sized> {
     held: &'a Tail<T>,
 }
 
+/// A trait over a lifetime with an associated type.
+pub trait Component<'a> {
+    /// What it keeps.
+    type State;
+}
+
+/// A field that projects through a bound at the struct's lifetime, as
+/// iced_widget's `Overlay<'a, 'b, C, ..>` holds `C::State`: no family can
+/// be written for it (E0212).
+pub struct Overlay<'a, C: Component<'a>> {
+    state: &'a C::State,
+}
+
 mod cache {
     /// A type of a private module.
     pub struct Cache;

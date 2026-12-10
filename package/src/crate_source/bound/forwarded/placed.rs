@@ -288,7 +288,13 @@ fn structure(
         public: super::public(tokens, item),
     });
     // Nor one whose family no bound can be written for (`expressible`).
-    let minted = minted.filter(Minted::expressible);
+    let types = ranges
+        .iter()
+        .enumerate()
+        .filter_map(|(index, range)| Declared::of(text, range.clone(), index, tuple))
+        .map(|field| typed(&field))
+        .collect::<Vec<_>>();
+    let minted = minted.filter(|minted| minted.expressible(&types));
     if let Some(minted) = &minted {
         minted.families(written, &own);
     }
@@ -457,6 +463,7 @@ mod tests {
                     #[cfg(debug_assertions)]\n    inner: Option<&'p u8>,\n\
                     #[cfg(not(debug_assertions))]\n    inner: PhantomData<&'p u8>,\n}\n\
                     pub struct Union<'a, T, L: Iterator<Item = &'a T>> { left: L, at: &'a T }\n\
+                    pub struct Overlay<'a, C: Component<'a>> { state: &'a C::State }\n\
                     pub struct Slice { len: usize, data: [u8] }\n\
                     #[repr(C, packed)]\npub struct Packed { a: u8 }\n";
         let places = places(text);
@@ -518,12 +525,14 @@ mod tests {
         }
         // A struct whose tail is written unsized has no token, nor one
         // whose bound binds an associated type to a borrow, which no
-        // `for<'x>` bound may (E0582).
+        // `for<'x>` bound may (E0582), nor one whose field projects
+        // through a bound at its lifetime (E0212).
         for absent in [
             "__rawr_token__Slice",
             "__rawr_token__Packed",
             "__RawrFamily__Tag",
             "__RawrFamily__Union",
+            "__RawrFamily__Overlay",
         ] {
             assert!(!places.contains(absent), "{absent}\n{places}");
         }
