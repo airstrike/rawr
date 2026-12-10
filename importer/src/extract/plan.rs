@@ -81,14 +81,30 @@ pub(crate) enum Unreplayed {
     /// longer hold: the demand is of another build, which its own
     /// harness probes (#1794).
     Changed(Box<[Box<str>]>),
-    /// The inputs hold, but a crate has no entry, or its table lacks a unit
-    /// the demand reaches or could not be read: a probe run again over the
-    /// same artifacts may grow it.
+    /// The inputs hold, but no crate has an entry, or a table could not be
+    /// read: a probe run again over the same artifacts may grow it.
     Unanswered,
+    /// The inputs hold, and the tables of these crates, by unit
+    /// correlation, lack a unit the demand reaches, or these crates have
+    /// none: a probe run again over the same artifacts grows them, and a
+    /// probe of them alone extracts them while every other crate replays.
+    Lacking(Box<[Box<str>]>),
     /// Every crate with a table replays this demand, and these crates, by
     /// unit correlation, have none: a probe of them alone makes theirs
     /// (D1153.1).
     Missing(Box<[Box<str>]>),
+}
+
+impl Unreplayed {
+    /// The crates, by unit correlation, that a probe of them alone
+    /// answers while every other crate replays (D1153.1): those with no
+    /// table, and those whose table lacks a unit the demand reaches.
+    pub(crate) fn narrowed(&self) -> Option<&[Box<str>]> {
+        match self {
+            Self::Missing(crates) | Self::Lacking(crates) => Some(crates),
+            Self::Changed(_) | Self::Unanswered => None,
+        }
+    }
 }
 
 /// Why the tables gave no document, as a verbose run says it.
@@ -101,6 +117,11 @@ impl std::fmt::Display for Unreplayed {
             Self::Unanswered => {
                 formatter.write_str("no crate has a table, or a table doesn't replay this demand")
             }
+            Self::Lacking(lacking) => write!(
+                formatter,
+                "the tables of {} crates don't replay this demand",
+                lacking.len()
+            ),
             Self::Missing(missing) => write!(formatter, "{} crates have no table", missing.len()),
         }
     }
@@ -770,7 +791,15 @@ impl Plan {
                     unanswered.join(", ")
                 ));
             }
-            return Err(Unreplayed::Unanswered);
+            // Each crate whose table answers is kept in `tables`; only the
+            // others are probed again, with any that have no table.
+            missing.extend(
+                held.iter()
+                    .zip(&replayed)
+                    .filter(|(_, (replay, _))| replay.is_none())
+                    .map(|((index, _), _)| self.entries[*index].unit_correlation.clone()),
+            );
+            return Err(Unreplayed::Lacking(missing.into_boxed_slice()));
         }
         tables.retain(&self.shared_keys());
         if !missing.is_empty() {
@@ -3224,6 +3253,20 @@ mod tests {
     use crate::extract::{protocol, Allocation, InvocationAuthority, Invocations};
     use crate::input::{ArtifactAuthority, ArtifactJoin};
     use crate::Error;
+
+    /// Crates whose tables lack a unit the demand reaches are probed
+    /// alone, as crates with no table are, while the rest replay: one
+    /// demand round of iced's crates no longer probes all 178 crates.
+    #[test]
+    fn crates_whose_tables_lack_the_demand_are_probed_alone() {
+        let crates = Box::from([Box::from("iced_core")]);
+        let lacking = super::Unreplayed::Lacking(Box::clone(&crates));
+        assert_eq!(lacking.narrowed(), Some(&*crates));
+        let missing = super::Unreplayed::Missing(Box::clone(&crates));
+        assert_eq!(missing.narrowed(), Some(&*crates));
+        assert_eq!(super::Unreplayed::Unanswered.narrowed(), None);
+        assert_eq!(super::Unreplayed::Changed(crates).narrowed(), None);
+    }
 
     #[test]
     fn graph_artifact_hash_streams_and_keeps_original_refusals() {

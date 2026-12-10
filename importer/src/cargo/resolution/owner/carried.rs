@@ -116,7 +116,7 @@ impl super::Evaluation {
             // the carried probe reads the artifacts the table was refused
             // for, and grows no table that has no entry (D1153.1).
             Err(Unreplayed::Changed(_) | Unreplayed::Missing(_)) => return None,
-            Err(Unreplayed::Unanswered) => {}
+            Err(Unreplayed::Unanswered | Unreplayed::Lacking(_)) => {}
         }
         let rawr = self.cached.context.rawr();
         let native = crate::process::Native::from_attestation(&self.cached.attestation);

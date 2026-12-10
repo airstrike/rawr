@@ -1276,20 +1276,20 @@ impl Evaluation {
                     left.answer = Some(Answer::Hit);
                     return Err(node::Error::State(SHARED));
                 }
-                Err(Unreplayed::Missing(missing))
-                    if narrowing::first(self.cached.context.rawr(), &missing) =>
-                {
-                    narrowed = Some(missing);
-                }
-                // A probe of every crate, and why, for a verbose run.
-                Err(unreplayed) => {
-                    if crate::progress::verbose() {
-                        crate::progress::say(&format!(
-                            "rawr-import: the shared tables don't answer, so every crate is \
-                             probed: {unreplayed}"
-                        ));
+                Err(unreplayed) => match unreplayed.narrowed() {
+                    Some(crates) if narrowing::first(self.cached.context.rawr(), crates) => {
+                        narrowed = Some(Box::<[Box<str>]>::from(crates));
                     }
-                }
+                    // A probe of every crate, and why, for a verbose run.
+                    _ => {
+                        if crate::progress::verbose() {
+                            crate::progress::say(&format!(
+                                "rawr-import: the shared tables don't answer, so every crate is \
+                                 probed: {unreplayed}"
+                            ));
+                        }
+                    }
+                },
             }
         }
         // The whole plan, which a narrowed probe's tables are read under.
