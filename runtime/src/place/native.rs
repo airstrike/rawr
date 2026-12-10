@@ -24,7 +24,8 @@ impl Drop for Reading {
 }
 
 /// The scope family a place's storage is lent under: its value's own, so
-/// a field's frame of that type ([`crate::scope::field`]) is a place too.
+/// a field's frame of that type ([`crate::scope::field`]), and a pointer's
+/// referent's ([`crate::scope::deref`]), is a place too.
 type Family<P> = crate::scope::Fixed<<P as Policy>::Value>;
 
 enum Source<P: Policy> {
@@ -184,7 +185,10 @@ pub fn borrow<P: Policy, R>(
 
 /// The place of a field's frame, `nonce`, of the type `P` lends, which
 /// [`crate::scope::field`] made: each operation claims the field alone for
-/// its length (D1161), so the value's other fields stay free meanwhile.
+/// its length (D1161), so the value's other fields stay free meanwhile. A
+/// frame [`crate::scope::deref`] made for a reference or `Box` field's
+/// referent is such a place too: each operation reborrows through the
+/// pointer for its length, as a method on `self.bus` does (D1193.4).
 pub fn field<P: Policy>(nonce: crate::scope::Nonce, witness: &Witness) -> RawrResult {
     checked(Source::<P>::Borrowed(nonce), witness, true).map(Dynamic::from)
 }

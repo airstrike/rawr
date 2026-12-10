@@ -540,3 +540,51 @@ fn native_slice_reads_compare_real_elements_without_moving_their_storage() {
         [48, 64]
     );
 }
+
+/// A native place behind a reference field of a value that carries a
+/// lifetime, as the `bus: &'a mut Bus<M>` of iced's `Shell<'a, M>`: the
+/// value is lent under its one family, the field's frame is projected, and
+/// the place is the field's referent, reborrowed through it for each
+/// operation, so the operation reaches the original allocation (D1193.4).
+#[test]
+fn a_reference_fields_referent_is_a_native_place() {
+    struct Holder<'a> {
+        items: &'a mut Vec<String>,
+        count: u32,
+    }
+    struct HolderF;
+    impl crate::scope::Family for HolderF {
+        type Of<'x> = Holder<'x>;
+    }
+    type ItemsF = crate::scope::Mut<crate::scope::Fixed<Vec<String>>>;
+    const ITEMS: crate::scope::Member<HolderF, ItemsF> = crate::member!(HolderF, items: ItemsF);
+    const COUNT: crate::scope::Member<HolderF, crate::scope::Fixed<u32>> =
+        crate::member!(HolderF, count: crate::scope::Fixed<u32>);
+
+    let mut values = Vec::with_capacity(8);
+    values.push(text("before", 32));
+    let allocation = values.as_ptr();
+    let mut holder = Holder {
+        items: &mut values,
+        count: 0,
+    };
+    let witness = strings();
+    crate::scope::lend::<HolderF, _>(&mut holder, |holder| {
+        let slot = crate::scope::field(holder, ITEMS).unwrap().unwrap();
+        let referent = crate::scope::deref::<ItemsF>(slot).unwrap();
+        let count = crate::scope::field(holder, COUNT).unwrap().unwrap();
+        let place = super::field::<Vector<Text>>(referent, &witness).unwrap();
+        crate::scope::with::<crate::scope::Fixed<u32>, _>(count, |count| {
+            let length = get(&place)
+                .unwrap()
+                .invoke(Operation::Push, &mut [Dynamic::from("after")])
+                .and_then(|_| get(&place).unwrap().invoke(Operation::Len, &mut []))
+                .unwrap();
+            *count = u32::try_from(length.as_int().unwrap()).unwrap();
+        })
+        .unwrap();
+    });
+    assert_eq!(holder.count, 2);
+    assert_eq!(values, ["before", "after"]);
+    assert_eq!(values.as_ptr(), allocation);
+}
