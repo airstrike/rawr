@@ -1,6 +1,6 @@
 {
   "repo": "airstrike/rawr",
-  "updated": "2026-12-09",
+  "updated": "2026-12-10",
   "version": "0.5.26",
   "examples": {
     "running": 55,
@@ -26,7 +26,8 @@
         {"text":"Upgrading rawr no longer leaves a project running crate code from source because an older rawr once needed to, which could make a correct program fail with a type mismatch such as `expected Subscription<_>, found Subscription<Message>`.","issues":[2751]},
         {"text":"A call to a method a crate type doesn't have no longer re-imports every dependency before reporting the error: rawr asks for far fewer paths, and only the crates whose saved tables fall short are probed again.","issues":[2753]},
         {"text":"rawr's terminal lines read like rustc and Cargo: `rawr: restarting: <reason>`, `rawr: rebuilding: <reason>`, `rawr: program exited, waiting for changes`, `rawr: reload failed, previous build still running`, `rawr: reloaded in 0.4s`. Degraded features print `warning:` lines, and usage errors end with `For more information, try `rawr --help`.`","issues":[2756]},
-        {"text":"Errors, reload reasons and the CLI, MCP and DAP text say what is true in plain words and name what the program wrote: a refused reload says `` `X` changed its fields while values of it are still in use ``, an unsupported construct is named as Rust (`variant `V` has private fields`), and the private-type refusal is an `error:` with a `note:`.","issues":[2757]}
+        {"text":"Errors, reload reasons and the CLI, MCP and DAP text say what is true in plain words and name what the program wrote: a refused reload says `` `X` changed its fields while values of it are still in use ``, an unsupported construct is named as Rust (`variant `V` has private fields`), and the private-type refusal is an `error:` with a `note:`.","issues":[2757]},
+        {"text":"A later request for the same crates' APIs in one session probes only those crates again, not every dependency.","issues":[2758]}
       ]
     },
     "releases": [
@@ -6715,7 +6716,9 @@
     {"issue":2754,"title":"Decide a member miss from the type's inherent names and its in-scope traits","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2755,"title":"Keep the carried reprobe across processes","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2756,"title":"Terminal status lines read as internal notes","state":"closed","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2757,"title":"User-facing strings make code, values and runs the subject of human verbs","state":"closed","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2757,"title":"User-facing strings make code, values and runs the subject of human verbs","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2758,"title":"A later demand of the same crates loses the probe's narrowing","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2759,"title":"Carry each crate trait's method list and a type's complete trait impls and Deref target into the imported API","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8470,7 +8473,7 @@
           "id": "check-after-install-0-3",
           "name": "Check after an install",
           "start": 80,
-          "size": 0.7,
+          "size": 0.6,
           "state": "done",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8498,7 +8501,8 @@
             {"number":2751,"title":"A program item's record of what runs from source outlives a rawr upgrade","state":"closed"},
             {"number":2753,"title":"A warm run after a method miss re-imports every dependency","state":"closed"},
             {"number":2756,"title":"Terminal status lines read as internal notes","state":"closed"},
-            {"number":2757,"title":"User-facing strings make code, values and runs the subject of human verbs","state":"closed"}
+            {"number":2757,"title":"User-facing strings make code, values and runs the subject of human verbs","state":"closed"},
+            {"number":2758,"title":"A later demand of the same crates loses the probe's narrowing","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8513,7 +8517,8 @@
             {"number":1701,"title":"An install with a different driver binds a new harness and rebuilds and copies a project's own bundle","state":"open"},
             {"number":2752,"title":"A crate module run from source gives its types an identity apart from the imported ones","state":"open"},
             {"number":2754,"title":"Decide a member miss from the type's inherent names and its in-scope traits","state":"open"},
-            {"number":2755,"title":"Keep the carried reprobe across processes","state":"open"}
+            {"number":2755,"title":"Keep the carried reprobe across processes","state":"open"},
+            {"number":2759,"title":"Carry each crate trait's method list and a type's complete trait impls and Deref target into the imported API","state":"open"}
           ],
           "milestone": "0.6"
         },
