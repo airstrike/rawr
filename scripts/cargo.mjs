@@ -44,9 +44,14 @@
 //   prune holds that lock too and keeps every unit those records name. The
 //   incremental directories rawr's runners list are left to rawr.
 //
-// Nothing is removed by age. The prune holds Cargo's locks on the profile
-// directory, and it waits for the last of the wrapped runs going at once:
-// until a run records, it may name anything.
+// A record no run of its key has rewritten for a day goes, so a key that
+// stopped running (one test's filter, a feature set tried once) stops naming
+// units and their incremental directories, which would otherwise wait for a
+// version bump. A unit no current record names goes as above; a dependency's
+// stays as long as the dependencies' generation is the same. The prune holds
+// Cargo's locks on the profile directory, and it waits for the last of the
+// wrapped runs going at once: a run that hasn't recorded yet may name
+// anything.
 //
 // A command that names no toolchain runs on the one rawr-import itself
 // would read with (`importer/src/cargo/toolchain/selection.rs`): the one
@@ -75,6 +80,8 @@ import { fileURLToPath } from "node:url";
 
 const RECORDED = new Set(["build", "b", "check", "c", "clippy", "test", "t", "bench", "run", "r", "doc", "d"]);
 const DIRECTORIES = ["deps", ".fingerprint", "build", "examples"];
+// How long a key's record stands without a run of the key.
+const IDLE = 24 * 60 * 60 * 1000;
 const PROFILED = new Set(["build", "b", "check", "c", "clippy", "test", "t", "run", "r", "doc", "d"]);
 
 function wrap(typed) {
@@ -404,7 +411,8 @@ export function prune(state, profile) {
   const incremental = new Map();
   for (const file of entries(records).filter((path) => path.endsWith(".json"))) {
     const entry = read(file);
-    if (!entry || !kept.includes(entry.dependencies)) {
+    const idle = Date.now() - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0);
+    if (!entry || !kept.includes(entry.dependencies) || idle > IDLE) {
       fs.rmSync(file, { force: true });
       continue;
     }

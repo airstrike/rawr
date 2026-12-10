@@ -108,6 +108,22 @@ test("a newer build of a key supersedes the units its earlier record named", () 
   fs.rmSync(root, { recursive: true });
 });
 
+// With no version bump, records of keys that stopped running named their
+// units, and each crate's incremental directories, for good.
+test("a key no run has recorded for a day stops naming its units", () => {
+  const units = [
+    ["rawr", "1111111111111111"],
+    ["rawr", "2222222222222222"],
+  ];
+  const { root, state, profile } = target(units, [["1111111111111111"], ["2222222222222222"]]);
+  const idle = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  fs.utimesSync(join(state, "debug", "1.json"), idle, idle);
+  prune(state, profile);
+  assert.deepEqual(left(profile), ["librawr-1111111111111111.rlib", "rawr-1111111111111111.d"]);
+  assert.ok(!fs.existsSync(join(state, "debug", "1.json")));
+  fs.rmSync(root, { recursive: true });
+});
+
 test("a human or short message format runs as JSON with diagnostics rendered alike", () => {
   assert.deepEqual(messageFormat(["build", "-q"]), {
     options: ["build", "-q"],
