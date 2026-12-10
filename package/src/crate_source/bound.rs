@@ -2854,7 +2854,12 @@ fn split(tokens: &[(Token<'_>, usize)], from: usize, to: usize) -> Vec<Range<usi
 struct Shape {
     parameters: Vec<String>,
     /// The parameters a bound or a default constrains, each of them when
-    /// the type has a `where` clause.
+    /// the type has a `where` clause. Only a private field's accessors at
+    /// the class read it.
+    #[cfg_attr(
+        not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+        allow(dead_code)
+    )]
     constrained: Vec<String>,
     form: Form,
 }
