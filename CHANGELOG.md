@@ -21,6 +21,8 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - rawr's terminal lines read like rustc and Cargo: `rawr: restarting: <reason>`, `rawr: rebuilding: <reason>`, `rawr: program exited, waiting for changes`, `rawr: reload failed, previous build still running`, `rawr: reloaded in 0.4s`. Degraded features print `warning:` lines, and usage errors end with `For more information, try `rawr --help`.` (#2756)
 - Errors, reload reasons and the CLI, MCP and DAP text say what is true in plain words and name what the program wrote: a refused reload says `` `X` changed its fields while values of it are still in use ``, an unsupported construct is named as Rust (`variant `V` has private fields`), and the private-type refusal is an `error:` with a `note:`. (#2757)
 - A later request for the same crates' APIs in one session probes only those crates again, not every dependency. (#2758)
+- An error in dependency source that a save loads is reported at its file, line and column, with rustc's expected and found types, instead of an unpositioned `mismatched types`. (#2747)
+- A `&mut self` method of a crate type that runs from source, called on a field of a crate struct held through `&mut` (iced's `tree.state.downcast_mut::<State>()`), changes the field where it is instead of failing with E0308. (#2747)
 
 ## 0.5.26 (2026-12-08)
 
