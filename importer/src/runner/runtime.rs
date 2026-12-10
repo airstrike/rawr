@@ -137,8 +137,7 @@ pub(crate) fn prepare(
         crate::progress::note(
             "runtime-local",
             &format!(
-                "rawr: this runner builds for `{}`, and rawr's shared runtime is the host's, so \
-                 rawr compiles in this project",
+                "rawr: building rawr's runtime in this project for `{}`",
                 context.target()
             ),
         );
@@ -149,8 +148,7 @@ pub(crate) fn prepare(
         crate::progress::note(
             "runtime-local",
             &format!(
-                "rawr: this runner links `{dependent}`, which depends on rawr, so rawr compiles \
-                 in this project"
+                "rawr: building rawr's runtime in this project: `{dependent}` depends on rawr"
             ),
         );
         return Ok(None);
@@ -164,7 +162,7 @@ pub(crate) fn prepare(
             crate::progress::note(
                 "runtime-local",
                 &format!(
-                    "rawr: {}; building rawr's runtime in this project",
+                    "rawr: building rawr's runtime in this project: {}",
                     reason.trim()
                 ),
             );
@@ -175,7 +173,7 @@ pub(crate) fn prepare(
     let Some(toolchain) = Toolchain::for_context(compilers, context)? else {
         crate::progress::note(
             "runtime-local",
-            "rawr: the project's compiler was not recorded; building rawr's runtime in this project",
+            "rawr: building rawr's runtime in this project: the project's compiler is unknown",
         );
         return Ok(None);
     };
@@ -290,7 +288,7 @@ fn shared(
 pub(crate) fn record_local(rawr: &Path, manifest: &[u8], lock: &[u8], reason: &str) {
     crate::progress::note(
         "runtime-local",
-        &format!("rawr: {reason}; building rawr's runtime in this project"),
+        &format!("rawr: building rawr's runtime in this project: {reason}"),
     );
     let _ = fs::create_dir_all(rawr);
     let _ = fs::write(

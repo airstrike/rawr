@@ -982,7 +982,7 @@ impl Graph {
                 .find(|line| line.starts_with("error"))
                 .unwrap_or("cargo metadata failed");
             eprintln!(
-                "rawr: couldn't read the crate graph of {}: {reason}",
+                "warning: couldn't read the crate graph of {}: {reason}",
                 manifest.display()
             );
             return None;

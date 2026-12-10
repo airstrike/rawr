@@ -1253,7 +1253,7 @@ fn note_damaged(kind: Kind) {
     let kind = kind.directory();
     crate::progress::note(
         kind,
-        &format!("rawr: ignoring a damaged cache entry ({kind}); rebuilding it"),
+        &format!("rawr: rebuilding a damaged cache entry ({kind})"),
     );
 }
 

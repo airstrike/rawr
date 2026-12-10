@@ -727,14 +727,15 @@ pub(crate) fn runner_built(messages: &[u8], took: Duration) {
     RUNNER_UNITS.fetch_add(compiled.len(), Ordering::Relaxed);
     // A build again after a round that grew what the check includes from
     // source is one the prepared set should have covered (D1130.1).
-    if GREW_FROM_SOURCE.swap(false, Ordering::Relaxed) && built > 0 && !compiled.is_empty() {
-        eprintln!(
-            "rawr: the runner builds again after a round that grew what its check includes \
-             from source: a miss of the prepared set"
-        );
-    }
+    let grew = GREW_FROM_SOURCE.swap(false, Ordering::Relaxed);
     if !verbose() {
         return;
+    }
+    if grew && built > 0 && !compiled.is_empty() {
+        say(
+            "rawr-import: the runner builds again after a round that grew what its check \
+             includes from source: a miss of the prepared set",
+        );
     }
     say(&format!(
         "rawr-import: the runner build compiled {} units in {:.1} s: {}",
