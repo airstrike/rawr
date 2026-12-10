@@ -2194,8 +2194,8 @@ impl Bound<'_> {
             let opening = self.opening();
             let _ = writeln!(
                 self.written,
-                "{opening}fn {binding}(__a0: {borrow}{ty}) {{\n    let _field = __a0.{}();\n}}",
-                crate::crate_source::field(&field.name, mutable),
+                "{opening}fn {binding}(__a0: {borrow}{ty}) {{\n    let _field = {}(__a0);\n}}",
+                crate::crate_source::field(&format!("{name}__{}", field.name), mutable),
             );
         }
     }
@@ -3342,65 +3342,63 @@ mod tests {
         assert!(bound.contains("layer_mut"), "{bound}");
     }
 
-    /// A generic struct's private fields have accessors generic over its
-    /// parameters, and its literal and updates are generic too; the demand
-    /// names each accessor through the type, and the runner binds both at
-    /// each instance a recorded touch of the field names (D1157.2). One
-    /// with a lifetime parameter, as iced_core's `Shell<'a, Message>`, has
-    /// none: the generator can't lend its field at a region's lifetime.
+    /// A generic struct's private fields have accessors, functions generic
+    /// over its parameters, a lifetime among them, and its literal and
+    /// updates are generic too; the demand names each, and the runner binds
+    /// both accessors at each instance a recorded touch of the field names,
+    /// of a struct with no lifetime parameter (D1157.2).
     #[test]
     fn a_generic_struct_forwards_its_private_fields() {
-        let text = "pub struct Shell<M: Clone = u8> where M: Copy {\n\
-                    bus: Vec<M>,\n\
+        let text = "pub struct Shell<'a, M: Clone = u8> where M: Copy {\n\
+                    bus: &'a mut Vec<M>,\n\
                     event_status: Status,\n\
                     pub count: u32,\n}\n\
-                    pub struct Borrowing<'a, M> { held: &'a M }\n\
+                    pub struct Held<M> { inner: M }\n\
                     struct KeyWrapper<K: ?Sized>(K);\n\
                     struct Polled(u8);\n\
                     struct Bomb<F: FnOnce(&Polled)>(F);\n";
         let forwarders = super::forwarders(text, &rawr_resolve::project::polyglot::placed(text));
         for expected in [
-            "impl<M: Clone> super::Shell<M> where M: Copy {\n\
-             pub fn __rawr_field__bus(&self) -> &Vec<M> { &self.bus }\n\
-             pub fn __rawr_field_mut__bus(&mut self) -> &mut Vec<M> { &mut self.bus }\n\
-             pub fn __rawr_field__event_status(&self) -> &Status { &self.event_status }\n",
-            "pub fn __rawr_new__Shell__bus__event_status__count<M: Clone>(__a0: Vec<M>, \
-             __a1: Status, __a2: u32) -> super::Shell<M> where M: Copy \
+            "pub fn __rawr_field__Shell__bus<'a, M: Clone>(this: &super::Shell<'a, M>) \
+             -> &&'a mut Vec<M> where M: Copy { &this.bus }",
+            "pub fn __rawr_field_mut__Shell__event_status<'a, M: Clone>(this: &mut super::Shell<'a, M>) \
+             -> &mut Status where M: Copy { &mut this.event_status }",
+            "pub fn __rawr_new__Shell__bus__event_status__count<'a, M: Clone>(__a0: &'a mut Vec<M>, \
+             __a1: Status, __a2: u32) -> super::Shell<'a, M> where M: Copy \
              { super::Shell { bus: __a0, event_status: __a1, count: __a2 } }",
-            "pub fn __rawr_with__Shell__count<M: Clone>(mut base: super::Shell<M>, \
-             value: u32) -> super::Shell<M> where M: Copy { base.count = value; base }",
+            "pub fn __rawr_with__Shell__count<'a, M: Clone>(mut base: super::Shell<'a, M>, \
+             value: u32) -> super::Shell<'a, M> where M: Copy { base.count = value; base }",
             // One whose parameter may be unsized has accessors and no
             // literal.
-            "pub fn __rawr_field__0(&self) -> &K { &self.0 }",
+            "pub fn __rawr_field__KeyWrapper__0<K: ?Sized>(this: &super::KeyWrapper<K>) -> &K { &this.0 }",
         ] {
             assert!(forwarders.contains(expected), "{expected}\n{forwarders}");
         }
         // Nor does one whose bound names a private type, which the child
         // names by its wrapper.
-        for absent in [
-            "__rawr_new__KeyWrapper",
-            "super::Borrowing",
-            "super::Bomb<F>",
-        ] {
+        for absent in ["__rawr_new__KeyWrapper", "super::Bomb<F>", "impl<"] {
             assert!(!forwarders.contains(absent), "{absent}\n{forwarders}");
         }
         assert!(super::forwarder_names(text)
-            .contains(&"Shell::__rawr_field_mut__event_status".to_owned()));
+            .contains(&"__rawr_field_mut__Shell__event_status".to_owned()));
         let mut instances = super::Instances::new();
-        instances
-            .entry(format!("{}Shell", super::TOUCH))
-            .or_default()
-            .insert(vec![
-                (super::MEMBER.to_owned(), "event_status".to_owned()),
-                ("M".to_owned(), "u16".to_owned()),
-            ]);
+        for (name, field) in [("Shell", "event_status"), ("Held", "inner")] {
+            instances
+                .entry(format!("{}{name}", super::TOUCH))
+                .or_default()
+                .insert(vec![
+                    (super::MEMBER.to_owned(), field.to_owned()),
+                    ("M".to_owned(), "u16".to_owned()),
+                ]);
+        }
         let bound = super::functions(text, &[], &|_| false, &instances);
         for expected in [
-            "(__a0: &Shell<u16>) {\n    let _field = __a0.__rawr_field__event_status();\n}",
-            "(__a0: &mut Shell<u16>) {\n    let _field = __a0.__rawr_field_mut__event_status();\n}",
+            "(__a0: &Held<u16>) {\n    let _field = __rawr_field__Held__inner(__a0);\n}",
+            "(__a0: &mut Held<u16>) {\n    let _field = __rawr_field_mut__Held__inner(__a0);\n}",
         ] {
             assert!(bound.contains(expected), "{bound}");
         }
+        assert!(!bound.contains("event_status"), "{bound}");
     }
 
     /// Each struct and enum, public or private, has a forwarder that gives

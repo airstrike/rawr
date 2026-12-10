@@ -688,9 +688,10 @@ fn methods(
 /// The accessors of the struct `item`'s fields that aren't `pub`, shared
 /// and mutable, and its literal when it has one. A tuple struct's fields
 /// are named by index, as `Tag { 0: id }` writes them. A private struct's
-/// take and give its wrapper. A generic struct's are generic over its
-/// parameters, with their bounds and its `where` clause, as
-/// `impl<'a, Message> super::Shell<'a, Message>` declares them.
+/// take and give its wrapper. A generic struct's are functions generic
+/// over its parameters, with their bounds and its `where` clause, as
+/// `__rawr_field__Shell__event_status<'a, Message>(this: &super::Shell<'a,
+/// Message>)`, and so are its literal and updates.
 fn fields(
     written: &mut String,
     private: &mut Private<'_>,
@@ -705,11 +706,7 @@ fn fields(
     if private.unsettled.contains(name) {
         return;
     }
-    // One with a lifetime parameter, as iced_core's `Shell<'a, Message>`,
-    // has none: the generator can't lend a field of one at an instance
-    // whose lifetime is a region's, as `Button<'a, ..>`'s `on_click`.
-    let Some(generics) = Generics::of(text, tokens, item).filter(|generics| !generics.lifetimes)
-    else {
+    let Some(generics) = Generics::of(text, tokens, item) else {
         return;
     };
     let Some((declared_fields, tuple)) = declared_fields(tokens, item) else {
@@ -835,6 +832,33 @@ fn fields(
     // child may write, as its crate's own.
     let mut methods = String::new();
     for (field_name, ty) in accessors {
+        // A generic struct's are functions over its parameters, which the
+        // runner holds only at the instances its bindings name, never as
+        // methods the importer holds at each instance of the type it holds:
+        // the generator can't lend a field at one whose arguments borrow
+        // for a region, as iced_widget's `Wrapping<Element<'_, ..>>`.
+        if generic {
+            let accessor =
+                |mutable| crate::crate_source::field(&format!("{name}__{field_name}"), mutable);
+            if packed {
+                if copied || copy_type(&ty) {
+                    let _ = writeln!(
+                        written,
+                        "{cfgs}pub fn {}{declared}(this: &{own}) -> {ty}{clause} {{ this.{field_name} }}",
+                        accessor(false),
+                    );
+                }
+                continue;
+            }
+            let _ = writeln!(
+                written,
+                "{cfgs}pub fn {}{declared}(this: &{own}) -> &{ty}{clause} {{ &this.{field_name} }}\n\
+                 {cfgs}pub fn {}{declared}(this: &mut {own}) -> &mut {ty}{clause} {{ &mut this.{field_name} }}",
+                accessor(false),
+                accessor(true),
+            );
+            continue;
+        }
         // A packed struct's `Copy` field is read by value, and has no
         // `&mut` accessor; another of its fields has none at all.
         if packed {
