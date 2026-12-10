@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        549,
+        550,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -4273,6 +4273,128 @@ pub fn store_lent_field<T: 'static, V: 'static>(
         }
     }
     store_field(arguments, value, store)
+}
+
+/// The frame of `field` of the value the first argument holds, for `body`:
+/// the one path an operation on a field takes, public or private (D1193.1).
+/// The field's place is projected inside `rawr::scope` from a token minted
+/// in the struct's own module (D1163.1, D1194.2), never through a
+/// reference the runner forms. A value native code lent is the field's
+/// parent frame already; an element of a native place, and a value the
+/// arena holds, is lent under its type's one family for the operation,
+/// `mutable` or shared.
+#[allow(dead_code)]
+pub fn with_field<T: 'static, F: 'static, R>(
+    arguments: &mut Arguments<'_, '_, '_>,
+    field: __rawr_runtime::scope::Field<T, F>,
+    mutable: bool,
+    body: impl FnOnce(__rawr_runtime::scope::Nonce) -> Result<R, Error>,
+) -> Result<R, Error> {
+    let projected = move |parent: __rawr_runtime::scope::Nonce| {
+        __rawr_runtime::scope::field(parent, field)
+            .map_err(|error| Error::Lent(field.name(), error))?
+            .ok_or(Error::Lent(field.name(), __rawr_runtime::scope::Error::Expired))
+    };
+    if let Some(lent) = lent_value(arguments, 0) {
+        return body(projected(lent.nonce())?);
+    }
+    if let Some(place) = arguments.values.first().and_then(|value| __rawr_runtime::place::get(value)) {
+        let mut body = Some(body);
+        let mut output = None;
+        lend(arguments.arena, || {
+            __rawr_runtime::place::reach_as::<T, _>(&place, mutable, |mut receiver| {
+                let body = body.take().ok_or_else(|| __rawr_runtime::place::failure("a place is reached once"))?;
+                output = Some(if mutable {
+                    __rawr_runtime::scope::lend::<__rawr_runtime::scope::Fixed<T>, _>(receiver.write()?, |parent| projected(parent).and_then(body))
+                } else {
+                    __rawr_runtime::scope::lend_ref::<__rawr_runtime::scope::Fixed<T>, _>(receiver.read(), |parent| projected(parent).and_then(body))
+                });
+                Ok(())
+            })
+        })
+        .map_err(|error| Error::Value(error.to_string()))?;
+        return output.ok_or(Error::Lent(field.name(), __rawr_runtime::scope::Error::Busy))?;
+    }
+    let handle = native_handle(arguments, 0, false)?;
+    if mutable {
+        arguments.arena.mutable::<T, _>(handle, |parent| {
+            __rawr_runtime::scope::lend::<__rawr_runtime::scope::Fixed<T>, _>(parent, |parent| projected(parent).and_then(body))
+        })?
+    } else {
+        arguments.arena.shared::<T, _>(handle, |parent| {
+            __rawr_runtime::scope::lend_ref::<__rawr_runtime::scope::Fixed<T>, _>(parent, |parent| projected(parent).and_then(body))
+        })?
+    }
+}
+
+/// `read` of `field` of the value the first argument holds, borrowed
+/// through the field's own frame (`with_field`).
+#[allow(dead_code)]
+pub fn read_field<T: 'static, F: 'static, R>(
+    arguments: &mut Arguments<'_, '_, '_>,
+    field: __rawr_runtime::scope::Field<T, F>,
+    read: impl FnOnce(&F) -> R,
+) -> Result<R, Error> {
+    with_field(arguments, field, false, |nonce| {
+        __rawr_runtime::scope::with_ref::<__rawr_runtime::scope::Fixed<F>, _>(nonce, read)
+            .map_err(|error| Error::Lent(field.name(), error))
+    })
+}
+
+/// `field` of the value the first argument holds set to `value` through
+/// the field's own frame (`with_field`), its old value dropped there, as
+/// Rust's assignment drops it.
+#[allow(dead_code)]
+pub fn store_through_field<T: 'static, F: 'static>(
+    arguments: &mut Arguments<'_, '_, '_>,
+    field: __rawr_runtime::scope::Field<T, F>,
+    value: F,
+) -> Result<Dynamic, Error> {
+    with_field(arguments, field, true, |nonce| {
+        __rawr_runtime::scope::with::<__rawr_runtime::scope::Fixed<F>, _>(nonce, move |slot| *slot = value)
+            .map_err(|error| Error::Lent(field.name(), error))
+    })?;
+    Ok(Dynamic::UNIT)
+}
+
+/// `field` of the value the first argument holds, lent for the rest of the
+/// scope that borrows it, as `&value.field`, `&mut value.field` and a
+/// method's receiver borrow it: a scope frame that, opened, lends the
+/// field's own frame as `lent` gives it (D1193.1). The field of a value
+/// native code lent has its frame as long as the value's lend lasts; any
+/// other is lent for as long as the scope frame is open.
+#[allow(dead_code)]
+pub fn lend_through_field<T: 'static, F: 'static>(
+    arguments: &mut Arguments<'_, '_, '_>,
+    field: __rawr_runtime::scope::Field<T, F>,
+    mutable: bool,
+    lent: fn(__rawr_runtime::scope::Nonce) -> Dynamic,
+) -> Result<Dynamic, Error> {
+    let projected = move |parent: __rawr_runtime::scope::Nonce| {
+        __rawr_runtime::scope::field(parent, field)
+            .map_err(|error| Error::Lent(field.name(), error))?
+            .ok_or(Error::Lent(field.name(), __rawr_runtime::scope::Error::Expired))
+    };
+    if let Some(parent) = lent_value(arguments, 0) {
+        let value = lent(projected(parent.nonce())?);
+        return Ok(Dynamic::from(__rawr_runtime::scope::Opening::new(field.name(), move |rest| rest(value))));
+    }
+    let lender = Lender::of(&**arguments.values.first().ok_or(Error::MissingArgument)?)?;
+    Ok(Dynamic::from(__rawr_runtime::scope::Opening::new(field.name(), move |rest| {
+        if mutable {
+            reach_lender_mut::<T>(&lender, &mut |input| {
+                __rawr_runtime::scope::lend::<__rawr_runtime::scope::Fixed<T>, _>(input, |parent| {
+                    rest(lent(projected(parent).map_err(place_error)?))
+                })
+            })
+        } else {
+            reach_lender::<T>(&lender, &mut |input| {
+                __rawr_runtime::scope::lend_ref::<__rawr_runtime::scope::Fixed<T>, _>(input, |parent| {
+                    rest(lent(projected(parent).map_err(place_error)?))
+                })
+            })
+        }
+    })))
 }
 
 /// A variant's test: `Some(())` when the value the first argument holds is
@@ -12329,6 +12451,103 @@ fn field_token(path: &str, name: &str) -> String {
     format!("__rawr_runtime::field!({path}, {name})")
 }
 
+/// The token of the private field `name` of the struct a plan names, which
+/// the runner can't name: the one the struct's canonical copy mints in its
+/// own module's child (D1193.1, D1194.2), reached through its crate's
+/// registry from `minted`, the struct's path through its declaring module,
+/// at the plan's instance. `places::__rawr_registry::nested::
+/// __rawr_token__Holder__level()`.
+fn minted_token(plan: &Plan, minted: &[Box<str>], name: &str) -> Result<String, request::Error> {
+    minted_token_at(
+        plan.export().root_alias(),
+        minted,
+        name,
+        plan.structural_instance(),
+    )
+}
+
+/// [`minted_token`] of the crate the runner names `root`, at `instance`.
+fn minted_token_at(
+    root: &str,
+    minted: &[Box<str>],
+    name: &str,
+    instance: &[convert::Type],
+) -> Result<String, request::Error> {
+    let (owner, modules) = minted
+        .split_last()
+        .ok_or_else(|| request::drift("a private field's struct path"))?;
+    let mut path = format!("{root}::{}", rawr_import_vocabulary::api::ledger::REGISTRY);
+    for module in modules {
+        path.push_str("::");
+        path.push_str(module);
+    }
+    let field = name.strip_prefix("r#").unwrap_or(name);
+    path.push_str(&format!("::__rawr_token__{owner}__{field}"));
+    let mut token = raw_path(&path);
+    if !instance.is_empty() {
+        let arguments = instance
+            .iter()
+            .map(|ty| concrete_type(ty).ok_or_else(|| request::drift("a private field's instance")))
+            .collect::<Result<Vec<_>, _>>()?;
+        token.push_str(&format!("::<{}>", arguments.join(", ")));
+    }
+    token.push_str("()");
+    Ok(token)
+}
+
+/// The adapter of a private field `field` of the struct a plan names, read
+/// through its place (D1193.1): a `Copy` field copied, one rawr holds as
+/// its own value cloned, and any other cloned where it is `Clone`. A move
+/// out of it, which only its crate's code can make, is refused at the
+/// operation. A field the token can't read by its type is refused there
+/// too, never at the runner's build.
+fn render_minted_read(
+    plan: &Plan,
+    field: &rawr_import_model::surface::adapter::Field,
+    minted: &[Box<str>],
+    output: &mut Vec<u8>,
+) -> Result<(), request::Error> {
+    let path = structural_type(plan);
+    let token = minted_token(plan, minted, field.name())?;
+    let name = field.name();
+    if carries_lifetimes(&path) || !minted_readable(field.ty()) {
+        return writeln!(
+            output,
+            "    let _ = arguments;
+    Err(Error::Value({:?}.to_owned()))",
+            format!("the private field `{name}` of `{path}` is not yet a place rawr reaches")
+        )
+        .map_err(request::unwritable);
+    }
+    let read = if copy_field(field.ty()) {
+        format!("read_field(arguments, {token}, |field| *field)?")
+    } else if plain_value(field.ty()) {
+        format!("read_field(arguments, {token}, |field| Clone::clone(field))?")
+    } else {
+        format!(
+            "read_field(arguments, {token}, |field| field_copy!(field))?.ok_or_else(|| Error::Value({:?}.to_owned()))?",
+            format!("cannot move out of `{name}`, a private field of `{path}`, which rawr reaches only as a place (E0507)")
+        )
+    };
+    writeln!(output, "    let output = {read};").map_err(request::unwritable)?;
+    render_give(field.ty(), "output", output)
+}
+
+/// Whether a private field of the type `ty` is read through its place by
+/// its own type: not a borrow, an object or a script type, whose native
+/// form the runner spells apart from the field's.
+fn minted_readable(ty: &convert::Type) -> bool {
+    !may_borrow(ty)
+        && !matches!(
+            ty,
+            convert::Type::Borrowed { .. }
+                | convert::Type::Object(_)
+                | convert::Type::Script { .. }
+                | convert::Type::Inferred
+        )
+        && concrete_type(ty).is_some()
+}
+
 /// The start of the lend of `field_{index}`, up to its body's opening
 /// brace: `lend` when it is lent `mutable`, `lend_ref` otherwise.
 fn lend_field(index: usize, mutable: bool) -> String {
@@ -12567,6 +12786,13 @@ fn render_field_lender_mut(plan: &Plan, output: &mut Vec<u8>) -> Result<(), requ
     }
     let rust =
         concrete_type(field.ty()).ok_or_else(|| request::drift("a lent field's concrete type"))?;
+    if let Operation::StructField {
+        minted: Some(minted),
+        ..
+    } = plan.operation()
+    {
+        return render_minted_lender(plan, field.name(), minted, &rust, true, output);
+    }
     render_fixed_family(0, &rust, true, output)?;
     let lent = format!(
         "{} rest({}))",
@@ -12703,6 +12929,13 @@ fn render_field_lender(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request:
         "fn {name}(arguments: &mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error> {{"
     )
     .map_err(request::unwritable)?;
+    if let Operation::StructField {
+        minted: Some(minted),
+        ..
+    } = plan.operation()
+    {
+        return render_minted_lender(plan, field.name(), minted, &rust, false, output);
+    }
     let pattern = format!("{path} {{ {}: field_0, .. }}", field.name());
     let token = field_token(&path, field.name());
     render_projection_of(0, &path, &rust, &pattern, Some(&token), output)?;
@@ -12737,10 +12970,33 @@ fn render_field_lender(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request:
     .map_err(request::unwritable)
 }
 
+/// The body of a lender of the private field `name`, of the Rust type
+/// `rust`, after its signature: the field's own frame, projected through
+/// the token its copy mints (D1193.1), lent `mutable` or shared for the
+/// rest of the scope that borrows it, by its type's one family, so a
+/// method of its type takes it as its receiver where it is.
+fn render_minted_lender(
+    plan: &Plan,
+    name: &str,
+    minted: &[Box<str>],
+    rust: &str,
+    mutable: bool,
+    output: &mut Vec<u8>,
+) -> Result<(), request::Error> {
+    let token = minted_token(plan, minted, name)?;
+    render_fixed_family(0, rust, mutable, output)?;
+    writeln!(
+        output,
+        "    lend_through_field(arguments, {token}, {mutable}, |nonce| {})\n}}\n",
+        lent_field(0, rust, mutable)
+    )
+    .map_err(request::unwritable)
+}
+
 /// The field set to the second argument in the value the first argument
 /// holds, in place, through the runtime's one body (`store_field`).
 fn render_store(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request::Error> {
-    let Operation::StructField { field, .. } = plan.operation() else {
+    let Operation::StructField { field, minted, .. } = plan.operation() else {
         return Ok(());
     };
     if !has_store(plan) {
@@ -12755,6 +13011,16 @@ fn render_store(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request::Error>
     )
     .map_err(request::unwritable)?;
     render_take(0, 1, field.ty(), output)?;
+    // A private field is set through its place, its old value dropped there
+    // (D1193.1).
+    if let Some(minted) = minted {
+        let token = minted_token(plan, minted, name)?;
+        return writeln!(
+            output,
+            "    store_through_field(arguments, {token}, argument_0)\n}}\n"
+        )
+        .map_err(request::unwritable);
+    }
     // A field of a struct that carries no lifetime is stored through its
     // own frame in a value native code lent (D1161).
     if carries_lifetimes(&path) {
@@ -14851,7 +15117,17 @@ fn render_adapter_steps(
                 .write_all(b";\n    insert_native!(arguments.arena, output).map(Dynamic::from)\n")
                 .map_err(request::unwritable)?;
         }
-        Operation::StructField { field, drops, .. } => {
+        Operation::StructField {
+            field,
+            drops,
+            minted,
+            ..
+        } => {
+            // A private field's every operation reaches its place through
+            // the token its copy mints (D1193.1).
+            if let Some(minted) = minted {
+                return render_minted_read(plan, field, minted, output);
+            }
             let path = structural_type(plan);
             // Where the struct's fields are apart once the program moved
             // one out (`field_part`).
@@ -32192,6 +32468,38 @@ mod tests {
             "__rawr_registry::valid::r#type::Disalignment"
         );
         assert_eq!(super::raw_path("crate::fmt::Write"), "crate::fmt::Write");
+    }
+
+    /// A private field's token is the one its struct's canonical copy mints
+    /// in the struct's declaring module, reached through the crate's
+    /// registry at the plan's instance, its keyword modules and its raw
+    /// field name spelled as the copy spells them (D1193.1, D1194.2).
+    #[test]
+    fn a_private_fields_token_is_its_copys() {
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
+        let minted = |path: &[&str]| {
+            path.iter()
+                .map(|segment| Box::from(*segment))
+                .collect::<Vec<Box<str>>>()
+        };
+        assert_eq!(
+            super::minted_token_at("places", &minted(&["Concrete"]), "status", &[]).unwrap(),
+            "places::__rawr_registry::__rawr_token__Concrete__status()"
+        );
+        assert_eq!(
+            super::minted_token_at("places", &minted(&["nested", "Holder"]), "level", &[]).unwrap(),
+            "places::__rawr_registry::nested::__rawr_token__Holder__level()"
+        );
+        assert_eq!(
+            super::minted_token_at(
+                "places",
+                &minted(&["type", "Generic"]),
+                "r#first",
+                &[Type::Builtin(Builtin::U16)]
+            )
+            .unwrap(),
+            "places::__rawr_registry::r#type::__rawr_token__Generic__first::<u16>()"
+        );
     }
 
     /// The lends policy the lowering reads (`rawr_import_vocabulary::lends`) is what a
