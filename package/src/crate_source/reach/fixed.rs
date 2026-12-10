@@ -41,6 +41,11 @@ const DEPTH: usize = 8;
 pub(crate) enum Fixed {
     Primitive(String),
     Item(Canonical, Vec<Fixed>),
+    /// The runner's class: a parameter of the body that touches a field,
+    /// which a program's value fills where the body runs from source, as
+    /// iced_core's `Shell<'a, Message>` at the program's `Message`
+    /// (D1159.3).
+    Class,
 }
 
 /// The members of one impl at one fixed instance of its type: the impl
@@ -218,6 +223,18 @@ pub(crate) fn top_level(list: &str) -> Vec<String> {
         entries.push(last.to_owned());
     }
     entries
+}
+
+/// Whether `argument`, a type a recorded row writes, is a parameter
+/// alone, as a body's own `Message` is.
+fn parameter(argument: &str) -> bool {
+    let tokens = polyglot::placed(argument);
+    matches!(
+        written(argument, &tokens),
+        Written::Path(segments, arguments)
+            if arguments.is_empty()
+                && matches!(&segments[..], [only] if only != UNIT && !PRIMITIVES.contains(&only.as_str()))
+    )
 }
 
 /// A type as written: a path with its arguments, or anything else.
@@ -463,7 +480,8 @@ impl Walk<'_> {
     /// `within` at fixed arguments: each argument written in the body's
     /// own crate, read from its root, and the type's own defaults filling
     /// the rest. A touch at a body's own parameter or a program's type
-    /// fixes no instance.
+    /// fixes no instance, but a field's touch at a parameter alone fixes
+    /// the class there ([`Fixed::Class`]).
     pub(super) fn touched(
         &self,
         within: &BTreeSet<usize>,
@@ -481,7 +499,11 @@ impl Walk<'_> {
                 .arguments
                 .iter()
                 .filter(|argument| !argument.starts_with('\''))
-                .map(|argument| self.recorded(root, argument))
+                .map(|argument| match self.recorded(root, argument) {
+                    Some(ty) => Some(self.canonical_type(&ty)),
+                    None if touch.kind == "field" && parameter(argument) => Some(Fixed::Class),
+                    None => None,
+                })
                 .collect::<Option<Vec<_>>>()
             else {
                 continue;
@@ -490,7 +512,11 @@ impl Walk<'_> {
                 let Some(own) = self.defaulted(item) else {
                     continue;
                 };
-                fixed.extend(own.into_iter().skip(fixed.len()));
+                fixed.extend(
+                    own.iter()
+                        .skip(fixed.len())
+                        .map(|ty| self.canonical_type(ty)),
+                );
             }
             if fixed.len() != declared.parameters.len() {
                 continue;
@@ -500,12 +526,7 @@ impl Walk<'_> {
                 package: item.module.package,
                 module: canonical.module,
                 name: canonical.name,
-                arguments: declared
-                    .parameters
-                    .iter()
-                    .cloned()
-                    .zip(fixed.iter().map(|ty| self.canonical_type(ty)))
-                    .collect(),
+                arguments: declared.parameters.iter().cloned().zip(fixed).collect(),
                 kind: touch.kind.clone(),
                 member: touch.member.clone(),
             });

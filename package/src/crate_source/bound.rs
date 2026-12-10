@@ -37,6 +37,13 @@ pub(crate) const TOUCH: &str = "touch#";
 /// The entry of a [`TOUCH`] set that names its member.
 pub(crate) const MEMBER: &str = ".member";
 
+/// The type a [`TOUCH`] set gives a parameter of the touching body, which
+/// a program's value fills where the body runs from source
+/// (`reach::fixed::Fixed::Class`): a type of rawr's own that the bindings
+/// declare, which the runner holds as its class, as every program type
+/// that crosses as it (D1159.3).
+pub(crate) const CLASS: &str = "__RawrClassed";
+
 /// What starts the key of a generic struct's or enum's instances whose
 /// `TypeId` a body observes (D1191.2), before its name: each set holds
 /// each of the type's parameters with its type, and the runner binds the
@@ -987,8 +994,11 @@ pub(crate) fn functions_left_out(
         derived.name.clone_into(&mut bound.key);
         bound.derives(derived);
     }
-    let (kept, mut left_out) = readable(&bound.written);
+    let (mut kept, mut left_out) = readable(&bound.written);
     left_out.splice(0..0, bound.left_out.take());
+    if bound.classed {
+        let _ = writeln!(kept, "\n#[allow(dead_code)]\nstruct {CLASS};");
+    }
     (kept, left_out)
 }
 
@@ -1468,6 +1478,8 @@ struct Bound<'t> {
     impl_lifetimes: Option<String>,
     /// Each binding left out, by its item's key, with why (`LeftOut`).
     left_out: std::cell::RefCell<LeftOut>,
+    /// Whether a binding names [`CLASS`], which the bindings then declare.
+    classed: bool,
 }
 
 /// Each binding a module's bindings leave out, by the key of the item it
@@ -1488,6 +1500,7 @@ impl<'t> Bound<'t> {
             consumed: std::collections::BTreeMap::new(),
             impl_lifetimes: None,
             left_out: std::cell::RefCell::default(),
+            classed: false,
         };
         bound.projections = projected::Projections::of(&bound, tokens, items);
         bound
@@ -2043,6 +2056,11 @@ impl Bound<'_> {
             self.accessors(name, &shape, field, arguments, unnamed);
             return;
         }
+        // A public member's row at the class is no binding yet: only a
+        // private field's accessors are.
+        if arguments.iter().any(|(_, ty)| ty == CLASS) {
+            return;
+        }
         if self.text[item.bytes.clone()].contains("non_exhaustive")
             || shape
                 .parameters
@@ -2166,7 +2184,9 @@ impl Bound<'_> {
     /// struct `name` (`forwarded::fields`), shared and mutable, at
     /// `arguments`, each of its type parameters with its type, so the
     /// floor holds them where a body run from source reads or lends the
-    /// field (D1157.2), and its store. A lifetime parameter is any
+    /// field (D1157.2). A parameter at [`CLASS`] is the runner's class,
+    /// when nothing constrains it (D1159.3): iced_core's `Shell<'a,
+    /// Message>` at the program's `Message`. A lifetime parameter is any
     /// lifetime, of a field whose type names none: the generator can't
     /// lend a field that borrows for a region (#2774).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -2186,6 +2206,17 @@ impl Bound<'_> {
         if !lifetimes.is_empty() && field.ty.contains('\'') {
             return;
         }
+        let classed = arguments
+            .iter()
+            .filter(|(_, ty)| ty == CLASS)
+            .map(|(parameter, _)| parameter)
+            .collect::<Vec<_>>();
+        if classed
+            .iter()
+            .any(|parameter| shape.constrained.contains(parameter))
+        {
+            return;
+        }
         let arguments = lifetimes
             .into_iter()
             .map(|lifetime| (lifetime.clone(), "'_".to_owned()))
@@ -2194,6 +2225,7 @@ impl Bound<'_> {
         let Some(ty) = instance_of(name, &shape.parameters, &arguments) else {
             return;
         };
+        self.classed |= !classed.is_empty();
         for (mutable, borrow) in [(false, "&"), (true, "&mut ")] {
             self.key = format!("{name}.{}", field.name);
             let binding = self.structural_name();
@@ -2821,6 +2853,9 @@ fn split(tokens: &[(Token<'_>, usize)], from: usize, to: usize) -> Vec<Range<usi
 /// parameters, lifetimes too, by their names, and its fields or variants.
 struct Shape {
     parameters: Vec<String>,
+    /// The parameters a bound or a default constrains, each of them when
+    /// the type has a `where` clause.
+    constrained: Vec<String>,
     form: Form,
 }
 
@@ -2849,6 +2884,7 @@ impl Shape {
     fn of(text: &str, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> Option<Self> {
         let header = &tokens[item.header.clone()];
         let mut parameters = Vec::new();
+        let mut constrained = Vec::new();
         let mut after = item.header.start;
         if let Some((Token::Punct(b'<'), _)) = header.first() {
             let close = closing(header, 0, b'<', b'>')?;
@@ -2867,8 +2903,17 @@ impl Shape {
                     })
                     .unwrap_or(written.len());
                 parameters.push(written[..end].to_owned());
+                if written[end..].contains([':', '=']) {
+                    constrained.push(written[..end].to_owned());
+                }
             }
             after = item.header.start + close + 1;
+            if header[close..]
+                .iter()
+                .any(|(token, _)| matches!(token, Token::Ident("where", _)))
+            {
+                constrained.clone_from(&parameters);
+            }
         }
         let fields = |from: usize, to: usize, record: bool| {
             split(tokens, from, to)
@@ -2903,7 +2948,11 @@ impl Shape {
                 Form::Enum(variants)
             }
         };
-        Some(Self { parameters, form })
+        Some(Self {
+            parameters,
+            constrained,
+            form,
+        })
     }
 }
 
@@ -3420,14 +3469,17 @@ mod tests {
         }
         assert!(super::forwarder_names(text)
             .contains(&"__rawr_field_mut__Shell__event_status".to_owned()));
-        // The runner binds both accessors and the store at each instance a
-        // recorded touch of the field names, a lifetime at any where the
-        // field's type names none.
+        // The runner binds both accessors at each instance a recorded touch
+        // of the field names, a lifetime at any where the field's type
+        // names none, and at the class where nothing constrains the
+        // parameter the body fills (D1159.3).
         let mut instances = super::Instances::new();
         for (name, field, ty) in [
             ("Shell", "event_status", "u16"),
             ("Shell", "bus", "u16"),
+            ("Shell", "event_status", super::CLASS),
             ("Held", "inner", "u16"),
+            ("Held", "inner", super::CLASS),
         ] {
             instances
                 .entry(format!("{}{name}", super::TOUCH))
@@ -3441,12 +3493,14 @@ mod tests {
         for expected in [
             "(__a0: &Held<u16>) {\n    let _field = __rawr_field__Held__inner(__a0);\n}",
             "(__a0: &mut Held<u16>) {\n    let _field = __rawr_field_mut__Held__inner(__a0);\n}",
+            "(__a0: &mut Held<__RawrClassed>) {\n    let _field = __rawr_field_mut__Held__inner(__a0);\n}",
             "(__a0: &mut Shell<'_, u16>) {\n    let _field = __rawr_field_mut__Shell__event_status(__a0);\n}",
-            "(__a0: &mut Held<u16>, __a1: u16) {\n    __rawr_set__Held__inner(__a0, __a1);\n}",
+            "(__a0: &mut Held<__RawrClassed>, __a1: __RawrClassed) {\n    __rawr_set__Held__inner(__a0, __a1);\n}",
+            "\nstruct __RawrClassed;\n",
         ] {
             assert!(bound.contains(expected), "{expected}\n{bound}");
         }
-        for absent in ["Shell__bus"] {
+        for absent in ["Shell__bus", "Shell<'_, __RawrClassed>"] {
             assert!(!bound.contains(absent), "{absent}\n{bound}");
         }
     }

@@ -1154,6 +1154,7 @@ fn spelled(
     let (canonical, arguments) = match fixed {
         Fixed::Primitive(name) => return Some(name.clone()),
         Fixed::Item(canonical, arguments) => (canonical, arguments),
+        Fixed::Class => return Some(super::bound::CLASS.to_owned()),
     };
     let mut path = bound_at(crates, roots, direct, canonical, Namespace::Type)?;
     if !arguments.is_empty() {
