@@ -156,6 +156,7 @@ mod trait_object;
 mod traits;
 mod trimmed;
 mod ty;
+mod type_id;
 mod type_path;
 mod unify;
 mod unmovable;

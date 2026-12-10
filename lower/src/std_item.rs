@@ -2,6 +2,7 @@
 //! functions, `size_of`, std's aliases through a crate's re-exports, and
 //! the errors for std items Rawr doesn't have.
 
+use super::type_id::Spelling;
 use super::*;
 
 impl<'a> Parser<'a> {
@@ -281,7 +282,7 @@ impl<'a> Parser<'a> {
 
     /// Whether the turbofish after the path's `skip` tokens ahead closes
     /// before a call's `(`.
-    fn called_after_turbofish(&self, skip: usize) -> bool {
+    pub(super) fn called_after_turbofish(&self, skip: usize) -> bool {
         let mut ahead = self.input.clone().skip(skip);
         if !matches!(ahead.next(), Some((Token::DoubleColon, _)))
             || !matches!(ahead.next(), Some((Token::LessThan, _)))
@@ -441,10 +442,15 @@ impl<'a> Parser<'a> {
     /// for a type still open, a generic parameter, or one whose definition
     /// path rawr doesn't know.
     fn rustc_type_name(&self, ty: &Ty) -> Option<String> {
+        self.spelled(ty, Spelling::TypeName)
+    }
+
+    /// `ty` spelled as `spelling` says, each type argument too.
+    pub(super) fn spelled(&self, ty: &Ty, spelling: Spelling) -> Option<String> {
         let list = |types: &[Ty]| {
             types
                 .iter()
-                .map(|ty| self.rustc_type_name(ty))
+                .map(|ty| self.spelled(ty, spelling))
                 .collect::<Option<Vec<_>>>()
                 .map(|names| names.join(", "))
         };
@@ -457,23 +463,28 @@ impl<'a> Parser<'a> {
             Ty::Unit => Some("()".into()),
             Ty::UnsizedStr => Some("str".into()),
             Ty::Str => Some("&str".into()),
+            // A literal's type still open is rustc's default for it, which
+            // the program's `TypeId::of` observes.
+            Ty::Int(Int::Var(_)) if spelling == Spelling::Key => Some("i32".into()),
+            Ty::Float(Float::Var(_)) if spelling == Spelling::Key => Some("f64".into()),
+            Ty::Const(value) if spelling == Spelling::Key => Some(value.to_string()),
             Ty::Reference { mutable, target } => Some(format!(
                 "&{}{}",
                 if *mutable { "mut " } else { "" },
-                self.rustc_type_name(target)?
+                self.spelled(target, spelling)?
             )),
             Ty::Tuple(members) => match &members[..] {
-                [one] => Some(format!("({},)", self.rustc_type_name(one)?)),
+                [one] => Some(format!("({},)", self.spelled(one, spelling)?)),
                 members => Some(format!("({})", list(members)?)),
             },
             Ty::Array {
                 element,
                 kind: sequence::Kind::Array(sequence::Length::Fixed(length)),
-            } => Some(format!("[{}; {length}]", self.rustc_type_name(element)?)),
+            } => Some(format!("[{}; {length}]", self.spelled(element, spelling)?)),
             Ty::Array {
                 element,
                 kind: sequence::Kind::Slice,
-            } => Some(format!("[{}]", self.rustc_type_name(element)?)),
+            } => Some(format!("[{}]", self.spelled(element, spelling)?)),
             Ty::Script(definition, arguments) => {
                 let key = self
                     .models
@@ -481,22 +492,43 @@ impl<'a> Parser<'a> {
                     .definition()
                     .key()
                     .clone();
-                // A crate module's item rawr reads from source is under a
-                // program module rustc doesn't have.
-                if key
-                    .modules()
+                let modules = key.modules();
+                // A crate module's item rawr reads from source is under the
+                // program's hidden dependency on its crate, whose path from
+                // the crate's root is the item's own: one type, whether it
+                // runs from source or natively (D1191.1). rustc's
+                // `type_name` has no such module.
+                let root = match modules.first().map(ImmutableString::as_str) {
+                    Some(first) if spelling == Spelling::Key => first
+                        .strip_prefix(super::type_id::SOURCE_CRATE)
+                        .map(|krate| (krate.to_owned(), 1)),
+                    _ => None,
+                };
+                let (root, skipped) = root.unwrap_or_else(|| (self.crate_root(), 0));
+                if modules[skipped..]
                     .iter()
                     .any(|module| module.starts_with("__rawr"))
                 {
                     return None;
                 }
-                let root = self.crate_root();
                 let path = std::iter::once(root.as_str())
-                    .chain(key.modules().iter().map(ImmutableString::as_str))
+                    .chain(modules[skipped..].iter().map(ImmutableString::as_str))
                     .chain(std::iter::once(key.name()))
                     .collect::<Vec<_>>()
                     .join("::");
                 applied(&path, arguments)
+            }
+            // A crate's type is its definition's identity, which every path
+            // to it shares; a type Rawr's std holds as its Rust value is its
+            // facade path, which the runtime knows the real id of
+            // (`std_value::type_id`).
+            #[cfg(feature = "rust-import")]
+            Ty::Host { proof, arguments } if spelling == Spelling::Key => {
+                let head = match proof.definition.identity().imported() {
+                    Some(identity) => super::type_id::identity_key(identity),
+                    None => proof.definition.path().to_string(),
+                };
+                applied(&head, arguments)
             }
             #[cfg(feature = "rust-import")]
             Ty::Host { proof, arguments } => {

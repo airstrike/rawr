@@ -1390,6 +1390,11 @@ impl<'a> Parser<'a> {
             self.models.parameter_head = outer;
             return value;
         }
+        // `TypeId::of::<T>()`, as iced_core's `Tag::of` writes
+        // `any::TypeId::of::<T>()` (D1191).
+        if let Some(skip) = self.type_id_path(&name, name_span) {
+            return self.parse_type_id_of(skip, name_span);
+        }
         // `Self::new(new)` in an opened module's inherent impl whose trait
         // holds `new` is that generic function from source, as rustc's
         // `Self::new` there is the generic function the module wrote, which

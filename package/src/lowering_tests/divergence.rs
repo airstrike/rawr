@@ -7200,6 +7200,24 @@ main();
 }
 
 #[test]
+fn type_id_of_reads_one_id_per_type() {
+    // `TypeId::of::<T>()` reads the process's table by `T`'s key: the
+    // same id at every read of one type, another of another (D1191.1).
+    let output = printed(
+        r#"
+use std::any::TypeId;
+fn main() {
+    let byte = TypeId::of::<u8>();
+    let text = std::any::TypeId::of::<String>();
+    println!("{} {} {}", byte == TypeId::of::<u8>(), byte == TypeId::of::<i32>(), text == TypeId::of::<String>());
+}
+main();
+"#,
+    );
+    assert_eq!(output, "true false true\n");
+}
+
+#[test]
 fn std_env_var_and_exit_code_run() {
     // A program without the environment reads no variable, as `env!` has
     // none: `VarError::NotPresent`, which boxes as a `dyn Error` (#645).

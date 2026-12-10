@@ -15,8 +15,8 @@ use super::without_references;
 use super::{
     any_object, cell, char_method, collect_try, compare, counted, cow, drops, error_object,
     instantiate, int_method, keyed_query, origin, parse_text, places, sequence, slice_value,
-    str_change, str_method, str_pieces, thread, time_method, trait_object, vec_method, Models,
-    Nominal, ParsedExpr, CHAR_METHODS, COLLECT_OPTION, COLLECT_RESULT, PRIVATE_PREFIX,
+    str_change, str_method, str_pieces, thread, time_method, trait_object, type_id, vec_method,
+    Models, Nominal, ParsedExpr, CHAR_METHODS, COLLECT_OPTION, COLLECT_RESULT, PRIVATE_PREFIX,
     SLICE_CHUNKS,
 };
 use rawr_resolve::method;
@@ -309,6 +309,9 @@ pub(super) enum PreludeOp {
     /// or a `dyn Error` (`any_object.rs`).
     AnyNew,
     Downcast,
+    /// `TypeId::of::<T>()`: the id the process's table holds for `T`'s
+    /// key (`type_id.rs`): `type_id(key, name)`.
+    TypeIdOf,
     /// A program trait's object of a value, keyed by its type, and the key
     /// a trait dispatcher reads of one (`trait_object.rs`).
     ObjectNew,
@@ -577,6 +580,7 @@ impl PreludeOp {
             Self::ErrorSource => "error.source",
             Self::AnyNew => "any.new",
             Self::Downcast => "any.downcast",
+            Self::TypeIdOf => "any.type-id",
             Self::ObjectNew => "object.new",
             Self::ObjectKey => "object.key",
             Self::ErrorParse => "error.parse",
@@ -770,6 +774,7 @@ impl PreludeOp {
                 TypeId::of::<ImmutableString>(),
                 TypeId::of::<INT>(),
             ],
+            Self::TypeIdOf => vec![TypeId::of::<ImmutableString>(); 2],
             Self::ErrorNew => vec![TypeId::of::<Dynamic>(); 5],
             Self::CellUpdate => vec![
                 TypeId::of::<Dynamic>(),
@@ -1543,6 +1548,7 @@ impl PreludeOp {
                 return error_object::invoke(self, args);
             }
             Self::AnyNew | Self::Downcast => return any_object::invoke(self, args),
+            Self::TypeIdOf => return type_id::invoke(args),
             Self::ObjectNew | Self::ObjectKey => return trait_object::invoke(self, args),
             Self::ErrorParse => {
                 return Ok(error_object::parsed(

@@ -12,6 +12,7 @@ pub mod narrow;
 pub mod range;
 pub mod slice;
 pub mod thread;
+pub mod type_id;
 pub mod wide;
 
 use crate::{EvalAltResult, Position};
