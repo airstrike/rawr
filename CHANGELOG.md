@@ -23,6 +23,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A later request for the same crates' APIs in one session probes only those crates again, not every dependency. (#2758)
 - An error in dependency source that a save loads is reported at its file, line and column, with rustc's expected and found types, instead of an unpositioned `mismatched types`. (#2747)
 - A `&mut self` method of a crate type that runs from source, called on a field of a crate struct held through `&mut` (iced's `tree.state.downcast_mut::<State>()`), changes the field where it is instead of failing with E0308. (#2747)
+- A crate's `Box<dyn Any>`, such as the state iced_core's `tree::State::Some` holds, reaches code run from source as rawr's own `dyn Any`. That code can match the variant and downcast the value. `downcast_mut` changes the value in the box, and a downcast written without its type takes the type its use gives. (#2761; part of #2552)
 
 ## 0.5.26 (2026-12-08)
 

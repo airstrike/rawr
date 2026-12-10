@@ -29,7 +29,8 @@
         {"text":"Errors, reload reasons and the CLI, MCP and DAP text say what is true in plain words and name what the program wrote: a refused reload says `` `X` changed its fields while values of it are still in use ``, an unsupported construct is named as Rust (`variant `V` has private fields`), and the private-type refusal is an `error:` with a `note:`.","issues":[2757]},
         {"text":"A later request for the same crates' APIs in one session probes only those crates again, not every dependency.","issues":[2758]},
         {"text":"An error in dependency source that a save loads is reported at its file, line and column, with rustc's expected and found types, instead of an unpositioned `mismatched types`.","issues":[2747]},
-        {"text":"A `&mut self` method of a crate type that runs from source, called on a field of a crate struct held through `&mut` (iced's `tree.state.downcast_mut::<State>()`), changes the field where it is instead of failing with E0308.","issues":[2747]}
+        {"text":"A `&mut self` method of a crate type that runs from source, called on a field of a crate struct held through `&mut` (iced's `tree.state.downcast_mut::<State>()`), changes the field where it is instead of failing with E0308.","issues":[2747]},
+        {"text":"A crate's `Box<dyn Any>`, such as the state iced_core's `tree::State::Some` holds, reaches code run from source as rawr's own `dyn Any`. That code can match the variant and downcast the value. `downcast_mut` changes the value in the box, and a downcast written without its type takes the type its use gives.","issues":[2761],"refs":[2552]}
       ]
     },
     "releases": [
@@ -6722,9 +6723,12 @@
     {"issue":2758,"title":"A later demand of the same crates loses the probe's narrowing","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2759,"title":"Carry each crate trait's method list and a type's complete trait impls and Deref target into the imported API","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2760,"title":"Prove no impl of a generic crate trait for a type across third crates","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2761,"title":"Match and downcast a crate enum variant whose field is `Box<dyn Any>` from source","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2761,"title":"Match and downcast a crate enum variant whose field is `Box<dyn Any>` from source","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2762,"title":"Keep a second piece of a crate module from redeclaring a member the first joined","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2763,"title":"Underline the whole field place in a lowering refusal's label","state":"open","category":"Divergences from rustc"}
+    {"issue":2763,"title":"Underline the whole field place in a lowering refusal's label","state":"open","category":"Divergences from rustc"},
+    {"issue":2764,"title":"Build iced_core's `Tag(any::TypeId::of::<T>())` from source when `T` is a type rawr compiled","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2765,"title":"Downcast from source a `Box<dyn Any>` whose content native code made","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2766,"title":"Downcast in a program's generic function by the type it is called at","state":"open","category":"Divergences from rustc"}
   ],
   "groups": [
     {
@@ -8509,7 +8513,8 @@
             {"number":2756,"title":"Terminal status lines read as internal notes","state":"closed"},
             {"number":2757,"title":"User-facing strings make code, values and runs the subject of human verbs","state":"closed"},
             {"number":2758,"title":"A later demand of the same crates loses the probe's narrowing","state":"closed"},
-            {"number":2759,"title":"Carry each crate trait's method list and a type's complete trait impls and Deref target into the imported API","state":"closed"}
+            {"number":2759,"title":"Carry each crate trait's method list and a type's complete trait impls and Deref target into the imported API","state":"closed"},
+            {"number":2761,"title":"Match and downcast a crate enum variant whose field is `Box<dyn Any>` from source","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8526,8 +8531,9 @@
             {"number":2754,"title":"Decide a member miss from the type's inherent names and its in-scope traits","state":"open"},
             {"number":2755,"title":"Keep the carried reprobe across processes","state":"open"},
             {"number":2760,"title":"Prove no impl of a generic crate trait for a type across third crates","state":"open"},
-            {"number":2761,"title":"Match and downcast a crate enum variant whose field is `Box<dyn Any>` from source","state":"open"},
-            {"number":2762,"title":"Keep a second piece of a crate module from redeclaring a member the first joined","state":"open"}
+            {"number":2762,"title":"Keep a second piece of a crate module from redeclaring a member the first joined","state":"open"},
+            {"number":2764,"title":"Build iced_core's `Tag(any::TypeId::of::<T>())` from source when `T` is a type rawr compiled","state":"open"},
+            {"number":2765,"title":"Downcast from source a `Box<dyn Any>` whose content native code made","state":"open"}
           ],
           "milestone": "0.6"
         },
@@ -10284,7 +10290,8 @@
             {"number":2524,"title":"Diagnostics name std's range types without their path","state":"closed"},
             {"number":2746,"title":"A type mismatch names the internal opaque type `__rawr_opaque_*`","state":"open"},
             {"number":2747,"title":"A failure in crate source a save appended prints no expected and found types","state":"closed"},
-            {"number":2763,"title":"Underline the whole field place in a lowering refusal's label","state":"open"}
+            {"number":2763,"title":"Underline the whole field place in a lowering refusal's label","state":"open"},
+            {"number":2766,"title":"Downcast in a program's generic function by the type it is called at","state":"open"}
           ],
           "milestone": "0.5"
         }
