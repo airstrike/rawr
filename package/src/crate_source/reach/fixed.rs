@@ -518,7 +518,7 @@ impl Walk<'_> {
                     Some(ty) => Some(self.canonical_type(&ty)),
                     None if touch.kind == "field"
                         && parameter(argument)
-                        && self.unbounded(within, &touch.caller, argument) =>
+                        && self.unbounded(within, touch, argument) =>
                     {
                         Some(Fixed::Class)
                     }
@@ -554,18 +554,32 @@ impl Walk<'_> {
         found
     }
 
-    /// Whether the inherent method `caller`, of a package of `within`,
-    /// leaves its impl's parameter `parameter` free of any bound, so a
-    /// program's value, as the class, may fill it where the body runs
-    /// (D1159.1): iced_core's `impl<'a, Message> Shell<'a, Message>`, and
-    /// never softbuffer's `impl<D: HasDisplayHandle, W> Surface<D, W>`.
-    /// A body of any other kind is never known to leave it free.
-    fn unbounded(&self, within: &BTreeSet<usize>, caller: &str, parameter: &str) -> bool {
-        let Some((impl_, _)) = self.inherent_member_in(within, caller) else {
+    /// Whether `touch`'s caller, an inherent method of the type it
+    /// touches, of a package of `within`, leaves its impl's parameter
+    /// `parameter` free of any bound, so a program's value, as the class,
+    /// may fill it where the body runs (D1159.1): iced_core's `impl<'a,
+    /// Message> Shell<'a, Message>`, and never softbuffer's `impl<D:
+    /// HasDisplayHandle, W> Surface<D, W>`. A body of any other kind, as a
+    /// trait impl's or a forwarder's, is never known to leave it free.
+    fn unbounded(&self, within: &BTreeSet<usize>, touch: &Touch, parameter: &str) -> bool {
+        let Some((impl_, _)) = self.inherent_member_in(within, &touch.caller) else {
             return false;
         };
         let package = self.crates.package(impl_.module.package);
         let module = &package.modules[impl_.module.module];
+        // rustc's `impl#N` counts impls a derive writes, so a trait impl's
+        // member may name an inherent impl of another type: the impl is of
+        // the touched type only.
+        let touched = touch.ty.rsplit("::").next();
+        if module.impls[impl_.impl_]
+            .self_path
+            .as_ref()
+            .and_then(|path| path.last())
+            .map(String::as_str)
+            != touched
+        {
+            return false;
+        }
         let Some(text) = self.crates.text(impl_.module.package, &module.file) else {
             return false;
         };
