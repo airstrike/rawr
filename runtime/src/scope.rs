@@ -431,10 +431,14 @@ struct Frame {
     exclusive: bool,
     /// How many shared accesses are running on it.
     shared: usize,
-    /// The frame whose value this frame's value is a field of, and which
-    /// field (D1161). Such a frame sits above its parent on the stack and
-    /// pops with it.
+    /// The frame whose value this frame's value is a field or the referent
+    /// of, and which (D1161, D1193.4). Such a frame sits above its parent
+    /// on the stack and pops with it.
     parent: Option<Parent>,
+    /// How a referent's frame reaches its value through `place`, the
+    /// reference or `Box` it is behind, each time it is claimed
+    /// ([`deref`]).
+    deref: Option<Deref>,
     /// The accesses running on the frames of its fields, and of theirs.
     below: Below,
 }
@@ -449,6 +453,7 @@ impl Frame {
             exclusive: false,
             shared: 0,
             parent: None,
+            deref: None,
             below: Below {
                 exclusive: 0,
                 shared: 0,
@@ -457,21 +462,49 @@ impl Frame {
     }
 }
 
-/// The parent of a field's frame: its nonce, and the field's identity in
-/// it, its offset and its type, never the token's crate, site, name or
-/// generation (D1163.3). No two fields of a struct that hold bytes share an
-/// offset, so the pair names one field. The field's size bounds its span.
+/// How a referent's frame reaches its value from the place of the pointer
+/// it is behind: a reborrow through it, mutable or shared ([`Pointer`]).
+type Deref = unsafe fn(*mut (), bool) -> *mut ();
+
+/// The parent of a field's or a referent's frame: its nonce, and which of
+/// its places the frame is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Parent {
     nonce: Nonce,
-    field: (usize, TypeId),
-    size: usize,
+    step: Step,
 }
 
-impl Parent {
-    /// The field's bytes in its parent's value.
+/// Which place in its parent's value a frame is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// A field, by its identity in its parent: its offset and the key of
+    /// its family, never the token's crate, site, name or generation
+    /// (D1163.3). No two fields of a struct that hold bytes share an
+    /// offset, so the pair names one field. Its size bounds its span.
+    Field {
+        offset: usize,
+        key: TypeId,
+        size: usize,
+    },
+    /// What the parent's value, a reference or a `Box`, points to
+    /// (D1193.4). A pointer has one referent, so it has one such frame.
+    Referent,
+}
+
+impl Step {
+    /// The field's bytes in its parent's value; a referent's are none of
+    /// them.
     const fn span(&self) -> std::ops::Range<usize> {
-        self.field.0..self.field.0 + self.size
+        match *self {
+            Self::Field { offset, size, .. } => offset..offset + size,
+            Self::Referent => 0..0,
+        }
+    }
+
+    /// Whether the place holds no bytes, so a borrow of it aliases nothing
+    /// (D1163.3). A referent's bytes are its own allocation's.
+    const fn is_empty(&self) -> bool {
+        matches!(self, Self::Field { size: 0, .. })
     }
 }
 
@@ -504,7 +537,24 @@ fn frame_of<R>(nonce: Nonce, visit: impl FnOnce(Option<&mut Frame>) -> R) -> R {
 /// ended.
 #[must_use]
 pub fn place(nonce: Nonce) -> Option<*mut ()> {
-    frame_of(nonce, |frame| frame.map(|frame| frame.place))
+    let referent = FRAMES.with_borrow(|frames| {
+        let at = frames.iter().rposition(|frame| frame.nonce == nonce)?;
+        let deref = frames[at].deref?;
+        // A referent is read through its pointer, which a mutable access
+        // running on it or on what holds it must not see read.
+        if conflicts(frames, at, true) {
+            return Some(None);
+        }
+        // SAFETY: as in `claim_in`, `deref` is the pointer's own and its
+        // place is valid while its frame is on the stack. No mutable access
+        // runs on the pointer or on what holds it, so a shared reborrow
+        // through it, which ends before this returns, invalidates nothing.
+        Some(Some(unsafe { deref(frames[at].place, false) }))
+    });
+    match referent {
+        Some(place) => place,
+        None => frame_of(nonce, |frame| frame.map(|frame| frame.place)),
+    }
 }
 
 /// Pops a frame, and every frame above it, when its lend ends, however it
@@ -605,7 +655,7 @@ fn claim_in(
     if key.is_some_and(|key| key != frame.key) {
         return Err(Error::Mismatch);
     }
-    if frame.parent.is_some_and(|parent| parent.size == 0) {
+    if frame.parent.is_some_and(|parent| parent.step.is_empty()) {
         // A zero-sized field holds no bytes, so no borrow of it aliases
         // another: it takes no claim (D1163.3).
         return if !shared && !frame.writable {
@@ -624,7 +674,19 @@ fn claim_in(
         return Err(Error::Busy);
     }
     count(frames, at, shared, true);
-    Ok(frames[at].place)
+    let frame = &frames[at];
+    Ok(match frame.deref {
+        // SAFETY: a referent's frame is only made by `deref`, which gave it
+        // the `Deref` of the pointer its parent's key proves `place` holds,
+        // and its parent's frame, on the stack beneath it, keeps that place
+        // valid. The claim just counted conflicts with every access of the
+        // pointer and of what holds it, so no reference to the pointer is
+        // live that the reborrow would invalidate, and none that writes is
+        // made while the claim lasts. Mutable only when the claim is, and
+        // then the frame is writable.
+        Some(deref) => unsafe { deref(frame.place, !shared) },
+        None => frame.place,
+    })
 }
 
 /// [`claim_in`] of the frame `nonce` names, on the stack or kept.
@@ -783,18 +845,22 @@ pub fn with<F: Family, R>(
     // SAFETY: the frame is on this thread's stack, so the lend that pushed
     // it is still running and holds the `&mut F::Of<'a>` this pointer came
     // from: only `lend::<F>` pushes a frame under `F`'s key, and the claim
-    // isn't shared, so the frame was lent `&mut`. Or `F` is `Fixed<T>` and
-    // `field` pushed it for a `T` field of a value its parent frame lends
-    // under `Fixed` of that value's type, at the offset of the field a
-    // `field!` token names, writable only when the parent is, and it pops
-    // with the parent. It is now claimed
+    // isn't shared, so the frame was lent `&mut`. Or `field` pushed it for
+    // a field of the family `F` of a value its parent frame lends under
+    // that value's family, at the offset a `Member` token names, so the
+    // field is an `F::Of<'a>` at the parent's `'a`. Or `deref` pushed it for
+    // the referent of a pointer whose family's target is `F`, and the claim
+    // reborrowed through the pointer, an `&'a mut F::Of<'a>` or a `Box` of
+    // one, for its length. Either is writable only when its parent is, and
+    // pops with it. It is now claimed
     // exclusively, and so is no frame of a value it is a field of, nor of
     // a field of its own (`conflicts`), so no other reference made from
     // this pointer, or from one it was moved from, that overlaps it is
     // live, and none is made until the claim drops. The reference lives
     // only for `f`. `f` is generic over its lifetime, so it can only keep
     // the value inside, and can write in only values that outlive every
-    // `'x`, hence `'a`.
+    // `'x`, hence `'a`: a reference it stores in a field lives as long as
+    // anything does.
     let value = unsafe { &mut *claim.place().cast::<F::Of<'_>>() };
     Ok(f(value))
 }
@@ -809,7 +875,7 @@ pub fn with_ref<F: Family, R>(
 ) -> Result<R, Error> {
     let claim = claim(nonce, TypeId::of::<F>(), true)?;
     // SAFETY: as in `with`, the lend is running and only `lend::<F>`,
-    // `lend_ref::<F>` or `field` used this key. No mutable access runs on
+    // `lend_ref::<F>`, `field` or `deref` used this key. No mutable access runs on
     // the frame, on a value it is a field of or on a field of its own, and
     // none starts until the count this claim added drops, so every
     // reference made meanwhile that overlaps it is shared and nothing
@@ -819,67 +885,279 @@ pub fn with_ref<F: Family, R>(
 }
 
 /// The family of a type that carries no lifetime: `T` at every `'x`. A
-/// field's frame is lent under it ([`field`]).
+/// value of such a type is lent under it, and so is a field's frame of it
+/// ([`field`]): it is the type's one family, so every adapter and piece
+/// finds the same frame (D1163.2–3).
 pub struct Fixed<T>(PhantomData<fn() -> T>);
 
 impl<T: 'static> Family for Fixed<T> {
     type Of<'x> = T;
 }
 
-/// A field of the struct `P`, of the type `F`, as a structural adapter
-/// names it (D1161.2): where it sits in a `P`, the field reached from a
-/// `&P`, and the place's name for messages, as `Tree.size`. Only
-/// [`field!`](crate::field) makes one, from the compiler's `offset_of!`
-/// and the field's own place, so a token always names one direct field of
-/// `P` (D1163.1).
-pub struct Field<P, F> {
-    offset: usize,
-    of: fn(&P) -> &F,
-    name: &'static str,
+/// The family of a mutable reference at the lifetime it is indexed by:
+/// `&'x mut T::Of<'x>`, as the `bus: &'a mut Bus<M>` of iced's `Shell<'a,
+/// M>` is `Mut<Fixed<Bus<M>>>`. The reference is one place and its
+/// referent another, which [`deref`] reaches (D1193.4).
+///
+/// A store to the reference itself ([`with`]) takes only a reference that
+/// lives as long as anything does, since the reference's own lifetime is
+/// not known where it is stored:
+/// ```
+/// use rawr_runtime::scope::{self, Fixed, Mut};
+/// struct Bus(Vec<u32>);
+/// let mut first = Bus(Vec::new());
+/// let mut slot: &mut Bus = &mut first;
+/// let lasting: &'static mut Bus = Box::leak(Box::new(Bus(vec![1])));
+/// scope::lend::<Mut<Fixed<Bus>>, _>(&mut slot, |n| {
+///     scope::with::<Mut<Fixed<Bus>>, _>(n, |slot| *slot = lasting)
+/// })
+/// .unwrap();
+/// assert_eq!(slot.0, [1]);
+/// ```
+///
+/// A reference to a local, which lives only as long as the reference's
+/// own lifetime might, doesn't compile (D1193.4):
+/// ```compile_fail,E0597
+/// use rawr_runtime::scope::{self, Fixed, Mut};
+/// struct Bus(Vec<u32>);
+/// let mut first = Bus(Vec::new());
+/// let mut second = Bus(Vec::new());
+/// let mut slot: &mut Bus = &mut first;
+/// scope::lend::<Mut<Fixed<Bus>>, _>(&mut slot, |n| {
+///     scope::with::<Mut<Fixed<Bus>>, _>(n, |slot| *slot = &mut second)
+/// })
+/// .unwrap();
+/// ```
+pub struct Mut<T>(PhantomData<fn() -> T>);
+
+impl<T: Family> Family for Mut<T> {
+    type Of<'x> = &'x mut T::Of<'x>;
 }
 
-impl<P, F> Clone for Field<P, F> {
+/// The family of a shared reference at the lifetime it is indexed by:
+/// `&'x T::Of<'x>`. Its referent ([`deref`]) is read-only.
+pub struct Ref<T>(PhantomData<fn() -> T>);
+
+impl<T: Family> Family for Ref<T> {
+    type Of<'x> = &'x T::Of<'x>;
+}
+
+/// The family of a `Box` of a type that carries the lifetime it is indexed
+/// by: `Box<T::Of<'x>>`. A `Box` of a type that carries none is
+/// `Fixed<Box<T>>`, its type's one family.
+pub struct Boxed<T>(PhantomData<fn() -> T>);
+
+impl<T: Family> Family for Boxed<T> {
+    type Of<'x> = Box<T::Of<'x>>;
+}
+
+mod closed {
+    /// How a pointer's referent is reached. A referent's frame relies on
+    /// it, so only rawr implements it.
+    pub trait Through {
+        /// The referent of the pointer at `place`, reborrowed through it,
+        /// mutably when `mutable`.
+        ///
+        /// # Safety
+        ///
+        /// `place` holds a valid pointer of the family's type at some
+        /// lifetime. No reference to the pointer or to its referent is
+        /// live that the reborrow would invalidate: none at all when
+        /// `mutable`, else none that writes.
+        unsafe fn deref(place: *mut (), mutable: bool) -> *mut ();
+    }
+}
+
+/// A family of pointers to one `Sized` referent each, which has a frame of
+/// its own ([`deref`]): [`Mut`], [`Ref`], [`Boxed`] and `Fixed<Box<T>>`.
+pub trait Pointer: Family + closed::Through {
+    /// The family of what it points to.
+    type Target: Family;
+    /// Whether its referent may be written through it: not through `&`.
+    const WRITES: bool;
+}
+
+impl<T: Family> Pointer for Mut<T> {
+    type Target = T;
+    const WRITES: bool = true;
+}
+
+impl<T: Family> closed::Through for Mut<T> {
+    unsafe fn deref(place: *mut (), mutable: bool) -> *mut () {
+        if mutable {
+            // SAFETY: the caller's: `place` holds an `&mut T::Of<'_>` that
+            // nothing else reaches meanwhile.
+            let pointer = unsafe { &mut *place.cast::<&mut T::Of<'_>>() };
+            (&raw mut **pointer).cast()
+        } else {
+            // SAFETY: as above, and nothing writes to it meanwhile.
+            let pointer = unsafe { &*place.cast::<&mut T::Of<'_>>() };
+            (&raw const **pointer).cast_mut().cast()
+        }
+    }
+}
+
+impl<T: Family> Pointer for Ref<T> {
+    type Target = T;
+    const WRITES: bool = false;
+}
+
+impl<T: Family> closed::Through for Ref<T> {
+    unsafe fn deref(place: *mut (), mutable: bool) -> *mut () {
+        debug_assert!(!mutable, "a referent behind `&` is never written");
+        // SAFETY: the caller's: `place` holds an `&T::Of<'_>` that nothing
+        // writes to meanwhile.
+        let pointer = unsafe { &*place.cast::<&T::Of<'_>>() };
+        (&raw const **pointer).cast_mut().cast()
+    }
+}
+
+impl<T: Family> Pointer for Boxed<T> {
+    type Target = T;
+    const WRITES: bool = true;
+}
+
+impl<T: Family> closed::Through for Boxed<T> {
+    unsafe fn deref(place: *mut (), mutable: bool) -> *mut () {
+        // SAFETY: the caller's.
+        unsafe { deref_box::<T::Of<'_>>(place, mutable) }
+    }
+}
+
+impl<T: 'static> Pointer for Fixed<Box<T>> {
+    type Target = Fixed<T>;
+    const WRITES: bool = true;
+}
+
+impl<T: 'static> closed::Through for Fixed<Box<T>> {
+    unsafe fn deref(place: *mut (), mutable: bool) -> *mut () {
+        // SAFETY: the caller's.
+        unsafe { deref_box::<T>(place, mutable) }
+    }
+}
+
+/// [`closed::Through::deref`] of a `Box<T>`.
+///
+/// # Safety
+///
+/// As for [`closed::Through::deref`], of a `Box<T>`.
+unsafe fn deref_box<T>(place: *mut (), mutable: bool) -> *mut () {
+    if mutable {
+        // SAFETY: the caller's: `place` holds a `Box<T>` that nothing else
+        // reaches meanwhile.
+        let pointer = unsafe { &mut *place.cast::<Box<T>>() };
+        (&raw mut **pointer).cast()
+    } else {
+        // SAFETY: as above, and nothing writes to it meanwhile.
+        let pointer = unsafe { &*place.cast::<Box<T>>() };
+        (&raw const **pointer).cast_mut().cast()
+    }
+}
+
+/// A field of the struct of the family `P`, of the family `F`, as a
+/// structural adapter names it (D1161.2, D1193.2): where it sits in a
+/// `P::Of<'x>`, which no lifetime changes, and the place's name for
+/// messages, as `Tree.size`. Only [`member!`](crate::member) and
+/// [`field!`](crate::field) make one, from the compiler's `offset_of!` and
+/// the field's own place, so a token always names one direct field of `P`
+/// whose type is `F`'s at every lifetime (D1163.1).
+pub struct Member<P, F> {
+    offset: usize,
+    name: &'static str,
+    families: PhantomData<fn() -> (P, F)>,
+}
+
+/// A field of the struct `P`, which carries no lifetime, of the type `F`:
+/// a [`Member`] of their [`Fixed`] families.
+pub type Field<P, F> = Member<Fixed<P>, Fixed<F>>;
+
+impl<P, F> Clone for Member<P, F> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P, F> Copy for Field<P, F> {}
+impl<P, F> Copy for Member<P, F> {}
 
-impl<P, F> Field<P, F> {
-    /// The token of the field `of` reaches from a `P`, at `offset` in it,
-    /// named `name`. Called by [`field!`](crate::field) alone.
-    ///
-    /// # Safety
-    ///
-    /// `of` is `|value| &value.field` of one direct field of `P`, a struct,
-    /// neither a union's field, an enum's payload, a nested path nor one
-    /// reached through `Deref`, and `offset` is `offset_of!(P, field)`, so
-    /// the `F` at `offset` in a `P` is that field and its place is aligned.
-    #[doc(hidden)]
-    #[must_use]
-    pub const unsafe fn mint(offset: usize, name: &'static str, of: fn(&P) -> &F) -> Self {
-        Self { offset, of, name }
-    }
-
+impl<P, F> Member<P, F> {
     /// The place's name, as `Tree.size`.
     #[must_use]
     pub const fn name(&self) -> &'static str {
         self.name
     }
+}
+
+impl<P: Family, F: Family> Member<P, F> {
+    /// The token of the field `place` reaches in a `P::Of<'x>` at every
+    /// `'x`, at `offset` in it, named `name`. Called by
+    /// [`member!`](crate::member) alone.
+    ///
+    /// # Safety
+    ///
+    /// `place` is `|value, _| &mut value.field` of one direct field of a
+    /// struct, neither a union's field, an enum's payload, a nested path
+    /// nor one reached through `Deref`, and `offset` is `offset_of!` of
+    /// that field, so the `F::Of<'x>` at `offset` in a `P::Of<'x>` is that
+    /// field at every `'x` and its place is aligned.
+    #[doc(hidden)]
+    #[must_use]
+    pub const unsafe fn mint(
+        offset: usize,
+        name: &'static str,
+        place: for<'s, 'x> fn(&'s mut P::Of<'x>, PhantomData<&'x ()>) -> &'s mut F::Of<'x>,
+    ) -> Self {
+        let _ = place;
+        Self {
+            offset,
+            name,
+            families: PhantomData,
+        }
+    }
 
     /// The field of `value`.
-    pub fn of<'v>(&self, value: &'v P) -> &'v F {
-        (self.of)(value)
+    pub fn of<'s, 'x>(&self, value: &'s P::Of<'x>) -> &'s F::Of<'x> {
+        // SAFETY: the token names a direct field of `P::Of<'x>` at this
+        // offset whose type is `F::Of<'x>` (`Member::mint`), so the place
+        // is inside the value `value` borrows shared for `'s`, aligned, and
+        // holds that field.
+        unsafe {
+            &*std::ptr::from_ref(value)
+                .byte_add(self.offset)
+                .cast::<F::Of<'x>>()
+        }
     }
 }
 
-/// The token of the field `$field` of the struct `$parent`, a
-/// [`scope::Field`](crate::scope::Field) (D1163.1). The compiler proves it
-/// one direct field: the field's place, `|value| &value.$field`, is bound
-/// outside any unsafe block, and `offset_of!` takes one field name. So a
-/// union's field, an enum's payload, a misaligned packed field, a nested
-/// path and a field behind `Deref` don't compile.
+impl<P: 'static, F: 'static> Field<P, F> {
+    /// The token of the field `place` reaches in a `P`, at `offset` in it,
+    /// named `name`. Called by [`field!`](crate::field) alone.
+    ///
+    /// # Safety
+    ///
+    /// `place` is `|value| &value.field` of one direct field of `P`, a
+    /// struct, neither a union's field, an enum's payload, a nested path
+    /// nor one reached through `Deref`, and `offset` is `offset_of!(P,
+    /// field)`, so the `F` at `offset` in a `P` is that field and its place
+    /// is aligned.
+    #[doc(hidden)]
+    #[must_use]
+    pub const unsafe fn mint_fixed(offset: usize, name: &'static str, place: fn(&P) -> &F) -> Self {
+        let _ = place;
+        Self {
+            offset,
+            name,
+            families: PhantomData,
+        }
+    }
+}
+
+/// The token of the field `$field` of the struct `$parent`, which carries
+/// no lifetime, a [`scope::Field`](crate::scope::Field) (D1163.1). The
+/// compiler proves it one direct field: the field's place, `|value|
+/// &value.$field`, is bound outside any unsafe block, and `offset_of!`
+/// takes one field name. So a union's field, an enum's payload, a
+/// misaligned packed field, a nested path and a field behind `Deref` don't
+/// compile.
 ///
 /// ```
 /// struct Tree { children: Vec<Tree>, size: u32 }
@@ -921,63 +1199,126 @@ impl<P, F> Field<P, F> {
 #[macro_export]
 macro_rules! field {
     ($parent:ty, $field:tt) => {{
-        let of: fn(&$parent) -> &_ = |value| &value.$field;
+        let place: fn(&$parent) -> &_ = |value| &value.$field;
         let offset = ::core::mem::offset_of!($parent, $field);
         let name = ::core::concat!(::core::stringify!($parent), ".", ::core::stringify!($field));
-        // SAFETY: `of` is the place of `$field` of `$parent`, which the
+        // SAFETY: `place` is the place of `$field` of `$parent`, which the
         // compiler accepted outside this block, so it is one direct field,
         // and `offset_of!` gives that field's offset.
-        unsafe { $crate::scope::Field::mint(offset, name, of) }
+        unsafe { $crate::scope::Field::mint_fixed(offset, name, place) }
     }};
 }
 
-/// The frame of `field` of the value `parent` lends, a `P`, under
-/// [`Fixed<F>`]: found by the parent's frame and the field's offset and
-/// type, or made above the parent's frame, so it pops with it (D1161.2,
-/// D1163.3). It is claimed apart from the frames of the value's other
+/// The token of the field `$field` of the struct of the family `$parent`,
+/// whose type is the family `$family`'s at every lifetime, a
+/// [`scope::Member`](crate::scope::Member) (D1193.2, D1163.1). The compiler
+/// proves it, as [`field!`](crate::field) does, and proves the field's type
+/// exactly `$family`'s, since the place it binds is `&mut`, which no
+/// lifetime coerces. A struct that carries a lifetime, as `Shell<'a, M>`
+/// does, has one family, declared once with the struct and named by every
+/// token of its fields, so every adapter and piece finds the same frames
+/// (D1163.3).
+///
+/// ```
+/// use rawr_runtime::scope::{Family, Fixed, Member, Mut};
+/// struct Bus(Vec<u32>);
+/// struct Shell<'a> { bus: &'a mut Bus, status: u8 }
+/// struct ShellF;
+/// impl Family for ShellF { type Of<'x> = Shell<'x>; }
+/// let bus: Member<ShellF, Mut<Fixed<Bus>>> = rawr_runtime::member!(ShellF, bus: Mut<Fixed<Bus>>);
+/// assert_eq!(bus.name(), "ShellF.bus");
+/// ```
+///
+/// A family that gives a field's type at another lifetime than its
+/// struct's:
+/// ```compile_fail
+/// use rawr_runtime::scope::Family;
+/// struct Bus(Vec<u32>);
+/// struct Shell<'a> { bus: &'a mut Bus }
+/// struct ShellF;
+/// impl Family for ShellF { type Of<'x> = Shell<'x>; }
+/// struct Always;
+/// impl Family for Always { type Of<'x> = &'static mut Bus; }
+/// let _ = rawr_runtime::member!(ShellF, bus: Always);
+/// ```
+#[macro_export]
+macro_rules! member {
+    ($parent:ty, $field:tt: $family:ty) => {{
+        let place: for<'s, 'x> fn(
+            &'s mut <$parent as $crate::scope::Family>::Of<'x>,
+            ::core::marker::PhantomData<&'x ()>,
+        ) -> &'s mut <$family as $crate::scope::Family>::Of<'x> = |value, _| &mut value.$field;
+        let offset =
+            ::core::mem::offset_of!(<$parent as $crate::scope::Family>::Of<'static>, $field);
+        let name = ::core::concat!(::core::stringify!($parent), ".", ::core::stringify!($field));
+        // SAFETY: `place` is the place of `$field` in the struct of the
+        // family `$parent`, of the type `$family` gives at the same
+        // lifetime, which the compiler accepted outside this block, so it
+        // is one direct field, and `offset_of!` gives that field's offset,
+        // which no lifetime changes.
+        unsafe { $crate::scope::Member::<$parent, $family>::mint(offset, name, place) }
+    }};
+}
+
+impl From<&Lent> for Nonce {
+    fn from(lent: &Lent) -> Self {
+        lent.nonce
+    }
+}
+
+/// The frame of `field` of the value `parent` lends, a `P::Of<'a>`, under
+/// `F`: found by the parent's frame and the field's offset and family, or
+/// made above the parent's frame, so it pops with it (D1161.2, D1163.3).
+/// It holds an `F::Of<'a>` at the parent's own lifetime, so a struct that
+/// carries one, as `Shell<'a, M>` does, lends its fields in place
+/// (D1193.4). It is claimed apart from the frames of the value's other
 /// fields, and conflicts with any access of the whole value, of the
 /// field's own fields, or of the field again (D1161.1). Making it claims
 /// nothing.
 ///
 /// Its place is the parent's moved by the field's offset, never reached
-/// through a `&mut P`. The parent's frame proves its place a `P` by its key
-/// alone, `Fixed<P>`, which only rawr pushes, by a lend of a `P` or by this
-/// function (D1163.2).
+/// through a `&mut P::Of<'a>`. The parent's frame proves its place a `P`
+/// by its key alone, `P`, which only a lend of a `P::Of<'_>`, this
+/// function or [`deref`] pushes (D1163.2).
 ///
 /// `None` when this thread has no frame of `parent`'s lend, as when it was
 /// lent on another thread, or its frame has another key: the caller then
 /// reaches the whole value. [`Error::Mismatch`] when the field's bytes
 /// overlap a sibling field's frame without being the same bytes.
-pub fn field<P: 'static, F: 'static>(
-    parent: &Lent,
-    field: Field<P, F>,
+pub fn field<P: Family, F: Family>(
+    parent: impl Into<Nonce>,
+    field: Member<P, F>,
 ) -> Result<Option<Nonce>, Error> {
+    let parent = parent.into();
     let own = Parent {
-        nonce: parent.nonce,
-        field: (field.offset, TypeId::of::<F>()),
-        size: size_of::<F>(),
+        nonce: parent,
+        step: Step::Field {
+            offset: field.offset,
+            key: TypeId::of::<F>(),
+            size: size_of::<F::Of<'static>>(),
+        },
     };
     FRAMES.with_borrow_mut(|frames| {
-        let Some(at) = frames.iter().rposition(|frame| frame.nonce == parent.nonce) else {
+        let Some(at) = frames.iter().rposition(|frame| frame.nonce == parent) else {
             return Ok(None);
         };
-        if frames[at].key != TypeId::of::<Fixed<P>>() {
+        if frames[at].key != TypeId::of::<P>() {
             return Ok(None);
         }
         let siblings = || {
             frames[at..].iter().filter_map(|frame| {
                 frame
                     .parent
-                    .filter(|of| of.nonce == parent.nonce)
+                    .filter(|of| of.nonce == parent)
                     .map(|of| (frame, of))
             })
         };
         if let Some((child, _)) = siblings().find(|(_, of)| *of == own) {
             return Ok(Some(child.nonce));
         }
-        let span = own.span();
+        let span = own.step.span();
         let overlaps = siblings().any(|(_, of)| {
-            let other = of.span();
+            let other = of.step.span();
             !span.is_empty()
                 && !other.is_empty()
                 && other != span
@@ -988,19 +1329,57 @@ pub fn field<P: 'static, F: 'static>(
             return Err(Error::Mismatch);
         }
         let place = frames[at].place.wrapping_byte_add(field.offset);
-        assert!(
-            field.offset + size_of::<F>() <= size_of::<P>(),
-            "`field!` gives the offset of a field inside its struct"
+        debug_assert!(
+            span.end <= size_of::<P::Of<'static>>(),
+            "`member!` gives the offset of a field inside its struct"
         );
-        assert!(
-            place.cast::<F>().is_aligned(),
-            "`field!` refuses a misaligned field, and a `P` is aligned"
+        debug_assert!(
+            place.cast::<F::Of<'static>>().is_aligned(),
+            "`member!` refuses a misaligned field, and a `P::Of<'_>` is aligned"
         );
         let nonce = fresh();
-        let mut child = Frame::new(nonce, TypeId::of::<Fixed<F>>(), place, frames[at].writable);
+        let mut child = Frame::new(nonce, TypeId::of::<F>(), place, frames[at].writable);
         child.parent = Some(own);
         frames.insert(at + 1, child);
         Ok(Some(nonce))
+    })
+}
+
+/// The frame of the referent of the pointer whose frame is `pointer`, a
+/// reference or `Box` of the family `P`, under `P::Target`: found again, or
+/// made above the pointer's frame, so it pops with it (D1193.4). A pointer
+/// field has two places, the slot and its referent, and this is the
+/// second: each claim of it reborrows through the pointer for its length,
+/// as rustc's `(*(*self).bus)` does, so `&'a mut Bus<M>` is lent as a
+/// `&mut Bus<M>`. Nothing is copied, moved out or rebuilt. It conflicts
+/// with any access of the pointer and of every value the pointer is a
+/// field of (D1161.1), so a store to the pointer is busy while a claim of
+/// its referent lasts. Behind `&`, or behind a pointer lent shared, it is
+/// read-only.
+///
+/// `None` when this thread has no frame `pointer`, or its frame has
+/// another key than `P`.
+#[must_use]
+pub fn deref<P: Pointer>(pointer: Nonce) -> Option<Nonce> {
+    let own = Parent {
+        nonce: pointer,
+        step: Step::Referent,
+    };
+    FRAMES.with_borrow_mut(|frames| {
+        let at = frames.iter().rposition(|frame| frame.nonce == pointer)?;
+        if frames[at].key != TypeId::of::<P>() {
+            return None;
+        }
+        if let Some(child) = frames[at..].iter().find(|frame| frame.parent == Some(own)) {
+            return Some(child.nonce);
+        }
+        let nonce = fresh();
+        let writable = frames[at].writable && P::WRITES;
+        let mut child = Frame::new(nonce, TypeId::of::<P::Target>(), frames[at].place, writable);
+        child.parent = Some(own);
+        child.deref = Some(<P as closed::Through>::deref);
+        frames.insert(at + 1, child);
+        Some(nonce)
     })
 }
 
@@ -3117,7 +3496,7 @@ mod tests {
     use std::any::TypeId;
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
-    use super::{Error, Family, Field, Fixed, Lent, Nonce};
+    use super::{Error, Family, Field, Fixed, Lent, Member, Mut, Nonce, Ref};
 
     /// A borrowing parser: words of its source, each a slice of it.
     struct Parser<'a> {
@@ -4239,7 +4618,7 @@ mod tests {
         let inside = std::mem::offset_of!(Tree, translation) + 1;
         // SAFETY: never sound to project, which the test shows `field`
         // refuses before it makes a frame.
-        let wrong: Field<Tree, u8> = unsafe { Field::mint(inside, "Tree.wrong", |_| &0) };
+        let wrong: Field<Tree, u8> = unsafe { Field::mint_fixed(inside, "Tree.wrong", |_| &0) };
         let mut tree = Tree::default();
         super::lend::<TreeF, _>(&mut tree, |n| {
             let lent = lent_tree(n);
@@ -4281,5 +4660,322 @@ mod tests {
             .unwrap();
         });
         assert_eq!(marked.size, 1);
+    }
+
+    /// A value native code owns behind a reference, as iced's `Bus<Message>`.
+    #[derive(Debug, Default, PartialEq)]
+    struct Bus {
+        messages: Vec<u32>,
+    }
+
+    /// A value that counts how often it is dropped.
+    struct Counted {
+        value: u32,
+        drops: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            self.drops.set(self.drops.get() + 1);
+        }
+    }
+
+    /// The shape of iced's `Shell<'a, Message>`: a struct that carries a
+    /// lifetime, with a `&'a mut` field, plain fields and a `Box`.
+    struct Shell<'a> {
+        bus: &'a mut Bus,
+        status: u8,
+        redraw: u32,
+        clipboard: Box<Counted>,
+    }
+
+    /// `Shell`'s one family, declared once beside it (D1193.4).
+    struct ShellF;
+
+    impl Family for ShellF {
+        type Of<'x> = Shell<'x>;
+    }
+
+    type BusF = Mut<Fixed<Bus>>;
+    type ClipboardF = Fixed<Box<Counted>>;
+
+    const BUS: Member<ShellF, BusF> = crate::member!(ShellF, bus: BusF);
+    const STATUS: Member<ShellF, Fixed<u8>> = crate::member!(ShellF, status: Fixed<u8>);
+    const REDRAW: Member<ShellF, Fixed<u32>> = crate::member!(ShellF, redraw: Fixed<u32>);
+    const CLIPBOARD: Member<ShellF, ClipboardF> = crate::member!(ShellF, clipboard: ClipboardF);
+
+    fn counted(value: u32, drops: &std::rc::Rc<std::cell::Cell<usize>>) -> Box<Counted> {
+        Box::new(Counted {
+            value,
+            drops: drops.clone(),
+        })
+    }
+
+    /// Two fields of a value that carries a lifetime are borrowed `&mut`
+    /// at once, under the value's own family, as rustc lets `&mut
+    /// shell.status` and `&mut shell.redraw` live together (D1193.4,
+    /// D1161.1).
+    #[test]
+    fn a_lifetime_carrying_parent_lends_two_disjoint_fields_together() {
+        let drops = std::rc::Rc::default();
+        let mut bus = Bus::default();
+        let mut shell = Shell {
+            bus: &mut bus,
+            status: 0,
+            redraw: 0,
+            clipboard: counted(0, &drops),
+        };
+        super::lend::<ShellF, _>(&mut shell, |n| {
+            let status = super::field(n, STATUS).unwrap().unwrap();
+            let redraw = super::field(n, REDRAW).unwrap().unwrap();
+            assert_eq!(super::field(n, STATUS), Ok(Some(status)));
+            super::with::<Fixed<u8>, _>(status, |status| {
+                super::with::<Fixed<u32>, _>(redraw, |redraw| {
+                    *redraw = 7;
+                    *status = 1;
+                })
+                .unwrap();
+                assert_eq!(super::with_ref::<ShellF, _>(n, |_| ()), Err(Error::Busy));
+                assert_eq!(
+                    super::with::<Fixed<u8>, _>(status_again(n), |_| ()),
+                    Err(Error::Busy)
+                );
+            })
+            .unwrap();
+            assert_eq!(super::with_ref::<ShellF, _>(n, |shell| shell.redraw), Ok(7));
+        });
+        assert_eq!((shell.status, shell.redraw), (1, 7));
+        assert_eq!(depth(), 0);
+    }
+
+    fn status_again(shell: Nonce) -> Nonce {
+        super::field(shell, STATUS).unwrap().unwrap()
+    }
+
+    /// `self.bus.push(m)` of a `&'a mut Bus` field: the field's referent is
+    /// reborrowed through it for each access, as rustc's `(*(*self).bus)`,
+    /// beside a borrow of a sibling field. The referent conflicts with the
+    /// reference and the whole value, and pops with them (D1193.4).
+    #[test]
+    fn a_reference_field_is_reborrowed_through_its_deref() {
+        let drops = std::rc::Rc::default();
+        let mut bus = Bus::default();
+        let mut shell = Shell {
+            bus: &mut bus,
+            status: 0,
+            redraw: 0,
+            clipboard: counted(0, &drops),
+        };
+        let mut kept = None;
+        super::lend::<ShellF, _>(&mut shell, |n| {
+            let slot = super::field(n, BUS).unwrap().unwrap();
+            let referent = super::deref::<BusF>(slot).unwrap();
+            assert_eq!(super::deref::<BusF>(slot), Some(referent));
+            assert_eq!(super::deref::<ClipboardF>(slot), None);
+            assert_eq!(depth(), 3);
+            let status = super::field(n, STATUS).unwrap().unwrap();
+            super::with::<Fixed<u8>, _>(status, |status| {
+                super::with::<Fixed<Bus>, _>(referent, |bus| {
+                    bus.messages.push(u32::from(*status) + 1);
+                    assert_eq!(super::with::<BusF, _>(slot, |_| ()), Err(Error::Busy));
+                    assert_eq!(super::with_ref::<BusF, _>(slot, |_| ()), Err(Error::Busy));
+                    assert_eq!(super::with_ref::<ShellF, _>(n, |_| ()), Err(Error::Busy));
+                    assert_eq!(
+                        super::with_ref::<Fixed<Bus>, _>(referent, |_| ()),
+                        Err(Error::Busy)
+                    );
+                })
+                .unwrap();
+                *status = 2;
+            })
+            .unwrap();
+            super::with_ref::<Fixed<Bus>, _>(referent, |outer| {
+                let inner = super::with_ref::<Fixed<Bus>, _>(referent, |bus| bus.messages.len());
+                assert_eq!(inner, Ok(outer.messages.len()));
+                assert_eq!(
+                    super::with_ref::<BusF, _>(slot, |bus| bus.messages.len()),
+                    Ok(1)
+                );
+                assert_eq!(
+                    super::with::<Fixed<Bus>, _>(referent, |_| ()),
+                    Err(Error::Busy)
+                );
+            })
+            .unwrap();
+            super::with::<BusF, _>(slot, |bus| bus.messages.push(9)).unwrap();
+            super::with::<ShellF, _>(n, |shell| shell.bus.messages.push(10)).unwrap();
+            kept = Some(referent);
+        });
+        assert_eq!(depth(), 0);
+        assert_eq!(
+            super::with::<Fixed<Bus>, _>(kept.unwrap(), |_| ()),
+            Err(Error::Expired)
+        );
+        assert_eq!(shell.status, 2);
+        assert_eq!(bus.messages, [1, 9, 10]);
+    }
+
+    /// A `Box` field has two places too: the box, and what it holds,
+    /// reborrowed through it for each access. A store to the box drops
+    /// its old value once, and the referent then reaches the new one.
+    #[test]
+    fn a_box_field_is_reborrowed_through_its_deref_and_drops_once() {
+        let drops = std::rc::Rc::default();
+        let mut bus = Bus::default();
+        let mut shell = Shell {
+            bus: &mut bus,
+            status: 0,
+            redraw: 0,
+            clipboard: counted(1, &drops),
+        };
+        super::lend::<ShellF, _>(&mut shell, |n| {
+            let slot = super::field(n, CLIPBOARD).unwrap().unwrap();
+            let referent = super::deref::<ClipboardF>(slot).unwrap();
+            let redraw = super::field(n, REDRAW).unwrap().unwrap();
+            super::with::<Fixed<Counted>, _>(referent, |clipboard| {
+                clipboard.value += 1;
+                super::with::<Fixed<u32>, _>(redraw, |redraw| *redraw = clipboard.value).unwrap();
+                assert_eq!(super::with::<ClipboardF, _>(slot, |_| ()), Err(Error::Busy));
+            })
+            .unwrap();
+            let fresh = counted(5, &drops);
+            super::with::<ClipboardF, _>(slot, move |clipboard| *clipboard = fresh).unwrap();
+            assert_eq!(drops.get(), 1);
+            assert_eq!(
+                super::with_ref::<Fixed<Counted>, _>(referent, |clipboard| clipboard.value),
+                Ok(5)
+            );
+        });
+        assert_eq!(shell.redraw, 2);
+        assert_eq!(shell.clipboard.value, 5);
+        assert_eq!(drops.get(), 1);
+        drop(shell);
+        assert_eq!(drops.get(), 2);
+    }
+
+    /// A value lent shared lends its referent read-only, as `&shell` reads
+    /// `*shell.bus` and never writes it; so does a pointer lent `&`.
+    #[test]
+    fn a_shared_parent_lends_its_referent_read_only() {
+        let drops = std::rc::Rc::default();
+        let mut bus = Bus { messages: vec![3] };
+        let shell = Shell {
+            bus: &mut bus,
+            status: 0,
+            redraw: 0,
+            clipboard: counted(0, &drops),
+        };
+        super::lend_ref::<ShellF, _>(&shell, |n| {
+            let slot = super::field(n, BUS).unwrap().unwrap();
+            let referent = super::deref::<BusF>(slot).unwrap();
+            assert_eq!(
+                super::with::<Fixed<Bus>, _>(referent, |_| ()),
+                Err(Error::ReadOnly)
+            );
+            assert_eq!(
+                super::with_ref::<Fixed<Bus>, _>(referent, |bus| bus.messages[0]),
+                Ok(3)
+            );
+        });
+        let messages = Bus { messages: vec![4] };
+        let mut shared = &messages;
+        super::lend::<Ref<Fixed<Bus>>, _>(&mut shared, |n| {
+            let referent = super::deref::<Ref<Fixed<Bus>>>(n).unwrap();
+            assert_eq!(
+                super::with::<Fixed<Bus>, _>(referent, |_| ()),
+                Err(Error::ReadOnly)
+            );
+            assert_eq!(
+                super::with_ref::<Fixed<Bus>, _>(referent, |bus| bus.messages[0]),
+                Ok(4)
+            );
+        });
+    }
+
+    /// A referent's claim ends when its access unwinds, so the reference,
+    /// the whole value and the referent are free again after, and nothing
+    /// is dropped by the unwinding.
+    #[test]
+    fn a_panic_in_a_referent_access_frees_it_and_drops_nothing() {
+        let drops = std::rc::Rc::default();
+        let mut bus = Bus::default();
+        let mut shell = Shell {
+            bus: &mut bus,
+            status: 0,
+            redraw: 0,
+            clipboard: counted(0, &drops),
+        };
+        super::lend::<ShellF, _>(&mut shell, |n| {
+            let slot = super::field(n, CLIPBOARD).unwrap().unwrap();
+            let referent = super::deref::<ClipboardF>(slot).unwrap();
+            let caught = catch_unwind(AssertUnwindSafe(|| {
+                super::with::<Fixed<Counted>, _>(referent, |_| panic!("in a referent's access"))
+            }));
+            assert!(caught.is_err());
+            assert_eq!(
+                super::with::<ShellF, _>(n, |shell| shell.status = 4),
+                Ok(())
+            );
+            assert_eq!(
+                super::with::<Fixed<Counted>, _>(referent, |clipboard| clipboard.value),
+                Ok(0)
+            );
+        });
+        assert_eq!(drops.get(), 0);
+        drop(shell);
+        assert_eq!(drops.get(), 1);
+    }
+
+    /// A family value a region lends for its `'r`, as an item `&'r mut
+    /// Tree` of an iterator it holds (#2698), lends its fields and its
+    /// reference field's referent while the region is open.
+    #[test]
+    fn a_regions_lend_of_a_lifetime_carrying_value_lends_its_fields() {
+        struct ShellRefF;
+        impl Family for ShellRefF {
+            type Of<'x> = &'x mut Shell<'x>;
+        }
+        impl super::Regional for ShellRefF {
+            fn name() -> &'static str {
+                "&mut Shell"
+            }
+        }
+        let drops = std::rc::Rc::default();
+        let mut bus = Bus::default();
+        let mut shell = Shell {
+            bus: &mut bus,
+            status: 0,
+            redraw: 0,
+            clipboard: counted(0, &drops),
+        };
+        {
+            let mut region = super::Region::new();
+            let handle = region.insert::<ShellRefF>(&mut shell);
+            let nonce = region.nonce();
+            super::open(&mut region, || {
+                let lent = super::with::<super::RegionF, _>(nonce, |region| {
+                    let value = region.take::<ShellRefF>(handle).unwrap();
+                    region.lend::<ShellF>(value).unwrap()
+                })
+                .unwrap();
+                let status = super::field(lent, STATUS).unwrap().unwrap();
+                let slot = super::field(lent, BUS).unwrap().unwrap();
+                let referent = super::deref::<BusF>(slot).unwrap();
+                super::with::<Fixed<u8>, _>(status, |status| {
+                    super::with::<Fixed<Bus>, _>(referent, |bus| {
+                        bus.messages.push(u32::from(*status))
+                    })
+                })
+                .unwrap()
+                .unwrap();
+                assert_eq!(
+                    super::with_ref::<ShellF, _>(lent, |shell| shell.bus.messages.clone()),
+                    Ok(vec![0])
+                );
+            });
+            drop(region);
+        }
+        assert_eq!(depth(), 0);
+        assert_eq!(drops.get(), 0);
     }
 }
