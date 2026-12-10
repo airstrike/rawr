@@ -13,6 +13,18 @@ static TEST_ID: AtomicU64 = AtomicU64::new(1);
 
 pub struct Project(PathBuf);
 
+impl Project {
+    /// The project at `root`, a directory it removes when dropped.
+    pub const fn new(root: PathBuf) -> Self {
+        Self(root)
+    }
+
+    /// The project's root.
+    pub fn root(&self) -> &Path {
+        &self.0
+    }
+}
+
 impl Drop for Project {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -81,27 +93,29 @@ pub fn outcome<'a>(
 }
 
 fn request(root: &Path, limits: &Limits) -> Request {
+    requested(root, limits, "symbolic-api", &["facade_a", "facade_b"])
+}
+
+/// The request of a project that depends on the fixture `name` under each
+/// of `aliases`.
+pub fn requested(root: &Path, limits: &Limits, name: &str, aliases: &[&str]) -> Request {
     rawr_location::env::isolate_for_tests();
     let environment = Environment::capture()
         .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
         .expect("the P2 environment is sealable");
-    let fixture = fixture("symbolic-api");
-    Request::builder(root, &root.join("target/rawr/cache"), limits)
+    let fixture = fixture(name);
+    let builder = Request::builder(root, &root.join("target/rawr/cache"), limits)
         .expect("the limits-bound request builder seals")
         .environment(environment)
-        .policy(Policy::manifest().seal())
-        .dependency(
-            Dependency::path("facade_a", &fixture)
-                .and_then(|dependency| dependency.package("symbolic-api"))
-                .expect("the first facade alias is exact"),
+        .policy(Policy::manifest().seal());
+    let builder = aliases.iter().fold(builder, |builder, alias| {
+        builder.dependency(
+            Dependency::path(alias, &fixture)
+                .and_then(|dependency| dependency.package(name))
+                .expect("each alias is exact"),
         )
-        .dependency(
-            Dependency::path("facade_b", &fixture)
-                .and_then(|dependency| dependency.package("symbolic-api"))
-                .expect("the second facade alias is exact"),
-        )
-        .build()
-        .expect("the P2 request seals")
+    });
+    builder.build().expect("the P2 request seals")
 }
 
 fn fixture(name: &str) -> PathBuf {

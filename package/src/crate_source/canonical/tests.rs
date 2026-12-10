@@ -536,3 +536,185 @@ fn each_file_a_cfg_attr_path_picks_for_a_module_gains_its_child() {
         );
     }
 }
+
+/// The conformance fixture's canonical copy builds with the places of
+/// every field of every struct, public and private (D1193.2, D1193.6), and
+/// code outside the crate finds each field where its offset says: the
+/// projection's place is the parent's moved by the offset, at instances
+/// that name only types, and the offset of a public field is rustc's.
+#[test]
+fn the_conformance_fixtures_copy_builds_with_every_place() {
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../importer/tests/fixtures/places-api")
+        .canonicalize()
+        .expect("the conformance fixture exists");
+    let scratch = Scratch(std::env::temp_dir().join(format!(
+        "rawr-places-{}-{}",
+        std::process::id(),
+        line!()
+    )));
+    let copy = scratch.0.join("copy");
+    for (path, text) in super::files(&fixture, &copy, &[]).expect("the fixture reads") {
+        std::fs::create_dir_all(path.parent().expect("a file has a directory"))
+            .expect("the copy's directory is made");
+        std::fs::write(&path, text).expect("the copy's file is written");
+    }
+    let library = std::fs::read_to_string(copy.join("src/lib.rs")).expect("the copy's root reads");
+    // A private-typed field's projection is written, though only its own
+    // crate can name its type; an unsized field has no offset and a packed
+    // field no projection.
+    for written in [
+        "fn __rawr_place__Concrete__secret",
+        "fn __rawr_place__Shell__secret",
+        "fn __rawr_place__Tagged__1",
+        "fn __rawr_place__Holder__hidden",
+        "fn __rawr_place__Hidden__depth",
+    ] {
+        assert!(library.contains(written), "{written}\n{library}");
+    }
+    for absent in ["__rawr_offset__Unsized__data", "__rawr_place__Packed"] {
+        assert!(!library.contains(absent), "{absent}\n{library}");
+    }
+    let out = scratch.0.join("out");
+    std::fs::create_dir_all(&out).expect("the output directory is made");
+    let rustc = |arguments: &[&std::ffi::OsStr]| {
+        let output = std::process::Command::new("rustc")
+            .args(arguments)
+            .output()
+            .expect("rustc runs");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    rustc(&[
+        "--edition".as_ref(),
+        "2024".as_ref(),
+        "--crate-type".as_ref(),
+        "rlib".as_ref(),
+        "--crate-name".as_ref(),
+        "places_api".as_ref(),
+        "--out-dir".as_ref(),
+        out.as_os_str(),
+        copy.join("src/lib.rs").as_os_str(),
+    ]);
+    let consumer = scratch.0.join("consumer.rs");
+    std::fs::write(&consumer, CONSUMER).expect("the consumer is written");
+    let rlib = out.join("libplaces_api.rlib");
+    let extern_ = format!("places_api={}", rlib.display());
+    let binary = out.join("consumer");
+    rustc(&[
+        "--edition".as_ref(),
+        "2024".as_ref(),
+        "--extern".as_ref(),
+        extern_.as_ref(),
+        "-o".as_ref(),
+        binary.as_os_str(),
+        consumer.as_os_str(),
+    ]);
+    let run = std::process::Command::new(&binary)
+        .output()
+        .expect("the consumer runs");
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// Code outside the conformance fixture that reads each field through
+/// its places, as the runner will, naming only type and const arguments.
+const CONSUMER: &str = r#"
+use core::mem::offset_of;
+use places_api::__rawr_registry as r;
+use places_api::*;
+
+/// Where `field` sits in `parent`, in bytes.
+fn at<P: ?Sized, F: ?Sized>(parent: &P, field: &F) -> usize {
+    field as *const F as *const u8 as usize - parent as *const P as *const u8 as usize
+}
+
+macro_rules! placed {
+    ($value:expr, $place:expr, $offset:expr) => {{
+        let value = &$value;
+        assert_eq!(at(value, $place(value)), $offset, stringify!($place));
+    }};
+}
+
+struct Plain;
+impl Window for Plain {}
+
+fn main() {
+    let concrete = made::concrete();
+    placed!(concrete, r::__rawr_place__Concrete__count, r::__rawr_offset__Concrete__count());
+    placed!(concrete, r::__rawr_place__Concrete__status, r::__rawr_offset__Concrete__status());
+    placed!(concrete, r::__rawr_place__Concrete__name, r::__rawr_offset__Concrete__name());
+    placed!(concrete, r::__rawr_place__Concrete__label, r::__rawr_offset__Concrete__label());
+    placed!(concrete, r::__rawr_place__Concrete__boxed, r::__rawr_offset__Concrete__boxed());
+    placed!(concrete, r::__rawr_place__Concrete__hidden, r::__rawr_offset__Concrete__hidden());
+    placed!(concrete, r::__rawr_place__Concrete__marker, r::__rawr_offset__Concrete__marker());
+    assert_eq!(*r::__rawr_place__Concrete__label(&concrete), "label");
+    assert_eq!(**r::__rawr_place__Concrete__hidden(&concrete), 4);
+    assert_eq!(r::__rawr_offset__Concrete__count(), offset_of!(Concrete, count));
+    assert_eq!(r::__rawr_offset__Concrete__name(), offset_of!(Concrete, name));
+    assert_eq!(r::__rawr_offset__Concrete__boxed(), offset_of!(Concrete, boxed));
+    assert!(r::__rawr_offset__Concrete__secret() < size_of::<Concrete>());
+
+    let generic = made::generic::<u16, 3>();
+    placed!(generic, r::__rawr_place__Generic__items::<u16, 3>, r::__rawr_offset__Generic__items::<u16, 3>());
+    placed!(generic, r::__rawr_place__Generic__first::<u16, 3>, r::__rawr_offset__Generic__first::<u16, 3>());
+    placed!(generic, r::__rawr_place__Generic__boxed::<u16, 3>, r::__rawr_offset__Generic__boxed::<u16, 3>());
+    placed!(generic, r::__rawr_place__Generic__marker::<u16, 3>, r::__rawr_offset__Generic__marker::<u16, 3>());
+    assert_eq!(r::__rawr_offset__Generic__items::<u16, 3>(), offset_of!(Generic<u16, 3>, items));
+
+    let mut bus = made::bus::<u16>();
+    placed!(bus, r::__rawr_place__Bus__queue::<u16>, r::__rawr_offset__Bus__queue::<u16>());
+    let (window, seen) = (Plain, 5_u32);
+    let shell = made::shell(&mut bus, &window, &seen);
+    // The struct's lifetimes are late: an instance names its types alone.
+    let bus_place: for<'p, 'a> fn(&'p Shell<'a, u16>) -> &'p &'a mut Bus<u16> =
+        r::__rawr_place__Shell__bus::<u16>;
+    placed!(shell, bus_place, r::__rawr_offset__Shell__bus::<u16>());
+    placed!(shell, r::__rawr_place__Shell__window::<u16>, r::__rawr_offset__Shell__window::<u16>());
+    placed!(shell, r::__rawr_place__Shell__status::<u16>, r::__rawr_offset__Shell__status::<u16>());
+    placed!(shell, r::__rawr_place__Shell__seen::<u16>, r::__rawr_offset__Shell__seen::<u16>());
+    assert_eq!(**r::__rawr_place__Shell__seen::<u16>(&shell), 5);
+    assert_eq!(r::__rawr_offset__Shell__status::<u16>(), offset_of!(Shell<'_, u16>, status));
+    assert!(r::__rawr_offset__Shell__secret::<u16>() < size_of::<Shell<'_, u16>>());
+
+    let tagged = made::tagged();
+    placed!(tagged, r::__rawr_place__Tagged__0, r::__rawr_offset__Tagged__0());
+    placed!(tagged, r::__rawr_place__Tagged__2, r::__rawr_offset__Tagged__2());
+    assert_eq!(&**r::__rawr_place__Tagged__2(&tagged), "tag");
+    assert!(r::__rawr_offset__Tagged__1() < size_of::<Tagged>());
+
+    let _: fn(&Unsized) -> &[u8] = r::__rawr_place__Unsized__data;
+    assert_eq!(r::__rawr_offset__Unsized__len(), 0);
+
+    let sized = made::tail([1_u8, 2, 3]);
+    placed!(*sized, r::__rawr_place__Tail__count::<[u8; 3]>, r::__rawr_offset__Tail__count::<[u8; 3]>());
+    placed!(*sized, r::__rawr_place__Tail__tail::<[u8; 3]>, r::__rawr_offset__Tail__tail::<[u8; 3]>());
+    let unsized_: Box<Tail<[u8]>> = sized;
+    assert_eq!(r::__rawr_place__Tail__tail::<[u8]>(&unsized_), &[1, 2, 3]);
+    assert_eq!(*r::__rawr_place__Tail__count::<[u8]>(&unsized_), 10);
+    assert_eq!(r::__rawr_offset__Tail__count::<[u8]>(), offset_of!(Tail<[u8]>, count));
+
+    let _ = made::packed();
+    assert_eq!(r::__rawr_offset__Packed__tag(), 0);
+    assert_eq!(r::__rawr_offset__Packed__size(), offset_of!(Packed, size));
+    assert_eq!(r::__rawr_offset__Packed__size(), 1);
+
+    let holder = made::holder();
+    placed!(holder, r::nested::__rawr_place__Holder__level, r::nested::__rawr_offset__Holder__level());
+    assert_eq!(*r::nested::__rawr_place__Holder__level(&holder), 14);
+    assert!(r::nested::__rawr_offset__Holder__hidden() < size_of::<nested::Holder>());
+    assert_eq!(r::nested::__rawr_offset__Hidden__depth(), 0);
+}
+"#;

@@ -61,6 +61,8 @@ mod fingerprints;
 #[cfg(feature = "rustc-driver")]
 mod on_demand;
 #[cfg(feature = "rustc-driver")]
+mod places;
+#[cfg(feature = "rustc-driver")]
 mod reachability;
 #[cfg(feature = "rustc-driver")]
 mod support;
