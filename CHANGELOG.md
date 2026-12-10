@@ -25,6 +25,8 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A `&mut self` method of a crate type that runs from source, called on a field of a crate struct held through `&mut` (iced's `tree.state.downcast_mut::<State>()`), changes the field where it is instead of failing with E0308. (#2747)
 - A crate's `Box<dyn Any>`, such as the state iced_core's `tree::State::Some` holds, reaches code run from source as rawr's own `dyn Any`. That code can match the variant and downcast the value. `downcast_mut` changes the value in the box, and a downcast written without its type takes the type its use gives. (#2761; part of #2552)
 - Code run from source can build its own module's tuple struct that has a private field, as `Tag(..)` or `Self(..)`. The crate's copy gives such a struct a literal, accessors and an update per field, named by index. (#2767; part of #2764)
+- `std::any::TypeId` is a value rawr holds, so a crate can take, give and store one, as iced's widget `Tag` does. `TypeId::of::<T>()` gives one id per type for the whole run: the type's real id where the build compiled it, and an id of its own otherwise. (#2769; part of #2764)
+- `dyn Any` and `dyn Error` downcasts compare type ids as Rust does, and a `Box<dyn Any>` a crate made reports its own type. (#2769; part of #2765)
 
 ## 0.5.26 (2026-12-08)
 

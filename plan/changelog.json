@@ -24,7 +24,9 @@
       {"text":"An error in dependency source that a save loads is reported at its file, line and column, with rustc's expected and found types, instead of an unpositioned `mismatched types`.","issues":[2747]},
       {"text":"A `&mut self` method of a crate type that runs from source, called on a field of a crate struct held through `&mut` (iced's `tree.state.downcast_mut::<State>()`), changes the field where it is instead of failing with E0308.","issues":[2747]},
       {"text":"A crate's `Box<dyn Any>`, such as the state iced_core's `tree::State::Some` holds, reaches code run from source as rawr's own `dyn Any`. That code can match the variant and downcast the value. `downcast_mut` changes the value in the box, and a downcast written without its type takes the type its use gives.","issues":[2761],"refs":[2552]},
-      {"text":"Code run from source can build its own module's tuple struct that has a private field, as `Tag(..)` or `Self(..)`. The crate's copy gives such a struct a literal, accessors and an update per field, named by index.","issues":[2767],"refs":[2764]}
+      {"text":"Code run from source can build its own module's tuple struct that has a private field, as `Tag(..)` or `Self(..)`. The crate's copy gives such a struct a literal, accessors and an update per field, named by index.","issues":[2767],"refs":[2764]},
+      {"text":"`std::any::TypeId` is a value rawr holds, so a crate can take, give and store one, as iced's widget `Tag` does. `TypeId::of::<T>()` gives one id per type for the whole run: the type's real id where the build compiled it, and an id of its own otherwise.","issues":[2769],"refs":[2764]},
+      {"text":"`dyn Any` and `dyn Error` downcasts compare type ids as Rust does, and a `Box<dyn Any>` a crate made reports its own type.","issues":[2769],"refs":[2765]}
     ]
   },
   "releases": [
