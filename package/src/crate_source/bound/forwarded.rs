@@ -882,6 +882,23 @@ fn fields(
                 // written, so a type that isn't `Copy` has a copy no call
                 // can make.
                 let bound = format!("for<'__rawr_copy> {ty}: ::core::marker::Copy");
+                // A `&mut` is never `Copy`, and rustc's borrow check reads
+                // its copy as a borrow through the `&` it is behind.
+                let exclusive = ty.strip_prefix('&').is_some_and(|rest| {
+                    let rest = rest.trim_start();
+                    let rest = match rest.strip_prefix('\'') {
+                        Some(lifetime) => lifetime
+                            .trim_start_matches(|character: char| {
+                                character.is_alphanumeric() || character == '_'
+                            })
+                            .trim_start(),
+                        None => rest,
+                    };
+                    rest.starts_with("mut ") || rest.starts_with("mut[")
+                });
+                if exclusive {
+                    continue;
+                }
                 let clause = if clause.is_empty() {
                     format!(" where {bound}")
                 } else {
