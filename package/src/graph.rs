@@ -2926,14 +2926,17 @@ impl<'a> Builder<'a> {
         Error::module(
             self.evidence.clone(),
             format!(
-                "rawr can't run `{}` from source: it holds the crate's private `{}` here, and \
-                 native code holds it too, in {}. A private type crosses between native code \
-                 and code run from source only as itself or a borrow of it.",
+                "can't run `{}` from source: the crate's private type `{}` is also used in \
+                 compiled code, in {}",
                 refusal.item, refusal.ty, refusal.holder,
             )
             .into(),
             label,
             None,
+        )
+        .noted(
+            "only values and references of a private type can pass between compiled code and \
+             code run from source",
         )
     }
 

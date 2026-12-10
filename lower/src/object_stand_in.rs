@@ -316,7 +316,7 @@ impl Parser<'_> {
                     (
                         trait_name.to_string(),
                         parameter.to_string(),
-                        "the program holds no impl of the trait for its value's type",
+                        "the program has no impl of the trait for the value's type",
                     )
                 });
                 continue;

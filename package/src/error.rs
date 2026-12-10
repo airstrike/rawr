@@ -9,7 +9,7 @@ use rawr_runtime::{diagnostic, ImmutableString, ParseError, Span};
 
 /// Why a failure in a piece of a crate module a compile appended has no
 /// position: no source the load read holds it.
-const PIECE: &str = "in a crate item's source a save appended";
+const PIECE: &str = "in dependency source this save loaded";
 
 /// Stable package-compilation failure family.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -68,6 +68,8 @@ enum Kind {
         message: ImmutableString,
         primary: Label,
         secondary: Option<Label>,
+        /// The rule the refusal follows, in a `note:` of its own.
+        note: Option<ImmutableString>,
     },
     Resolution {
         primary: usize,
@@ -162,6 +164,7 @@ impl Error {
                 message,
                 primary,
                 secondary,
+                note: None,
             },
             rust_demand: Vec::new(),
             #[cfg(feature = "rust-import")]
@@ -169,6 +172,16 @@ impl Error {
             #[cfg(feature = "rust-import")]
             rust_macro_calls: Vec::new(),
         }
+    }
+
+    /// This module refusal with `note`, the rule it follows, in a `note:`
+    /// line after it. Other errors stay as they are.
+    #[must_use]
+    pub(crate) fn noted(mut self, rule: impl Into<ImmutableString>) -> Self {
+        if let Kind::Module { note, .. } = &mut self.kind {
+            *note = Some(rule.into());
+        }
+        self
     }
 
     pub(crate) fn diagnostic(source: diagnostic::Error) -> Self {
@@ -597,8 +610,15 @@ impl Error {
                 message,
                 primary,
                 secondary,
+                note,
             } => labels(
-                diagnostic::Report::error(diagnostic::code::RESOLVE_MODULE_GRAPH, message.clone()),
+                note.iter().fold(
+                    diagnostic::Report::error(
+                        diagnostic::code::RESOLVE_MODULE_GRAPH,
+                        message.clone(),
+                    ),
+                    |builder, note| builder.note(note.clone()),
+                ),
                 &self.sources,
                 *primary,
                 *secondary,

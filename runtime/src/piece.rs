@@ -203,7 +203,7 @@ mod loader {
             reason: reason.into(),
         };
         let text = CString::new(path.as_os_str().as_encoded_bytes())
-            .map_err(|_| refused("its path holds a NUL byte"))?;
+            .map_err(|_| refused("its path contains a NUL byte"))?;
         // SAFETY: `text` is a NUL-terminated path that outlives the call.
         let handle = unsafe { dlopen(text.as_ptr(), MODE) };
         if handle.is_null() {

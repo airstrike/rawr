@@ -399,7 +399,7 @@ impl Slot {
                 layout.and_then(|(size, offsets)| unsafe { Pointers::new(size, offsets) });
             if !pointers.is_some_and(|pointers| building.cycle.join(&written, pointers)) {
                 return Err(failure(
-                    "a `static` in a cycle of statics whose type's layout rawr doesn't know is not \
+                    "a `static` in a cycle of statics whose type's layout rawr can't determine is not \
                      supported in Rawr yet",
                 ));
             }

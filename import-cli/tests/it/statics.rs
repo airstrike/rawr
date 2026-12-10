@@ -159,7 +159,7 @@ fn a_cycle_of_statics_whose_pointer_is_inside_an_option_is_refused_at_check() {
     assert!(
         stderr.contains(
             "a `static` `NOTE` in a cycle of statics, which name each other before they are \
-             written, whose type keeps a pointer inside an enum variant or a union, as \
+             written, whose type has a pointer inside an enum variant or a union, as \
              `Option<&'static T>` does, is not supported"
         ),
         "{stderr}"

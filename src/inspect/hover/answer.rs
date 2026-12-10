@@ -91,7 +91,7 @@ impl Shared {
                 text,
             } => {
                 let Some(source) = program.and_then(|program| program.text(file)) else {
-                    return unread("the run kept none of this file's text, which a hover reads");
+                    return unread("this file's text is unavailable in this run");
                 };
                 let compiled = source
                     .split('\n')

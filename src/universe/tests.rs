@@ -129,7 +129,8 @@ fn a_program_is_called_reloaded_and_keeps_its_last_good_text() {
         said.ends_with(&[
             Outcome::Queued,
             Outcome::Restarting {
-                reason: "`Counter` changed its fields, but a live value holds it".to_owned()
+                reason: "`Counter` changed its fields while values of it are still in use"
+                    .to_owned()
             }
         ]),
         "{said:?}"
@@ -360,7 +361,7 @@ fn a_value_made_after_a_save_compiled_refuses_it_where_it_would_be_admitted(univ
         [
             Outcome::Queued,
             Outcome::Restarting {
-                reason: "`Gauge` changed its fields, but a live value holds it".to_owned()
+                reason: "`Gauge` changed its fields while values of it are still in use".to_owned()
             }
         ]
     );
@@ -385,9 +386,10 @@ fn a_kept_callable_that_makes_the_old_type_refuses_a_save_where_it_would_be_admi
         [
             Outcome::Queued,
             Outcome::Restarting {
-                reason: "`Gauge` changed its fields, but a closure native code holds can still \
-                         make the old one"
-                    .to_owned()
+                reason:
+                    "`Gauge` changed its fields while a closure passed to a dependency can still \
+                         create the old version"
+                        .to_owned()
             }
         ]
     );
@@ -403,8 +405,8 @@ fn a_save_taken_at_once_says_its_admission_refused_it(universe: &Universe) {
     assert_eq!(
         program.replace_now(grown_gauge()),
         Outcome::Restarting {
-            reason: "`Gauge` changed its fields, but a closure native code holds can still \
-                     make the old one"
+            reason: "`Gauge` changed its fields while a closure passed to a dependency can still \
+                     create the old version"
                 .to_owned()
         }
     );

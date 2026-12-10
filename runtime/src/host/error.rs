@@ -353,7 +353,7 @@ impl fmt::Display for Error {
             ),
             Self::StoredFacadeMismatch { root } => write!(
                 formatter,
-                "the kept facade `{root}` differs from the proof it was kept with"
+                "the cached API of `{root}` is out of date"
             ),
             Self::RegistryConflict {
                 path,

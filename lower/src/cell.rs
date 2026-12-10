@@ -503,7 +503,7 @@ impl Parser<'_> {
         if self.models.holds_cell(&ty, &mut Vec::new()) {
             return Err(Error::UnsupportedNominalSyntax {
                 construct: rawr_resolve::Unsupported::said(format!(
-                    "cloning a `{}`, which holds a `Cell` or `RefCell`, is not supported yet",
+                    "cloning a `{}`, which contains a `Cell` or `RefCell`, is not supported yet",
                     ty.name(&self.models)
                 )),
                 source: at,

@@ -2887,14 +2887,14 @@ mod tests {
         };
         let hinted = report(
             crate::Unsupported::construct("a `static mut`")
-                .with_help("keep the value in your state"),
+                .with_help("store the value in the program's state"),
         );
         assert!(
             hinted.starts_with("error: a `static mut` is not supported\n"),
             "{hinted}"
         );
         assert!(
-            hinted.ends_with("  = help: keep the value in your state\n"),
+            hinted.ends_with("  = help: store the value in the program's state\n"),
             "{hinted}"
         );
         let token = report(crate::Unsupported::token(

@@ -125,12 +125,12 @@ impl fmt::Display for Refusal {
             Self::Unreached { path } => {
                 write!(
                     formatter,
-                    "`{path}` changed its fields, but a live value holds it"
+                    "`{path}` changed its fields while values of it are still in use"
                 )
             }
             Self::Busy { path } => write!(
                 formatter,
-                "`{path}` changed its fields, and a call has a live value of it"
+                "`{path}` changed its fields while a running function still uses a value of it"
             ),
             Self::Undefaulted {
                 path,

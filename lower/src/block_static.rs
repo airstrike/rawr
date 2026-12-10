@@ -126,7 +126,7 @@ impl Parser<'_> {
             if matches!(self.peek(), Token::Mut) {
                 return Err(Error::UnsupportedNominalSyntax {
                     construct: rawr_resolve::Unsupported::construct("a `static mut`")
-                        .with_help("keep the value in your state"),
+                        .with_help("store the value in the program's state"),
                     source: point_span(self.position()),
                 });
             }
@@ -358,9 +358,9 @@ impl Parser<'_> {
         });
         let refused = match layout {
             _ if !cycle => None,
-            None => Some("whose type's layout rawr doesn't know,"),
+            None => Some("whose type's layout rawr can't determine,"),
             Some(layout) if layout.varied() => Some(
-                "whose type keeps a pointer inside an enum variant or a union, as \
+                "whose type has a pointer inside an enum variant or a union, as \
                  `Option<&'static T>` does,",
             ),
             Some(_) => None,

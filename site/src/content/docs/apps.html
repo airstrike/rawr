@@ -49,7 +49,7 @@
   <li>A live value is in a variant the save removed, or in a variant whose fields changed.</li>
   <li>A removed field&rsquo;s type may have a <code>Drop</code> of the program&rsquo;s. rawr can&rsquo;t run that drop in a running program yet.</li>
   <li>A live value is in storage that rawr cannot migrate.</li>
-  <li>A program type is removed while a live value holds it. Crate types interpreted from source remain available for the runner&rsquo;s lifetime.</li>
+  <li>A program type is removed while values of it are still in use. Crate types interpreted from source stay available for the whole run.</li>
 </ul>
 <p>When the edit shows depends on the loop. A loop that runs every frame shows it at the next frame. A library that redraws only after an event shows it at the next event.</p>
 <p><code>rawr run</code> runs <code>cargo check</code> beside the app. <a href="/docs/run#swap">A running marked main</a> describes how saves reach a running app. <a href="/docs/run#check">Checking</a> explains when check errors are printed. <a href="/docs/run#reload">Reload</a> covers programs that use neither shape.</p>

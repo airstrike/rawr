@@ -115,7 +115,7 @@ fn host_manifest(host: &Path) -> crate::Result<std::borrow::Cow<'static, [u8]>> 
             .find(|(path, _)| *path == "Cargo.toml")
             .map(|(_, bytes)| std::borrow::Cow::Borrowed(*bytes))
             .ok_or_else(|| crate::Error::Request {
-                reason: "this rawr carries no manifest of its own crate".into(),
+                reason: "this rawr was built without its own crate's manifest".into(),
             });
     }
     let path = host.join("Cargo.toml");

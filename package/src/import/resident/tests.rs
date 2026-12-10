@@ -72,7 +72,7 @@ fn a_saves_every_native_miss_is_refused_never_prepared() {
         assert!(
             error
                 .to_string()
-                .contains("the running build holds no native code for"),
+                .contains("is not compiled into the running build"),
             "{source}: {error}"
         );
         assert_eq!(owners(&owner), before);
@@ -492,7 +492,7 @@ fn a_save_that_misses_a_resident_row_is_refused_at_its_operation() {
     let report = error.to_string();
     assert!(
         report.contains(
-            "the running build holds no native code for constructing it of `structure::Cell`"
+            "constructing it of `structure::Cell` is not compiled into the running build"
         ),
         "{report}"
     );

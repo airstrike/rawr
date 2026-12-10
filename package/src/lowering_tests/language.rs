@@ -12143,7 +12143,7 @@ main();
 0
 "#,
     );
-    assert!(error.contains("holds a `Cell` or `RefCell`"), "{error}");
+    assert!(error.contains("contains a `Cell` or `RefCell`"), "{error}");
 }
 
 /// `Box<dyn Iterator<Item = T>>` is Rawr's iterator of `T`, as `impl

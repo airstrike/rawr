@@ -1505,7 +1505,7 @@ impl Drop for CallArena {
             && !std::thread::panicking()
         {
             panic!(
-                "rawr: a script function that native code called on another thread kept a native value{kept} past the call; a value can't move from that thread to the program's"
+                "rawr: a value{kept} created during a call from another thread is still in use after the call returned, and can't move to the program's thread"
             );
         }
     }
@@ -1653,7 +1653,7 @@ pub fn depart() -> Option<Box<dyn Any + Send>> {
         let send = entry.send.filter(|_| entry.homed.is_none() && !entry.leased);
         let Some((send, Ok(value))) = send.map(|send| (send, send(value))) else {
             panic!(
-                "rawr: a future polled on another thread holds `{0}` across an `.await`, and `{0}` cannot be sent between threads safely (E0277)",
+                "rawr: a future polled on another thread uses `{0}` across an `.await`, and `{0}` cannot be sent between threads safely (E0277)",
                 entry.name
             );
         };

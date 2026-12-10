@@ -8072,7 +8072,7 @@ mod tests {
         assert_eq!(
             handled.shape.change(&shared.shape).as_deref(),
             Some(
-                "`physics::State` holds a `std::rc::Rc<str>` now, which may change whether it \
+                "`physics::State` now contains a `std::rc::Rc<str>`, which may change whether it \
                  is `Send` or `Sync`"
             )
         );

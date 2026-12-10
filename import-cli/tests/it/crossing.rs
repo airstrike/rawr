@@ -1703,14 +1703,14 @@ fn a_vertex_literal_and_a_view_of_unit_state_run() {
 }
 
 /// A literal of a crate struct whose public field is a function pointer,
-/// which rawr can't hold yet, is reported at the literal, naming the field
+/// which rawr doesn't support yet, is reported at the literal, naming the field
 /// and its type as the crate writes them (#608, D664).
 #[test]
 fn a_literal_names_the_public_field_rawr_cannot_hold() {
     let stderr = checked("shaded.rs");
     assert!(stderr.contains("main.rs:13:18"), "{stderr}");
     assert!(
-        stderr.contains("field `shade` has type `fn(f32) -> f32`, which rawr can't hold yet"),
+        stderr.contains("field `shade` has type `fn(f32) -> f32`, which rawr doesn't support yet"),
         "{stderr}"
     );
 }
@@ -5404,8 +5404,8 @@ fn a_crate_private_enum_a_native_type_holds_is_refused_in_a_native_channel() {
     assert!(!run.status.success(), "{stderr}");
     assert!(
         stderr.contains(
-            "rawr can't run `relatched` from source: it holds the crate's private `Latch` here, \
-             and native code holds it too, in the field of `Latched`."
+            "can't run `relatched` from source: the crate's private type `Latch` is also used \
+             in compiled code, in the field of `Latched`"
         ),
         "{stderr}"
     );

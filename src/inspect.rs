@@ -1530,7 +1530,7 @@ impl Shared {
             }
             Route::Window(op) => {
                 reply.send(json!({
-                    "error": format!("`{op}` reaches a window this inspector doesn't serve")
+                    "error": format!("`{op}` targets a window outside this program")
                 }));
                 None
             }
@@ -2259,7 +2259,7 @@ impl Shared {
                 code,
             )),
             _ => {
-                json!({ "error": "this run kept none of the program's files, which compiling code into it takes" })
+                json!({ "error": "the program's source files are unavailable in this run, so code can't be compiled into it" })
             }
         }
     }

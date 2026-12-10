@@ -383,9 +383,7 @@ pub(crate) fn lodged(
     given: Given,
     witness: Option<&crate::host::runtime::Witness>,
 ) -> Result<Dynamic, String> {
-    let lodge = LODGE
-        .get()
-        .ok_or("no runner keeps native values on this thread")?;
+    let lodge = LODGE.get().ok_or("no program is running on this thread")?;
     lodge(given, witness)
 }
 
@@ -773,7 +771,9 @@ pub fn __rawr_island_trait_v1(owner: &str, op: u8, handle: u64, other: u64) -> V
             .unwrap_or_else(|message| failure(&message));
         return caught.reply(reply);
     }
-    failure(&format!("rawr: no runner serves the traits of `{owner}`"))
+    failure(&format!(
+        "rawr: trait methods of `{owner}` were called with no program running"
+    ))
 }
 
 /// The next item of the program's iterator native code holds under
@@ -836,7 +836,7 @@ pub fn __rawr_island_next_v1(handle: u64, natives: &mut Natives) -> Vec<u8> {
             .unwrap_or_else(|message| failure(&message));
         return caught.reply(reply);
     }
-    failure("rawr: no runner serves a program's iterator native code pulls from")
+    failure("rawr: a program's iterator was advanced with no program running")
 }
 
 /// End the call `borrow` gave `value`, the program value of `handle`: a
@@ -940,7 +940,9 @@ pub fn __rawr_island_call_v4(
         let reply = calls.answer(&call, given, &lent, natives);
         return caught.reply(reply);
     }
-    failure(&format!("rawr: no runner serves the call of `{path}`"))
+    failure(&format!(
+        "rawr: `{path}` was called with no program running"
+    ))
 }
 
 /// One argument a trampoline lends: its key, name, place and accessors.
@@ -2078,28 +2080,27 @@ fn departure(
             }
             (None, Hold::Value) if from_crate => {
                 return Some(format!(
-                    "`{}`, a crate type run from source that a live value holds, is missing \
-                     from the save's generation: rawr carried too little, a fault of rawr's",
+                    "`{}` is missing from the reloaded program while values of it are still in \
+                     use (this is a bug in rawr)",
                     path(key)
                 ));
             }
             (None, Hold::Code) if from_crate => {
                 return Some(format!(
-                    "`{}`, a crate type run from source that a closure native code holds can \
-                     make, is missing from the save's generation: rawr carried too little, a \
-                     fault of rawr's",
+                    "`{}` is missing from the reloaded program while a closure passed to a \
+                     dependency can still create it (this is a bug in rawr)",
                     path(key)
                 ));
             }
             (None, Hold::Value) => {
                 return Some(format!(
-                    "`{}` was removed, but a live value holds it",
+                    "`{}` was removed while values of it are still in use",
                     path(key)
                 ));
             }
             (None, Hold::Code) => {
                 return Some(format!(
-                    "`{}` was removed, but a closure native code holds can still make one",
+                    "`{}` was removed while a closure passed to a dependency can still create one",
                     path(key)
                 ));
             }
@@ -2107,11 +2108,12 @@ fn departure(
     }
     changed.map(|(key, held)| match held {
         Hold::Value => format!(
-            "`{}` changed its fields, but a live value holds it",
+            "`{}` changed its fields while values of it are still in use",
             path(key)
         ),
         Hold::Code => format!(
-            "`{}` changed its fields, but a closure native code holds can still make the old one",
+            "`{}` changed its fields while a closure passed to a dependency can still create \
+             the old version",
             path(key)
         ),
     })
@@ -3316,7 +3318,7 @@ impl Calls {
             },
             _ => {
                 return Err(format!(
-                    "the native code asked {op}, which rawr doesn't know"
+                    "a dependency called {op}, which rawr doesn't support"
                 ))
             }
         })

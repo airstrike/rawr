@@ -480,7 +480,7 @@ fn covered(
                 continue;
             }
             let what = if shared {
-                format!("`{path}`: its adapter already holds other script functions")
+                format!("`{path}`, which shares compiled code with other functions")
             } else {
                 format!("`{path}`")
             };
@@ -689,9 +689,9 @@ impl Unbound {
             .clone()
             .unwrap_or_else(|| "this use of a crate".to_owned());
         self.reported(
-            |_| format!("the running build holds no native code for {what}"),
+            |_| format!("{what} is not compiled into the running build"),
             "the running build was not compiled with this operation",
-            Some("the program keeps running its previous version; restarting it builds this in"),
+            Some("the previous version is still running, and a restart compiles this in"),
         )
     }
 
@@ -723,9 +723,9 @@ impl Unbound {
         });
         match (place, miss) {
             (Some(place), Some(miss)) => format!("{place}: {miss}"),
-            (Some(place), None) => format!("{place}: a use the carrier doesn't cover"),
+            (Some(place), None) => format!("{place}: a use not compiled into the running build"),
             (None, Some(miss)) => miss,
-            (None, None) => "a use the carrier doesn't cover".to_owned(),
+            (None, None) => "a use not compiled into the running build".to_owned(),
         }
     }
 
@@ -745,11 +745,11 @@ impl Unbound {
     pub(crate) fn running(self) -> crate::Error {
         self.reported(
             |written| match written {
-                Some(written) => format!("the running build has no binding for `{written}`"),
-                None => "the running build has no binding for this use of a crate".to_owned(),
+                Some(written) => format!("`{written}` is not compiled into the running build"),
+                None => "this use of a crate is not compiled into the running build".to_owned(),
             },
             "the running build was not compiled with this use",
-            Some("writing this use in the program and saving it rebuilds the runner with it"),
+            Some("write this use in the program and save it to compile it in"),
         )
     }
 
@@ -774,9 +774,9 @@ impl Unbound {
                 )
                 .note(match what {
                     Some(what) => {
-                        format!("the use of {what} is in a crate item's source a save appended")
+                        format!("the use of {what} is in dependency source this save loaded")
                     }
-                    None => "the use is in a crate item's source a save appended".to_owned(),
+                    None => "the use is in dependency source this save loaded".to_owned(),
                 });
                 let report = match note {
                     Some(note) => report.note(note),

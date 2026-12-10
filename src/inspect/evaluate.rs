@@ -487,7 +487,7 @@ fn evaluate(
         hosted.validate(registry).map_err(|error| {
             format!(
                 "error: {error}: the running build was not compiled with this use\n  \
-                 = note: writing this use in the program and saving it rebuilds the runner with it"
+                 = note: write this use in the program and save it to compile it in"
             )
         })?;
     }
@@ -1227,13 +1227,10 @@ fn main() {
             .as_str()
             .unwrap_or_else(|| panic!("the code is refused: {answer}"));
         assert!(
-            error.contains(&format!("the running build has no binding for `{named}`")),
+            error.contains(&format!("`{named}` is not compiled into the running build")),
             "{error}"
         );
-        assert!(
-            error.contains("saving it rebuilds the runner with it"),
-            "{error}"
-        );
+        assert!(error.contains("save it to compile it in"), "{error}");
         assert!(!error.contains("not supported in Rawr yet"), "{error}");
         // The code's first statement didn't run: the count is the one the
         // program echoed.
@@ -1274,7 +1271,7 @@ fn main() {
         let error = answers[0]["error"].as_str().unwrap();
         assert_eq!(
             error.lines().next(),
-            Some("error: the running build has no binding for `meter.count`"),
+            Some("error: `meter.count` is not compiled into the running build"),
             "{error}"
         );
     }

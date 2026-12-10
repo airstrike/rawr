@@ -202,9 +202,7 @@ pub fn prepare() -> Result<(), JsError> {
         return Ok(());
     }
     let Some(bindings) = BINDINGS.get() else {
-        return Err(JsError::new(
-            "rawr: this module's runner served no bindings",
-        ));
+        return Err(JsError::new("rawr: this module has no bindings"));
     };
     // A snippet reaches none of the page's files or environment.
     let mut universe = Universe::new(bindings, Access::none())?;

@@ -22,7 +22,7 @@ pub(crate) fn serialize<S: serde::Serializer>(
     let text = text(*type_id);
     if !super::is_digesting() && known(&text).is_none() {
         return Err(serde::ser::Error::custom(format_args!(
-            "{text} is no type a read knows"
+            "`{text}` is not a known type"
         )));
     }
     serializer.serialize_str(&text)
@@ -32,7 +32,6 @@ pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<TypeId, D::Error> {
     let text = <String as serde::Deserialize>::deserialize(deserializer)?;
-    known(&text).ok_or_else(|| {
-        serde::de::Error::custom(format_args!("{text} is no type this process knows"))
-    })
+    known(&text)
+        .ok_or_else(|| serde::de::Error::custom(format_args!("`{text}` is not a known type")))
 }

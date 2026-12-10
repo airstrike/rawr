@@ -209,7 +209,7 @@ impl Shape {
                 .find(|field| !old.contains(*field) && !plain(field))?;
             reaches(path).then(|| {
                 format!(
-                    "`{path}` holds a `{new}` now, which may change whether it is `Send` or `Sync`"
+                    "`{path}` now contains a `{new}`, which may change whether it is `Send` or `Sync`"
                 )
             })
         })

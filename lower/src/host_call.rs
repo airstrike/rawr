@@ -4103,7 +4103,7 @@ pub(super) type HostCheck = (ImmutableString, pattern::Syntax, Ty, Option<bool>)
 #[cfg(feature = "rust-import")]
 pub(super) fn unsupported_field(unsupported: &rawr_runtime::host::type_def::Unsupported) -> String {
     format!(
-        "field `{}` has type `{}`, which rawr can't hold yet",
+        "field `{}` has type `{}`, which rawr doesn't support yet",
         unsupported.field, unsupported.ty
     )
 }

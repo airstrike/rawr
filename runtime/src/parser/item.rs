@@ -1636,7 +1636,8 @@ fn parse_static(
     if let Some((Token::Mut, position)) = input.peek() {
         return Err(PERR::BadInput(crate::LexError::ImproperSymbol(
             "static mut".into(),
-            "a `static mut` is not supported in Rawr yet; keep the value in your state".into(),
+            "a `static mut` is not supported in rawr yet: store the value in the program's state"
+                .into(),
         ))
         .into_err(*position));
     }
