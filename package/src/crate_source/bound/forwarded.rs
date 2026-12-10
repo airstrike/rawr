@@ -896,7 +896,11 @@ fn fields(
                     };
                     rest.starts_with("mut ") || rest.starts_with("mut[")
                 });
-                if exclusive {
+                // Nor has a struct with only lifetime parameters: its copy
+                // takes no type, so the floor links it as a concrete item,
+                // which rustc writes no code for where the bound fails.
+                let typed = generics.names.iter().any(|name| !name.starts_with('\''));
+                if exclusive || !typed {
                     continue;
                 }
                 let clause = if clause.is_empty() {
