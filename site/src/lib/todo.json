@@ -6718,7 +6718,8 @@
     {"issue":2756,"title":"Terminal status lines read as internal notes","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2757,"title":"User-facing strings make code, values and runs the subject of human verbs","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2758,"title":"A later demand of the same crates loses the probe's narrowing","state":"closed","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2759,"title":"Carry each crate trait's method list and a type's complete trait impls and Deref target into the imported API","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2759,"title":"Carry each crate trait's method list and a type's complete trait impls and Deref target into the imported API","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2760,"title":"Prove no impl of a generic crate trait for a type across third crates","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8490,7 +8491,7 @@
           "id": "check-after-install-0-5",
           "name": "Check after an install",
           "start": 80,
-          "size": 0.9,
+          "size": 1,
           "state": "done",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8502,7 +8503,8 @@
             {"number":2753,"title":"A warm run after a method miss re-imports every dependency","state":"closed"},
             {"number":2756,"title":"Terminal status lines read as internal notes","state":"closed"},
             {"number":2757,"title":"User-facing strings make code, values and runs the subject of human verbs","state":"closed"},
-            {"number":2758,"title":"A later demand of the same crates loses the probe's narrowing","state":"closed"}
+            {"number":2758,"title":"A later demand of the same crates loses the probe's narrowing","state":"closed"},
+            {"number":2759,"title":"Carry each crate trait's method list and a type's complete trait impls and Deref target into the imported API","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8518,7 +8520,7 @@
             {"number":2752,"title":"A crate module run from source gives its types an identity apart from the imported ones","state":"open"},
             {"number":2754,"title":"Decide a member miss from the type's inherent names and its in-scope traits","state":"open"},
             {"number":2755,"title":"Keep the carried reprobe across processes","state":"open"},
-            {"number":2759,"title":"Carry each crate trait's method list and a type's complete trait impls and Deref target into the imported API","state":"open"}
+            {"number":2760,"title":"Prove no impl of a generic crate trait for a type across third crates","state":"open"}
           ],
           "milestone": "0.6"
         },
