@@ -705,7 +705,11 @@ fn fields(
     if private.unsettled.contains(name) {
         return;
     }
-    let Some(generics) = Generics::of(text, tokens, item) else {
+    // One with a lifetime parameter, as iced_core's `Shell<'a, Message>`,
+    // has none: the generator can't lend a field of one at an instance
+    // whose lifetime is a region's, as `Button<'a, ..>`'s `on_click`.
+    let Some(generics) = Generics::of(text, tokens, item).filter(|generics| !generics.lifetimes)
+    else {
         return;
     };
     let Some((declared_fields, tuple)) = declared_fields(tokens, item) else {
