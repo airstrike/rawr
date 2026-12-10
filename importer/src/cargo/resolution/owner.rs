@@ -1277,13 +1277,7 @@ impl Evaluation {
                     return Err(node::Error::State(SHARED));
                 }
                 Err(unreplayed) => match unreplayed.narrowed() {
-                    Some(crates)
-                        if narrowing::first(
-                            self.cached.context.rawr(),
-                            &self.request.demand,
-                            crates,
-                        ) =>
-                    {
+                    Some(crates) if narrowing::open(self.cached.context.rawr()) => {
                         narrowed = Some(Box::<[Box<str>]>::from(crates));
                     }
                     // A probe of every crate, and why, for a verbose run.
@@ -1375,7 +1369,12 @@ impl Evaluation {
         // answers now, and the attempt is abandoned as a hit's is. The
         // probe's settlement publishes the tables it made.
         if narrowed.is_some() {
-            let unanswered = || node::Error::Importer(Box::new(crate::Error::Unanswered));
+            // The run starts again, and every crate of this project is
+            // probed from then on (D1153.1).
+            let unanswered = || {
+                narrowing::failed(self.cached.context.rawr());
+                node::Error::Importer(Box::new(crate::Error::Unanswered))
+            };
             // The carried plan leaves its demand out; the tables are read
             // for this request's, as the probe extracted them.
             let plan = carrying
@@ -1528,63 +1527,49 @@ impl Evaluation {
     }
 }
 
-/// Which narrowed probes this process tried (D1153.1).
+/// The projects whose narrowed probe left tables that don't answer, in
+/// this process (D1153.1).
 mod narrowing {
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
-    use sha2::{Digest as _, Sha256};
+    static FAILED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-    /// Whether this is the first narrowed probe of the crates `missing`
-    /// names for `demand` in the project whose Rawr directory is `rawr`.
-    /// One whose tables still don't answer starts the run again, and that
-    /// run probes every crate. A later demand that needs the same crates
-    /// probes them alone again: its tables lack other units.
-    pub(super) fn first(
-        rawr: &Path,
-        demand: &[crate::cargo::DemandPath],
-        missing: &[Box<str>],
-    ) -> bool {
-        static TRIED: Mutex<BTreeSet<Probe>> = Mutex::new(BTreeSet::new());
-        let Ok(encoded) = serde_json::to_vec(demand) else {
-            return false;
-        };
-        TRIED.lock().is_ok_and(|mut tried| {
-            tried.insert(Probe {
-                rawr: rawr.to_path_buf(),
-                demand: Sha256::digest(&encoded).into(),
-                missing: missing.into(),
-            })
-        })
+    /// Whether a probe of the project whose Rawr directory is `rawr` may
+    /// be narrowed to the crates whose tables don't answer: none of its
+    /// narrowed probes failed yet. One that failed starts the run again,
+    /// and every later probe of the project, whatever its demand or its
+    /// crates, extracts every crate. The crates a run again finds lacking
+    /// are often fewer than the failed probe's, since that probe staged
+    /// tables, so a record of the crates would let it narrow again, and
+    /// each of its restarts would fail as the first did (#2776).
+    pub(super) fn open(rawr: &Path) -> bool {
+        FAILED.lock().is_ok_and(|failed| !failed.contains(rawr))
     }
 
-    /// One narrowed probe: the project, the demand it was for and the
-    /// crates it extracted.
-    #[derive(Eq, Ord, PartialEq, PartialOrd)]
-    struct Probe {
-        rawr: PathBuf,
-        demand: [u8; 32],
-        missing: Box<[Box<str>]>,
+    /// Record that a narrowed probe of the project at `rawr` left tables
+    /// that don't answer.
+    pub(super) fn failed(rawr: &Path) {
+        if let Ok(mut failed) = FAILED.lock() {
+            failed.insert(rawr.to_path_buf());
+        }
     }
 
     #[cfg(test)]
     mod tests {
-        /// The same crates narrowed for another demand are probed alone
-        /// again; for the same demand, once.
+        /// A project narrows while none of its narrowed probes failed;
+        /// after one fails none of its probes is narrowed, and another
+        /// project's still is.
         #[test]
-        fn a_later_demand_of_the_same_crates_is_narrowed_again() {
-            let rawr = std::env::temp_dir().join(format!("rawr-narrowing-{}", std::process::id()));
-            let crates = [Box::<str>::from("iced_core")];
-            let path = |path: &str| crate::cargo::DemandPath {
-                path: path.split("::").map(Box::from).collect(),
-                level: rawr_import_model::crate_demand::Level::Selected,
-            };
-            let one = [path("iced::widget::button")];
-            let other = [path("iced::widget::text")];
-            assert!(super::first(&rawr, &one, &crates));
-            assert!(!super::first(&rawr, &one, &crates));
-            assert!(super::first(&rawr, &other, &crates));
+        fn a_failed_narrowed_probe_closes_narrowing_for_its_project_alone() {
+            let root = std::env::temp_dir().join(format!("rawr-narrowing-{}", std::process::id()));
+            let (failing, other) = (root.join("failing"), root.join("other"));
+            assert!(super::open(&failing));
+            assert!(super::open(&failing), "a narrowed probe that answers");
+            super::failed(&failing);
+            assert!(!super::open(&failing));
+            assert!(super::open(&other));
         }
     }
 }
