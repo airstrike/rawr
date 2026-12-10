@@ -3349,7 +3349,9 @@ mod tests {
                     bus: &'a mut Vec<M>,\n\
                     event_status: Status,\n\
                     pub count: u32,\n}\n\
-                    struct KeyWrapper<K: ?Sized>(K);\n";
+                    struct KeyWrapper<K: ?Sized>(K);\n\
+                    struct Polled(u8);\n\
+                    struct Bomb<F: FnOnce(&Polled)>(F);\n";
         let forwarders = super::forwarders(text, &rawr_resolve::project::polyglot::placed(text));
         // One whose parameter may be unsized has accessors and no literal.
         assert!(
@@ -3360,6 +3362,9 @@ mod tests {
             !forwarders.contains("__rawr_new__KeyWrapper"),
             "{forwarders}"
         );
+        // One whose bound names a private type, which the child names by
+        // its wrapper, has none.
+        assert!(!forwarders.contains("super::Bomb<F>"), "{forwarders}");
         assert!(
             forwarders.contains(
                 "impl<'a, M: Clone> super::Shell<'a, M> where M: Copy {\n\

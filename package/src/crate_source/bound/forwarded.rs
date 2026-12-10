@@ -122,6 +122,14 @@ impl<'t> Private<'t> {
         (!names_one).then_some(None)
     }
 
+    /// Whether `written`, a type or a bound, names one of the private
+    /// types a forwarder takes or gives as its wrapper.
+    fn names_one(&self, written: &str) -> bool {
+        written
+            .split(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .any(|word| self.types.contains_key(word) || self.unsettled.contains(word))
+    }
+
     /// `argument`, of the type `ty` the forwarder takes, as the crate's
     /// own code takes it, its private type unwrapped. `None` when it
     /// can't cross.
@@ -303,8 +311,17 @@ fn identity(
     if raw(name) || private.unsettled.contains(name) {
         return;
     }
-    let Some(generics) = Generics::of(text, tokens, item).filter(|generics| !generics.lifetimes)
-    else {
+    // A bound that names a private type names its wrapper in the child
+    // (`fields`), which no bound means.
+    let Some(generics) = Generics::of(text, tokens, item).filter(|generics| {
+        !generics.lifetimes
+            && !generics
+                .declared
+                .iter()
+                .copied()
+                .chain(generics.predicates)
+                .any(|written| private.names_one(written))
+    }) else {
         return;
     };
     let forwarder = rawr_lower::type_id_of(name);
@@ -704,6 +721,21 @@ fn fields(
     };
     let declared = generics.declared();
     let clause = generics.clause();
+    // A generic struct whose bounds name one of the module's private types
+    // has none: the child names that type's wrapper, which no bound
+    // means, as futures-util's `PollStateBomb<'a, F: FnOnce(&SharedPollState)
+    // -> u8>`.
+    let generic = !generics.names.is_empty();
+    if generic
+        && generics
+            .declared
+            .iter()
+            .copied()
+            .chain(generics.predicates)
+            .any(|written| private.names_one(written))
+    {
+        return;
+    }
     // A packed struct's field has no aligned place a borrow can take, as
     // aho-corasick's `#[repr(packed)] struct Transition`: rustc refuses
     // `&self.next` (E0793), and reads a field by copy.
@@ -770,6 +802,11 @@ fn fields(
                 return;
             }
             accessors.push((field_name.clone(), ty.clone()));
+        }
+        // Nor does one with a field of a private type, whose wrapper a
+        // forwarder over its parameters would take or give.
+        if generic && private.names_one(&ty) {
+            return;
         }
         sized &= !dynamically_sized(&ty);
         let argument = format!("__a{}", literal.len());
