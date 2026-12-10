@@ -550,20 +550,14 @@ impl Prepared {
     }
 }
 
-/// The prefixes of the forwarders of a struct's private fields
-/// (`bound::forwarders`), which no name a crate writes starts with.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const FIELD: &str = "__rawr_field__";
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const FIELD_MUT: &str = "__rawr_field_mut__";
 /// The accessor of a struct's private field `field` (`bound::forwarders`):
 /// a method of the struct, or of a private struct's wrapper, `fn(&self) ->
 /// &Field`, or with `mutable` its `&mut`. A method, whose borrow of its
-/// receiver the output takes, as rawr's API admits it (D1130.3).
+/// receiver the output takes, as rawr's API admits it (D1130.3). A body
+/// run from source reaches it by its name ([`rawr_lower::accessor`]).
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn field(field: &str, mutable: bool) -> String {
-    let prefix = if mutable { FIELD_MUT } else { FIELD };
-    format!("{prefix}{field}")
+    rawr_lower::accessor(field, mutable)
 }
 
 /// The prefixes of the methods of a private enum's wrapper that make its

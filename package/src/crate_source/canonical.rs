@@ -24,7 +24,7 @@ use rawr_runtime::naming::{ITEMS, REGISTRY};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 38;
+pub(crate) const FORMAT: u32 = 39;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";

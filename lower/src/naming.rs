@@ -17,6 +17,14 @@ const LITERAL: &str = "__rawr_new__";
 const UPDATED: &str = "__rawr_with__";
 #[cfg(feature = "rust-import")]
 const TYPE_ID: &str = "__rawr_type_id__";
+/// The prefixes of the accessors of a struct's private fields, which no
+/// name a crate writes starts with.
+#[cfg(feature = "rust-import")]
+const FIELD: &str = "__rawr_field__";
+#[cfg(feature = "rust-import")]
+const FIELD_MUT: &str = "__rawr_field_mut__";
+#[cfg(feature = "rust-import")]
+const SETTER: &str = "__rawr_set__";
 
 /// The forwarder that builds the struct `owner` from each of its `fields`,
 /// in declared order, which its name spells: a literal that names a
@@ -36,6 +44,25 @@ pub fn literal(owner: &str, fields: &[&str]) -> String {
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub fn updated(owner: &str, field: &str) -> String {
     format!("{UPDATED}{owner}__{field}")
+}
+
+/// The accessor of the private field `field` of a struct in its crate's
+/// canonical copy, `fn(&Owner) -> &Field`, or with `mutable` its `&mut`
+/// (D1120.3): a concrete struct's method, of the field's name alone, and a
+/// generic struct's function over its parameters, of the field's name
+/// after the struct's (`Shell__event_status`).
+#[cfg(feature = "rust-import")]
+pub fn accessor(field: &str, mutable: bool) -> String {
+    let prefix = if mutable { FIELD_MUT } else { FIELD };
+    format!("{prefix}{field}")
+}
+
+/// The store of the private field `field` of a generic struct in its
+/// crate's canonical copy, `fn(&mut Owner, Field)`, by the field's name
+/// after the struct's, as [`accessor`] names the struct's accessors.
+#[cfg(feature = "rust-import")]
+pub fn setter(field: &str) -> String {
+    format!("{SETTER}{field}")
 }
 
 /// The forwarder that gives the concrete type `owner`'s real `TypeId`, as

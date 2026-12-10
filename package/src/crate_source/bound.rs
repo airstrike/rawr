@@ -2040,7 +2040,7 @@ impl Bound<'_> {
                 .find(|field| !field.public && field.name == only)
             && !refused.contains(&only)
         {
-            self.accessors(name, &shape, field, arguments);
+            self.accessors(name, &shape, field, arguments, unnamed);
             return;
         }
         if self.text[item.bytes.clone()].contains("non_exhaustive")
@@ -2166,7 +2166,9 @@ impl Bound<'_> {
     /// struct `name` (`forwarded::fields`), shared and mutable, at
     /// `arguments`, each of its type parameters with its type, so the
     /// floor holds them where a body run from source reads or lends the
-    /// field (D1157.2).
+    /// field (D1157.2), and its store. A lifetime parameter is any
+    /// lifetime, of a field whose type names none: the generator can't
+    /// lend a field that borrows for a region (#2774).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     fn accessors(
         &mut self,
@@ -2174,18 +2176,22 @@ impl Bound<'_> {
         shape: &Shape,
         field: &Field,
         arguments: &[(String, String)],
+        unnamed: &dyn Fn(&str) -> bool,
     ) {
-        // A struct with a lifetime parameter, as iced_widget's `Button<'a,
-        // ..>`, has none bound: the generator can't lend a field of one at
-        // an instance whose lifetime is a region's (#2774).
-        if shape
+        let lifetimes = shape
             .parameters
             .iter()
-            .any(|parameter| parameter.starts_with('\''))
-        {
+            .filter(|parameter| parameter.starts_with('\''))
+            .collect::<Vec<_>>();
+        if !lifetimes.is_empty() && field.ty.contains('\'') {
             return;
         }
-        let Some(ty) = instance_of(name, &shape.parameters, arguments) else {
+        let arguments = lifetimes
+            .into_iter()
+            .map(|lifetime| (lifetime.clone(), "'_".to_owned()))
+            .chain(arguments.iter().cloned())
+            .collect::<Vec<_>>();
+        let Some(ty) = instance_of(name, &shape.parameters, &arguments) else {
             return;
         };
         for (mutable, borrow) in [(false, "&"), (true, "&mut ")] {
@@ -2198,10 +2204,32 @@ impl Bound<'_> {
                 crate::crate_source::field(&format!("{name}__{}", field.name), mutable),
             );
         }
+        // Its store, at the field's type there, when the binding can name
+        // it, as `structure` names a public field's.
+        let value = substituted(&field.ty, &arguments);
+        if unnamed(&value) || raw_pointer(&value) || value.contains('\'') {
+            return;
+        }
+        self.key = format!("{name}.{}", field.name);
+        let binding = self.structural_name();
+        let opening = self.opening();
+        let _ = writeln!(
+            self.written,
+            "{opening}fn {binding}(__a0: &mut {ty}, __a1: {value}) {{\n    {}(__a0, __a1);\n}}",
+            rawr_lower::setter(&format!("{name}__{}", field.name)),
+        );
     }
 
     #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-    fn accessors(&mut self, _: &str, _: &Shape, _: &Field, _: &[(String, String)]) {}
+    fn accessors(
+        &mut self,
+        _: &str,
+        _: &Shape,
+        _: &Field,
+        _: &[(String, String)],
+        _: &dyn Fn(&str) -> bool,
+    ) {
+    }
 
     /// A call of the generic struct's or enum's export of its real
     /// `TypeId` (`forwarded::identity`) at `arguments`, each of its
@@ -3369,8 +3397,12 @@ mod tests {
              { super::Shell { bus: __a0, event_status: __a1, count: __a2 } }",
             "pub fn __rawr_with__Shell__count<'a, M: Clone>(mut base: super::Shell<'a, M>, \
              value: u32) -> super::Shell<'a, M> where M: Copy { base.count = value; base }",
+            // Its store takes the value.
+            "pub fn __rawr_set__Shell__event_status<'__rawr_this, 'a, M: Clone>(this: \
+             &'__rawr_this mut super::Shell<'a, M>, value: Status) where M: Copy \
+             { this.event_status = value; }",
             // One whose parameter may be unsized has accessors and no
-            // literal.
+            // literal or store.
             "pub fn __rawr_field__KeyWrapper__0<'__rawr_this, K: ?Sized>(this: &'__rawr_this \
              super::KeyWrapper<K>) -> &'__rawr_this K { &this.0 }",
         ] {
@@ -3378,29 +3410,45 @@ mod tests {
         }
         // Nor does one whose bound names a private type, which the child
         // names by its wrapper.
-        for absent in ["__rawr_new__KeyWrapper", "super::Bomb<F>", "impl<"] {
+        for absent in [
+            "__rawr_new__KeyWrapper",
+            "__rawr_set__KeyWrapper",
+            "super::Bomb<F>",
+            "impl<",
+        ] {
             assert!(!forwarders.contains(absent), "{absent}\n{forwarders}");
         }
         assert!(super::forwarder_names(text)
             .contains(&"__rawr_field_mut__Shell__event_status".to_owned()));
+        // The runner binds both accessors and the store at each instance a
+        // recorded touch of the field names, a lifetime at any where the
+        // field's type names none.
         let mut instances = super::Instances::new();
-        for (name, field) in [("Shell", "event_status"), ("Held", "inner")] {
+        for (name, field, ty) in [
+            ("Shell", "event_status", "u16"),
+            ("Shell", "bus", "u16"),
+            ("Held", "inner", "u16"),
+        ] {
             instances
                 .entry(format!("{}{name}", super::TOUCH))
                 .or_default()
                 .insert(vec![
                     (super::MEMBER.to_owned(), field.to_owned()),
-                    ("M".to_owned(), "u16".to_owned()),
+                    ("M".to_owned(), ty.to_owned()),
                 ]);
         }
         let bound = super::functions(text, &[], &|_| false, &instances);
         for expected in [
             "(__a0: &Held<u16>) {\n    let _field = __rawr_field__Held__inner(__a0);\n}",
             "(__a0: &mut Held<u16>) {\n    let _field = __rawr_field_mut__Held__inner(__a0);\n}",
+            "(__a0: &mut Shell<'_, u16>) {\n    let _field = __rawr_field_mut__Shell__event_status(__a0);\n}",
+            "(__a0: &mut Held<u16>, __a1: u16) {\n    __rawr_set__Held__inner(__a0, __a1);\n}",
         ] {
-            assert!(bound.contains(expected), "{bound}");
+            assert!(bound.contains(expected), "{expected}\n{bound}");
         }
-        assert!(!bound.contains("event_status"), "{bound}");
+        for absent in ["Shell__bus"] {
+            assert!(!bound.contains(absent), "{absent}\n{bound}");
+        }
     }
 
     /// Each struct and enum, public or private, has a forwarder that gives

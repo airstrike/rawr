@@ -3256,6 +3256,13 @@ impl<'a> Parser<'a> {
         member: ImmutableString,
         member_span: Span,
     ) -> Result<ParsedExpr, Error> {
+        // A field the struct keeps from other crates, which a body run from
+        // source in its own crate reaches through its accessor.
+        #[cfg(not(target_arch = "wasm32"))]
+        let receiver = match self.private_field(receiver, &definition, &member, member_span)? {
+            Ok(accessed) => return Ok(accessed),
+            Err(receiver) => receiver,
+        };
         // `a.b = v` or `a.b.c = v`: the fields after this one up to a plain
         // `=`, each a field of the one before. `a.b += v` and its kin store
         // the operator's value, `a.b = a.b + v` as Rust's `Copy` fields do.
@@ -3562,7 +3569,7 @@ impl<'a> Parser<'a> {
     /// verdict keys the call by where its member starts, or by where its
     /// arguments end when the build's facade names the method.
     #[cfg(feature = "rust-import")]
-    fn sourced_mutable_member_follows(&self) -> bool {
+    pub(super) fn sourced_mutable_member_follows(&self) -> bool {
         let mut ahead = self.input.clone();
         let (Some((Token::Period, _)), Some((Token::Identifier(_), at))) =
             (ahead.next(), ahead.next())

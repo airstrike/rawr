@@ -124,6 +124,8 @@ mod pattern;
 mod places;
 mod poll;
 mod postfix;
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+mod private_field;
 mod proof;
 #[cfg(feature = "rust-import")]
 mod provided;
@@ -270,6 +272,8 @@ pub use naming::DEBUG_DISPATCHER;
 #[cfg(any(test, feature = "test-fixtures", feature = "debugging"))]
 pub use naming::DEBUG_GENERIC;
 pub use naming::ENTRY_MODULE;
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub use naming::{accessor, literal, setter, type_id_of, updated};
 use naming::{
     call_placeholder, conversion_placeholder, function_name, instance_dispatcher_name,
     instance_placeholder, instance_text, lent_text_placeholder, method_name, pattern_name,
@@ -278,8 +282,6 @@ use naming::{
     witness_variable, CLOSURE_SENTINEL, DEFAULT_DISPATCHER, FALLBACK_INSTANCE, HIDDEN_DISPATCHER,
     METHOD_SENTINEL, PRIVATE_PREFIX, SENTINEL,
 };
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub use naming::{literal, type_id_of, updated};
 use obligation::Obligation;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use op::builtin_type_key;

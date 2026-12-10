@@ -326,7 +326,7 @@ impl Parser<'_> {
             return None;
         }
         paths.iter().find_map(|path| {
-            let forwarder = export_path(path)?;
+            let forwarder = forwarder_path(path, &super::naming::type_id_of)?;
             let items = self.models.host_items(&forwarder)?.to_vec();
             Some(Export {
                 items,
@@ -377,12 +377,13 @@ fn held(ty: &Ty) -> bool {
     }
 }
 
-/// The path of the floor's export of the id of the type at `path`, a path
-/// from its crate's root through its declaring module: that module's at
-/// its crate's registry, `iced_widget::__rawr_registry::button::
-/// __rawr_type_id__State` of `iced_widget::button::State`.
+/// The path of the forwarder `forwarder` names for the type at `path`, a
+/// path from its crate's root through its declaring module: that module's
+/// at its crate's registry, `iced_widget::__rawr_registry::button::
+/// __rawr_type_id__State` of `iced_widget::button::State` and
+/// [`super::naming::type_id_of`].
 #[cfg(feature = "rust-import")]
-fn export_path(path: &str) -> Option<String> {
+pub(super) fn forwarder_path(path: &str, forwarder: &dyn Fn(&str) -> String) -> Option<String> {
     let segments = path
         .split("::")
         .filter(|segment| {
@@ -397,6 +398,6 @@ fn export_path(path: &str) -> Option<String> {
         export.push_str(module);
     }
     export.push_str("::");
-    export.push_str(&super::naming::type_id_of(name));
+    export.push_str(&forwarder(name));
     Some(export)
 }

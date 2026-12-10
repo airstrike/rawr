@@ -866,6 +866,16 @@ fn fields(
                 accessor(false),
                 accessor(true),
             );
+            // Its store, which takes the value, as `self.event_status =
+            // Captured` sets it: a call no output borrows from, as a
+            // `&mut` accessor's place is.
+            if sized && !dynamically_sized(&ty) {
+                let _ = writeln!(
+                    written,
+                    "{cfgs}pub fn {}{declared}(this: &'__rawr_this mut {own}, value: {ty}){clause} {{ this.{field_name} = value; }}",
+                    rawr_lower::setter(&format!("{name}__{field_name}")),
+                );
+            }
             continue;
         }
         // A packed struct's `Copy` field is read by value, and has no
