@@ -33,7 +33,8 @@
         {"text":"A crate's `Box<dyn Any>`, such as the state iced_core's `tree::State::Some` holds, reaches code run from source as rawr's own `dyn Any`. That code can match the variant and downcast the value. `downcast_mut` changes the value in the box, and a downcast written without its type takes the type its use gives.","issues":[2761],"refs":[2552]},
         {"text":"Code run from source can build its own module's tuple struct that has a private field, as `Tag(..)` or `Self(..)`. The crate's copy gives such a struct a literal, accessors and an update per field, named by index.","issues":[2767],"refs":[2764]},
         {"text":"`std::any::TypeId` is a value rawr holds, so a crate can take, give and store one, as iced's widget `Tag` does. `TypeId::of::<T>()` gives one id per type for the whole run: the type's real id where the build compiled it, and an id of its own otherwise.","issues":[2769],"refs":[2764]},
-        {"text":"`dyn Any` and `dyn Error` downcasts compare type ids as Rust does, and a `Box<dyn Any>` a crate made reports its own type.","issues":[2769],"refs":[2765]}
+        {"text":"`dyn Any` and `dyn Error` downcasts compare type ids as Rust does, and a `Box<dyn Any>` a crate made reports its own type.","issues":[2769],"refs":[2765]},
+        {"text":"A crate type gets the same `TypeId` whether rawr runs it from source or natively. An instance of a generic crate type, such as iced's `text::State<P>`, gets its real id, and so does a downcast written without its type.","issues":[2771],"refs":[2764]}
       ]
     },
     "releases": [
@@ -6736,8 +6737,9 @@
     {"issue":2768,"title":"Spike: load a compiled piece into a running wasm instance, as subsecond does","state":"open","category":"Platforms"},
     {"issue":2769,"title":"Hold `TypeId` as a value and give each type one id per process (D1191)","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2770,"title":"Grow a piece for a crate member a save runs from source that the running build lacks","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2771,"title":"Give a type the same `TypeId` key and real id from both forms, generic instances included","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2772,"title":"Refill markers from a piece on desktop and check exported ids at admission (D1191.3, D1191.7)","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2771,"title":"Give a type the same `TypeId` key and real id from both forms, generic instances included","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2772,"title":"Refill markers from a piece on desktop and check exported ids at admission (D1191.3, D1191.7)","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2773,"title":"Give a marker, not a piece, to a save's `TypeId::of` at a generic instance the running build lacks","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8525,7 +8527,8 @@
             {"number":2759,"title":"Carry each crate trait's method list and a type's complete trait impls and Deref target into the imported API","state":"closed"},
             {"number":2761,"title":"Match and downcast a crate enum variant whose field is `Box<dyn Any>` from source","state":"closed"},
             {"number":2767,"title":"Build a crate module's own tuple struct with a private field from source","state":"closed"},
-            {"number":2769,"title":"Hold `TypeId` as a value and give each type one id per process (D1191)","state":"closed"}
+            {"number":2769,"title":"Hold `TypeId` as a value and give each type one id per process (D1191)","state":"closed"},
+            {"number":2771,"title":"Give a type the same `TypeId` key and real id from both forms, generic instances included","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8546,8 +8549,8 @@
             {"number":2764,"title":"Build iced_core's `Tag(any::TypeId::of::<T>())` from source when `T` is a type rawr compiled","state":"open"},
             {"number":2765,"title":"Downcast from source a `Box<dyn Any>` whose content native code made","state":"open"},
             {"number":2770,"title":"Grow a piece for a crate member a save runs from source that the running build lacks","state":"open"},
-            {"number":2771,"title":"Give a type the same `TypeId` key and real id from both forms, generic instances included","state":"open"},
-            {"number":2772,"title":"Refill markers from a piece on desktop and check exported ids at admission (D1191.3, D1191.7)","state":"open"}
+            {"number":2772,"title":"Refill markers from a piece on desktop and check exported ids at admission (D1191.3, D1191.7)","state":"open"},
+            {"number":2773,"title":"Give a marker, not a piece, to a save's `TypeId::of` at a generic instance the running build lacks","state":"open"}
           ],
           "milestone": "0.6"
         },

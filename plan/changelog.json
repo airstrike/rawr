@@ -26,7 +26,8 @@
       {"text":"A crate's `Box<dyn Any>`, such as the state iced_core's `tree::State::Some` holds, reaches code run from source as rawr's own `dyn Any`. That code can match the variant and downcast the value. `downcast_mut` changes the value in the box, and a downcast written without its type takes the type its use gives.","issues":[2761],"refs":[2552]},
       {"text":"Code run from source can build its own module's tuple struct that has a private field, as `Tag(..)` or `Self(..)`. The crate's copy gives such a struct a literal, accessors and an update per field, named by index.","issues":[2767],"refs":[2764]},
       {"text":"`std::any::TypeId` is a value rawr holds, so a crate can take, give and store one, as iced's widget `Tag` does. `TypeId::of::<T>()` gives one id per type for the whole run: the type's real id where the build compiled it, and an id of its own otherwise.","issues":[2769],"refs":[2764]},
-      {"text":"`dyn Any` and `dyn Error` downcasts compare type ids as Rust does, and a `Box<dyn Any>` a crate made reports its own type.","issues":[2769],"refs":[2765]}
+      {"text":"`dyn Any` and `dyn Error` downcasts compare type ids as Rust does, and a `Box<dyn Any>` a crate made reports its own type.","issues":[2769],"refs":[2765]},
+      {"text":"A crate type gets the same `TypeId` whether rawr runs it from source or natively. An instance of a generic crate type, such as iced's `text::State<P>`, gets its real id, and so does a downcast written without its type.","issues":[2771],"refs":[2764]}
     ]
   },
   "releases": [
