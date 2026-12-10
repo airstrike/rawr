@@ -189,6 +189,14 @@ pub(in crate::crate_source) fn forwarders(text: &str, tokens: &[(Token<'_>, usiz
         // plan (D1131.3), not forwarded.
         let cfgs = cfgs(text, tokens, item);
         identity(&mut written, &private, text, tokens, item, &cfgs);
+        // A generic struct's private fields, over its parameters, which
+        // the runner binds at each instance a recorded touch names
+        // (`bound::TOUCH`, D1157.2).
+        if let ("struct", Some(name), true) = (item.keyword, item.name, item.generic)
+            && !raw(name)
+        {
+            fields(&mut written, &mut private, text, tokens, item, &cfgs);
+        }
         if item.generic || item.keyword == "fn" && super::returns_opaque(tokens, item) {
             continue;
         }
@@ -295,7 +303,8 @@ fn identity(
     if raw(name) || private.unsettled.contains(name) {
         return;
     }
-    let Some(generics) = Generics::of(text, tokens, item) else {
+    let Some(generics) = Generics::of(text, tokens, item).filter(|generics| !generics.lifetimes)
+    else {
         return;
     };
     let forwarder = rawr_lower::type_id_of(name);
@@ -321,32 +330,36 @@ fn identity(
 /// A type's parameters as a function over it declares them: each with its
 /// bounds and without its default, and its `where` clause's predicates.
 struct Generics<'t> {
-    /// Each parameter as declared, `P: Paragraph` or `const N: usize`.
+    /// Each parameter as declared, `'a`, `P: Paragraph` or `const N:
+    /// usize`.
     declared: Vec<&'t str>,
-    /// Each parameter's name, in order.
+    /// Each parameter's name, in order, a lifetime's with its quote.
     names: Vec<&'t str>,
     /// The `where` clause's predicates, when it has one.
     predicates: Option<&'t str>,
+    /// Whether a parameter is a lifetime, which no `TypeId` names.
+    lifetimes: bool,
 }
 
 impl<'t> Generics<'t> {
-    /// The generics of the struct, enum or union `item` of `text`: `None`
-    /// when it has a lifetime parameter, which no `TypeId` names.
+    /// The generics of the struct, enum or union `item` of `text`.
     fn of(text: &'t str, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> Option<Self> {
         let header = &tokens[item.header.clone()];
         let mut declared = Vec::new();
         let mut names = Vec::new();
+        let mut lifetimes = false;
         let mut after = item.header.start;
         if let Some((Token::Punct(b'<'), _)) = header.first() {
             let close = closing(header, 0, b'<', b'>')?;
             for part in split(header, 1, close) {
-                // A lifetime's quote is no token of its own.
-                if text[..part.start].trim_end().ends_with('\'')
-                    || text[part.clone()].starts_with('\'')
-                {
-                    return None;
-                }
-                let written = without_default(text[part].trim());
+                // A lifetime's quote is no token of its own: the parameter
+                // starts at it.
+                let start = text[..part.start]
+                    .trim_end()
+                    .strip_suffix('\'')
+                    .map_or(part.start, str::len);
+                lifetimes |= text[start..].starts_with('\'');
+                let written = without_default(text[start..part.end].trim());
                 let bare = written.strip_prefix("const ").unwrap_or(written);
                 let end = bare
                     .find(|character: char| character == ':' || character.is_whitespace())
@@ -381,7 +394,35 @@ impl<'t> Generics<'t> {
             declared,
             names,
             predicates,
+            lifetimes,
         })
+    }
+
+    /// The list a function or an impl over the type declares, `<'a, P:
+    /// Paragraph>`, its paths written from the generated child: empty for
+    /// a type with no parameter.
+    fn declared(&self) -> String {
+        if self.declared.is_empty() {
+            return String::new();
+        }
+        format!("<{}>", deeper(&self.declared.join(", ")))
+    }
+
+    /// The type `name` over its own parameters, written from the
+    /// generated child: `super::Shell<'a, Message>`.
+    fn of_type(&self, name: &str) -> String {
+        if self.names.is_empty() {
+            return format!("super::{name}");
+        }
+        format!("super::{name}<{}>", self.names.join(", "))
+    }
+
+    /// The `where` clause a function or an impl over the type writes, a
+    /// space before it: empty for a type with none.
+    fn clause(&self) -> String {
+        self.predicates
+            .map(|predicates| format!(" where {}", deeper(predicates)))
+            .unwrap_or_default()
     }
 }
 
@@ -628,9 +669,11 @@ fn methods(
 }
 
 /// The accessors of the struct `item`'s fields that aren't `pub`, shared
-/// and mutable, and its literal when it has one, of a concrete struct. A
-/// tuple struct's fields are named by index, as `Tag { 0: id }` writes
-/// them. A private struct's take and give its wrapper.
+/// and mutable, and its literal when it has one. A tuple struct's fields
+/// are named by index, as `Tag { 0: id }` writes them. A private struct's
+/// take and give its wrapper. A generic struct's are generic over its
+/// parameters, with their bounds and its `where` clause, as
+/// `impl<'a, Message> super::Shell<'a, Message>` declares them.
 fn fields(
     written: &mut String,
     private: &mut Private<'_>,
@@ -642,9 +685,25 @@ fn fields(
     let Some(name) = item.name else {
         return;
     };
+    if private.unsettled.contains(name) {
+        return;
+    }
+    let Some(generics) = Generics::of(text, tokens, item) else {
+        return;
+    };
     let Some((declared_fields, tuple)) = declared_fields(tokens, item) else {
         return;
     };
+    // The type as the child's code names it, the list its forwarders
+    // declare and their `where` clause: a concrete struct's are its name
+    // and none.
+    let own = if generics.names.is_empty() {
+        name.to_owned()
+    } else {
+        generics.of_type(name)
+    };
+    let declared = generics.declared();
+    let clause = generics.clause();
     // A packed struct's field has no aligned place a borrow can take, as
     // aho-corasick's `#[repr(packed)] struct Transition`: rustc refuses
     // `&self.next` (E0793), and reads a field by copy.
@@ -698,7 +757,7 @@ fn fields(
         };
         // A field's `Self` is the struct, which a forwarder outside its
         // impl names by its name (tracing-core's `AtomicPtr<Self>`).
-        let ty = named_self(&deeper(ty.trim()), name);
+        let ty = named_self(&deeper(ty.trim()), &own);
         if !public {
             if raw(&field_name) {
                 return;
@@ -773,7 +832,11 @@ fn fields(
             .or_default()
             .push_str(&methods);
     } else if !methods.is_empty() {
-        let _ = writeln!(written, "{cfgs}impl super::{name} {{\n{methods}}}");
+        let _ = writeln!(
+            written,
+            "{cfgs}impl{declared} {}{clause} {{\n{methods}}}",
+            generics.of_type(name),
+        );
     }
     let wrap = |built: String| {
         if wrapped {
@@ -791,7 +854,7 @@ fn fields(
         .collect::<Vec<_>>();
     let _ = writeln!(
         written,
-        "{cfgs}pub fn {}({}) -> {name} {{ {} }}",
+        "{cfgs}pub fn {}{declared}({}) -> {own}{clause} {{ {} }}",
         rawr_lower::literal(name, &names),
         parameters.join(", "),
         wrap(format!("super::{name} {{ {} }}", literal.join(", "))),
@@ -802,21 +865,30 @@ fn fields(
     for (field_name, ty, value) in &every {
         let _ = writeln!(
             written,
-            "{cfgs}pub fn {}(mut base: {name}, value: {ty}) -> {name} {{ base{inner}.{field_name} = {value}; base }}",
+            "{cfgs}pub fn {}{declared}(mut base: {own}, value: {ty}) -> {own}{clause} {{ base{inner}.{field_name} = {value}; base }}",
             rawr_lower::updated(name, field_name),
         );
     }
 }
 
 /// The byte ranges of the fields the struct `item` declares, and whether
-/// it is a tuple struct, whose header holds them (`struct Tag(TypeId);`):
-/// `None` for a unit struct, or one with a `where` clause.
+/// it is a tuple struct, whose header holds them (`struct Tag(TypeId);`),
+/// past its generics and before its `where` clause: `None` for a unit
+/// struct.
 fn declared_fields(
     tokens: &[(Token<'_>, usize)],
     item: &ModuleItem<'_>,
 ) -> Option<(Vec<std::ops::Range<usize>>, bool)> {
-    let header = &tokens[item.header.clone()];
-    if header.is_empty() {
+    let whole = &tokens[item.header.clone()];
+    let header = match whole.first() {
+        Some((Token::Punct(b'<'), _)) => &whole[closing(whole, 0, b'<', b'>')? + 1..],
+        _ => whole,
+    };
+    let clause = |rest: &[(Token<'_>, usize)]| {
+        rest.first()
+            .is_none_or(|(token, _)| matches!(token, Token::Ident("where", _)))
+    };
+    if clause(header) {
         if item.header.end >= item.end {
             return None;
         }
@@ -824,9 +896,9 @@ fn declared_fields(
         return (body.first().map(|(token, _)| *token) == Some(Token::Punct(b'{')))
             .then(|| (split(body, 1, body.len() - 1), false));
     }
-    let last = header.len() - 1;
-    (header[0].0 == Token::Punct(b'(') && closing(header, 0, b'(', b')') == Some(last))
-        .then(|| (split(header, 1, last), true))
+    let close = closing(header, 0, b'(', b')')?;
+    (header[0].0 == Token::Punct(b'(') && clause(&header[close + 1..]))
+        .then(|| (split(header, 1, close), true))
 }
 
 /// Whether the type `ty` is unsized: a slice, `str` or a trait object.

@@ -1009,13 +1009,27 @@ pub(crate) fn forwarder_names(text: &str) -> Vec<String> {
             names.push(name.to_owned());
             continue;
         }
-        let owner = tokens[item.header.clone()]
-            .iter()
-            .filter_map(|(token, _)| match token {
-                Token::Ident(name, _) => Some(*name),
-                _ => None,
-            })
-            .next_back();
+        // The type the impl is of, the name after its `super::`, before a
+        // generic struct's arguments: `impl<'a, M> super::Shell<'a, M>`.
+        let header = &tokens[item.header.clone()];
+        let owner = header.windows(4).find_map(|window| match window {
+            [
+                (Token::Ident("super", _), _),
+                (Token::Punct(b':'), _),
+                (Token::Punct(b':'), _),
+                (Token::Ident(name, _), _),
+            ] => Some(*name),
+            _ => None,
+        });
+        let owner = owner.or_else(|| {
+            header
+                .iter()
+                .filter_map(|(token, _)| match token {
+                    Token::Ident(name, _) => Some(*name),
+                    _ => None,
+                })
+                .next_back()
+        });
         let (Some(owner), "impl") = (owner, item.keyword) else {
             continue;
         };
@@ -2017,6 +2031,18 @@ impl Bound<'_> {
         let Some(shape) = Shape::of(self.text, tokens, item) else {
             return;
         };
+        // A touched private field of a generic struct, through its
+        // accessors in the generated child (`forwarded::fields`), a
+        // lifetime parameter at any lifetime.
+        if let (Form::Struct(fields), Some(only)) = (&shape.form, only)
+            && let Some(field) = fields
+                .iter()
+                .find(|field| !field.public && field.name == only)
+            && !refused.contains(&only)
+        {
+            self.accessors(name, &shape, field, arguments);
+            return;
+        }
         if self.text[item.bytes.clone()].contains("non_exhaustive")
             || shape
                 .parameters
@@ -2135,6 +2161,44 @@ impl Bound<'_> {
             }
         }
     }
+
+    /// A call of each accessor of the private `field` of the generic
+    /// struct `name` (`forwarded::fields`), shared and mutable, at
+    /// `arguments`, each of its type parameters with its type, so the
+    /// floor holds them where a body run from source reads or lends the
+    /// field (D1157.2). A lifetime parameter is any lifetime.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    fn accessors(
+        &mut self,
+        name: &str,
+        shape: &Shape,
+        field: &Field,
+        arguments: &[(String, String)],
+    ) {
+        let arguments = shape
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.starts_with('\''))
+            .map(|lifetime| (lifetime.clone(), "'_".to_owned()))
+            .chain(arguments.iter().cloned())
+            .collect::<Vec<_>>();
+        let Some(ty) = instance_of(name, &shape.parameters, &arguments) else {
+            return;
+        };
+        for (mutable, borrow) in [(false, "&"), (true, "&mut ")] {
+            self.key = format!("{name}.{}", field.name);
+            let binding = self.structural_name();
+            let opening = self.opening();
+            let _ = writeln!(
+                self.written,
+                "{opening}fn {binding}(__a0: {borrow}{ty}) {{\n    let _field = __a0.{}();\n}}",
+                crate::crate_source::field(&field.name, mutable),
+            );
+        }
+    }
+
+    #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
+    fn accessors(&mut self, _: &str, _: &Shape, _: &Field, _: &[(String, String)]) {}
 
     /// A call of the generic struct's or enum's export of its real
     /// `TypeId` (`forwarded::identity`) at `arguments`, each of its
@@ -2758,7 +2822,13 @@ impl Shape {
         if let Some((Token::Punct(b'<'), _)) = header.first() {
             let close = closing(header, 0, b'<', b'>')?;
             for part in split(header, 1, close) {
-                let written = text[part].trim();
+                // A lifetime's quote is no token of its own: the parameter
+                // starts at it.
+                let start = text[..part.start]
+                    .trim_end()
+                    .strip_suffix('\'')
+                    .map_or(part.start, str::len);
+                let written = text[start..part.end].trim();
                 let written = written.strip_prefix("const ").unwrap_or(written);
                 let end = written
                     .find(|character: char| {
@@ -3267,6 +3337,62 @@ mod tests {
         let bound = super::functions(text, &[], &|_| true, &Default::default());
         assert!(!bound.contains("current_mut"), "{bound}");
         assert!(bound.contains("layer_mut"), "{bound}");
+    }
+
+    /// A generic struct's private fields have accessors generic over its
+    /// parameters, a lifetime among them, its literal and its updates
+    /// too, as iced_core's `Shell<'a, Message>` has, and the demand names
+    /// each accessor through the type (D1157.2).
+    #[test]
+    fn a_generic_struct_forwards_its_private_fields() {
+        let text = "pub struct Shell<'a, M: Clone = u8> where M: Copy {\n\
+                    bus: &'a mut Vec<M>,\n\
+                    event_status: Status,\n\
+                    pub count: u32,\n}\n";
+        let forwarders = super::forwarders(text, &rawr_resolve::project::polyglot::placed(text));
+        assert!(
+            forwarders.contains(
+                "impl<'a, M: Clone> super::Shell<'a, M> where M: Copy {\n\
+                 pub fn __rawr_field__bus(&self) -> &&'a mut Vec<M> { &self.bus }\n\
+                 pub fn __rawr_field_mut__bus(&mut self) -> &mut &'a mut Vec<M> { &mut self.bus }\n\
+                 pub fn __rawr_field__event_status(&self) -> &Status { &self.event_status }\n"
+            ),
+            "{forwarders}"
+        );
+        assert!(
+            forwarders.contains(
+                "pub fn __rawr_new__Shell__bus__event_status__count<'a, M: Clone>(__a0: &'a mut Vec<M>, \
+                 __a1: Status, __a2: u32) -> super::Shell<'a, M> where M: Copy \
+                 { super::Shell { bus: __a0, event_status: __a1, count: __a2 } }"
+            ),
+            "{forwarders}"
+        );
+        assert!(
+            forwarders.contains(
+                "pub fn __rawr_with__Shell__count<'a, M: Clone>(mut base: super::Shell<'a, M>, \
+                 value: u32) -> super::Shell<'a, M> where M: Copy { base.count = value; base }"
+            ),
+            "{forwarders}"
+        );
+        assert!(super::forwarder_names(text)
+            .contains(&"Shell::__rawr_field_mut__event_status".to_owned()));
+        // The runner binds both accessors at each instance a recorded touch
+        // of the field names, its lifetime at any.
+        let mut instances = super::Instances::new();
+        instances
+            .entry(format!("{}Shell", super::TOUCH))
+            .or_default()
+            .insert(vec![
+                (super::MEMBER.to_owned(), "event_status".to_owned()),
+                ("M".to_owned(), "u16".to_owned()),
+            ]);
+        let bound = super::functions(text, &[], &|_| false, &instances);
+        for expected in [
+            "(__a0: &Shell<'_, u16>) {\n    let _field = __a0.__rawr_field__event_status();\n}",
+            "(__a0: &mut Shell<'_, u16>) {\n    let _field = __a0.__rawr_field_mut__event_status();\n}",
+        ] {
+            assert!(bound.contains(expected), "{bound}");
+        }
     }
 
     /// Each struct and enum, public or private, has a forwarder that gives
