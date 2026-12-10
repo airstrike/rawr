@@ -2,8 +2,9 @@
 /// `__rawr` with a forwarder of its private function, constant, inherent
 /// method and fields, its inline module's child before that module's
 /// brace, a module naming each child's own, and the registry: a public
-/// item, a private type no forwarder takes or gives and a generic
-/// function get none, and an item's `cfg` holds for its forwarder. A
+/// item and a generic function get none, and an item's `cfg` holds for
+/// its forwarder. A tuple struct's private field is named by its index,
+/// and an unsized one has no literal. A
 /// private type a forwarder takes or gives, or a private static's, crosses
 /// as its wrapper, whose methods are the type's; a forwarder that holds it
 /// any other way is left out.
@@ -14,6 +15,7 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
                 /// t\n\
                 pub struct Tinted { inner: u8, pub cache: u32 }\n\
                 struct Cache(u8);\n\
+                pub struct Slice(#[doc = \"s\"] [u8]);\n\
                 fn helper(x: u32) -> u32 { x + 1 }\n\
                 pub fn shown() -> u32 { 1 }\n\
                 fn picked<T>(value: T) -> T { value }\n\
@@ -58,6 +60,10 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
         "pub fn made() -> Counter { Counter(super::made()) }",
         "pub fn __rawr_field__count(&self) -> &u32 { &self.0.count }",
         "pub fn __rawr_new__Counter__count(__a0: u32) -> Counter { Counter(super::Counter { count: __a0 }) }",
+        "pub fn __rawr_new__Cache__0(__a0: u8) -> Cache { Cache(super::Cache { 0: __a0 }) }",
+        "pub fn __rawr_field__0(&self) -> &u8 { &self.0.0 }",
+        "pub fn __rawr_with__Cache__0(mut base: Cache, value: u8) -> Cache { base.0.0 = value; base }",
+        "impl super::Slice {\npub fn __rawr_field__0(&self) -> &[u8] { &self.0 }",
         "pub fn __rawr_with__Counter__count(mut base: Counter, value: u32) -> Counter { base.0.count = value; base }",
         "#[repr(transparent)]\npub struct Counter(super::Counter);",
         "pub fn bump(&self) -> u32 { super::Counter::bump(&self.0) }",
@@ -70,7 +76,7 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
     for absent in [
         "fn shown",
         "fn picked",
-        "Cache",
+        "__rawr_new__Slice",
         "__rawr_field__cache",
         "fn held",
         "mod gone",

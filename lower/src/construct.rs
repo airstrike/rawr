@@ -1797,14 +1797,6 @@ impl<'a> Parser<'a> {
         Ok((record && proof.definition.identity().imported().is_some()).then_some(ty))
     }
 
-    /// A literal of the crate struct at `path` that names a private field,
-    /// which a from-source body writes in the struct's own module: a call
-    /// of its literal forwarder in the canonical copy, whose name spells the
-    /// declared field order (`crate_source::literal`), or with `..base` one
-    /// call of a field's update forwarder per written field
-    /// (`crate_source::updated`). The written fields are evaluated first, in
-    /// written order, then the base, as rustc evaluates them. `None` where
-    /// no forwarder is in scope.
     /// The forwarder of the crate type `owner`'s member `member` that its
     /// crate's visibility keeps from other crates, `Type__member`, when
     /// the module's scope has it: a crate-source module's own call of its
@@ -1819,6 +1811,15 @@ impl<'a> Parser<'a> {
             .then_some(forwarder)
     }
 
+    /// A literal of the crate struct at `path` that names a private field,
+    /// which a from-source body writes in the struct's own module: a call
+    /// of its literal forwarder in the canonical copy, whose name spells the
+    /// declared field order (`crate_source::literal`), or with `..base` one
+    /// call of a field's update forwarder per written field
+    /// (`crate_source::updated`). A tuple struct's, `Tag(id)`, names its
+    /// fields by index. The written fields are evaluated first, in written
+    /// order, then the base, as rustc evaluates them. `None` where no
+    /// forwarder is in scope.
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     fn private_literal(
         &mut self,
@@ -1834,36 +1835,36 @@ impl<'a> Parser<'a> {
             .split("__")
             .map(ImmutableString::from)
             .collect::<Vec<_>>();
-        self.expect(Token::LeftBrace, "'{' after a struct name")?;
         let mut written = Vec::<(ImmutableString, ParsedExpr)>::new();
         let mut base = None;
-        while !matches!(self.peek(), Token::RightBrace) {
-            if matches!(self.peek(), Token::ExclusiveRange) {
-                self.next();
-                base = Some(self.parse_expr()?);
-                break;
+        let end = if matches!(self.peek(), Token::LeftParen) {
+            self.next();
+            while !matches!(self.peek(), Token::RightParen) {
+                if self.element_left_out()? {
+                    continue;
+                }
+                let value = self.parse_expr()?;
+                let field = ImmutableString::from(written.len().to_string());
+                if !order.contains(&field) {
+                    return Err(Error::InvalidConstruction {
+                        owner: path.into(),
+                        reason: format!("this struct has {} field(s)", order.len()).into(),
+                        construction: value.span,
+                    });
+                }
+                written.push((field, value));
+                if matches!(self.peek(), Token::Comma) {
+                    self.next();
+                } else {
+                    break;
+                }
             }
-            let (field, field_span) = self.expect_name("struct field initializer")?;
-            let value = if matches!(self.peek(), Token::Colon) {
-                self.next();
-                self.parse_expr()?
-            } else {
-                self.parse_name_primary(field.clone(), field_span)?
-            };
-            if !order.contains(&field) || written.iter().any(|(name, _)| *name == field) {
-                return Err(Error::InvalidConstruction {
-                    owner: path.into(),
-                    reason: format!("field `{field}` is unknown or initialized more than once")
-                        .into(),
-                    construction: field_span,
-                });
-            }
-            written.push((field, value));
-            if matches!(self.peek(), Token::Comma) {
-                self.next();
-            }
-        }
-        let end = self.expect(Token::RightBrace, "'}' after struct fields")?;
+            self.expect(Token::RightParen, "')' after tuple struct fields")?
+        } else {
+            self.expect(Token::LeftBrace, "'{' after a struct name")?;
+            self.private_record_fields(path, &order, &mut written, &mut base)?;
+            self.expect(Token::RightBrace, "'}' after struct fields")?
+        };
         let whole = span(name_span.start(), end);
         let unbuilt = |reason: String| Error::InvalidConstruction {
             owner: path.into(),
@@ -1918,6 +1919,46 @@ impl<'a> Parser<'a> {
         built.prelude = origin::Fragment::default();
         built.span = whole;
         Ok(Some(built))
+    }
+
+    /// The fields of [`Self::private_literal`]'s braced literal, up to its
+    /// `}`: each written field of `order`, by name, into `written`, and
+    /// its `..base` into `base`.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    fn private_record_fields(
+        &mut self,
+        path: &str,
+        order: &[ImmutableString],
+        written: &mut Vec<(ImmutableString, ParsedExpr)>,
+        base: &mut Option<ParsedExpr>,
+    ) -> Result<(), Error> {
+        while !matches!(self.peek(), Token::RightBrace) {
+            if matches!(self.peek(), Token::ExclusiveRange) {
+                self.next();
+                *base = Some(self.parse_expr()?);
+                break;
+            }
+            let (field, field_span) = self.expect_name("struct field initializer")?;
+            let value = if matches!(self.peek(), Token::Colon) {
+                self.next();
+                self.parse_expr()?
+            } else {
+                self.parse_name_primary(field.clone(), field_span)?
+            };
+            if !order.contains(&field) || written.iter().any(|(name, _)| *name == field) {
+                return Err(Error::InvalidConstruction {
+                    owner: path.into(),
+                    reason: format!("field `{field}` is unknown or initialized more than once")
+                        .into(),
+                    construction: field_span,
+                });
+            }
+            written.push((field, value));
+            if matches!(self.peek(), Token::Comma) {
+                self.next();
+            }
+        }
+        Ok(())
     }
 
     /// The struct expression of the crate's struct `definition` at `path`.

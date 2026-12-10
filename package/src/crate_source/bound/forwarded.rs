@@ -22,7 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use super::{attribute_close, first, ident, public, raw, split, top_colon, Bound, Owner};
+use super::{attribute_close, closing, first, ident, public, raw, split, top_colon, Bound, Owner};
 use rawr_resolve::project::polyglot::{self, ModuleItem, Token};
 
 /// The private types of a module that a forwarder may take or give as
@@ -496,9 +496,10 @@ fn methods(
     }
 }
 
-/// The accessors of the named-field struct `item`'s fields that aren't
-/// `pub`, shared and mutable, and its literal when it has one, of a
-/// concrete struct. A private struct's take and give its wrapper.
+/// The accessors of the struct `item`'s fields that aren't `pub`, shared
+/// and mutable, and its literal when it has one, of a concrete struct. A
+/// tuple struct's fields are named by index, as `Tag { 0: id }` writes
+/// them. A private struct's take and give its wrapper.
 fn fields(
     written: &mut String,
     private: &mut Private<'_>,
@@ -510,13 +511,9 @@ fn fields(
     let Some(name) = item.name else {
         return;
     };
-    if !tokens[item.header.clone()].is_empty() || item.header.end >= item.end {
+    let Some((declared_fields, tuple)) = declared_fields(tokens, item) else {
         return;
-    }
-    let body = &tokens[item.header.end..=item.end];
-    if body.first().map(|(token, _)| *token) != Some(Token::Punct(b'{')) {
-        return;
-    }
+    };
     // A packed struct's field has no aligned place a borrow can take, as
     // aho-corasick's `#[repr(packed)] struct Transition`: rustc refuses
     // `&self.next` (E0793), and reads a field by copy.
@@ -528,11 +525,17 @@ fn fields(
     let mut literal = Vec::new();
     let mut accessors = Vec::new();
     let mut every = Vec::new();
-    for field in split(body, 1, body.len() - 1) {
+    // A struct whose last field is unsized, as bytes' `UninitSlice([u8])`,
+    // has no value a literal builds.
+    let mut sized = true;
+    for field in declared_fields {
+        // Its attributes, the first of which the split leaves its `#` out
+        // of, so a tuple field's own `[T]` is no attribute. A `cfg` among
+        // them would leave the literal unsure: such a struct has no
+        // forwarders.
+        let mut attributed = !tuple || text[..field.start].trim_end().ends_with('#');
         let mut declared = text[field].trim();
-        // Its attributes, which a `cfg` among would leave the literal
-        // unsure: such a struct has no forwarders.
-        while let Some(rest) = declared.strip_prefix('[') {
+        while let Some(rest) = declared.strip_prefix('[').filter(|_| attributed) {
             let Some(close) = rest.find(']') else {
                 return;
             };
@@ -540,26 +543,38 @@ fn fields(
                 return;
             }
             declared = rest[close + 1..].trim_start();
+            if let Some(rest) = declared.strip_prefix('#') {
+                declared = rest.trim_start();
+            } else {
+                attributed = !tuple;
+            }
         }
-        let Some(colon) = top_colon(declared) else {
-            return;
-        };
-        let head = declared[..colon].trim();
-        let Some(field_name) = head.split_whitespace().last() else {
-            return;
+        let (field_name, public, ty) = if tuple {
+            let (public, ty) = visibility(declared);
+            (literal.len().to_string(), public, ty)
+        } else {
+            let Some(colon) = top_colon(declared) else {
+                return;
+            };
+            let head = declared[..colon].trim();
+            let Some(field_name) = head.split_whitespace().last() else {
+                return;
+            };
+            let public = head
+                .strip_prefix("pub")
+                .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+            (field_name.to_owned(), public, &declared[colon + 1..])
         };
         // A field's `Self` is the struct, which a forwarder outside its
         // impl names by its name (tracing-core's `AtomicPtr<Self>`).
-        let ty = named_self(&deeper(declared[colon + 1..].trim()), name);
-        let public = head
-            .strip_prefix("pub")
-            .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+        let ty = named_self(&deeper(ty.trim()), name);
         if !public {
-            if raw(field_name) {
+            if raw(&field_name) {
                 return;
             }
-            accessors.push((field_name, ty.clone()));
+            accessors.push((field_name.clone(), ty.clone()));
         }
+        sized &= !dynamically_sized(&ty);
         let argument = format!("__a{}", literal.len());
         let Some(value) = private.argument(&argument, &ty) else {
             return;
@@ -600,7 +615,7 @@ fn fields(
             let _ = writeln!(
                 methods,
                 "{cfgs}pub fn {}(&self) -> {ty} {{ {value} }}",
-                crate::crate_source::field(field_name, false),
+                crate::crate_source::field(&field_name, false),
             );
             continue;
         }
@@ -616,8 +631,8 @@ fn fields(
             methods,
             "{cfgs}pub fn {}(&self) -> &{ty} {{ {shared} }}\n\
              {cfgs}pub fn {}(&mut self) -> &mut {ty} {{ {mutable} }}",
-            crate::crate_source::field(field_name, false),
-            crate::crate_source::field(field_name, true),
+            crate::crate_source::field(&field_name, false),
+            crate::crate_source::field(&field_name, true),
         );
     }
     if wrapped {
@@ -636,7 +651,13 @@ fn fields(
             built
         }
     };
-    let names = every.iter().map(|(field, ..)| *field).collect::<Vec<_>>();
+    if !sized {
+        return;
+    }
+    let names = every
+        .iter()
+        .map(|(field, ..)| field.as_str())
+        .collect::<Vec<_>>();
     let _ = writeln!(
         written,
         "{cfgs}pub fn {}({}) -> {name} {{ {} }}",
@@ -653,6 +674,71 @@ fn fields(
             "{cfgs}pub fn {}(mut base: {name}, value: {ty}) -> {name} {{ base{inner}.{field_name} = {value}; base }}",
             rawr_lower::updated(name, field_name),
         );
+    }
+}
+
+/// The byte ranges of the fields the struct `item` declares, and whether
+/// it is a tuple struct, whose header holds them (`struct Tag(TypeId);`):
+/// `None` for a unit struct, or one with a `where` clause.
+fn declared_fields(
+    tokens: &[(Token<'_>, usize)],
+    item: &ModuleItem<'_>,
+) -> Option<(Vec<std::ops::Range<usize>>, bool)> {
+    let header = &tokens[item.header.clone()];
+    if header.is_empty() {
+        if item.header.end >= item.end {
+            return None;
+        }
+        let body = &tokens[item.header.end..=item.end];
+        return (body.first().map(|(token, _)| *token) == Some(Token::Punct(b'{')))
+            .then(|| (split(body, 1, body.len() - 1), false));
+    }
+    let last = header.len() - 1;
+    (header[0].0 == Token::Punct(b'(') && closing(header, 0, b'(', b')') == Some(last))
+        .then(|| (split(header, 1, last), true))
+}
+
+/// Whether the type `ty` is unsized: a slice, `str` or a trait object.
+fn dynamically_sized(ty: &str) -> bool {
+    let ty = ty.trim();
+    ty == "str"
+        || ty.starts_with("dyn ")
+        || ty
+            .strip_prefix('[')
+            .and_then(|inner| inner.strip_suffix(']'))
+            .is_some_and(|inner| !top_level_semicolon(inner))
+}
+
+/// Whether `inner`, an array's or a slice's brackets' text, has a `;`
+/// outside its nested brackets, so an array's length.
+fn top_level_semicolon(inner: &str) -> bool {
+    let mut depth = 0_usize;
+    for byte in inner.bytes() {
+        match byte {
+            b'(' | b'[' | b'{' | b'<' => depth += 1,
+            b')' | b']' | b'}' | b'>' => depth = depth.saturating_sub(1),
+            b';' if depth == 0 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether the tuple struct's field `declared` is `pub`, and its type:
+/// `pub(crate) u8` is no `pub` field, as `pub (u8, u8)` is.
+fn visibility(declared: &str) -> (bool, &str) {
+    let Some(rest) = declared.strip_prefix("pub") else {
+        return (false, declared);
+    };
+    let restricted = rest.trim_start().strip_prefix('(').and_then(|scope| {
+        let close = scope.find(')')?;
+        let first = scope[..close].split_whitespace().next()?;
+        matches!(first, "crate" | "self" | "super" | "in").then(|| &scope[close + 1..])
+    });
+    match restricted {
+        Some(ty) => (false, ty),
+        None if rest.starts_with(char::is_whitespace) || rest.starts_with('(') => (true, rest),
+        None => (false, declared),
     }
 }
 
