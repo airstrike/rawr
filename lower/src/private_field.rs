@@ -52,14 +52,10 @@ impl Parser<'_> {
     ) -> Result<Result<ParsedExpr, ParsedExpr>, Error> {
         // A field the shape lists is one place, public or private, which
         // the runner projects through its token (D1193.1), where its
-        // struct's value is lent under its type's one family. A struct that
-        // carries a lifetime is lent under its copy's own family, which the
-        // runner doesn't lend it under yet, so its private fields still go
-        // through their accessors.
-        if let Shape::Struct { fields, places, .. } = definition.shape()
-            && fields
-                .iter()
-                .any(|field| field.name() == member && (field.public() || !places.borrowing))
+        // struct's value is lent under its type's one family: a struct that
+        // carries a lifetime under the one its copy declares (D1193.3).
+        if let Shape::Struct { fields, .. } = definition.shape()
+            && fields.iter().any(|field| field.name() == member)
         {
             return Ok(Err(receiver));
         }

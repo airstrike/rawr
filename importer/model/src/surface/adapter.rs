@@ -64,9 +64,10 @@ pub enum Operation {
         /// moves out of it (E0509).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         drops: bool,
-        /// A private field's struct, by its path from its crate's root
-        /// through its declaring module, whose canonical copy's child mints
-        /// the field's token there (D1193.1, D1194.2): the runner can't
+        /// A private field's struct, by its defining crate's segment and
+        /// its path from that crate's root through its declaring module,
+        /// whose canonical copy's child mints the field's token there
+        /// (D1193.1, D1194.2): the runner can't
         /// name the field, so each operation on it reaches its place
         /// through that token. `None` for a public field, whose token the
         /// runner mints itself.

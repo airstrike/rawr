@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 362;
+const CLASSIFIER_VERSION: u32 = 363;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -10200,20 +10200,29 @@ impl<'graph> Context<'graph> {
             .map_err(|_| Error::Allocation)?;
         let mut constructible = fields.public_complete() && !fields.non_exhaustive();
         let mut unsupported = None;
-        // Where its copy mints its fields' tokens (D1194.2): its def path.
+        // Where its copy mints its fields' tokens (D1194.2): its defining
+        // crate's segment, which the runner depends on that crate by
+        // whatever root re-exports the struct, and its def path there.
         let mut declared = Vec::new();
-        if let Some(path) = self
-            .graph
-            .definition_at(definition)
-            .map(model::Definition::display_path)
-        {
-            self.retain_array::<Box<str>>(path.len())?;
+        if let Some(found) = self.graph.definition_at(definition) {
+            let unit = found.id().unit();
+            let segment = unit.crate_segment();
+            let path = found.display_path().collect::<Vec<_>>();
+            // rustc qualifies the path of a definition another crate's
+            // extraction reached with that crate's name.
+            let path = match path.split_first() {
+                Some((first, rest)) if !rest.is_empty() && *first == unit.crate_name() => rest,
+                _ => &path[..],
+            };
+            self.retain_array::<Box<str>>(path.len() + 1)?;
             declared
-                .try_reserve_exact(path.len())
+                .try_reserve_exact(path.len() + 1)
                 .map_err(|_| Error::Allocation)?;
+            self.retain_str(&segment)?;
+            declared.push(segment.into());
             for segment in path {
                 self.retain_str(segment)?;
-                declared.push(segment.into());
+                declared.push((*segment).into());
             }
         }
         // Every field, private ones too, is the type's shape (D1144.1,
@@ -10224,12 +10233,19 @@ impl<'graph> Context<'graph> {
             .try_reserve_exact(fields.fields().len())
             .map_err(|_| Error::Allocation)?;
         for field in fields.fields() {
-            let converted =
-                match self.convert_field(&substitute_parameters(field.ty(), &substitutions)) {
-                    Ok(ty) => Some(ty),
-                    Err(Failure::Reject(_)) => None,
-                    Err(error) => return Err(error),
-                };
+            let substituted = substitute_parameters(field.ty(), &substitutions);
+            let converted = match self.convert_field(&substituted) {
+                Ok(ty) => Some(ty),
+                Err(Failure::Reject(_)) => None,
+                Err(error) => return Err(error),
+            };
+            let public = matches!(field.visibility(), model::Visibility::Public);
+            // A private reference field is held as its pointer, whose
+            // referent is a place of its own (D1193.4).
+            let held = match &converted {
+                None if !public => self.pointer_field(&substituted)?,
+                held => held.clone(),
+            };
             let text = written(self.graph, generics, field.ty());
             self.retain_str(field.name())?;
             self.retain_str(&text)?;
@@ -10238,11 +10254,11 @@ impl<'graph> Context<'graph> {
                 field.name().into(),
                 field.index(),
                 field.visibility().clone(),
-                converted.clone(),
+                held,
                 text.as_str().into(),
                 field.span().clone(),
             ));
-            if !matches!(field.visibility(), model::Visibility::Public) {
+            if !public {
                 continue;
             }
             // A public field of a type Rawr cannot hold is unavailable by
@@ -13638,6 +13654,33 @@ impl<'graph> Context<'graph> {
             );
         }
         Ok(held)
+    }
+
+    /// A private field's reference to a sized crate value, as iced_core's
+    /// `Shell::bus: &'a mut Bus<Message>`: the pointer, whose referent the
+    /// runtime reaches as a place of its own through the field's token
+    /// (D1193.4). `None` for any other type.
+    fn pointer_field(
+        &self,
+        ty: &model::Type,
+    ) -> Result<Option<representability::convert::Type>, Failure> {
+        let model::Type::Reference {
+            mutability,
+            ty: target,
+            ..
+        } = ty
+        else {
+            return Ok(None);
+        };
+        let target = match self.convert(target) {
+            Ok(target @ representability::convert::Type::Nominal { .. }) => target,
+            Ok(_) | Err(Failure::Reject(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Ok(Some(representability::convert::Type::Borrowed {
+            mutable: matches!(mutability, model::Mutability::Mutable),
+            ty: Box::new(target),
+        }))
     }
 
     /// A field's type as a struct or variant holds it: as `convert`, and an

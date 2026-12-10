@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        550,
+        551,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -4280,21 +4280,18 @@ pub fn store_lent_field<T: 'static, V: 'static>(
 /// The field's place is projected inside `rawr::scope` from a token minted
 /// in the struct's own module (D1163.1, D1194.2), never through a
 /// reference the runner forms. A value native code lent is the field's
-/// parent frame already; an element of a native place, and a value the
-/// arena holds, is lent under its type's one family for the operation,
-/// `mutable` or shared.
+/// parent frame already, lent under its type's one family: `Fixed`, or
+/// for a struct that carries a lifetime the family its copy declares
+/// (D1193.3). An element of a native place, and a value the arena holds,
+/// is lent under that family for the operation, `mutable` or shared.
 #[allow(dead_code)]
-pub fn with_field<T: 'static, F: 'static, R>(
+pub fn with_field<P: __rawr_runtime::scope::Family, F: __rawr_runtime::scope::Family, R>(
     arguments: &mut Arguments<'_, '_, '_>,
-    field: __rawr_runtime::scope::Field<T, F>,
+    field: __rawr_runtime::scope::Member<P, F>,
     mutable: bool,
     body: impl FnOnce(__rawr_runtime::scope::Nonce) -> Result<R, Error>,
 ) -> Result<R, Error> {
-    let projected = move |parent: __rawr_runtime::scope::Nonce| {
-        __rawr_runtime::scope::field(parent, field)
-            .map_err(|error| Error::Lent(field.name(), error))?
-            .ok_or(Error::Lent(field.name(), __rawr_runtime::scope::Error::Expired))
-    };
+    let projected = move |parent: __rawr_runtime::scope::Nonce| project_field(parent, field);
     if let Some(lent) = lent_value(arguments, 0) {
         return body(projected(lent.nonce())?);
     }
@@ -4302,12 +4299,12 @@ pub fn with_field<T: 'static, F: 'static, R>(
         let mut body = Some(body);
         let mut output = None;
         lend(arguments.arena, || {
-            __rawr_runtime::place::reach_as::<T, _>(&place, mutable, |mut receiver| {
+            __rawr_runtime::place::reach_as::<P::Of<'static>, _>(&place, mutable, |mut receiver| {
                 let body = body.take().ok_or_else(|| __rawr_runtime::place::failure("a place is reached once"))?;
                 output = Some(if mutable {
-                    __rawr_runtime::scope::lend::<__rawr_runtime::scope::Fixed<T>, _>(receiver.write()?, |parent| projected(parent).and_then(body))
+                    __rawr_runtime::scope::lend::<P, _>(receiver.write()?, |parent| projected(parent).and_then(body))
                 } else {
-                    __rawr_runtime::scope::lend_ref::<__rawr_runtime::scope::Fixed<T>, _>(receiver.read(), |parent| projected(parent).and_then(body))
+                    __rawr_runtime::scope::lend_ref::<P, _>(receiver.read(), |parent| projected(parent).and_then(body))
                 });
                 Ok(())
             })
@@ -4317,22 +4314,46 @@ pub fn with_field<T: 'static, F: 'static, R>(
     }
     let handle = native_handle(arguments, 0, false)?;
     if mutable {
-        arguments.arena.mutable::<T, _>(handle, |parent| {
-            __rawr_runtime::scope::lend::<__rawr_runtime::scope::Fixed<T>, _>(parent, |parent| projected(parent).and_then(body))
+        arguments.arena.mutable::<P::Of<'static>, _>(handle, |parent| {
+            __rawr_runtime::scope::lend::<P, _>(parent, |parent| projected(parent).and_then(body))
         })?
     } else {
-        arguments.arena.shared::<T, _>(handle, |parent| {
-            __rawr_runtime::scope::lend_ref::<__rawr_runtime::scope::Fixed<T>, _>(parent, |parent| projected(parent).and_then(body))
+        arguments.arena.shared::<P::Of<'static>, _>(handle, |parent| {
+            __rawr_runtime::scope::lend_ref::<P, _>(parent, |parent| projected(parent).and_then(body))
         })?
     }
+}
+
+/// The frame of `field` of the value whose frame is `parent`
+/// (`scope::field`).
+#[allow(dead_code)]
+pub fn project_field<P: __rawr_runtime::scope::Family, F: __rawr_runtime::scope::Family>(
+    parent: __rawr_runtime::scope::Nonce,
+    field: __rawr_runtime::scope::Member<P, F>,
+) -> Result<__rawr_runtime::scope::Nonce, Error> {
+    __rawr_runtime::scope::field(parent, field)
+        .map_err(|error| Error::Lent(field.name(), error))?
+        .ok_or(Error::Lent(field.name(), __rawr_runtime::scope::Error::Expired))
+}
+
+/// The frame of the referent of the pointer `field`, whose own frame is
+/// `pointer` (`scope::deref`): `*self.bus` of iced_core's `Shell::bus: &'a
+/// mut Bus<M>`, reborrowed through the field for each claim, as rustc's
+/// `(*(*self).bus)` (D1193.4).
+#[allow(dead_code)]
+pub fn referent_of<P: __rawr_runtime::scope::Family, Q: __rawr_runtime::scope::Pointer>(
+    field: __rawr_runtime::scope::Member<P, Q>,
+    pointer: __rawr_runtime::scope::Nonce,
+) -> Result<__rawr_runtime::scope::Nonce, Error> {
+    __rawr_runtime::scope::deref::<Q>(pointer).ok_or(Error::Lent(field.name(), __rawr_runtime::scope::Error::Expired))
 }
 
 /// `read` of `field` of the value the first argument holds, borrowed
 /// through the field's own frame (`with_field`).
 #[allow(dead_code)]
-pub fn read_field<T: 'static, F: 'static, R>(
+pub fn read_field<P: __rawr_runtime::scope::Family, F: 'static, R>(
     arguments: &mut Arguments<'_, '_, '_>,
-    field: __rawr_runtime::scope::Field<T, F>,
+    field: __rawr_runtime::scope::Member<P, __rawr_runtime::scope::Fixed<F>>,
     read: impl FnOnce(&F) -> R,
 ) -> Result<R, Error> {
     with_field(arguments, field, false, |nonce| {
@@ -4345,9 +4366,9 @@ pub fn read_field<T: 'static, F: 'static, R>(
 /// the field's own frame (`with_field`), its old value dropped there, as
 /// Rust's assignment drops it.
 #[allow(dead_code)]
-pub fn store_through_field<T: 'static, F: 'static>(
+pub fn store_through_field<P: __rawr_runtime::scope::Family, F: 'static>(
     arguments: &mut Arguments<'_, '_, '_>,
-    field: __rawr_runtime::scope::Field<T, F>,
+    field: __rawr_runtime::scope::Member<P, __rawr_runtime::scope::Fixed<F>>,
     value: F,
 ) -> Result<Dynamic, Error> {
     with_field(arguments, field, true, |nonce| {
@@ -4362,35 +4383,32 @@ pub fn store_through_field<T: 'static, F: 'static>(
 /// method's receiver borrow it: a scope frame that, opened, lends the
 /// field's own frame as `lent` gives it (D1193.1). The field of a value
 /// native code lent has its frame as long as the value's lend lasts; any
-/// other is lent for as long as the scope frame is open.
+/// other is lent for as long as the scope frame is open. `lent` may reach
+/// below the field's frame, to a pointer field's referent (D1193.4).
 #[allow(dead_code)]
-pub fn lend_through_field<T: 'static, F: 'static>(
+pub fn lend_through_field<P: __rawr_runtime::scope::Family, F: __rawr_runtime::scope::Family>(
     arguments: &mut Arguments<'_, '_, '_>,
-    field: __rawr_runtime::scope::Field<T, F>,
+    field: __rawr_runtime::scope::Member<P, F>,
     mutable: bool,
-    lent: fn(__rawr_runtime::scope::Nonce) -> Dynamic,
+    lent: fn(__rawr_runtime::scope::Nonce) -> Result<Dynamic, Error>,
 ) -> Result<Dynamic, Error> {
-    let projected = move |parent: __rawr_runtime::scope::Nonce| {
-        __rawr_runtime::scope::field(parent, field)
-            .map_err(|error| Error::Lent(field.name(), error))?
-            .ok_or(Error::Lent(field.name(), __rawr_runtime::scope::Error::Expired))
-    };
+    let projected = move |parent: __rawr_runtime::scope::Nonce| project_field(parent, field).and_then(lent);
     if let Some(parent) = lent_value(arguments, 0) {
-        let value = lent(projected(parent.nonce())?);
+        let value = projected(parent.nonce())?;
         return Ok(Dynamic::from(__rawr_runtime::scope::Opening::new(field.name(), move |rest| rest(value))));
     }
     let lender = Lender::of(&**arguments.values.first().ok_or(Error::MissingArgument)?)?;
     Ok(Dynamic::from(__rawr_runtime::scope::Opening::new(field.name(), move |rest| {
         if mutable {
-            reach_lender_mut::<T>(&lender, &mut |input| {
-                __rawr_runtime::scope::lend::<__rawr_runtime::scope::Fixed<T>, _>(input, |parent| {
-                    rest(lent(projected(parent).map_err(place_error)?))
+            reach_lender_mut::<P::Of<'static>>(&lender, &mut |input| {
+                __rawr_runtime::scope::lend::<P, _>(input, |parent| {
+                    rest(projected(parent).map_err(place_error)?)
                 })
             })
         } else {
-            reach_lender::<T>(&lender, &mut |input| {
-                __rawr_runtime::scope::lend_ref::<__rawr_runtime::scope::Fixed<T>, _>(input, |parent| {
-                    rest(lent(projected(parent).map_err(place_error)?))
+            reach_lender::<P::Of<'static>>(&lender, &mut |input| {
+                __rawr_runtime::scope::lend_ref::<P, _>(input, |parent| {
+                    rest(projected(parent).map_err(place_error)?)
                 })
             })
         }
@@ -9564,6 +9582,7 @@ fn render_source(
     // Each trait the program names is in scope for every adapter, so a
     // method it provides resolves as it does in the program.
     let _type_paths = TypePaths::install(facade);
+    install_copy_families(plans)?;
     // Every adapter asks the cohort's opaque facts, which read the opaque
     // types installed above; they are found once.
     let _opaques = opaques::index(plans);
@@ -12453,37 +12472,25 @@ fn field_token(path: &str, name: &str) -> String {
 
 /// The token of the private field `name` of the struct a plan names, which
 /// the runner can't name: the one the struct's canonical copy mints in its
-/// own module's child (D1193.1, D1194.2), reached through its crate's
-/// registry from `minted`, the struct's path through its declaring module,
-/// at the plan's instance. `places::__rawr_registry::nested::
-/// __rawr_token__Holder__level()`.
+/// own module's child (D1193.1, D1194.2), reached through its defining
+/// crate's registry from `minted`, that crate's segment and the struct's
+/// path through its declaring module, at the plan's instance. The runner
+/// depends on the crate under its segment (`hidden_segments`), whatever
+/// root re-exports the struct (#2788): `::__rawr_crate_places_0123::
+/// __rawr_registry::nested::__rawr_token__Holder__level()`.
 fn minted_token(plan: &Plan, minted: &[Box<str>], name: &str) -> Result<String, request::Error> {
-    minted_token_at(
-        plan.export().root_alias(),
-        minted,
-        name,
-        plan.structural_instance(),
-    )
+    minted_token_at(minted, name, plan.structural_instance())
 }
 
-/// [`minted_token`] of the crate the runner names `root`, at `instance`.
+/// [`minted_token`] at `instance`.
 fn minted_token_at(
-    root: &str,
     minted: &[Box<str>],
     name: &str,
     instance: &[convert::Type],
 ) -> Result<String, request::Error> {
-    let (owner, modules) = minted
-        .split_last()
-        .ok_or_else(|| request::drift("a private field's struct path"))?;
-    let mut path = format!("{root}::{}", rawr_import_vocabulary::api::ledger::REGISTRY);
-    for module in modules {
-        path.push_str("::");
-        path.push_str(module);
-    }
+    let (registry, owner) = minted_registry(minted)?;
     let field = name.strip_prefix("r#").unwrap_or(name);
-    path.push_str(&format!("::__rawr_token__{owner}__{field}"));
-    let mut token = raw_path(&path);
+    let mut token = raw_path(&format!("{registry}::__rawr_token__{owner}__{field}"));
     if !instance.is_empty() {
         let arguments = instance
             .iter()
@@ -12493,6 +12500,35 @@ fn minted_token_at(
     }
     token.push_str("()");
     Ok(token)
+}
+
+/// The family a struct that carries a lifetime is lent under, which its
+/// canonical copy declares beside it (D1193.3), from `minted`
+/// ([`minted_token`]), without its arguments:
+/// `::__rawr_crate_iced_core_0123::__rawr_registry::shell::__RawrFamily__Shell`.
+fn minted_family(minted: &[Box<str>]) -> Result<String, request::Error> {
+    let (registry, owner) = minted_registry(minted)?;
+    Ok(raw_path(&format!("{registry}::__RawrFamily__{owner}")))
+}
+
+/// The module of the copy's registry that `minted` declares its struct in,
+/// from the defining crate's segment, and the struct's name.
+fn minted_registry(minted: &[Box<str>]) -> Result<(String, &str), request::Error> {
+    let (segment, path) = minted
+        .split_first()
+        .ok_or_else(|| request::drift("a private field's crate"))?;
+    let (owner, modules) = path
+        .split_last()
+        .ok_or_else(|| request::drift("a private field's struct path"))?;
+    let mut registry = format!(
+        "::{segment}::{}",
+        rawr_import_vocabulary::api::ledger::REGISTRY
+    );
+    for module in modules {
+        registry.push_str("::");
+        registry.push_str(module);
+    }
+    Ok((registry, owner))
 }
 
 /// The adapter of a private field `field` of the struct a plan names, read
@@ -12510,7 +12546,21 @@ fn render_minted_read(
     let path = structural_type(plan);
     let token = minted_token(plan, minted, field.name())?;
     let name = field.name();
-    if carries_lifetimes(&path) || !minted_readable(field.ty()) {
+    // A reference field is read as a reborrow of its referent, a place of
+    // its own below the field's, as `self.bus.push(m)` reborrows `*self.bus`
+    // (D1193.4).
+    if let convert::Type::Borrowed { mutable, .. } = field.ty()
+        && let Some(place) = MintedPlace::of(field.ty())
+    {
+        render_fixed_family(0, &place.rust, *mutable, output)?;
+        return writeln!(
+            output,
+            "    with_field(arguments, {token}, {mutable}, |nonce| {{ let nonce = referent_of({token}, nonce)?; Ok({}) }})",
+            lent_field(0, &place.rust, *mutable)
+        )
+        .map_err(request::unwritable);
+    }
+    if !minted_readable(field.ty()) {
         return writeln!(
             output,
             "    let _ = arguments;
@@ -12538,6 +12588,7 @@ fn render_minted_read(
 /// form the runner spells apart from the field's.
 fn minted_readable(ty: &convert::Type) -> bool {
     !may_borrow(ty)
+        && !carries_lifetime(ty)
         && !matches!(
             ty,
             convert::Type::Borrowed { .. }
@@ -12699,16 +12750,18 @@ fn structural_type(plan: &Plan) -> String {
 /// A field has a store when the bridge can take its value without keeping
 /// a borrow of a scope frame's region (`render_store`).
 fn has_store(plan: &Plan) -> bool {
-    let Operation::StructField { field, .. } = plan.operation() else {
+    let Operation::StructField { field, minted, .. } = plan.operation() else {
         return false;
     };
+    // A private field is stored through its token, in a struct that
+    // carries a lifetime too, which native code lends (D1193.1).
     // A type with lifetimes may be in a region. Its family is spelled by
     // its instance, never its bare path, which names no type arguments.
     // A trait object's field, as `Held(&'static dyn Shape)`, is stored as
     // the object `render_owned` makes, whose trait is spelled by the
     // facade's paths only while the source is written.
     let path = rust_path(plan);
-    !carries_lifetimes(&path)
+    (minted.is_some() && !carries_lifetime(field.ty()) || !carries_lifetimes(&path))
         && !may_borrow(field.ty())
         && (matches!(field.ty(), convert::Type::Object(_))
             || render_take(0, 1, field.ty(), &mut Vec::new()).is_ok())
@@ -12774,6 +12827,15 @@ fn render_field_lender_mut(plan: &Plan, output: &mut Vec<u8>) -> Result<(), requ
         adapter_name(plan)
     )
     .map_err(request::unwritable)?;
+    // A private field's place, of any struct, through its token (D1193.1).
+    if let Operation::StructField {
+        minted: Some(minted),
+        ..
+    } = plan.operation()
+        && let Some(place) = MintedPlace::of(field.ty())
+    {
+        return render_minted_lender(plan, field.name(), minted, &place, true, output);
+    }
     if !(lendable(field.ty()) || lendable_sequence(field.ty()))
         || container_family(&path, &path).is_some()
         || carries_lifetimes(&path)
@@ -12786,13 +12848,6 @@ fn render_field_lender_mut(plan: &Plan, output: &mut Vec<u8>) -> Result<(), requ
     }
     let rust =
         concrete_type(field.ty()).ok_or_else(|| request::drift("a lent field's concrete type"))?;
-    if let Operation::StructField {
-        minted: Some(minted),
-        ..
-    } = plan.operation()
-    {
-        return render_minted_lender(plan, field.name(), minted, &rust, true, output);
-    }
     render_fixed_family(0, &rust, true, output)?;
     let lent = format!(
         "{} rest({}))",
@@ -12908,6 +12963,20 @@ fn render_field_lender(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request:
     }
     let path = structural_type(plan);
     let name = lender_name(plan);
+    // A private field's place, of any struct, through its token (D1193.1).
+    if let Operation::StructField {
+        minted: Some(minted),
+        ..
+    } = plan.operation()
+        && let Some(place) = MintedPlace::of(field.ty())
+    {
+        writeln!(
+            output,
+            "fn {name}(arguments: &mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error> {{"
+        )
+        .map_err(request::unwritable)?;
+        return render_minted_lender(plan, field.name(), minted, &place, false, output);
+    }
     if !(lendable(field.ty()) || lendable_sequence(field.ty()))
         || container_family(&path, &path).is_some()
         || carries_lifetimes(&path)
@@ -12929,13 +12998,6 @@ fn render_field_lender(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request:
         "fn {name}(arguments: &mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error> {{"
     )
     .map_err(request::unwritable)?;
-    if let Operation::StructField {
-        minted: Some(minted),
-        ..
-    } = plan.operation()
-    {
-        return render_minted_lender(plan, field.name(), minted, &rust, false, output);
-    }
     let pattern = format!("{path} {{ {}: field_0, .. }}", field.name());
     let token = field_token(&path, field.name());
     render_projection_of(0, &path, &rust, &pattern, Some(&token), output)?;
@@ -12970,27 +13032,69 @@ fn render_field_lender(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request:
     .map_err(request::unwritable)
 }
 
-/// The body of a lender of the private field `name`, of the Rust type
-/// `rust`, after its signature: the field's own frame, projected through
-/// the token its copy mints (D1193.1), lent `mutable` or shared for the
-/// rest of the scope that borrows it, by its type's one family, so a
-/// method of its type takes it as its receiver where it is.
+/// The body of a lender of the private field `name`, at `place`, after
+/// its signature: the field's own frame, projected through the token its
+/// copy mints (D1193.1), or a pointer field's referent below it (D1193.4),
+/// lent `mutable` or shared for the rest of the scope that borrows it, by
+/// its type's one family, so a method of its type takes it as its
+/// receiver where it is.
 fn render_minted_lender(
     plan: &Plan,
     name: &str,
     minted: &[Box<str>],
-    rust: &str,
+    place: &MintedPlace,
     mutable: bool,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let token = minted_token(plan, minted, name)?;
-    render_fixed_family(0, rust, mutable, output)?;
+    let mutable = mutable && place.writes;
+    render_fixed_family(0, &place.rust, mutable, output)?;
+    let reached = if place.pointer {
+        format!("let nonce = referent_of({token}, nonce)?; ")
+    } else {
+        String::new()
+    };
     writeln!(
         output,
-        "    lend_through_field(arguments, {token}, {mutable}, |nonce| {})\n}}\n",
-        lent_field(0, rust, mutable)
+        "    lend_through_field(arguments, {token}, {mutable}, |nonce| {{ {reached}Ok({}) }})\n}}\n",
+        lent_field(0, &place.rust, mutable)
     )
     .map_err(request::unwritable)
+}
+
+/// What a private field's place lends: a crate value held in the field
+/// itself, or the referent of a reference field to one, which is a place
+/// of its own below the field's (D1193.4).
+struct MintedPlace {
+    /// The Rust type of the value lent.
+    rust: String,
+    /// Whether it is a pointer field's referent.
+    pointer: bool,
+    /// Whether the value may be written through the place: not behind `&`.
+    writes: bool,
+}
+
+impl MintedPlace {
+    /// The place of a field of the type `ty`, when it lends one.
+    fn of(ty: &convert::Type) -> Option<Self> {
+        if let convert::Type::Borrowed { mutable, ty } = ty
+            && lendable(ty)
+            && !carries_lifetime(ty)
+        {
+            return Some(Self {
+                rust: concrete_type(ty)?,
+                pointer: true,
+                writes: *mutable,
+            });
+        }
+        (lendable(ty) && !carries_lifetime(ty)).then(|| {
+            Some(Self {
+                rust: concrete_type(ty)?,
+                pointer: false,
+                writes: true,
+            })
+        })?
+    }
 }
 
 /// The field set to the second argument in the value the first argument
@@ -24067,7 +24171,7 @@ fn render_callable_closure(
             let rust = concrete_type(ty).ok_or_else(|| request::drift("closure input type"))?;
             parameters.push(format!("input_{position}: &mut {rust}"));
             lent.push(position.to_string());
-            let lend = LentInput::scoped(position, true, rust, family);
+            let lend = LentInput::scoped(position, true, rust, family).copied(ty);
             values.push(lend.value());
             lends.push(lend);
             continue;
@@ -26987,6 +27091,12 @@ thread_local! {
     static PROXY_CRATE: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
     static FAMILIES: std::cell::RefCell<std::collections::BTreeMap<String, (String, Lifetimes)>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    /// The family each struct that carries a lifetime is lent under, which
+    /// its canonical copy declares beside it, by identity, where a private
+    /// field's token of it names that family (D1193.3): without its
+    /// arguments, which are the struct's type and const ones.
+    static COPY_FAMILIES: std::cell::RefCell<std::collections::BTreeMap<[u8; 32], String>> =
         const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     /// Whether a Rust value being converted lives in a scope frame's
     /// region, the local `region`, when its type carries a lifetime.
@@ -29994,7 +30104,8 @@ fn render_impl_function(
             {
                 let target =
                     concrete_type(ty).ok_or_else(|| drift("a script impl function's input"))?;
-                let lend = LentInput::scoped(position, *borrowed_mutably, target, family);
+                let lend =
+                    LentInput::scoped(position, *borrowed_mutably, target, family).copied(ty);
                 values.push(lend.value());
                 lends.push(lend);
             }
@@ -30399,6 +30510,10 @@ struct LentInput {
     /// The value is `input_{position}` itself, a trait object's pointer,
     /// lent by a borrow of its parameter (`LentInput::object`).
     placed: bool,
+    /// The family its canonical copy declares, which a struct that carries
+    /// a lifetime is lent under where its fields take their tokens
+    /// (`copy_family`, D1193.3).
+    copied: Option<String>,
 }
 
 impl LentInput {
@@ -30415,6 +30530,7 @@ impl LentInput {
             kept: false,
             kept_in: false,
             placed: false,
+            copied: None,
         }
     }
 
@@ -30438,6 +30554,16 @@ impl LentInput {
             kept: false,
             kept_in: false,
             placed: false,
+            copied: None,
+        }
+    }
+
+    /// The value lent under the family its copy declares, where it has one
+    /// (`copy_family`).
+    fn copied(self, ty: &convert::Type) -> Self {
+        Self {
+            copied: copy_family(ty),
+            ..self
         }
     }
 
@@ -30511,6 +30637,7 @@ fn lent_around(lends: &[LentInput], call: String) -> (String, String) {
         family,
         reads,
         placed,
+        copied,
         ..
     } in lends.iter().rev()
     {
@@ -30531,7 +30658,9 @@ fn lent_around(lends: &[LentInput], call: String) -> (String, String) {
         );
         // A type that names no lifetime is lent under its `Fixed` family, so
         // its frame proves its type to a field's projection (D1163.2).
-        let declared = if family.contains('\'') {
+        let declared = if let Some(copied) = copied {
+            format!("type Lend{position} = {copied};")
+        } else if family.contains('\'') {
             format!(
                 "struct Lend{position};
         impl __rawr_runtime::scope::Family for Lend{position} {{
@@ -30579,6 +30708,62 @@ fn lent_mutably(ty: &convert::Type) -> bool {
         && !is_value(ty)
         && !is_duration(ty)
         && !carries_lifetime(ty)
+}
+
+/// Each struct that carries a lifetime and has a private field a plan
+/// reads through its token is lent under the family its copy declares
+/// (`COPY_FAMILIES`), so the token's parent frame is the lend's (D1193.3).
+fn install_copy_families(plans: &[Plan]) -> Result<(), request::Error> {
+    for plan in plans {
+        let Operation::StructField {
+            minted: Some(minted),
+            ..
+        } = plan.operation()
+        else {
+            continue;
+        };
+        let path = unraw_rust_path(plan);
+        if !carries_lifetimes(&rust_path(plan)) {
+            continue;
+        }
+        let Some(identity) =
+            PATH_IDENTITIES.with_borrow(|identities| identities.get(&path).copied())
+        else {
+            continue;
+        };
+        let family = minted_family(minted)?;
+        COPY_FAMILIES.with_borrow_mut(|families| {
+            families.entry(identity).or_insert(family);
+        });
+    }
+    Ok(())
+}
+
+/// The family its copy declares that a value of `ty` is lent under, a
+/// struct that carries a lifetime at type arguments that carry none
+/// (`COPY_FAMILIES`).
+fn copy_family(ty: &convert::Type) -> Option<String> {
+    let convert::Type::Nominal {
+        definition,
+        arguments,
+    } = ty
+    else {
+        return None;
+    };
+    let family =
+        COPY_FAMILIES.with_borrow(|families| families.get(definition.as_bytes()).cloned())?;
+    if arguments.is_empty() {
+        return Some(family);
+    }
+    let arguments = arguments
+        .iter()
+        .map(|argument| {
+            (!carries_lifetime(argument))
+                .then(|| concrete_type(argument))
+                .flatten()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(format!("{family}<{}>", arguments.join(", ")))
 }
 
 /// The scope families the adapters named, as the `rawr_families` module.
@@ -30946,6 +31131,7 @@ impl Drop for TypePaths {
         NOMINAL_FUTURES.with_borrow_mut(std::collections::BTreeMap::clear);
         OPAQUE_CALLABLES.with_borrow_mut(std::collections::BTreeMap::clear);
         SCOPED_TYPES.with_borrow_mut(std::collections::BTreeMap::clear);
+        COPY_FAMILIES.with_borrow_mut(std::collections::BTreeMap::clear);
         SCOPED_PATHS.with_borrow_mut(std::collections::BTreeMap::clear);
         TYPE_TRAITS.with_borrow_mut(std::collections::BTreeMap::clear);
         GIVEN_ARGUMENTS.with_borrow_mut(std::collections::BTreeMap::clear);
@@ -32471,34 +32657,41 @@ mod tests {
     }
 
     /// A private field's token is the one its struct's canonical copy mints
-    /// in the struct's declaring module, reached through the crate's
-    /// registry at the plan's instance, its keyword modules and its raw
-    /// field name spelled as the copy spells them (D1193.1, D1194.2).
+    /// in the struct's declaring module, reached through its defining
+    /// crate's registry by that crate's segment, whatever root re-exports
+    /// it (#2788), at the plan's instance, its keyword modules and its raw
+    /// field name spelled as the copy spells them; a struct that carries a
+    /// lifetime is lent under the family the copy declares beside it
+    /// (D1193.1, D1194.2).
     #[test]
     fn a_private_fields_token_is_its_copys() {
         use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
         let minted = |path: &[&str]| {
-            path.iter()
-                .map(|segment| Box::from(*segment))
+            std::iter::once("__rawr_crate_places__0_1_0_0123")
+                .chain(path.iter().copied())
+                .map(Box::from)
                 .collect::<Vec<Box<str>>>()
         };
         assert_eq!(
-            super::minted_token_at("places", &minted(&["Concrete"]), "status", &[]).unwrap(),
-            "places::__rawr_registry::__rawr_token__Concrete__status()"
+            super::minted_token_at(&minted(&["Concrete"]), "status", &[]).unwrap(),
+            "::__rawr_crate_places__0_1_0_0123::__rawr_registry::__rawr_token__Concrete__status()"
         );
         assert_eq!(
-            super::minted_token_at("places", &minted(&["nested", "Holder"]), "level", &[]).unwrap(),
-            "places::__rawr_registry::nested::__rawr_token__Holder__level()"
+            super::minted_token_at(&minted(&["nested", "Holder"]), "level", &[]).unwrap(),
+            "::__rawr_crate_places__0_1_0_0123::__rawr_registry::nested::__rawr_token__Holder__level()"
         );
         assert_eq!(
             super::minted_token_at(
-                "places",
                 &minted(&["type", "Generic"]),
                 "r#first",
                 &[Type::Builtin(Builtin::U16)]
             )
             .unwrap(),
-            "places::__rawr_registry::r#type::__rawr_token__Generic__first::<u16>()"
+            "::__rawr_crate_places__0_1_0_0123::__rawr_registry::r#type::__rawr_token__Generic__first::<u16>()"
+        );
+        assert_eq!(
+            super::minted_family(&minted(&["shell", "Shell"])).unwrap(),
+            "::__rawr_crate_places__0_1_0_0123::__rawr_registry::shell::__RawrFamily__Shell"
         );
     }
 
