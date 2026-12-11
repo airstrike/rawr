@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        572,
+        573,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -5945,9 +5945,12 @@ pub fn invoke_in_arena(
             .first()
             .and_then(|value| value.read_lock::<NativeHandle>().map(|value| value.clone()))
             .and_then(|handle| arena.witness(handle).cloned());
-        let lent = values
-            .first()
-            .is_some_and(|value| value.is::<__rawr_runtime::scope::Lent>());
+        // A receiver native code lent, or one a scope frame's region holds
+        // (D558 tier 1), has no witness of its own: each access checks its
+        // exact type through its family.
+        let lent = values.first().is_some_and(|value| {
+            value.is::<__rawr_runtime::scope::Lent>() || value.is::<__rawr_runtime::scope::Scoped>()
+        });
         let mut arguments = Arguments { values, arena };
         // A crate's `#[track_caller]` function this calls panics at the
         // program's call, which the adapter's stands for.
