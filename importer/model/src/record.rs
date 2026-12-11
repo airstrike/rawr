@@ -43,9 +43,10 @@ pub const LAYOUT: &str = "RAWR_IMPORT_LAYOUT";
 pub const TOUCH: &str = "+";
 
 /// The variable a unit of the crate at `manifest` tracks in its env
-/// dep-info when [`CALLS`] names it, which the caller sets to `1` beside
-/// [`CALLS`]: the unit's own entry, so naming another crate checks no
-/// other unit again (D1132.3).
+/// dep-info when [`CALLS`] names it, which the caller sets to the
+/// extraction protocol beside [`CALLS`]: the unit's own entry, so naming
+/// another crate checks no other unit again (D1132.3), and a new protocol
+/// checks it again.
 #[must_use]
 pub fn calls_entry(manifest: &Path) -> String {
     use sha2::Digest as _;

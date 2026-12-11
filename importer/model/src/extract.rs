@@ -5,4 +5,4 @@
 /// home that holds its stores (the pipeline's `bindings::format`). The driver's
 /// `PROTOCOL_SCHEMA` (`driver/src/{main, compiler}.rs`) and
 /// the pipeline's `cargo/toolchain.rs`'s `SUPPORTED_PROBE_PROTOCOL` are the same number.
-pub const PROTOCOL: u32 = 128;
+pub const PROTOCOL: u32 = 130;

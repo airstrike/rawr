@@ -1261,11 +1261,14 @@ impl Provenance {
                 OsString::from(rawr_import_model::record::CALLS),
                 OsString::from(joined(&called)),
             ));
-            // Each unit's own entry, which its env dep-info tracks.
+            // Each unit's own entry, which its env dep-info tracks, set to
+            // the record's protocol: a driver that records more, as a
+            // concrete body no other crate reaches (#2810), checks the
+            // unit again where Cargo kept it fresh.
             for root in &called {
                 environment.push((
                     OsString::from(rawr_import_model::record::calls_entry(root)),
-                    OsString::from("1"),
+                    OsString::from(rawr_import_model::extract::PROTOCOL.to_string()),
                 ));
             }
         }

@@ -23,8 +23,10 @@ use crate::crate_source::located;
 /// by the project's rustflags and profile flags (D1153.7). Format 4 keys
 /// it by the target Cargo builds for, never the host, and by its package's
 /// own profile flags, as its package overrides set them. Format 5 holds,
-/// in a cell of calls, each touch of a type's structure (D1157.1).
-pub(crate) const FORMAT: u32 = 5;
+/// in a cell of calls, each touch of a type's structure (D1157.1). Format 8
+/// holds the touches and literal calls of a concrete body no other crate reaches,
+/// which runs from its source (D1197.2, #2810).
+pub(crate) const FORMAT: u32 = 8;
 
 /// The name a cell's file of the package at `package` in `graph` starts
 /// with: its package's name, in the characters a file name keeps.

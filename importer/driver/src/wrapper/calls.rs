@@ -1,4 +1,5 @@
-//! D1131.1's record of each call in a crate's generic bodies, read from
+//! D1131.1's record of each call in a crate's generic bodies, and in its
+//! concrete bodies no other crate reaches (D1197.2), read from
 //! rustc's type check before monomorphization: per call, the callee's
 //! identity, the generic arguments it takes written in the body's own
 //! parameters, and the receiver as adjusted. A crate whose manifest
@@ -65,12 +66,24 @@ pub(super) fn recorded(tcx: TyCtxt<'_>) -> String {
             caller: identity(tcx, def_id),
             rows: &mut rows,
             sites: &mut sites,
+            structural: false,
         };
         // A concrete body's own calls are native code's, but a module run
         // from source runs it too: only its identity sites are recorded.
+        // One no other crate reaches runs from its source where its
+        // crate's body calls it (D1197.2), as iced_core's `Receipt::new`
+        // that `Bus::push` calls, so its touches of structure and the
+        // literals it calls are recorded too: its `Receipt(Rc::new(()))`
+        // needs the literal's row (#2810). Its other calls are made at
+        // fixed types its crate's build compiled, as a generic body's are
+        // not.
         if !tcx.generics_of(def_id).requires_monomorphization(tcx) {
             let args = ty::GenericArgs::identity_for_item(tcx, def_id);
             calls.identities(def_id, args);
+            if !tcx.effective_visibilities(()).is_reachable(owner) {
+                calls.structural = true;
+                calls.visit_body(tcx.hir_body_owned_by(owner));
+            }
             continue;
         }
         calls.visit_body(tcx.hir_body_owned_by(owner));
@@ -127,6 +140,9 @@ struct Calls<'tcx, 'r> {
     caller: String,
     rows: &'r mut BTreeSet<String>,
     sites: &'r mut super::identity::Sites<'tcx>,
+    /// Whether only the body's touches and the literals it calls are
+    /// recorded, as a concrete body's no other crate reaches are.
+    structural: bool,
 }
 
 impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
@@ -165,6 +181,9 @@ impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
                 .map(|def_id| (def_id, self.results.node_args(expr.hir_id), None)),
         };
         self.touched(expr);
+        let call = call.filter(|(callee, ..)| {
+            !self.structural || matches!(self.tcx.def_kind(*callee), DefKind::Ctor(..))
+        });
         if let Some((callee, args, receiver)) = call {
             let arguments = args
                 .iter()

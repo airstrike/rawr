@@ -172,8 +172,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// names a touched type by the path the build binds it at, and binds a
 /// touched public field of a generic struct as one place too (#2789).
 /// Format 71 binds a literal a crate body writes of a concrete struct
-/// with a private field, as iced_core's `Tag(TypeId)` (#2764).
-const FORMAT: u32 = 71;
+/// with a private field, as iced_core's `Tag(TypeId)` (#2764). Format 74
+/// binds what a concrete body no other crate reaches touches, as
+/// iced_core's `Receipt::new` writes `Receipt(Rc::new(()))` (#2810).
+const FORMAT: u32 = 74;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
