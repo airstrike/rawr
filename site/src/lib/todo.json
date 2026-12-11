@@ -54,7 +54,8 @@
         {"text":"A body run from its crate's source reads a private `&str` field, and a private field of a struct that borrows, as `Widget<'_, M>::label`, from the value a scope frame's region holds.","issues":[2817],"refs":[2810]},
         {"text":"A save whose crate code builds a private literal holding an Rc, as iced_core's Receipt(Rc::new(())), no longer stops there: std's Rc, Arc and Weak cross for any value rawr holds by value, and a shared pointer stays one native allocation across every crossing.","issues":[2820],"refs":[2810]},
         {"text":"A save that adds a button in a row to an iced view now reloads in place: rows for a crate type are found by the type's identity whichever re-export reached it, a versioned crate's paths are read from the crate's own root, and TypeId::of::<T>() in a crate's generic function reads T's own id.","issues":[2823],"refs":[2810,2766]},
-        {"text":"A widget run from its crate's source that calls a &self method on a field of a native value, as a button's update calls tree.state.downcast_ref::<State>(), borrows the field where it is, so hovering a button a save added no longer panics.","issues":[2824],"refs":[2810]}
+        {"text":"A widget run from its crate's source that calls a &self method on a field of a native value, as a button's update calls tree.state.downcast_ref::<State>(), borrows the field where it is, so hovering a button a save added no longer panics.","issues":[2824],"refs":[2810]},
+        {"text":"A save that adds a button in a row to an iced view now reloads in place and the button works: a widget run from its crate's source that writes through a reference field, as a button's click pushes its message onto the shell's bus, writes where the reference points, where it crashed the program.","issues":[2825],"refs":[2810,2764]}
       ]
     },
     "releases": [
@@ -6750,7 +6751,7 @@
     {"issue":2761,"title":"Match and downcast a crate enum variant whose field is `Box<dyn Any>` from source","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2762,"title":"Keep a second piece of a crate module from redeclaring a member the first joined","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2763,"title":"Underline the whole field place in a lowering refusal's label","state":"open","category":"Divergences from rustc"},
-    {"issue":2764,"title":"Build iced_core's `Tag(any::TypeId::of::<T>())` from source when `T` is a type rawr compiled","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2764,"title":"Build iced_core's `Tag(any::TypeId::of::<T>())` from source when `T` is a type rawr compiled","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2765,"title":"Downcast from source a `Box<dyn Any>` whose content native code made","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2766,"title":"Downcast in a program's generic function by the type it is called at","state":"open","category":"Divergences from rustc"},
     {"issue":2767,"title":"Build a crate module's own tuple struct with a private field from source","state":"closed","category":"Hot reload of a marked `main` (D555)"},
@@ -6811,7 +6812,8 @@
     {"issue":2822,"title":"A concrete body's recorded calls at a type with a lifetime fail the runner's build (E0521)","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2823,"title":"Rows for a crate type are found by its identity whichever path reached it","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2824,"title":"A from-source method's receiver that is a field of a native value is read by value, not lent","state":"closed","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2825,"title":"Bus::push run from source segfaults pushing into the native Vec<(class, Receipt)> it reaches through Shell's bus field","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2825,"title":"Bus::push run from source segfaults pushing into the native Vec<(class, Receipt)> it reaches through Shell's bus field","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2826,"title":"A reference field inside a referent has no referent of its own","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8599,6 +8601,7 @@
             {"number":2759,"title":"Carry each crate trait's method list and a type's complete trait impls and Deref target into the imported API","state":"closed"},
             {"number":2761,"title":"Match and downcast a crate enum variant whose field is `Box<dyn Any>` from source","state":"closed"},
             {"number":2762,"title":"Keep a second piece of a crate module from redeclaring a member the first joined","state":"closed"},
+            {"number":2764,"title":"Build iced_core's `Tag(any::TypeId::of::<T>())` from source when `T` is a type rawr compiled","state":"closed"},
             {"number":2767,"title":"Build a crate module's own tuple struct with a private field from source","state":"closed"},
             {"number":2769,"title":"Hold `TypeId` as a value and give each type one id per process (D1191)","state":"closed"},
             {"number":2770,"title":"Grow a piece for a crate member a save runs from source that the running build lacks","state":"closed"},
@@ -8621,7 +8624,8 @@
             {"number":2808,"title":"Recorded layouts for structs that carry a lifetime, the runner's class instance, and private literals","state":"closed"},
             {"number":2809,"title":"Keep a dependency's template facts as positions in Cargo's source, never its body text","state":"closed"},
             {"number":2812,"title":"Lend a private reference field's referent as the receiver of a method call on a generic struct","state":"closed"},
-            {"number":2824,"title":"A from-source method's receiver that is a field of a native value is read by value, not lent","state":"closed"}
+            {"number":2824,"title":"A from-source method's receiver that is a field of a native value is read by value, not lent","state":"closed"},
+            {"number":2825,"title":"Bus::push run from source segfaults pushing into the native Vec<(class, Receipt)> it reaches through Shell's bus field","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8638,7 +8642,6 @@
             {"number":2754,"title":"Decide a member miss from the type's inherent names and its in-scope traits","state":"open"},
             {"number":2755,"title":"Keep the carried reprobe across processes","state":"open"},
             {"number":2760,"title":"Prove no impl of a generic crate trait for a type across third crates","state":"open"},
-            {"number":2764,"title":"Build iced_core's `Tag(any::TypeId::of::<T>())` from source when `T` is a type rawr compiled","state":"open"},
             {"number":2765,"title":"Downcast from source a `Box<dyn Any>` whose content native code made","state":"open"},
             {"number":2772,"title":"Refill markers from a piece on desktop and check exported ids at admission (D1191.3, D1191.7)","state":"open"},
             {"number":2773,"title":"Give a marker, not a piece, to a save's `TypeId::of` at a generic instance the running build lacks","state":"open"},
@@ -8669,7 +8672,7 @@
             {"number":2819,"title":"Text::new run from source can't build Text: its private `class: Theme::Class<'a>` field is withheld","state":"open"},
             {"number":2821,"title":"A crate's Weak<T> given back to rawr fails where it runs","state":"open"},
             {"number":2822,"title":"A concrete body's recorded calls at a type with a lifetime fail the runner's build (E0521)","state":"open"},
-            {"number":2825,"title":"Bus::push run from source segfaults pushing into the native Vec<(class, Receipt)> it reaches through Shell's bus field","state":"open"}
+            {"number":2826,"title":"A reference field inside a referent has no referent of its own","state":"open"}
           ],
           "milestone": "0.6"
         },
