@@ -6768,7 +6768,11 @@
     {"issue":2792,"title":"A private field read through its copy forwarder must prove `Copy`","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2793,"title":"A `dyn Stream` coercion's candidates must match the object's `Item`","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2794,"title":"An installed rawr's iced program builds rawr's runtime in the project instead of sharing it","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2795,"title":"Pass the min-heap example: a dependency's unused private code runs interpreted on its native values","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2795,"title":"Pass the min-heap example: a dependency's unused private code runs interpreted on its native values","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2796,"title":"Record rustc's layout of each exposed instance and mint field tokens from it in the runtime (D1197.3-4)","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2797,"title":"Build the floor on rawr's nightly so recorded layouts are the running build's (D1197.6)","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2798,"title":"Run a private body the interpreter can't run when no nameable native caller holds it","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2799,"title":"A private type observed by both native and interpreted code can carry two TypeIds","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8540,7 +8544,7 @@
           "id": "check-after-install-0-5",
           "name": "Check after an install",
           "start": 80,
-          "size": 0.9,
+          "size": 0.8,
           "state": "done",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8574,7 +8578,7 @@
           "id": "check-after-install",
           "name": "Check after an install",
           "start": 80,
-          "size": 0.9,
+          "size": 1,
           "state": "now",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8601,7 +8605,11 @@
             {"number":2792,"title":"A private field read through its copy forwarder must prove `Copy`","state":"open"},
             {"number":2793,"title":"A `dyn Stream` coercion's candidates must match the object's `Item`","state":"open"},
             {"number":2794,"title":"An installed rawr's iced program builds rawr's runtime in the project instead of sharing it","state":"open"},
-            {"number":2795,"title":"Pass the min-heap example: a dependency's unused private code runs interpreted on its native values","state":"open"}
+            {"number":2795,"title":"Pass the min-heap example: a dependency's unused private code runs interpreted on its native values","state":"open"},
+            {"number":2796,"title":"Record rustc's layout of each exposed instance and mint field tokens from it in the runtime (D1197.3-4)","state":"open"},
+            {"number":2797,"title":"Build the floor on rawr's nightly so recorded layouts are the running build's (D1197.6)","state":"open"},
+            {"number":2798,"title":"Run a private body the interpreter can't run when no nameable native caller holds it","state":"open"},
+            {"number":2799,"title":"A private type observed by both native and interpreted code can carry two TypeIds","state":"open"}
           ],
           "milestone": "0.6"
         },
