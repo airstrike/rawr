@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 365;
+const CLASSIFIER_VERSION: u32 = 366;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -13237,8 +13237,21 @@ impl<'graph> Context<'graph> {
                 .definition_index(trait_id)
                 .and_then(|index| self.graph.definition_at(index))?;
             let (methods, higher) = self.object_methods(supertrait, &BTreeMap::new())?;
-            let identity = *self.graph.surface_definition(trait_id).as_bytes();
+            let surface = self.graph.surface_definition(trait_id);
+            let identity = *surface.as_bytes();
             let unit = trait_id.unit();
+            // A crate's supertrait no import exports, as the one in
+            // tracing-core's private module that `field::Value` names, is
+            // one no crate but its own can implement: a program's value
+            // can't become the object (D1197.1).
+            if unit.authority().sysroot().is_none()
+                && !self
+                    .exported()
+                    .values()
+                    .any(|exported| exported.contains(&surface))
+            {
+                return None;
+            }
             let display = supertrait
                 .display_path()
                 .skip_while(|segment| *segment == unit.crate_name());
