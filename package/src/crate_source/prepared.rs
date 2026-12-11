@@ -167,8 +167,9 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// type's id export, with no copy of a crate to reach them (D1197.7).
 /// Format 67 binds a touched private field's read, borrows and store as
 /// one place again, which the runner reaches at the offset rustc recorded
-/// (D1197.3), and 68 a concrete struct's too.
-const FORMAT: u32 = 68;
+/// (D1197.3), and 68 a concrete struct's too. Format 69 binds it at the
+/// class too, whose layout the runner's root records (#2808).
+const FORMAT: u32 = 69;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

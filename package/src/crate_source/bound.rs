@@ -1945,11 +1945,11 @@ impl Bound<'_> {
         if marker.rsplit("::").next() == Some("PhantomData") {
             return;
         }
-        // A place at the runner's class has no record: the runner names
-        // no instance of it whose layout rustc recorded.
-        if arguments.iter().any(|(_, ty)| ty == CLASS) {
-            return;
-        }
+        // A place at the runner's class, as iced_core's `Shell<'_,
+        // __RawrClassed>::bus`, is the row a save finds at the program's
+        // message, which the runner holds as its class: its root binds the
+        // struct there, and rustc's layout of it is recorded (D1193.3).
+        self.classed |= arguments.iter().any(|(_, ty)| ty == CLASS);
         let lifetimes = shape
             .parameters
             .iter()
@@ -3237,8 +3237,8 @@ mod tests {
     /// A touched private field is one place, at each instance a recorded
     /// touch names, of a generic struct or a concrete one: its borrows and
     /// its store, which the runner reaches at the offset rustc recorded
-    /// (D1193.3, D1197.3). None is bound at the class, which has no
-    /// record.
+    /// (D1193.3, D1197.3), the class's too, which the runner's root binds
+    /// and rustc's layout of is recorded at.
     #[test]
     fn a_touched_private_field_binds_its_place() {
         let text = "pub struct MinHeap<T> { data: Vec<T> }\n\
@@ -3273,7 +3273,15 @@ mod tests {
         ] {
             assert!(bound.contains(expected), "{expected}\n{bound}");
         }
-        assert!(!bound.contains(super::CLASS), "{bound}");
+        let classed = format!(
+            "(__a0: &mut MinHeap<{}>) {{\n    let _field = &mut __a0.data;\n}}",
+            super::CLASS
+        );
+        assert!(bound.contains(&classed), "{bound}");
+        assert!(
+            bound.contains(&format!("struct {};", super::CLASS)),
+            "{bound}"
+        );
     }
 
     #[test]
