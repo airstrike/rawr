@@ -64,15 +64,12 @@ pub enum Operation {
         /// moves out of it (E0509).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         drops: bool,
-        /// A private field's struct, by its defining crate's segment and
-        /// its path from that crate's root through its declaring module,
-        /// whose canonical copy's child mints the field's token there
-        /// (D1193.1, D1194.2): the runner can't
-        /// name the field, so each operation on it reaches its place
-        /// through that token. `None` for a public field, whose token the
-        /// runner mints itself.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        minted: Option<Box<[Box<str>]>>,
+        /// The field is private, one its shape places (D1193.1): the
+        /// runner can't name it, and each operation on it fails with an
+        /// error that names it, as no layout record reaches its place yet
+        /// (D1197.3, D1197.7).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        private: bool,
     },
     EnumVariant {
         parameters: Box<[signature::Parameter]>,
@@ -662,19 +659,8 @@ fn operation_bytes(
             let field = plan.field(selector).ok_or(Error::AdapterPlan {
                 reason: "struct selector is absent from its exact plan",
             })?;
-            // A private field's operation names where its token is minted.
-            let minted = match &field {
-                std::borrow::Cow::Borrowed(_) => Some(0),
-                std::borrow::Cow::Owned(_) => plan
-                    .declared()
-                    .iter()
-                    .try_fold(std::mem::size_of_val(plan.declared()), |bytes, segment| {
-                        bytes.checked_add(segment.len())
-                    }),
-            };
             let field = &*field;
             parameter_slice_bytes(plan.parameters())
-                .and_then(|bytes| bytes.checked_add(minted?))
                 .and_then(|bytes| bytes.checked_add(field_dynamic_bytes(field)?))
                 .and_then(|bytes| bytes.checked_add(type_slice_bytes(selected.types())?))
                 .and_then(|bytes| {
@@ -795,15 +781,7 @@ fn clone_operation(
             })?;
             // A field the plan gives owned is a private one its shape
             // places.
-            let minted = match &field {
-                std::borrow::Cow::Borrowed(_) => None,
-                std::borrow::Cow::Owned(_) => Some(
-                    plan.declared()
-                        .iter()
-                        .map(|segment| clone_str(segment))
-                        .collect::<Result<Box<[_]>, _>>()?,
-                ),
-            };
+            let private = matches!(field, std::borrow::Cow::Owned(_));
             let field = clone_field(&field)?;
             let instance = clone_types(selected.types())?;
             let at = parameters_at(plan.parameters(), &instance);
@@ -818,7 +796,7 @@ fn clone_operation(
                 field,
                 instance,
                 drops: plan.drops(),
-                minted,
+                private,
             })
         }
         (representability::Representability::Enum(plan), rawr_identity::Selector::Declaration) => {

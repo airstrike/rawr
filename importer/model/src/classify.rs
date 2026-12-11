@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 364;
+const CLASSIFIER_VERSION: u32 = 365;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -10204,31 +10204,6 @@ impl<'graph> Context<'graph> {
             .map_err(|_| Error::Allocation)?;
         let mut constructible = fields.public_complete() && !fields.non_exhaustive();
         let mut unsupported = None;
-        // Where its copy mints its fields' tokens (D1194.2): its defining
-        // crate's segment, which the runner depends on that crate by
-        // whatever root re-exports the struct, and its def path there.
-        let mut declared = Vec::new();
-        if let Some(found) = self.graph.definition_at(definition) {
-            let unit = found.id().unit();
-            let segment = unit.crate_segment();
-            let path = found.display_path().collect::<Vec<_>>();
-            // rustc qualifies the path of a definition another crate's
-            // extraction reached with that crate's name.
-            let path = match path.split_first() {
-                Some((first, rest)) if !rest.is_empty() && *first == unit.crate_name() => rest,
-                _ => &path[..],
-            };
-            self.retain_array::<Box<str>>(path.len() + 1)?;
-            declared
-                .try_reserve_exact(path.len() + 1)
-                .map_err(|_| Error::Allocation)?;
-            self.retain_str(&segment)?;
-            declared.push(segment.into());
-            for segment in path {
-                self.retain_str(segment)?;
-                declared.push((*segment).into());
-            }
-        }
         // Every field, private ones too, is the type's shape (D1144.1,
         // D1193.2): its places, never an API item (D1144.2).
         let mut shape = Vec::new();
@@ -10348,8 +10323,7 @@ impl<'graph> Context<'graph> {
         .with_unsupported(unsupported)
         .with_layout(fields.layout().cloned())
         .with_drops(self.implements_for_any(definition, "Drop"))
-        .with_shape(shape)
-        .with_declared(declared))
+        .with_shape(shape))
     }
 
     /// An input native code gives a script closure: a value, a copy of
@@ -11460,19 +11434,6 @@ impl<'graph> Context<'graph> {
             });
         }
         if let Some(plan) = self.lasting_value(ty) {
-            return Ok(plan);
-        }
-        // A `&'static T` of a crate value, as a canonical copy's forwarder
-        // of a private static (D1120.3): the place of the `T` it lends,
-        // which the bridge's `&STATIC` reaches by deref coercion, as a
-        // `LazyLock`'s.
-        if let model::Type::Reference {
-            mutability: model::Mutability::Shared,
-            lifetime: model::Lifetime::Static,
-            ty: target,
-        } = ty
-            && let Some(plan) = self.lasting_value(target)
-        {
             return Ok(plan);
         }
         if let model::Type::Reference {

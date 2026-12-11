@@ -48,11 +48,6 @@ pub(crate) const DERIVE_MACRO: &str = "derive-macro";
 /// so this guards the stack against a malformed module graph, never a size.
 const MAX_DEPTH: usize = 256;
 
-/// The module at the root of rawr's canonical copy of a crate that names
-/// the forwarders of its modules' private items (rawr's D1120.3), as
-/// `rawr_import_vocabulary::api::ledger::REGISTRY` names it: the driver builds this file without
-/// the importer's `api`. Only a path demanded below it reaches it.
-const REGISTRY: &str = "__rawr_registry";
 /// A macro's `$crate`: the leading segment of a demanded path that names the
 /// root of the crate the macro is defined in.
 pub(crate) const CRATE_SEGMENT: &str = "__rawr_crate_";
@@ -1641,12 +1636,6 @@ impl<'o, O: Oracle> Engine<'o, O> {
             let Some(export) = &child.export else {
                 continue;
             };
-            // A canonical copy's registry is reached only by a demanded
-            // path: the walk that names what demand extracted passes it,
-            // and the public walk never does.
-            if child.name == REGISTRY && !names_only {
-                continue;
-            }
             if names_only {
                 match &export.target {
                     ChildTarget::Definition {

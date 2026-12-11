@@ -231,17 +231,6 @@ fn the_conformance_fixtures_shape_record_lists_every_field() {
     assert_eq!(held("bus"), Some((false, Family::Mut)));
     assert_eq!(held("status"), Some((true, Family::Fixed)));
     assert!(withheld.contains(&"window".to_owned()), "{withheld:?}");
-    let outcome = crate::p2::outcome(&contract, "places", &["Shell"]);
-    let Representability::Struct(plan) = outcome.representability() else {
-        panic!("`Shell` has a struct plan");
-    };
-    // Its tokens are named through its defining crate's segment (#2788).
-    let declared = plan.declared();
-    assert!(
-        declared[0].starts_with(rawr_import_vocabulary::api::segment::CRATE_SEGMENT),
-        "{declared:?}"
-    );
-    assert_eq!(&*declared[1], "Shell", "{declared:?}");
     let (concrete, withheld) = carried("Concrete");
     let family = |name: &str| {
         concrete

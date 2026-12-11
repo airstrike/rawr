@@ -281,13 +281,6 @@ pub struct Plan {
     /// shape its places project (D1144.1, D1193.2).
     #[serde(default, skip_serializing_if = "crate::written::empty")]
     shape: Vec<Declared>,
-    /// Its defining crate's segment (`Unit::crate_segment`), then the
-    /// struct's path from that crate's root through its declaring module,
-    /// as rustc's def path has it: where its canonical copy's child mints
-    /// its fields' tokens (D1194.2), which the runner reaches through the
-    /// defining crate whatever root re-exports the struct.
-    #[serde(default, skip_serializing_if = "crate::written::empty")]
-    declared: Vec<Box<str>>,
 }
 
 impl Field {
@@ -379,23 +372,7 @@ impl Plan {
             dropped: 0,
             drops: false,
             shape: Vec::new(),
-            declared: Vec::new(),
         }
-    }
-
-    /// The plan, its struct declared at `declared`: its defining crate's
-    /// segment, then its path from that crate's root.
-    pub fn with_declared(mut self, declared: Vec<Box<str>>) -> Self {
-        self.declared = declared;
-        self
-    }
-
-    /// Its defining crate's segment, then the struct's path from that
-    /// crate's root through its declaring module, where its canonical
-    /// copy's child mints its fields' tokens.
-    #[must_use]
-    pub fn declared(&self) -> &[Box<str>] {
-        &self.declared
     }
 
     pub fn with_shape(mut self, shape: Vec<Declared>) -> Self {

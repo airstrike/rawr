@@ -19,7 +19,7 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-pub const SCHEMA: u32 = 104;
+pub const SCHEMA: u32 = 105;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
