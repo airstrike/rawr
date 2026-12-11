@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        568,
+        569,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -29452,18 +29452,28 @@ impl Drop for InRegion {
 }
 
 /// Converts the inputs native code gives a script function or closure,
-/// while it lives.
-struct ScriptInputs(bool);
+/// while it lives. Native code lends them to the function's call, never
+/// into a region the call that passed the function opened, so they convert
+/// out of any region (`InRegion`), as `&Theme` of a style closure does
+/// where the call that takes the closure runs in its caller's region.
+struct ScriptInputs {
+    inputs: bool,
+    region: bool,
+}
 
 impl ScriptInputs {
     fn enter() -> Self {
-        Self(SCRIPT_INPUTS.replace(true))
+        Self {
+            inputs: SCRIPT_INPUTS.replace(true),
+            region: IN_REGION.replace(false),
+        }
     }
 }
 
 impl Drop for ScriptInputs {
     fn drop(&mut self) {
-        SCRIPT_INPUTS.set(self.0);
+        SCRIPT_INPUTS.set(self.inputs);
+        IN_REGION.set(self.region);
     }
 }
 
