@@ -2022,6 +2022,11 @@ impl Bound<'_> {
             }
             return;
         }
+        // A concrete struct's touched public member binds with its every
+        // public member, where the module binds the struct.
+        if only.is_some() && !item.generic {
+            return;
+        }
         // A public member's row at the class is no binding yet.
         if arguments.iter().any(|(_, ty)| ty == CLASS) {
             return;
@@ -3229,6 +3234,48 @@ mod tests {
     /// iced_graphics' `Stack::current_mut` gives `(&mut T, Transformation)`,
     /// binds nothing, and a `&mut self` method that gives `&mut T` binds
     /// (D1156.4).
+    /// A touched private field is one place, at each instance a recorded
+    /// touch names, of a generic struct or a concrete one: its borrows and
+    /// its store, which the runner reaches at the offset rustc recorded
+    /// (D1193.3, D1197.3). None is bound at the class, which has no
+    /// record.
+    #[test]
+    fn a_touched_private_field_binds_its_place() {
+        let text = "pub struct MinHeap<T> { data: Vec<T> }\n\
+                    pub struct Counter { count: u64 }\n";
+        let mut instances = super::Instances::new();
+        for (name, arguments) in [
+            ("MinHeap", vec![("T", "(u64, usize)")]),
+            ("MinHeap", vec![("T", super::CLASS)]),
+            ("Counter", vec![]),
+        ] {
+            let field = if name == "Counter" { "count" } else { "data" };
+            instances
+                .entry(format!("{}{name}", super::TOUCH))
+                .or_default()
+                .insert(
+                    std::iter::once((super::MEMBER.to_owned(), field.to_owned()))
+                        .chain(
+                            arguments
+                                .into_iter()
+                                .map(|(p, t)| (p.to_owned(), t.to_owned())),
+                        )
+                        .collect(),
+                );
+        }
+        let bound = super::functions(text, &[], &|_| false, &instances);
+        for expected in [
+            "(__a0: &MinHeap<(u64, usize)>) {\n    let _field = &__a0.data;\n}",
+            "(__a0: &mut MinHeap<(u64, usize)>) {\n    let _field = &mut __a0.data;\n}",
+            "(__a0: &mut MinHeap<(u64, usize)>, __a1: Vec<(u64, usize)>) {\n    __a0.data = __a1;\n}",
+            "(__a0: &mut Counter) {\n    let _field = &mut __a0.count;\n}",
+            "(__a0: &mut Counter, __a1: u64) {\n    __a0.count = __a1;\n}",
+        ] {
+            assert!(bound.contains(expected), "{expected}\n{bound}");
+        }
+        assert!(!bound.contains(super::CLASS), "{bound}");
+    }
+
     #[test]
     fn a_method_whose_output_holds_a_refused_mut_binds_nothing() {
         let text = "pub struct Stack { layer: u8, scale: f32 }\n\

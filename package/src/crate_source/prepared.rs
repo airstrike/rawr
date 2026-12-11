@@ -167,8 +167,8 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// type's id export, with no copy of a crate to reach them (D1197.7).
 /// Format 67 binds a touched private field's read, borrows and store as
 /// one place again, which the runner reaches at the offset rustc recorded
-/// (D1197.3).
-const FORMAT: u32 = 67;
+/// (D1197.3), and 68 a concrete struct's too.
+const FORMAT: u32 = 68;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -536,7 +536,9 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
             .entry(key.clone())
             .or_default()
             .insert(touched.name.clone());
-        if touched.arguments.is_empty() {
+        // A concrete type's public members bind with its module; a field
+        // touch of one still binds a private field's place (D1197.3).
+        if touched.arguments.is_empty() && touched.kind != "field" {
             continue;
         }
         let Some(arguments) = touched

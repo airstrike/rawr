@@ -1729,9 +1729,10 @@ pub enum Error {
         reference: Span,
     },
     /// A field its crate keeps private, of a value native code holds,
-    /// which a body run from source names: rawr reaches its place only
-    /// through rustc's recorded layout of its struct, which it doesn't
-    /// read yet (D1197.3, D1197.7).
+    /// which a body run from source names and whose type the struct's
+    /// shape withholds: rawr reaches a private field's place only at the
+    /// offset rustc recorded, through an adapter that names its type
+    /// (D1197.3).
     NativePrivateField {
         /// The struct's path.
         owner: ImmutableString,
