@@ -42,7 +42,9 @@
         {"text":"A program whose build holds a crate's canonical copy links rawr's shared runtime, and a field token the copy mints reaches the runtime's scope frames. A project whose own rustflags or profile would split the two builds rawr's runtime in the project instead.","issues":[2783],"refs":[2777]},
         {"text":"A program that names an imported struct's private field gets rustc's E0616. A crate's own code that a save runs from source reads, sets and borrows a private field of a struct without lifetimes through one place path, instead of per-field functions.","issues":[2786],"refs":[2777]},
         {"text":"Code that a save runs from source reaches the private fields of a native struct that holds a borrow, such as iced_core's `Shell`, in place, including a reborrow through a `&mut` field as in `self.bus.push(m)`.","issues":[2787,2788],"refs":[2764]},
-        {"text":"rawr no longer copies a dependency's source. Each crate builds from the source Cargo resolved, unchanged, and nothing is stored under rawr's home for it. A save that reaches a native value's private field now fails at that use with an error naming the field, while rustc's layout records are unbuilt.","issues":[2801],"refs":[2796]}
+        {"text":"rawr no longer copies a dependency's source. Each crate builds from the source Cargo resolved, unchanged, and nothing is stored under rawr's home for it. A save that reaches a native value's private field now fails at that use with an error naming the field, while rustc's layout records are unbuilt.","issues":[2801],"refs":[2796]},
+        {"text":"A runner builds its floor on rawr's nightly whatever toolchain the project names, so the layouts rawr records are the running build's. The program's own check stays on the project's toolchain.","issues":[2797]},
+        {"text":"A dependency's code that a save runs from source reads and sets a private field of a native value at the offset rustc recorded for the running build, with state kept, and nothing of the dependency copied or rebuilt.","issues":[2796],"refs":[2795]}
       ]
     },
     "releases": [
@@ -6770,8 +6772,8 @@
     {"issue":2793,"title":"A `dyn Stream` coercion's candidates must match the object's `Item`","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2794,"title":"An installed rawr's iced program builds rawr's runtime in the project instead of sharing it","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2795,"title":"Pass the min-heap example: a dependency's unused private code runs interpreted on its native values","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2796,"title":"Record rustc's layout of each exposed instance and mint field tokens from it in the runtime (D1197.3-4)","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2797,"title":"Build the floor on rawr's nightly so recorded layouts are the running build's (D1197.6)","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2796,"title":"Record rustc's layout of each exposed instance and mint field tokens from it in the runtime (D1197.3-4)","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2797,"title":"Build the floor on rawr's nightly so recorded layouts are the running build's (D1197.6)","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2798,"title":"Run a private body the interpreter can't run when no nameable native caller holds it","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2799,"title":"A private type observed by both native and interpreted code can carry two TypeIds","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2800,"title":"rawr's home keeps every superseded runtime build and env build directory","state":"open","category":"Health"},
@@ -6779,7 +6781,10 @@
     {"issue":2802,"title":"Name a module's private static as native code's in the error a from-source body gets, not E0425","state":"open","category":"Divergences from rustc"},
     {"issue":2803,"title":"Real TypeIds from code the runner writes for each type a public path names (D1197.5)","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2804,"title":"Reach a crate module no other crate can name from a program module, without a copy","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2805,"title":"package::import::resident's type-piece tests fail on `Boxed::new` (E0423)","state":"open","category":"Health"}
+    {"issue":2805,"title":"package::import::resident's type-piece tests fail on `Boxed::new` (E0423)","state":"open","category":"Health"},
+    {"issue":2806,"title":"Generate a generic native call at the instance later uses fix, not at `_`","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2807,"title":"Reach a native value's private `Vec` field in place, never read and stored back","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2808,"title":"Recorded layouts for structs that carry a lifetime, the runner's class instance, and private literals","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8579,6 +8584,8 @@
             {"number":2787,"title":"Lend a lifetime-carrying struct under its copy's family so its fields take the token path","state":"closed"},
             {"number":2788,"title":"Name a private field's token through its defining crate when another crate re-exports the struct","state":"closed"},
             {"number":2794,"title":"An installed rawr's iced program builds rawr's runtime in the project instead of sharing it","state":"closed"},
+            {"number":2796,"title":"Record rustc's layout of each exposed instance and mint field tokens from it in the runtime (D1197.3-4)","state":"closed"},
+            {"number":2797,"title":"Build the floor on rawr's nightly so recorded layouts are the running build's (D1197.6)","state":"closed"},
             {"number":2801,"title":"Remove the canonical copy of dependency sources and its plumbing (D1197.7)","state":"closed"}
           ],
           "milestone": "0.5"
@@ -8614,14 +8621,15 @@
             {"number":2792,"title":"A private field read through its copy forwarder must prove `Copy`","state":"open"},
             {"number":2793,"title":"A `dyn Stream` coercion's candidates must match the object's `Item`","state":"open"},
             {"number":2795,"title":"Pass the min-heap example: a dependency's unused private code runs interpreted on its native values","state":"open"},
-            {"number":2796,"title":"Record rustc's layout of each exposed instance and mint field tokens from it in the runtime (D1197.3-4)","state":"open"},
-            {"number":2797,"title":"Build the floor on rawr's nightly so recorded layouts are the running build's (D1197.6)","state":"open"},
             {"number":2798,"title":"Run a private body the interpreter can't run when no nameable native caller holds it","state":"open"},
             {"number":2799,"title":"A private type observed by both native and interpreted code can carry two TypeIds","state":"open"},
             {"number":2800,"title":"rawr's home keeps every superseded runtime build and env build directory","state":"open"},
             {"number":2803,"title":"Real TypeIds from code the runner writes for each type a public path names (D1197.5)","state":"open"},
             {"number":2804,"title":"Reach a crate module no other crate can name from a program module, without a copy","state":"open"},
-            {"number":2805,"title":"package::import::resident's type-piece tests fail on `Boxed::new` (E0423)","state":"open"}
+            {"number":2805,"title":"package::import::resident's type-piece tests fail on `Boxed::new` (E0423)","state":"open"},
+            {"number":2806,"title":"Generate a generic native call at the instance later uses fix, not at `_`","state":"open"},
+            {"number":2807,"title":"Reach a native value's private `Vec` field in place, never read and stored back","state":"open"},
+            {"number":2808,"title":"Recorded layouts for structs that carry a lifetime, the runner's class instance, and private literals","state":"open"}
           ],
           "milestone": "0.6"
         },
