@@ -456,7 +456,11 @@ fn authenticate_structural(
             .expect("each structural adapter names installed bindings");
         let (path, kind) = structural_path(facade, row);
         if kind != row.kind() {
-            panic!("each structural adapter's selector is of its kind");
+            panic!(
+                "each structural adapter's selector is of its kind: `{}`'s {:?} row names a {kind:?}",
+                row.owner(),
+                row.kind()
+            );
         }
         let path_bytes = path.display_len().ok_or(Error::Allocation)?;
         allocation.retain_checked(Some(0), Some(path_bytes))?;
@@ -647,9 +651,15 @@ fn structural_path<'facade>(
                                 | host::structural::Kind::LendMut
                         ) {
                             row.kind()
-                        } else if row.instance().is_some() && !definition.parameters().is_empty() {
+                        } else if row.instance().is_some() && !definition.parameters().is_empty()
+                            || !field.public()
+                        {
                             // The authenticated adapter's signature is at
                             // the selected instance, not the type's defaults.
+                            // A private field's adapter reads it at the
+                            // offset rustc recorded, as its row says
+                            // (D1197.3), as `controls::Tag`'s
+                            // `Cow<'static, str>`.
                             match row.kind() {
                                 host::structural::Kind::Field { copy } => {
                                     host::structural::Kind::Field { copy }
