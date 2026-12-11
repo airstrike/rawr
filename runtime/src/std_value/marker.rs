@@ -115,7 +115,7 @@ pub const CAPACITY: usize = ROWS.len() * 16 * 256;
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 /// The next marker's id, `None` once every slot is given.
-pub(super) fn next() -> Option<TypeId> {
+pub(crate) fn next() -> Option<TypeId> {
     let slot = NEXT.fetch_add(1, Ordering::Relaxed);
     let row = ROWS.get(slot >> 12)?.get((slot >> 8) & 15)?;
     Some(row(slot.to_le_bytes()[0]))

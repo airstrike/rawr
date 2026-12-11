@@ -8,7 +8,7 @@ pub mod counted;
 pub mod cow;
 pub mod int;
 pub mod lazy;
-mod marker;
+pub(crate) mod marker;
 pub mod narrow;
 pub mod range;
 pub mod slice;

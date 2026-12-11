@@ -98,9 +98,10 @@ use std::marker::PhantomData;
 use std::ops::DerefMut;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub mod layout;
+
 // The families a value is lent under and the field tokens live in
-// rawr-field, which every canonical copy depends on, so a token a copy
-// mints in a struct's own module is the type `field` takes (D1194.1).
+// rawr-field, a crate with no dependencies, which the runtime re-exports.
 pub use rawr_field::{Boxed, Family, Field, Fixed, Keyed, Member, Mut, Pointer, Ref};
 
 /// The identity of one lend. Never reused, so a stale nonce never names a
