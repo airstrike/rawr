@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        564,
+        565,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -12909,6 +12909,14 @@ impl RecordedField {
                 "__rawr_runtime::scope::Fixed<&'static str>".to_owned(),
                 None,
             ),
+            // A `Cow<'a, str>`, as iced_core's `Text<'a, _>::fragment` a
+            // body of its crate borrows: laid out at `'static` as a `&str`
+            // is, and read as a copy of its text (#2810).
+            convert::Type::Builtin(convert::Builtin::Text) => (
+                "std::borrow::Cow<'static, str>".to_owned(),
+                "__rawr_runtime::scope::Fixed<std::borrow::Cow<'static, str>>".to_owned(),
+                None,
+            ),
             ty if may_borrow(ty)
                 || carries_lifetime(ty)
                 || matches!(
@@ -13209,6 +13217,14 @@ fn recorded_fields(plans: &[Plan]) -> Vec<RecordedField> {
     fields.into_values().collect()
 }
 
+/// Whether a private field of type `ty` is text a read copies out of its
+/// slot: a `&str` or a `Cow<str>`.
+fn recorded_text(ty: &convert::Type) -> bool {
+    matches!(ty, convert::Type::Borrowed { mutable: false, ty }
+        if **ty == convert::Type::Builtin(convert::Builtin::Str))
+        || *ty == convert::Type::Builtin(convert::Builtin::Text)
+}
+
 /// The read of the private field `field` of the struct a plan names,
 /// through its place at the offset rustc recorded (`RecordedField`): a
 /// `Copy` field copied, one rawr holds as its own value cloned, and any
@@ -13225,12 +13241,11 @@ fn render_recorded_read(
     let name = &recorded.name;
     let path = &recorded.owner;
     let _ = plan;
-    // A `&str` slot's text is copied out inside the frame, so no
-    // reference outlives it.
-    let text = matches!(field.ty(), convert::Type::Borrowed { mutable: false, ty }
-        if **ty == convert::Type::Builtin(convert::Builtin::Str));
+    // A `&str` or `Cow<str>` slot's text is copied out inside the frame,
+    // so no reference outlives it.
+    let text = recorded_text(field.ty());
     let (reader, rest) = if text {
-        ("|field| String::from(*field)", String::new())
+        ("|field| String::from(&**field)", String::new())
     } else if copy_field(field.ty()) {
         ("|field| *field", String::new())
     } else if plain_value(field.ty()) {
@@ -13756,6 +13771,13 @@ fn render_field_lender(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request:
             }
             if placed_sequence(field.ty()) {
                 return render_recorded_place(&recorded, field.ty(), false, output);
+            }
+            // A text field is lent shared as the copy of its text a read
+            // gives, as `&self.fragment` that iced_core's `text::layout`
+            // takes as a `&str` (#2810).
+            if recorded_text(field.ty()) {
+                return writeln!(output, "    {}(arguments)\n}}\n", adapter_name(plan))
+                    .map_err(request::unwritable);
             }
         }
         render_private_field(plan, field.name(), output)?;
