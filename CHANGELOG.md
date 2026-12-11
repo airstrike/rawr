@@ -40,6 +40,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A dependency's code that a save runs from source reads and sets a private field of a native value at the offset rustc recorded for the running build, with state kept, and nothing of the dependency copied or rebuilt. (#2796; part of #2795)
 - A native call whose type only later uses fix, such as `MinHeap::new()` at `(u64, usize)`, builds: the runner writes tuple type arguments in full. (#2806)
 - A save that runs a dependency's private code on its native values works in place: a private `Vec` field is reached where native code holds it, with no copy, and the dependency's private methods run from its source. (#2807, #2791; part of #2795)
+- rawr keeps no copy of a dependency's source text: its kept template facts hold positions in the file Cargo resolved, checked by that file's digest. (#2809; part of #2795)
 
 ## 0.5.26 (2026-12-08)
 
