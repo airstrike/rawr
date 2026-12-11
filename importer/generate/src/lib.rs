@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        560,
+        561,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -12636,6 +12636,18 @@ impl RecordedField {
                     }),
                 )
             }
+            // A `&str`, as `label: &'a str` of a widget a body of its
+            // crate reads: the slot is laid out at `'static`, as its
+            // struct's family is (`Of<'static>`), and a read copies its
+            // text out where the frame holds it (`render_recorded_read`).
+            convert::Type::Borrowed {
+                mutable: false,
+                ty: inner,
+            } if **inner == convert::Type::Builtin(convert::Builtin::Str) => (
+                "&'static str".to_owned(),
+                "__rawr_runtime::scope::Fixed<&'static str>".to_owned(),
+                None,
+            ),
             ty if may_borrow(ty)
                 || carries_lifetime(ty)
                 || matches!(
@@ -12951,6 +12963,18 @@ fn render_recorded_read(
     let token = recorded.token();
     let name = &recorded.name;
     let path = &recorded.owner;
+    // A `&str` slot's text is copied out inside the frame, so no
+    // reference outlives it.
+    if matches!(field.ty(), convert::Type::Borrowed { mutable: false, ty }
+        if **ty == convert::Type::Builtin(convert::Builtin::Str))
+    {
+        return writeln!(
+            output,
+            "    let output = read_field(arguments, {token}, |field| String::from(*field))?;
+    Ok(Dynamic::from(output))"
+        )
+        .map_err(request::unwritable);
+    }
     let read = if copy_field(field.ty()) {
         format!("read_field(arguments, {token}, |field| *field)?")
     } else if plain_value(field.ty()) {
@@ -13542,8 +13566,9 @@ fn render_store(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request::Error>
     if *private {
         // A reference field's slot is set only where the runtime proves
         // the stored reference lives as long (D1193.4).
-        let Some(recorded) = RecordedField::of(plan).filter(|recorded| recorded.referent.is_none())
-        else {
+        let Some(recorded) = RecordedField::of(plan).filter(|recorded| {
+            recorded.referent.is_none() && !matches!(field.ty(), convert::Type::Borrowed { .. })
+        }) else {
             render_private_field(plan, name, output)?;
             return writeln!(output, "}}\n").map_err(request::unwritable);
         };
