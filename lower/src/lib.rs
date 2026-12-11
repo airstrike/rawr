@@ -101,6 +101,8 @@ mod location;
 mod loops;
 mod lvalue;
 #[cfg(feature = "rust-import")]
+mod member_lookup;
+#[cfg(feature = "rust-import")]
 mod memo;
 mod method_path;
 mod models;

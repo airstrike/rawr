@@ -1463,6 +1463,26 @@ impl Builder {
         self
     }
 
+    /// The imported type this facade declares at `path`, with the traits
+    /// its own crate implements for it, read whole, as tests declare them.
+    #[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
+    pub fn implemented(
+        &mut self,
+        path: &str,
+        implemented: host::type_def::implemented::Implemented,
+    ) -> &mut Self {
+        let suffix = format!("::{path}");
+        let index = self
+            .types
+            .iter()
+            .position(|definition| definition.path().to_string().ends_with(&suffix))
+            .expect("the type is declared");
+        let definition = self.types.remove(index);
+        self.types
+            .insert(index, definition.with_implemented(Some(implemented)));
+        self
+    }
+
     /// An imported type with no layout, as tests declare one.
     #[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
     pub fn imported_type(

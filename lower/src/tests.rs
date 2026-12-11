@@ -715,6 +715,142 @@ fn a_trait_method_is_never_an_unread_inherent_ones() {
     }
 }
 
+/// A method a crate type misses is looked up as rustc does (D1190): a
+/// name a trait in scope declares, or one a fact the lookup lacks may
+/// give, is the miss the check demands; a name no trait in scope declares,
+/// of a type that doesn't deref, is E0599, which demands nothing.
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_crate_types_missed_method_is_looked_up_as_rustc_does() {
+    use host::type_def::implemented::{Deref, Implemented};
+    /// The trait `imported::Named` the program imports, if any.
+    enum Named<'a> {
+        None,
+        /// A module of the facade with no header, as a trait whose header
+        /// wasn't read.
+        Unheaded,
+        /// A header, and its functions when they are read whole.
+        Headed(Option<&'a [&'a str]>),
+    }
+    /// The lookup's outcome: `true` for E0599, `false` for the miss.
+    fn absent(deref: Option<Deref>, named: Named<'_>) -> bool {
+        let mut builder = facade::Builder::new("imported", facade::Abi::new(1).unwrap()).unwrap();
+        let mut allocation = host::TestImportAllocation::default();
+        let pair = host::type_def::import::Identity::new([0x31; 32]);
+        builder
+            .imported_type(
+                "Pair",
+                pair,
+                &[],
+                Box::default(),
+                Box::default(),
+                host::type_def::Shape::Struct {
+                    form: host::type_def::Form::Record,
+                    constructor: Some(rawr_identity::Selector::Unavailable),
+                    fields: Box::from([host::type_def::Field::new(
+                        "left".into(),
+                        type_ref::Type::builtin(type_ref::Builtin::I64),
+                        rawr_identity::Selector::Unavailable,
+                    )]),
+                    constructible: true,
+                    unsupported: None,
+                    layout: None,
+                    places: Default::default(),
+                }
+                .into(),
+                &mut allocation,
+            )
+            .unwrap();
+        if let Some(deref) = deref {
+            builder.implemented("Pair", Implemented::new(&[], deref));
+        }
+        if !matches!(named, Named::None) {
+            builder.imported_module("Named", &mut allocation).unwrap();
+        }
+        if let Named::Headed(methods) = named {
+            let methods = methods.map(|names| {
+                names
+                    .iter()
+                    .map(|name| Box::<str>::from(*name))
+                    .collect::<Vec<_>>()
+            });
+            builder
+                .trait_header(
+                    "Named",
+                    [0x52; 32],
+                    Box::default(),
+                    Box::default(),
+                    None,
+                    None,
+                    Box::default(),
+                    Box::default(),
+                )
+                .unwrap()
+                .trait_methods(methods.as_deref());
+        }
+        // Only an imported facade keeps its trait headers.
+        let (facade, _) = builder
+            .finish_imported(Box::default(), &mut allocation)
+            .unwrap();
+        let mut engine = Engine::new();
+        engine
+            .register_host_facade(facade)
+            .expect("the facade installs");
+        let used = if !matches!(named, Named::None) {
+            "use imported::Named; "
+        } else {
+            ""
+        };
+        let program = imported_program(
+            &engine,
+            &format!("use imported::Pair; {used}let pair = Pair {{ left: 1 }}; pair.missing()"),
+        );
+        let error = symbolic_imported(&engine, program)
+            .map(|_| ())
+            .expect_err("the facade holds no `missing`")
+            .into_error();
+        let rawr_resolve::compile::Kind::Resolution(resolution) = error.kind() else {
+            panic!("the miss or E0599: {error}");
+        };
+        // The miss goes to a proof first, which reports it as it is.
+        let resolution = match resolution {
+            rawr_resolve::Error::ImportedApplicationRequired {
+                miss: Some(miss), ..
+            } => &**miss,
+            resolution => resolution,
+        };
+        match resolution {
+            rawr_resolve::Error::UnknownMember { owner, member, .. } => {
+                assert_eq!((&**owner, &**member), ("imported::Pair", "missing"));
+                false
+            }
+            rawr_resolve::Error::InvalidHostOperation { reason, .. }
+                if reason.contains("E0599") =>
+            {
+                true
+            }
+            _ => panic!("the miss or E0599: {error}"),
+        }
+    }
+    // No trait in scope, and a type that doesn't deref.
+    assert!(absent(Some(Deref::Absent), Named::None));
+    // A trait in scope whose functions don't name it.
+    assert!(absent(Some(Deref::Absent), Named::Headed(Some(&["other"]))));
+    // A trait in scope that declares it.
+    assert!(!absent(
+        Some(Deref::Absent),
+        Named::Headed(Some(&["missing"]))
+    ));
+    // A trait in scope whose functions were never read whole.
+    assert!(!absent(Some(Deref::Absent), Named::Headed(None)));
+    // A trait in scope whose header was never read.
+    assert!(!absent(Some(Deref::Absent), Named::Unheaded));
+    // A type that derefs to a target the lookup can't read (#762).
+    assert!(!absent(Some(Deref::Shared), Named::None));
+    // A type whose own crate's impls weren't read whole.
+    assert!(!absent(None, Named::None));
+}
+
 /// A crate trait's associated type of a builtin type, written `<f64 as
 /// Num>::Err`, is what the crate's impl header for `f64` gives (D1128.2).
 /// With no impl header for `f64`, the declared output is the projection,

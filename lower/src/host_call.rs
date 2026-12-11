@@ -1448,6 +1448,25 @@ impl<'a> Parser<'a> {
                 && (self.pending_arguments.is_some()
                     || matches!(self.peek(), Token::LeftParen | Token::Unit))
             {
+                // A name no inherent item, trait in scope or `Deref` step
+                // can give is rustc's E0599 in the check, which asks the
+                // crates for nothing (D1190).
+                if self.imported.is_some()
+                    && !self.models.crate_source()
+                    && self.member_lookup(&definition, &member, member_span)
+                        == super::member_lookup::Lookup::Absent
+                {
+                    return Err(Error::InvalidHostOperation {
+                        item: path.into(),
+                        reason: format!(
+                            "no method named `{member}` found for `{}` in the current scope \
+                             (E0599)",
+                            definition.path()
+                        )
+                        .into(),
+                        operation: member_span,
+                    });
+                }
                 let start = receiver.span.start();
                 return self.recover_miss(start, |parser| {
                     parser.parse_applied_method(
