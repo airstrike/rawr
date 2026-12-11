@@ -110,8 +110,7 @@ impl Declared {
         ))
     }
 
-    /// The family the field's place is lent under, as its canonical copy
-    /// mints its token (D1193.4, D1194.2).
+    /// The family the field's place is lent under (D1193.4).
     #[must_use]
     pub fn family(&self) -> Family {
         Family::of_written(&self.written)

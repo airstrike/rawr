@@ -905,11 +905,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         // A type of the module the running build doesn't hold is the
         // program's once the compile's load opened it, as a first use found
         // from its signatures opens it (`first_used_types`, D1187.5).
-        let held = Held::new(program_module.path(), self.registry).with_forwarders(
-            program_module.path(),
-            &item.canonical.module,
-            self.registry,
-        );
+        let held = Held::new(program_module.path(), self.registry);
         let needs = |name: &str, kind: Sibling| {
             let at = program_module.item(name);
             match kind {
@@ -1018,9 +1014,6 @@ impl rawr_lower::Sourcing for Boundary<'_> {
 /// path it holds it at.
 struct Held {
     module: bool,
-    /// The program's path to the module's forwarders in its crate's
-    /// canonical copy (`bound::forwarded`), where the build holds them.
-    forwarders: Option<Vec<ImmutableString>>,
     types: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
 }
 
@@ -1038,63 +1031,8 @@ impl Held {
                 registry.entry(&path),
                 Some(rawr_runtime::host::Entry::Module | rawr_runtime::host::Entry::ModuleItem(_))
             ),
-            forwarders: None,
             types: std::cell::RefCell::default(),
         }
-    }
-
-    /// What the build holds, with the forwarders of the crate module
-    /// whose program path is `program` and whose path in its crate is
-    /// `module`, where `registry` holds them: its crate's root as the
-    /// program names it, the copy's registry, then
-    /// the module's path, as iced_core's `shell` has
-    /// `__rawr_source_iced_core::__rawr_registry::shell`. A piece's bodies
-    /// reach the module's private items through them as the module's own
-    /// form does (`generic::text`), as `Bus::push` calls the private
-    /// `Receipt::tracking` (D1120.3, #2791).
-    fn with_forwarders(
-        mut self,
-        program: &[ImmutableString],
-        module: &[String],
-        registry: &rawr_runtime::host::Registry,
-    ) -> Self {
-        let Some(root) = program.len().checked_sub(module.len()) else {
-            return self;
-        };
-        if program[root..]
-            .iter()
-            .map(ImmutableString::as_str)
-            .ne(module.iter().map(String::as_str))
-        {
-            return self;
-        }
-        let forwarders = program[..root]
-            .iter()
-            .cloned()
-            .chain([ImmutableString::from(rawr_runtime::naming::REGISTRY)])
-            .chain(
-                module
-                    .iter()
-                    .map(|segment| ImmutableString::from(segment.as_str())),
-            )
-            .collect::<Vec<_>>();
-        let spelled = forwarders
-            .iter()
-            .map(ImmutableString::as_str)
-            .collect::<Vec<_>>()
-            .join("::");
-        let module_held = |path: &str| {
-            matches!(
-                registry.entry(path),
-                Some(rawr_runtime::host::Entry::Module | rawr_runtime::host::Entry::ModuleItem(_))
-            )
-        };
-        // A module the build doesn't hold takes its public items through
-        // the copy's too (`naming::ITEMS`), as its own form does.
-        let held = module_held(&spelled)
-            && (self.module || module_held(&format!("{spelled}::{}", rawr_runtime::naming::ITEMS)));
-        self.forwarders = held.then_some(forwarders);
-        self
     }
 
     /// Whether the build holds the type `name` of the module, by `held`:
@@ -1122,7 +1060,6 @@ impl Held {
         let mut piece = super::generic::text(
             text,
             self.module.then_some(module),
-            self.forwarders.as_deref(),
             super::generic::Bindings::Left,
             &[],
             &|asked| matches!(asked, super::generic::Asked::Item(item) if declares.contains(item)),

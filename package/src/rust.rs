@@ -397,8 +397,8 @@ impl Graph {
                 None => Level::Selected,
             };
             for path in seed::paths(source.text()) {
-                // A crate module's appended globs would demand every item
-                // of its module, registry child and public items. What it
+                // A crate module's appended glob would demand every public
+                // item of its module. What it
                 // names below them is demanded instead, below.
                 if opened.is_some() && path.last().is_some_and(|last| last == "*") {
                     continue;
@@ -437,12 +437,7 @@ impl Graph {
                     }
                     _ => path.iter().map(String::as_str).collect::<Vec<_>>(),
                 };
-                // A canonical copy's registry is only a crate-source
-                // module's to name (D1120.3): a program's path to it is
-                // never demanded, and misses as rustc's does.
-                let registry =
-                    opened.is_none() && segments.get(1) == Some(&rawr_runtime::naming::REGISTRY);
-                if declared(&segments) && !registry {
+                if declared(&segments) {
                     paths.push(Demanded::new(segments.join("::"), level));
                 }
             }

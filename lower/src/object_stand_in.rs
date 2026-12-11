@@ -237,7 +237,7 @@ impl Parser<'_> {
             })
             .collect::<Option<Vec<_>>>()?;
         // A trait is its identity, whichever path spells it: the program's
-        // `events::framed::Meta` or its canonical copy's.
+        // `events::framed::Meta` or a hidden dependency's.
         bounds.iter().find_map(|(relation, identity, trait_name)| {
             let supertraits = rawr_runtime::host::path::Path::parse(trait_name)
                 .ok()

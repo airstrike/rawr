@@ -1687,7 +1687,7 @@ mod tests {
     fn method_names_are_demanded_under_the_programs_spelling_alone() {
         assert!(super::programs_spelling("iced::Application"));
         assert!(!super::programs_spelling(
-            "__rawr_source_iced_core::__rawr_registry::angle::__rawr_items::Application"
+            "__rawr_source_iced_core::angle::Application"
         ));
         assert!(!super::programs_spelling(
             "iced::__rawr_crate_iced_core_83b4d3c3e0fc96fe::Application"

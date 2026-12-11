@@ -4346,10 +4346,8 @@ impl<'a> Resolver<'a> {
     /// The path a glob of `segments` binds `name` at in `context`. In a
     /// program module of a crate module that declares a module `name`, the
     /// name is that child, as its `mod` shadows the glob in the crate: the
-    /// child's route (`crate_source_child`), never the module of its
-    /// forwarders the registry's glob binds by its name, whose path no
-    /// facade knows, as iced's `application` beside `run`'s `impl
-    /// application::UpdateFn<..>`.
+    /// child's route (`crate_source_child`), as iced's `application`
+    /// beside `run`'s `impl application::UpdateFn<..>`.
     fn crate_source_globbed(
         &self,
         context: &Context,

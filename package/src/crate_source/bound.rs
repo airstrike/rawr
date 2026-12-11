@@ -13,12 +13,7 @@ use rawr_resolve::project::polyglot::{self, ModuleItem, Token};
 use rawr_runtime::naming::BINDING;
 use rawr_runtime::ImmutableString;
 
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-mod forwarded;
 mod projected;
-
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(super) use forwarded::forwarders;
 
 /// What starts the key of a trait object's plan (`reach::fixed::DYN`).
 const DYN: &str = "dyn#";
@@ -43,10 +38,6 @@ pub(crate) const MEMBER: &str = ".member";
 /// declare, which the runner holds as its class, as every program type
 /// that crosses as it (D1159.3).
 pub(crate) const CLASS: &str = "__RawrClassed";
-
-/// The function a private field's copy's binding passes the copy to, which
-/// takes only a `Copy` value: the check proves the field `Copy` there.
-const COPIED: &str = "__rawr_copied";
 
 /// What starts the key of a generic struct's or enum's instances whose
 /// `TypeId` a body observes (D1191.2), before its name: each set holds
@@ -882,17 +873,6 @@ pub(crate) fn functions_left_out(
                 bound.structure(&tokens, item, &unnamed, arguments, Some(member), &refused);
             }
         }
-        // A generic type's export of its real `TypeId` at each instance an
-        // identity site names, public or private, so the floor holds it
-        // (D1191.2).
-        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        if let (Some(name), "struct" | "enum") = (item.name, item.keyword)
-            && let Some(sets) = instances.get(&format!("{IDENTITY}{name}"))
-        {
-            for arguments in sets {
-                bound.identity(&tokens, item, arguments);
-            }
-        }
         // A generic seed type's derives at each instance the
         // configuration fixes (D1158.2): `Rectangle<f32>`'s `Default`.
         if let (Some(name), "struct" | "enum", true) = (item.name, item.keyword, item.generic)
@@ -1003,69 +983,7 @@ pub(crate) fn functions_left_out(
     if bound.classed {
         let _ = writeln!(kept, "\n#[allow(dead_code)]\nstruct {CLASS};");
     }
-    if bound.copied {
-        let _ = writeln!(
-            kept,
-            "\n#[allow(dead_code)]\nfn {COPIED}<T: ::core::marker::Copy>(_: &T) {{}}"
-        );
-    }
     (kept, left_out)
-}
-
-/// The name of each item of the generated child that holds the forwarders
-/// of the module whose text is `text` (`forwarders`): what a body of the
-/// module run from source reaches through its registry glob, as a private
-/// struct's literal, though no text writes it. Each public method of an
-/// impl the child writes is named through its type, `Type::method`, as a
-/// struct's field accessor and a private enum's structural surface are
-/// (D1130.3).
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn forwarder_names(text: &str) -> Vec<String> {
-    let written = forwarders(text, &polyglot::placed(text));
-    let tokens = polyglot::placed(&written);
-    let mut names = Vec::new();
-    for item in polyglot::module_items(&written, &tokens) {
-        if let Some(name) = item.name {
-            names.push(name.to_owned());
-            continue;
-        }
-        // The type the impl is of, the name after its `super::`, before a
-        // generic struct's arguments: `impl<'a, M> super::Shell<'a, M>`.
-        let header = &tokens[item.header.clone()];
-        let owner = header.windows(4).find_map(|window| match window {
-            [
-                (Token::Ident("super", _), _),
-                (Token::Punct(b':'), _),
-                (Token::Punct(b':'), _),
-                (Token::Ident(name, _), _),
-            ] => Some(*name),
-            _ => None,
-        });
-        let owner = owner.or_else(|| {
-            header
-                .iter()
-                .filter_map(|(token, _)| match token {
-                    Token::Ident(name, _) => Some(*name),
-                    _ => None,
-                })
-                .next_back()
-        });
-        let (Some(owner), "impl") = (owner, item.keyword) else {
-            continue;
-        };
-        if item.header.end >= item.end {
-            continue;
-        }
-        let body = &tokens[item.header.end + 1..item.end];
-        for method in polyglot::module_items(&written, body) {
-            if let (Some(name), "fn") = (method.name, method.keyword)
-                && public(body, &method)
-            {
-                names.push(format!("{owner}::{name}"));
-            }
-        }
-    }
-    names
 }
 
 /// Each of `prepared`'s impl members of `text` (`impl#N::name`, as
@@ -1088,9 +1006,8 @@ pub(crate) fn impl_members<'a>(text: &str, prepared: impl Iterator<Item = &'a st
         .map(|item| owner_path(&tokens[item.header.clone()]))
         .collect::<Vec<_>>();
     // An inherent method that isn't `pub` has no path another crate can
-    // read: its forwarder is demanded by its own name
-    // (`forwarder_names`), as `Receipt__new` of iced_core's private `fn
-    // new` in `impl Receipt`.
+    // read, as iced_core's private `fn new` in `impl Receipt`: it runs
+    // from its crate's source (D1197.2).
     let private = |at: usize, name: &str| {
         let item = impls[at];
         if tokens[item.header.clone()]
@@ -1403,18 +1320,6 @@ fn returns_opaque(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool 
             .any(|(token, _)| matches!(token, Token::Ident("impl", _)))
 }
 
-/// The last segment of the type `ty` an impl is for, when it is a plain
-/// path.
-pub(super) fn ident(ty: &str) -> Option<&str> {
-    let last = ty.rsplit("::").next()?.trim();
-    (!last.is_empty()
-        && !raw(last)
-        && last
-            .chars()
-            .all(|character| character.is_alphanumeric() || character == '_'))
-    .then_some(last)
-}
-
 /// `name` as an identifier is written: raw when it is a keyword, as
 /// zerocopy's `mod r#ref;` and naga's `fn r#loop`.
 pub(super) fn spelled(name: &str) -> String {
@@ -1430,11 +1335,6 @@ pub(super) fn spelled(name: &str) -> String {
     } else {
         name.to_owned()
     }
-}
-
-/// Whether `name` is a raw identifier, which no forwarder's name extends.
-pub(super) fn raw(name: &str) -> bool {
-    name.starts_with("r#")
 }
 
 /// How an impl's method is called: through its owner, or its trait.
@@ -1490,8 +1390,6 @@ struct Bound<'t> {
     left_out: std::cell::RefCell<LeftOut>,
     /// Whether a binding names [`CLASS`], which the bindings then declare.
     classed: bool,
-    /// Whether a binding calls [`COPIED`], which the bindings then declare.
-    copied: bool,
 }
 
 /// Each binding a module's bindings leave out, by the key of the item it
@@ -1513,7 +1411,6 @@ impl<'t> Bound<'t> {
             impl_lifetimes: None,
             left_out: std::cell::RefCell::default(),
             classed: false,
-            copied: false,
         };
         bound.projections = projected::Projections::of(&bound, tokens, items);
         bound
@@ -1639,8 +1536,9 @@ impl Bound<'_> {
 
     /// A call of the function `item`, a method of `owner` when given.
     /// One whose signature `unnamed` finds a name in is left out: its
-    /// type is the module's private one. A method that isn't `pub` is
-    /// called through its forwarder (`forwarders`).
+    /// type is the module's private one, and so is a method that isn't
+    /// `pub`: no other crate can call it, and it runs from its crate's
+    /// source (D1197.2).
     fn function(
         &mut self,
         tokens: &[(Token<'_>, usize)],
@@ -1652,7 +1550,7 @@ impl Bound<'_> {
             self.consumers(tokens, item, owner, unnamed);
             return;
         }
-        let Some(mut binding) = self.binding(tokens, item, owner) else {
+        let Some(binding) = self.binding(tokens, item, owner) else {
             return;
         };
         let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
@@ -1668,14 +1566,8 @@ impl Bound<'_> {
         {
             return;
         }
-        if let (Some(owner), Some(name)) = (owner, item.name)
-            && owner.qualified.is_none()
-            && !public(tokens, item)
-        {
-            let Some(ident) = ident(&owner.ty) else {
-                return;
-            };
-            binding.path = format!("{ident}__{name}");
+        if owner.is_some_and(|owner| owner.qualified.is_none()) && !public(tokens, item) {
+            return;
         }
         self.write(&binding);
     }
@@ -2057,21 +1949,17 @@ impl Bound<'_> {
         let Some(shape) = Shape::of(self.text, tokens, item) else {
             return;
         };
-        // A touched private field of a generic struct, through its
-        // accessors in the generated child (`forwarded::fields`), a
-        // lifetime parameter at any lifetime.
+        // A touched private field binds nothing: no other crate names it,
+        // and a body run from source reaches it only through rustc's
+        // recorded layout, which rawr doesn't read yet (D1197.3).
         if let (Form::Struct(fields), Some(only)) = (&shape.form, only)
-            && let Some(field) = fields
+            && fields
                 .iter()
-                .find(|field| !field.public && field.name == only)
-            && !refused.contains(&only)
+                .any(|field| !field.public && field.name == only)
         {
-            self.accessors(name, &shape, field, arguments, unnamed);
-            self.places(name, &shape, field, arguments, unnamed);
             return;
         }
-        // A public member's row at the class is no binding yet: only a
-        // private field's accessors are.
+        // A public member's row at the class is no binding yet.
         if arguments.iter().any(|(_, ty)| ty == CLASS) {
             return;
         }
@@ -2192,242 +2080,6 @@ impl Bound<'_> {
                 }
             }
         }
-    }
-
-    /// A call of each accessor of the private `field` of the generic
-    /// struct `name` (`forwarded::fields`), shared and mutable, at
-    /// `arguments`, each of its type parameters with its type, so the
-    /// floor holds them where a body run from source reads or lends the
-    /// field (D1157.2). A parameter at [`CLASS`] is the runner's class,
-    /// when nothing constrains it (D1159.3): iced_core's `Shell<'a,
-    /// Message>` at the program's `Message`. A lifetime parameter is any
-    /// lifetime, of a field whose type names none: the generator can't
-    /// lend a field that borrows for a region (#2774).
-    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-    fn accessors(
-        &mut self,
-        name: &str,
-        shape: &Shape,
-        field: &Field,
-        arguments: &[(String, String)],
-        unnamed: &dyn Fn(&str) -> bool,
-    ) {
-        let lifetimes = shape
-            .parameters
-            .iter()
-            .filter(|parameter| parameter.starts_with('\''))
-            .collect::<Vec<_>>();
-        if !lifetimes.is_empty() && field.ty.contains('\'') {
-            return;
-        }
-        // A marker holds no value a body reads, and the generator writes
-        // core's `PhantomData` as rawr's `()`, which its store can't take.
-        let marker = field.ty.split('<').next().unwrap_or_default();
-        if marker.rsplit("::").next() == Some("PhantomData") {
-            return;
-        }
-        let classed = arguments
-            .iter()
-            .filter(|(_, ty)| ty == CLASS)
-            .map(|(parameter, _)| parameter)
-            .collect::<Vec<_>>();
-        // Nor one whose field's type names it: the class would reach the
-        // native types the field holds it in, as rangemap's `RangeSet<T>`
-        // holds `rm: RangeMap<T, ()>`, whose `Range<T>` no rawr value is at
-        // the class (#707).
-        let names = |parameter: &String| {
-            field
-                .ty
-                .split(|character: char| !(character.is_alphanumeric() || character == '_'))
-                .any(|word| word == parameter)
-        };
-        if classed
-            .iter()
-            .any(|parameter| shape.constrained.contains(parameter) || names(parameter))
-        {
-            return;
-        }
-        let arguments = lifetimes
-            .into_iter()
-            .map(|lifetime| (lifetime.clone(), "'_".to_owned()))
-            .chain(arguments.iter().cloned())
-            .collect::<Vec<_>>();
-        let Some(ty) = instance_of(name, &shape.parameters, &arguments) else {
-            return;
-        };
-        self.classed |= !classed.is_empty();
-        for (mutable, borrow) in [(false, "&"), (true, "&mut ")] {
-            self.key = format!("{name}.{}", field.name);
-            let binding = self.structural_name();
-            let opening = self.opening();
-            let _ = writeln!(
-                self.written,
-                "{opening}fn {binding}(__a0: {borrow}{ty}) {{\n    let _field = {}(__a0);\n}}",
-                crate::crate_source::field(&format!("{name}__{}", field.name), mutable),
-            );
-        }
-        // Its copy, bound where the check proves the field `Copy`, as
-        // rustc doesn't where the copy is written (`forwarded::fields`).
-        self.key = format!("{name}.{}", field.name);
-        let binding = self.structural_name();
-        let opening = self.opening();
-        let _ = writeln!(
-            self.written,
-            "{opening}fn {binding}(__a0: &{ty}) {{\n    let _field = {}(__a0);\n    {COPIED}(&_field);\n}}",
-            rawr_lower::copier(&format!("{name}__{}", field.name)),
-        );
-        self.copied = true;
-        // Its store, at the field's type there, when the binding can name
-        // it, as `structure` names a public field's.
-        let value = substituted(&field.ty, &arguments);
-        if unnamed(&value) || raw_pointer(&value) || value.contains('\'') {
-            return;
-        }
-        self.key = format!("{name}.{}", field.name);
-        let binding = self.structural_name();
-        let opening = self.opening();
-        let _ = writeln!(
-            self.written,
-            "{opening}fn {binding}(__a0: &mut {ty}, __a1: {value}) {{\n    {}(__a0, __a1);\n}}",
-            rawr_lower::setter(&format!("{name}__{}", field.name)),
-        );
-    }
-
-    /// The rows of the private `field` of the struct `name` at
-    /// `arguments` that reach it as one place through the token its copy
-    /// mints (D1193.1, D1193.3): its read and its borrows, and its store
-    /// where the binding can name its type, so the floor holds them at
-    /// the class where a body run from source reads, lends or sets it, as
-    /// iced_core's `Shell::capture_event` sets `self.event_status` of a
-    /// `Shell<'_, Message>`. A lifetime parameter is any lifetime.
-    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-    fn places(
-        &mut self,
-        name: &str,
-        shape: &Shape,
-        field: &Field,
-        arguments: &[(String, String)],
-        unnamed: &dyn Fn(&str) -> bool,
-    ) {
-        // A marker holds no value a body reads.
-        let marker = field.ty.split('<').next().unwrap_or_default();
-        if marker.rsplit("::").next() == Some("PhantomData") {
-            return;
-        }
-        // A parameter a bound constrains has no instance at the class.
-        // A field that holds the class by value is a place at the class
-        // all the same, as iced_core's `Bus<T>` holds `messages: Vec<(T,
-        // Receipt)>` that `Bus::push` run from source pushes to: native
-        // code holds that instance, so its place is bound there (D1193.3,
-        // #2791).
-        if arguments
-            .iter()
-            .any(|(parameter, ty)| ty == CLASS && shape.constrained.contains(parameter))
-        {
-            return;
-        }
-        let lifetimes = shape
-            .parameters
-            .iter()
-            .filter(|parameter| parameter.starts_with('\''))
-            .map(|lifetime| (lifetime.clone(), "'_".to_owned()));
-        let arguments = lifetimes
-            .chain(arguments.iter().cloned())
-            .collect::<Vec<_>>();
-        let Some(ty) = instance_of(name, &shape.parameters, &arguments) else {
-            return;
-        };
-        self.classed |= arguments.iter().any(|(_, ty)| ty == CLASS);
-        for (borrow, place) in [("&", "&"), ("&mut ", "&mut ")] {
-            self.key = format!("{name}.{}", field.name);
-            let binding = self.structural_name();
-            let opening = self.opening();
-            let _ = writeln!(
-                self.written,
-                "{opening}fn {binding}(__a0: {borrow}{ty}) {{\n    let _field = {place}__a0.{};\n}}",
-                field.name,
-            );
-        }
-        // No rawr value is at the class itself (#707).
-        let value = substituted(&field.ty, &arguments);
-        if unnamed(&value) || raw_pointer(&value) || value.contains('\'') || value.contains(CLASS) {
-            return;
-        }
-        self.key = format!("{name}.{}", field.name);
-        let binding = self.structural_name();
-        let opening = self.opening();
-        let _ = writeln!(
-            self.written,
-            "{opening}fn {binding}(__a0: &mut {ty}, __a1: {value}) {{\n    __a0.{} = __a1;\n}}",
-            field.name,
-        );
-    }
-
-    #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-    fn places(
-        &mut self,
-        _: &str,
-        _: &Shape,
-        _: &Field,
-        _: &[(String, String)],
-        _: &dyn Fn(&str) -> bool,
-    ) {
-    }
-
-    #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-    fn accessors(
-        &mut self,
-        _: &str,
-        _: &Shape,
-        _: &Field,
-        _: &[(String, String)],
-        _: &dyn Fn(&str) -> bool,
-    ) {
-    }
-
-    /// A call of the generic struct's or enum's export of its real
-    /// `TypeId` (`forwarded::identity`) at `arguments`, each of its
-    /// parameters with its type, which the module's glob of its registry
-    /// names: the runner binds the export there.
-    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-    fn identity(
-        &mut self,
-        tokens: &[(Token<'_>, usize)],
-        item: &ModuleItem<'_>,
-        arguments: &[(String, String)],
-    ) {
-        let Some(name) = item.name else {
-            return;
-        };
-        let Some(shape) = Shape::of(self.text, tokens, item) else {
-            return;
-        };
-        let Some(types) = shape
-            .parameters
-            .iter()
-            .map(|parameter| {
-                arguments
-                    .iter()
-                    .find(|(own, _)| own == parameter)
-                    .map(|(_, ty)| ty.as_str())
-            })
-            .collect::<Option<Vec<_>>>()
-        else {
-            return;
-        };
-        if types.is_empty() || types.len() != arguments.len() {
-            return;
-        }
-        self.key = format!("{IDENTITY}{name}");
-        INSTANCES.fetch_add(1, Ordering::Relaxed);
-        let binding = self.next_name();
-        let opening = self.opening();
-        let _ = writeln!(
-            self.written,
-            "{opening}fn {binding}() -> ::core::any::TypeId {{\n    {}::<{}>()\n}}",
-            rawr_lower::type_id_of(name),
-            types.join(", "),
-        );
     }
 
     /// A literal of the named-field struct `item`.
@@ -2975,14 +2627,6 @@ fn split(tokens: &[(Token<'_>, usize)], from: usize, to: usize) -> Vec<Range<usi
 /// parameters, lifetimes too, by their names, and its fields or variants.
 struct Shape {
     parameters: Vec<String>,
-    /// The parameters a bound or a default constrains, each of them when
-    /// the type has a `where` clause. Only a private field's accessors at
-    /// the class read it.
-    #[cfg_attr(
-        not(all(feature = "rust-import", not(target_arch = "wasm32"))),
-        allow(dead_code)
-    )]
-    constrained: Vec<String>,
     form: Form,
 }
 
@@ -3011,7 +2655,6 @@ impl Shape {
     fn of(text: &str, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> Option<Self> {
         let header = &tokens[item.header.clone()];
         let mut parameters = Vec::new();
-        let mut constrained = Vec::new();
         let mut after = item.header.start;
         if let Some((Token::Punct(b'<'), _)) = header.first() {
             let close = closing(header, 0, b'<', b'>')?;
@@ -3030,17 +2673,8 @@ impl Shape {
                     })
                     .unwrap_or(written.len());
                 parameters.push(written[..end].to_owned());
-                if written[end..].contains([':', '=']) {
-                    constrained.push(written[..end].to_owned());
-                }
             }
             after = item.header.start + close + 1;
-            if header[close..]
-                .iter()
-                .any(|(token, _)| matches!(token, Token::Ident("where", _)))
-            {
-                constrained.clone_from(&parameters);
-            }
         }
         let fields = |from: usize, to: usize, record: bool| {
             split(tokens, from, to)
@@ -3075,11 +2709,7 @@ impl Shape {
                 Form::Enum(variants)
             }
         };
-        Some(Self {
-            parameters,
-            constrained,
-            form,
-        })
+        Some(Self { parameters, form })
     }
 }
 
@@ -3546,209 +3176,10 @@ mod tests {
         assert!(bound.contains("layer_mut"), "{bound}");
     }
 
-    /// A generic struct's private fields have accessors, functions generic
-    /// over its parameters, a lifetime among them, and its literal and
-    /// updates are generic too; the demand names each, and the runner binds
-    /// both accessors at each instance a recorded touch of the field names,
-    /// of a struct with no lifetime parameter (D1157.2), and the field as
-    /// one place, of any struct (D1193.3).
-    #[test]
-    fn a_generic_struct_forwards_its_private_fields() {
-        let text = "pub struct Shell<'a, M: Clone = u8> where M: Copy {\n\
-                    bus: &'a mut Vec<M>,\n\
-                    event_status: Status,\n\
-                    pub count: u32,\n}\n\
-                    pub struct Held<M> { inner: M, count: u32 }\n\
-                    pub struct Guard<'a, T> { lock: &'a Vec<T> }\n\
-                    struct KeyWrapper<K: ?Sized>(K);\n\
-                    struct Polled(u8);\n\
-                    struct Bomb<F: FnOnce(&Polled)>(F);\n";
-        let forwarders = super::forwarders(text, &rawr_resolve::project::polyglot::placed(text));
-        for expected in [
-            "pub fn __rawr_field__Shell__bus<'__rawr_this, 'a, M: Clone>(this: &'__rawr_this \
-             super::Shell<'a, M>) -> &'__rawr_this &'a mut Vec<M> where M: Copy { &this.bus }",
-            "pub fn __rawr_field_mut__Shell__event_status<'__rawr_this, 'a, M: Clone>(this: \
-             &'__rawr_this mut super::Shell<'a, M>) -> &'__rawr_this mut Status where M: Copy \
-             { &mut this.event_status }",
-            "pub fn __rawr_new__Shell__bus__event_status__count<'a, M: Clone>(__a0: &'a mut Vec<M>, \
-             __a1: Status, __a2: u32) -> super::Shell<'a, M> where M: Copy \
-             { super::Shell { bus: __a0, event_status: __a1, count: __a2 } }",
-            "pub fn __rawr_with__Shell__count<'a, M: Clone>(mut base: super::Shell<'a, M>, \
-             value: u32) -> super::Shell<'a, M> where M: Copy { base.count = value; base }",
-            // Its store takes the value.
-            "pub fn __rawr_set__Shell__event_status<'__rawr_this, 'a, M: Clone>(this: \
-             &'__rawr_this mut super::Shell<'a, M>, value: Status) where M: Copy \
-             { this.event_status = value; }",
-            // Its copy, which only a `Copy` field's call can make.
-            "pub fn __rawr_get__Shell__event_status<'__rawr_this, 'a, M: Clone>(this: \
-             &'__rawr_this super::Shell<'a, M>) -> Status where M: Copy, for<'__rawr_copy> \
-             Status: ::core::marker::Copy { this.event_status }",
-            // One whose parameter may be unsized has accessors and no
-            // literal or store.
-            "pub fn __rawr_field__KeyWrapper__0<'__rawr_this, K: ?Sized>(this: &'__rawr_this \
-             super::KeyWrapper<K>) -> &'__rawr_this K { &this.0 }",
-        ] {
-            assert!(forwarders.contains(expected), "{expected}\n{forwarders}");
-        }
-        // Nor does one whose bound names a private type, which the child
-        // names by its wrapper.
-        for absent in [
-            "__rawr_new__KeyWrapper",
-            "__rawr_set__KeyWrapper",
-            "super::Bomb<F>",
-            "impl<",
-        ] {
-            assert!(!forwarders.contains(absent), "{absent}\n{forwarders}");
-        }
-        assert!(super::forwarder_names(text)
-            .contains(&"__rawr_field_mut__Shell__event_status".to_owned()));
-        // The runner binds both accessors at each instance a recorded touch
-        // of the field names, a lifetime at any where the field's type
-        // names none, and at the class where nothing constrains the
-        // parameter the body fills (D1159.3).
-        let mut instances = super::Instances::new();
-        for (name, field, ty) in [
-            ("Shell", "event_status", "u16"),
-            ("Shell", "bus", "u16"),
-            ("Shell", "event_status", super::CLASS),
-            ("Held", "inner", "u16"),
-            ("Held", "inner", super::CLASS),
-            ("Held", "count", super::CLASS),
-            ("Guard", "lock", super::CLASS),
-        ] {
-            instances
-                .entry(format!("{}{name}", super::TOUCH))
-                .or_default()
-                .insert(vec![
-                    (super::MEMBER.to_owned(), field.to_owned()),
-                    (
-                        if name == "Guard" { "T" } else { "M" }.to_owned(),
-                        ty.to_owned(),
-                    ),
-                ]);
-        }
-        let bound = super::functions(text, &[], &|_| false, &instances);
-        for expected in [
-            "(__a0: &Held<u16>) {\n    let _field = __rawr_field__Held__inner(__a0);\n}",
-            "(__a0: &mut Held<u16>) {\n    let _field = __rawr_field_mut__Held__inner(__a0);\n}",
-            "(__a0: &mut Held<__RawrClassed>) {\n    let _field = __rawr_field_mut__Held__count(__a0);\n}",
-            "(__a0: &mut Shell<'_, u16>) {\n    let _field = __rawr_field_mut__Shell__event_status(__a0);\n}",
-            "(__a0: &mut Held<__RawrClassed>, __a1: u32) {\n    __rawr_set__Held__count(__a0, __a1);\n}",
-            "\nstruct __RawrClassed;\n",
-            // Each touched private field is one place too, reached through
-            // the token its copy mints (D1193.3): its borrows, a borrowing
-            // struct's at any lifetime, and its store where its type
-            // borrows nothing.
-            "(__a0: &mut Shell<'_, u16>) {\n    let _field = &mut __a0.bus;\n}",
-            "(__a0: &Held<__RawrClassed>) {\n    let _field = &__a0.count;\n}",
-            "(__a0: &mut Held<__RawrClassed>, __a1: u32) {\n    __a0.count = __a1;\n}",
-            // A reference field at the class is a pointer whose referent
-            // is a place of its own (D1193.4).
-            "(__a0: &mut Guard<'_, __RawrClassed>) {\n    let _field = &mut __a0.lock;\n}",
-            // A field that holds the class by value is a place at the
-            // class, as `Bus<T>::messages` (#2791).
-            "(__a0: &mut Held<__RawrClassed>) {\n    let _field = &mut __a0.inner;\n}",
-        ] {
-            assert!(bound.contains(expected), "{expected}\n{bound}");
-        }
-        for absent in [
-            "__rawr_field__Shell__bus",
-            "__a0.bus = ",
-            "Shell<'_, __RawrClassed>",
-            "Held<__RawrClassed>, __a1: __RawrClassed",
-        ] {
-            assert!(!bound.contains(absent), "{absent}\n{bound}");
-        }
-    }
-
-    /// Each struct and enum, public or private, has a forwarder that gives
-    /// its real `TypeId`, the floor's export of it (D1191.2): a generic
-    /// one's is generic over its parameters, their bounds kept and their
-    /// defaults left out, with its `where` clause. A type with a lifetime
-    /// parameter has none.
-    #[test]
-    fn a_type_exports_its_type_id() {
-        let text = "#[derive(Default)]\nstruct State { is_pressed: bool }\n\
-                    pub enum Status { Active }\n\
-                    struct Borrowed<'a>(&'a u8);\n\
-                    pub struct Plain<P: Paragraph = Text, const N: usize = 2>(P) where P: Clone;\n";
-        let forwarders = super::forwarders(text, &rawr_resolve::project::polyglot::placed(text));
-        assert!(
-            forwarders.contains(
-                "pub fn __rawr_type_id__State() -> ::core::any::TypeId { ::core::any::TypeId::of::<super::State>() }"
-            ),
-            "{forwarders}"
-        );
-        assert!(
-            forwarders.contains("__rawr_type_id__Status()"),
-            "{forwarders}"
-        );
-        assert!(
-            !forwarders.contains("__rawr_type_id__Borrowed"),
-            "{forwarders}"
-        );
-        assert!(
-            forwarders.contains(
-                "pub fn __rawr_type_id__Plain<P: Paragraph, const N: usize>() -> ::core::any::TypeId \
-                 where P: Clone, super::Plain<P, N>: 'static \
-                 { ::core::any::TypeId::of::<super::Plain<P, N>>() }"
-            ),
-            "{forwarders}"
-        );
-        // The runner binds a generic one's at each instance an identity
-        // site names, so the floor holds it.
-        let mut instances = super::Instances::new();
-        instances
-            .entry(format!("{}Plain", super::IDENTITY))
-            .or_default()
-            .insert(vec![
-                ("P".to_owned(), "Text".to_owned()),
-                ("N".to_owned(), "3".to_owned()),
-            ]);
-        let bound = super::functions(text, &[], &|_| false, &instances);
-        assert!(
-            bound.contains("-> ::core::any::TypeId {\n    __rawr_type_id__Plain::<Text, 3>()\n}"),
-            "{bound}"
-        );
-    }
-
-    /// A method that borrows its receiver at an elided lifetime and gives
-    /// an elided borrow is bound with the receiver's lifetime named, as
-    /// rustc's elision gives the output the receiver's; a macro call's
-    /// tokens hold no item, and a `#[test]` forwarder is `cfg(test)`.
-    #[test]
-    fn a_methods_elided_output_borrow_is_its_receivers() {
-        let text = "pub struct Class { inner: u8 }\n\
-                    impl Class { fn variable(&self, name: &str) -> Option<&u8> { None } }\n\
-                    struct Repr(u8);\n\
-                    impl Repr { fn as_str(&self) -> &str { \"\" } }\n\
-                    fn shown(repr: &Repr) -> &str { repr.as_str() }\n\
-                    impl Class { fn r#loop(&self) -> u8 { 0 } }\n\
-                    known!(const N: usize, T => [T; N]);\n\
-                    #[test]\n\
-                    fn checked() {}\n";
-        let forwarders = super::forwarders(text, &rawr_resolve::project::polyglot::placed(text));
-        assert!(
-            forwarders.contains("Class__variable<'__rawr_self>(__a0: &'__rawr_self Class, __a1: &str) -> Option<&'__rawr_self u8>"),
-            "{forwarders}"
-        );
-        assert!(
-            forwarders.contains(
-                "fn as_str<'__rawr_self>(&'__rawr_self self) -> &'__rawr_self str { super::Repr::as_str(&self.0) }"
-            ),
-            "{forwarders}"
-        );
-        assert!(forwarders.contains("Class::r#loop(__a0)"), "{forwarders}");
-        assert!(!forwarders.contains("const N"), "{forwarders}");
-        assert!(
-            forwarders.contains("#[cfg(test)]\npub fn checked()"),
-            "{forwarders}"
-        );
-    }
-
     /// A module's static, struct, function, inherent method and trait
     /// impl's method each get a function that names it, a private method
-    /// by its forwarder and nothing of a private type, and so does each
+    /// none, as it runs from source (D1197.2), and nothing of a private
+    /// type, and so does each
     /// derive of its concrete types and of a type it names from elsewhere,
     /// and each method of that type's concrete trait impls, its names
     /// spelled by the module's paths to them. An impl with a name the
@@ -3855,7 +3286,6 @@ mod tests {
             "(__a0: Tint, __a1: usize) -> Style {\n    Style { tint: __a0, order: __a1 }\n}",
             "(__a0: Tint) -> Tint {\n    darken(__a0)\n}",
             "(__a0: &Style) -> usize {\n    Style::order(__a0)\n}",
-            "(__a0: &Style) -> usize {\n    Style__kept(__a0)\n}",
             "(__a0: &Style) -> Style {\n    <Style as Clone>::clone(__a0)\n}",
             "() -> Style {\n    <Style as Default>::default()\n}",
             "(__a0: [u8; 3]) -> Tint {\n    <Tint as From<[u8; 3]>>::from(__a0)\n}",
@@ -3871,6 +3301,7 @@ mod tests {
         ] {
             assert!(bound.contains(expected), "{expected}\nin\n{bound}");
         }
+        assert!(!bound.contains("kept("), "{bound}");
         // A generic impl is left to the program's uses, and nothing of a
         // private type is bound.
         assert!(!bound.contains("Vec"), "{bound}");
@@ -4014,8 +3445,7 @@ mod tests {
 
     /// A prepared impl member is demanded through its type, and one of a
     /// type that is no path through none (D1127.2). A private inherent
-    /// method has no path another crate reads, so it is demanded by its
-    /// forwarder alone.
+    /// method has no path another crate reads, so it is not demanded.
     /// A member of the module's impl of its own trait for another crate's
     /// type is demanded through the trait as well as the type, as
     /// read_fonts' `impl Domain for GlyphId` is: the type's crate holds no

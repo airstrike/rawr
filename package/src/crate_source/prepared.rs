@@ -124,7 +124,7 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// Format 34 binds no method of a lifetime-only impl but its plans'.
 /// Format 35 reads a function that only returns `impl Trait` as concrete,
 /// and format 36 names a generic item of a module no other crate can name
-/// by its canonical copy's registry. Format 41 keeps a crate root as a
+/// by its canonical copy's registry, which D1197.7 retired. Format 41 keeps a crate root as a
 /// shell an instance fills, as any other module with a from-source body.
 /// Format 42 keeps a type's impls apart from its typed edges and marks
 /// each item whose use has no native form (D1137.1). Format 43 binds what
@@ -163,8 +163,9 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// private field's read, borrows and store as one place, through the token
 /// its copy mints (D1193.3), and 64 none of a field that holds the class
 /// by value (#707). Format 65 binds that field's place at the class too
-/// (#2791).
-const FORMAT: u32 = 65;
+/// (#2791). Format 66 binds no private field, no private method and no
+/// type's id export, with no copy of a crate to reach them (D1197.7).
+const FORMAT: u32 = 66;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -204,43 +205,6 @@ pub(super) fn linked_roots(
         }
     }
     (within, roots)
-}
-
-/// The program's names of the crates of `program` whose canonical copy the
-/// runner links (`linked`), and of each crate in the source tree of a
-/// linked registry or git crate, each by the name the program writes it
-/// by and by its hidden one: a module of another crate is its own source,
-/// with no registry of forwarders (D1120.3).
-pub(crate) fn copied(program: &Program, linked: &Linked) -> BTreeSet<ImmutableString> {
-    let Some(graph) = super::located::graph(program.manifest()) else {
-        return BTreeSet::new();
-    };
-    let Some(root) = graph.root_package() else {
-        return BTreeSet::new();
-    };
-    let (within, roots) = linked_roots(&graph, root, linked);
-    // A registry or git crate's copy is of its whole source tree, as
-    // iced's git checkout holds `iced_winit` beside `iced_widget`
-    // (`rust::opened_crates`).
-    let trees = within
-        .iter()
-        .filter(|index| graph.package(**index).source.is_some())
-        .map(|index| graph.package(*index).copy_root())
-        .collect::<BTreeSet<_>>();
-    let siblings = graph
-        .package_ids()
-        .filter_map(|id| graph.index_of(id))
-        .filter(|index| {
-            let package = graph.package(*index);
-            package.source.is_some() && trees.contains(&package.copy_root())
-        })
-        .filter_map(|index| graph.library(index).map(|(library, _)| library.into()))
-        .collect::<Vec<ImmutableString>>();
-    roots
-        .into_values()
-        .chain(siblings)
-        .flat_map(|name| [super::located::hidden_name(&name), name])
-        .collect()
 }
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
@@ -625,10 +589,9 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
         }
     }
     // Each generic item the walk reaches, by the program's path to it, as
-    // a program module that runs a body naming it from source names it:
-    // through its canonical copy's registry when no other crate can name
-    // its module, as iced_core's `overlay` names its private child's
-    // `Group` by `pub use group::Group;`.
+    // a program module that runs a body naming it from source names it.
+    // An item of a module no other crate can name has no such path, as
+    // iced_core's private `overlay::group`.
     for item in reach
         .items
         .iter()
@@ -2010,12 +1973,12 @@ mod tests {
         assert_eq!(latch.as_deref(), Some("shapes::Latch"));
     }
 
-    /// A generic item of a module no other crate can name is reached
-    /// through its canonical copy's registry, as iced_core's `overlay`
-    /// re-exports its private child's `Group`, and one of a public module
-    /// by its own path.
+    /// A module no other crate can name has no route, as iced_core's
+    /// `overlay::group`, whose `Group` its parent re-exports: its crate is
+    /// compiled unchanged (D1197.1). A public module's route is its own
+    /// path.
     #[test]
-    fn a_private_modules_generic_item_is_routed_through_the_registry() {
+    fn a_private_module_has_no_route_another_crate_reads() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("rawr-package is a member of rawr's workspace")
@@ -2058,10 +2021,7 @@ mod tests {
             route(&["shapes", "overlay"]),
         );
         let _ = std::fs::remove_dir_all(&root);
-        assert_eq!(
-            private.as_deref(),
-            Some("__rawr_registry::overlay::group::__rawr_items")
-        );
+        assert_eq!(private, None);
         assert_eq!(public.as_deref(), Some("overlay"));
     }
 

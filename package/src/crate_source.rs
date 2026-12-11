@@ -9,11 +9,9 @@
 //! left, at their places, so positions stay the file's, and a public glob
 //! import of the native module after them ([`generic::text`]). A generic
 //! body reads the module's concrete items through that glob, which its
-//! local items shadow, as rustc's do. The runner's canonical copy of the
-//! crate keeps its visibility as written and gives each module the
-//! forwarders of its private items ([`canonical`]), which a private glob
-//! of the module's registry path gives the program module, so its bodies
-//! reach them as rustc lets the module's own. The program module stands for the
+//! local items shadow, as rustc's do. The crate compiles from the source
+//! Cargo resolved, unchanged (D1197.1): a private item a body reaches runs
+//! from that source (D1197.2). The program module stands for the
 //! crate's: every path into the crate module from outside it is a path
 //! into the program module (`resolve::package`), so a path to a generic
 //! item is the program's item and a path to a concrete one goes on through
@@ -546,67 +544,6 @@ impl Prepared {
             .get(module)
             .is_some_and(|instances| instances.contains_key(&format!("{}{name}", bound::DERIVED)))
     }
-}
-
-/// The accessor of a struct's private field `field` (`bound::forwarders`):
-/// a method of the struct, or of a private struct's wrapper, `fn(&self) ->
-/// &Field`, or with `mutable` its `&mut`. A method, whose borrow of its
-/// receiver the output takes, as rawr's API admits it (D1130.3). A body
-/// run from source reaches it by its name ([`rawr_lower::accessor`]).
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn field(field: &str, mutable: bool) -> String {
-    rawr_lower::accessor(field, mutable)
-}
-
-/// The prefixes of the methods of a private enum's wrapper that make its
-/// structural surface (`bound::forwarders`, D1130.3), which no name a
-/// crate writes starts with.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const TESTED: &str = "__rawr_is__";
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const TAKEN: &str = "__rawr_take__";
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const DISCRIMINANT: &str = "__rawr_discriminant__";
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const FIELDS_MUT: &str = "__rawr_fields_mut__";
-
-/// The method of a private enum's wrapper that reads its discriminant,
-/// `fn(&self) -> usize`, the index of its variant among `variants`, in
-/// declared order, which its name spells: the variants a match covers.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn discriminant(variants: &[&str]) -> String {
-    format!("{DISCRIMINANT}{}", variants.join("__"))
-}
-
-/// The method of a private enum's wrapper that reads its discriminant
-/// against its variant `variant`, `fn(&self) -> bool`.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn tested(variant: &str) -> String {
-    format!("{TESTED}{variant}")
-}
-
-/// The method of a private enum's wrapper that lends the field `field` of
-/// its variant `variant`, a tuple variant's by its index, `fn(&self) ->
-/// &Field`, or with `mutable` its `&mut`.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn variant_field(variant: &str, field: &str, mutable: bool) -> String {
-    self::field(&format!("{variant}__{field}"), mutable)
-}
-
-/// The method of a private enum's wrapper that lends each field of its
-/// variant `variant` mutably at once, `fn(&mut self) -> Option<(&mut
-/// Field, ..)>`, disjoint places of one borrow (D1144.2).
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn variant_fields_mut(variant: &str) -> String {
-    format!("{FIELDS_MUT}{variant}")
-}
-
-/// The method of a private enum's wrapper that consumes it at its variant
-/// `variant` into its fields, `fn(self) -> (Field, ..)`, which only an
-/// enum with no `Drop` has.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn taken(variant: &str) -> String {
-    format!("{TAKEN}{variant}")
 }
 
 /// The trait that holds the generic inherent methods of `owner`, a type's

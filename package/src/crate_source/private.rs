@@ -164,8 +164,8 @@ impl Interpreted<'_> {
     }
 }
 
-/// A from-source item's use of a private type native code holds, other
-/// than as a value its forwarders take or give (D1121.4): the first
+/// A from-source item's use of a private type native code holds
+/// (D1121.4): the first
 /// [`Refusal::each`] finds of an item, which the check refuses with its
 /// reason.
 #[derive(Clone, Debug, PartialEq, Eq)]

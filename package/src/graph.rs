@@ -755,8 +755,7 @@ impl Package {
     /// `use backend_dispatch::*;` after `mod backend_dispatch;` as the
     /// root's own child. The first is the crate's path to it from `crate`
     /// (`crate::backend_dispatch::*`), the second the program's path to
-    /// its items, through the canonical copy's registry when the program
-    /// can't name the child.
+    /// its items, none when no other crate can name the child.
     pub(crate) fn crate_source_child(
         &self,
         module: &str,
@@ -2211,7 +2210,7 @@ impl<'a> Builder<'a> {
         // Those its checks found too (D1120.2), kept in a Cargo package's
         // Rawr directory.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let (modules, prepared, included, copies, seeds) = match &self.packages[package.0].cargo {
+        let (modules, prepared, included, seeds) = match &self.packages[package.0].cargo {
             Some(cargo) => {
                 let rawr = rawr_location::rawr_directory_here(&self.packages[package.0].root);
                 let name = &self.packages[package.0].name;
@@ -2244,9 +2243,6 @@ impl<'a> Builder<'a> {
                     &path_dependencies,
                 );
                 let prepared = super::crate_source::prepared::prepared(&program, &linked);
-                // The crates the runner links a canonical copy of, with
-                // its registry of forwarders.
-                let copies = super::crate_source::prepared::copied(&program, &linked);
                 // A runner binds the program its check bound, with that
                 // check's refusals, which its snapshot holds.
                 let prepared = match self.snapshot {
@@ -2338,15 +2334,9 @@ impl<'a> Builder<'a> {
                     carried,
                     seeds: seeds.clone(),
                 });
-                (modules, prepared, included, copies, seeds)
+                (modules, prepared, included, seeds)
             }
-            None => (
-                Vec::new(),
-                Default::default(),
-                BTreeMap::new(),
-                std::collections::BTreeSet::new(),
-                Vec::new(),
-            ),
+            None => (Vec::new(), Default::default(), BTreeMap::new(), Vec::new()),
         };
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
         let (modules, prepared, included, seeds) = (
@@ -2571,31 +2561,6 @@ impl<'a> Builder<'a> {
                 .flatten()
                 .cloned()
                 .collect::<std::collections::BTreeSet<_>>();
-            // The module's forwarders, at its path from its crate's root
-            // in the crate's canonical copy. The copy is of a linked crate,
-            // or of a registry or git crate a module of which runs from
-            // source (`rust::opened_crates`). Any other crate is its own
-            // source, which has no copy, as `parts` behind `events` or a
-            // crate whose concrete items alone the prepared set binds: its
-            // module names its crate's public items alone.
-            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-            let copied = found.root.first().is_some_and(|root| copies.contains(root))
-                || kept
-                    && !found.dependency.as_ref().is_some_and(|dependency| {
-                        matches!(dependency.source, manifest::rust::Source::Path(_))
-                    });
-            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-            let registry = found
-                .root
-                .iter()
-                .cloned()
-                .chain([ImmutableString::from(rawr_runtime::naming::REGISTRY)])
-                .chain(found.module.iter().cloned())
-                .collect::<Vec<_>>();
-            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-            let registry = copied.then_some(registry.as_slice());
-            #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-            let registry = None;
             // The module's own items no path outside it names, which run
             // from source once it opens (D1152.4); every public one stays
             // native while no instance includes it (D1156.1). It reads the
@@ -2621,7 +2586,6 @@ impl<'a> Builder<'a> {
                 bindings,
                 path: nameable.then_some(&*path),
                 own: &path,
-                registry,
                 root: found.module.is_empty(),
             };
             let making = made::Key::new("made")
@@ -2902,7 +2866,7 @@ impl<'a> Builder<'a> {
 
     /// The refusal of a from-source item of the crate module in `file`,
     /// whose text is `text`, that uses a private type native code holds
-    /// other than as a value its forwarders take or give (D1143.1), labelled
+    /// (D1143.1), labelled
     /// at that use in the crate's file.
     fn held_private_type(
         &mut self,

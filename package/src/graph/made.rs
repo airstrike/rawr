@@ -73,8 +73,6 @@ pub(super) struct ModuleText<'a> {
     pub(super) path: Option<&'a [ImmutableString]>,
     /// The program's path it stands for.
     pub(super) own: &'a [ImmutableString],
-    /// Its forwarders' module in its crate's canonical copy.
-    pub(super) registry: Option<&'a [ImmutableString]>,
     /// Whether it is its crate's root.
     pub(super) root: bool,
 }
@@ -96,13 +94,12 @@ impl std::fmt::Debug for ModuleText<'_> {
             bindings,
             path,
             own,
-            registry,
             root,
         } = self;
         write!(
             formatter,
             "{kept:?}|{included:?}|{sourced:?}|{failed:?}|{unheld:?}|{bound:?}|{refusing:?}|{imported:?}|\
-             {instances:?}|{bindings:?}|{path:?}|{own:?}|{registry:?}|{root:?}"
+             {instances:?}|{bindings:?}|{path:?}|{own:?}|{root:?}"
         )
     }
 }
@@ -184,7 +181,6 @@ impl ModuleText<'_> {
             generic::text(
                 text,
                 self.path,
-                self.registry,
                 self.bindings,
                 self.imported,
                 reached,
@@ -213,17 +209,13 @@ impl ModuleText<'_> {
                 } else {
                     &made
                 };
-                // A body run from source reaches its module's forwarders
-                // through the registry glob by names no text writes, as a
-                // private struct's literal, so both forms demand each.
-                let forwarders = bound::forwarder_names(&selected);
                 // Each prepared impl member through its type at the
                 // module's own path, so the demand reads that one name of
                 // it (D1127.2).
                 let members = bound::impl_members(&selected, self.bound.iter().map(String::as_str));
                 crate::rust::CrateModuleDemand::of(
                     form,
-                    self.bound.iter().chain(&forwarders).map(String::as_str),
+                    self.bound.iter().map(String::as_str),
                     self.own,
                     members,
                     (&reexports.0, &reexports.1),

@@ -62,18 +62,6 @@ pub(crate) const NOMINAL: &str = "\0rawr.nominal.";
 /// flags following: `\0rawr.number.unsigned.shaped.u.0`.
 pub(crate) const TAG_SHAPED: &str = "\0rawr.number.unsigned.shaped.";
 
-/// The module at the root of a crate's canonical copy that names each
-/// module's generated child of forwarders by the module's path
-/// (`canonical`). The importer's walks and the check's names never list
-/// it (D1120.3): only a from-source body's lowering reaches it.
-pub const REGISTRY: &str = "__rawr_registry";
-
-/// The module in each module's generated child of a canonical copy that
-/// re-exports the module's public items (`canonical`): a program module
-/// of a module the program can't name reaches them there, through the
-/// registry.
-pub const ITEMS: &str = "__rawr_items";
-
 /// The prefix of a program module that holds a crate module's generic items.
 const PREFIX: &str = "__rawr_crate";
 

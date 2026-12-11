@@ -56,8 +56,8 @@ pub(crate) struct Located {
     pub(crate) mount: Option<Box<[ImmutableString]>>,
     /// Whether the program can name the module at its path, as rustc lets
     /// another crate: each segment a `pub` module or a public re-export of
-    /// one. iced's `mod error;` it can't, so a program module of it reaches
-    /// its items through the canonical copy's registry alone.
+    /// one. iced's `mod error;` it can't, so a program module of it has no
+    /// glob of the native module's items.
     pub(crate) nameable: bool,
     /// Whether the program names the module's crate by a dependency of its
     /// own. One it reaches only through others, as `iced_core` behind
@@ -689,8 +689,7 @@ impl Graph {
 }
 
 /// The program's dependency `alias` on `package`, at its source and
-/// version, with none of its own features: the canonical copy is patched
-/// in for it.
+/// version, with none of its own features: the source Cargo resolved.
 fn hidden_dependency(package: &Package, alias: ImmutableString) -> Option<Dependency> {
     let source = match package.source.as_deref() {
         None => Source::Path(package.directory.clone()),
@@ -803,7 +802,7 @@ impl Located {
     /// for a path package the program names itself.
     pub(crate) fn dependency(&self) -> Option<Dependency> {
         // A crate the program depends on itself is linked by that
-        // dependency, its canonical copy patched in (D1120.4).
+        // dependency (D1120.4).
         if self.direct.is_some() {
             return None;
         }
@@ -856,24 +855,6 @@ impl Package {
             source: source.map(str::to_owned),
             version: "0.1.0".to_owned(),
             library: None,
-        }
-    }
-
-    /// The directory a copy of this package starts from: its git
-    /// checkout's root, which holds the workspace its manifest inherits
-    /// from, or the package's own directory.
-    pub(crate) fn copy_root(&self) -> PathBuf {
-        let components: Vec<_> = self.directory.components().collect();
-        let checkouts = components
-            .iter()
-            .position(|component| component.as_os_str() == "checkouts");
-        let git = self
-            .source
-            .as_deref()
-            .is_some_and(|source| source.starts_with("git+"));
-        match checkouts {
-            Some(at) if git && components.len() > at + 2 => components[..at + 3].iter().collect(),
-            _ => self.directory.clone(),
         }
     }
 }
@@ -1379,28 +1360,24 @@ impl Graph {
         )
     }
 
-    /// The path by which `opening` writes the module `module`.
-    ///
-    /// A module no other crate can name, as iced_core's `mod angle;`, is
-    /// written through its crate's canonical copy, whose registry
-    /// re-exports its public items ([`super::ITEMS`]): the program module
-    /// that writes it is another crate. One its parent globs publicly is
-    /// written as its parent.
+    /// The path by which `opening` writes the module `module`, which
+    /// another crate names. One its parent globs publicly is written as its
+    /// parent. A module no other crate can name, as iced_core's `mod
+    /// angle;`, has none: its crate is compiled unchanged (D1197.1).
     fn module_path(&self, opening: &Module, module: &Module) -> Option<String> {
         let root = self.crate_path(opening, module.package)?;
         let written = std::iter::once(root)
-            .chain(self.route(module).iter().map(ToString::to_string))
+            .chain(self.route(module)?.iter().map(ToString::to_string))
             .collect::<Vec<_>>();
         Some(written.join("::"))
     }
 
     /// The path from its crate's root by which another crate reaches the
     /// items of `module`: its own when it can name it, its parent's when
-    /// the parent globs it publicly, else its canonical copy's registry,
-    /// whose [`super::ITEMS`] re-exports them.
-    fn route(&self, module: &Module) -> Vec<ImmutableString> {
+    /// the parent globs it publicly, else none.
+    fn route(&self, module: &Module) -> Option<Vec<ImmutableString>> {
         if self.named(module) {
-            return module.path.clone();
+            return Some(module.path.clone());
         }
         if self.globbed_privately(module)
             && let Some(parent) = self.parent(module)
@@ -1408,12 +1385,9 @@ impl Graph {
         {
             // Its items are its parent's, as `mod helpers; pub use
             // helpers::*;` gives them.
-            return parent.path;
+            return Some(parent.path);
         }
-        std::iter::once(ImmutableString::from(rawr_runtime::naming::REGISTRY))
-            .chain(module.path.iter().cloned())
-            .chain([ImmutableString::from(rawr_runtime::naming::ITEMS)])
-            .collect()
+        None
     }
 
     /// Each module `module` declares, by name, sorted, with the path from
@@ -1428,7 +1402,7 @@ impl Graph {
                 let child = self.child(module, &item.name, HOPS)?;
                 Some((
                     ImmutableString::from(item.name.as_str()),
-                    self.route(&child).into(),
+                    self.route(&child)?.into(),
                 ))
             })
             .collect();
@@ -1582,10 +1556,8 @@ impl Graph {
 
     /// The path from its crate's root by which another crate reaches the
     /// items of the module at `path`, which starts at a crate's name as
-    /// [`Graph::nameable`]'s does: its own when another crate can name it,
-    /// else its canonical copy's registry ([`Graph::route`]), as a program
-    /// module names iced_core's `overlay::group::Group` through
-    /// `__rawr_registry::overlay::group::__rawr_items`.
+    /// [`Graph::nameable`]'s does ([`Graph::route`]): none for a module no
+    /// other crate can name, as iced_core's `overlay::group`.
     pub(super) fn routed(&self, path: &[ImmutableString]) -> Option<Vec<ImmutableString>> {
         let (first, rest) = path.split_first()?;
         let mut module = self.index(&self.root).and_then(|root| {
@@ -1597,7 +1569,7 @@ impl Graph {
         for segment in rest {
             module = self.child(&module, segment, HOPS)?;
         }
-        Some(self.route(&module))
+        self.route(&module)
     }
 
     /// Whether `module` gives another crate its child module `name`: a

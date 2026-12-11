@@ -271,8 +271,6 @@ pub use naming::DEBUG_DISPATCHER;
 #[cfg(any(test, feature = "test-fixtures", feature = "debugging"))]
 pub use naming::DEBUG_GENERIC;
 pub use naming::ENTRY_MODULE;
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub use naming::{accessor, copier, literal, setter, type_id_of, updated};
 use naming::{
     call_placeholder, conversion_placeholder, function_name, instance_dispatcher_name,
     instance_placeholder, instance_text, lent_text_placeholder, method_name, pattern_name,

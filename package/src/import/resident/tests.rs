@@ -802,12 +802,8 @@ impl Growing {
                 rawr_runtime::host::facade::Abi::new(1).unwrap(),
             )
             .unwrap();
-            facade.module(rawr_runtime::naming::REGISTRY).unwrap();
             for module in modules {
                 facade.module(*module).unwrap();
-                facade
-                    .module(format!("{}::{module}", rawr_runtime::naming::REGISTRY))
-                    .unwrap();
             }
             if name == "parts" {
                 for path in held {
@@ -2561,10 +2557,7 @@ fn engine_deep() -> rawr_runtime::Engine {
     let mut engine = Growing::engine();
     let mut deep =
         facade::Builder::new("__rawr_source_deep", facade::Abi::new(1).unwrap()).unwrap();
-    deep.module(rawr_runtime::naming::REGISTRY).unwrap();
     deep.module("cells").unwrap();
-    deep.module(format!("{}::cells", rawr_runtime::naming::REGISTRY))
-        .unwrap();
     struct Cell;
     deep.type_::<Cell>("cells::Cell", &["T"], &[]).unwrap();
     let mut new = signature::Builder::new();
@@ -2830,10 +2823,7 @@ fn engine_tree(facade: &str) -> rawr_runtime::Engine {
     use rawr_runtime::host::{facade, item, signature, type_ref};
     let mut engine = Growing::engine();
     let mut deep = facade::Builder::new(facade, facade::Abi::new(1).unwrap()).unwrap();
-    deep.module(rawr_runtime::naming::REGISTRY).unwrap();
     deep.module("cells").unwrap();
-    deep.module(format!("{}::cells", rawr_runtime::naming::REGISTRY))
-        .unwrap();
     struct Tree;
     deep.type_::<Tree>("cells::Tree", &[], &[]).unwrap();
     deep.inherent("cells::Tree", &["adopt", "of"]);
@@ -2975,10 +2965,7 @@ fn a_mut_member_run_from_source_on_a_lent_crate_field_compiles() {
         let mut engine = Growing::engine();
         let mut deep =
             facade::Builder::new("__rawr_source_deep", facade::Abi::new(1).unwrap()).unwrap();
-        deep.module(rawr_runtime::naming::REGISTRY).unwrap();
         deep.module("cells").unwrap();
-        deep.module(format!("{}::cells", rawr_runtime::naming::REGISTRY))
-            .unwrap();
         let record = |fields| {
             rawr_runtime::Shared::new(rawr_runtime::host::type_def::Shape::Struct {
                 form: rawr_runtime::host::type_def::Form::Record,
@@ -3946,7 +3933,6 @@ fn a_member_naming_its_resident_type_re_exported_from_a_private_module_joins_as_
         let mut engine = Growing::engine();
         let mut deep =
             facade::Builder::new("__rawr_source_deep", facade::Abi::new(1).unwrap()).unwrap();
-        deep.module(rawr_runtime::naming::REGISTRY).unwrap();
         struct Tree;
         deep.type_::<Tree>("Tree", &[], &[]).unwrap();
         deep.inherent("Tree", &["adopt"]);

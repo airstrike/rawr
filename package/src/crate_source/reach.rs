@@ -64,7 +64,7 @@ pub(crate) struct Included {
     pub(crate) follows: BTreeSet<Canonical>,
     pub(crate) parts: BTreeSet<Canonical>,
     /// Whether its use has no native form, as a generic item other crates
-    /// can't name has no forwarder (D1137.1): a from-source body's use of
+    /// can't name has no native path (D1137.1): a from-source body's use of
     /// it fails wherever it is, so the body includes it.
     pub(crate) private: bool,
     /// Whether it is a type alias, which rustc expands where it is named,

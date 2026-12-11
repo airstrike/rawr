@@ -300,8 +300,8 @@ fn require(expected: &[u8], value: &impl Serialize) -> Result<()> {
 }
 
 /// Rawr's home as a semantic encoding spells a path under it: the JSON
-/// string bytes of `<home>/`. The canonical copies of crates (D1120.3) and
-/// the nightly's build-script outputs live there, so the package ids,
+/// string bytes of `<home>/`. The nightly's build-script outputs live
+/// there, so the package ids,
 /// spans and paths of an API name it. The rawr half is shared per machine
 /// (D1153.1), so what an API means leaves the home out: the same crates
 /// mean the same on any home.
@@ -434,8 +434,8 @@ mod tests {
         assert_ne!(semantic("a", "h1", "i"), semantic("a", "h1", "j"));
     }
 
-    /// The same crates mean the same on any rawr home: a canonical copy's
-    /// package id and span name the home, and the meaning names it
+    /// The same crates mean the same on any rawr home: a package id and
+    /// span under the home name it, and the meaning names it
     /// `$RAWR_HOME` (D1153.1). A path outside the home still counts.
     #[test]
     fn an_apis_meaning_leaves_out_rawrs_home() {

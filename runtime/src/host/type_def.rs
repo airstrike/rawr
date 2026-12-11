@@ -222,8 +222,8 @@ pub struct Places {
     /// the same.
     pub withheld: Box<[ImmutableString]>,
     /// Whether the struct carries a lifetime, so its value and its fields'
-    /// frames are lent under its own family, which its canonical copy
-    /// declares, rather than its type's one `Fixed` family.
+    /// frames are lent under its own family rather than its type's one
+    /// `Fixed` family.
     pub borrowing: bool,
 }
 

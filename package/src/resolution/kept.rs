@@ -2481,13 +2481,7 @@ pub fn outline(circle: &Circle) -> f64 {
         let mut engine = Engine::new();
         let abi = rawr_runtime::host::facade::Abi::new(1).unwrap();
         let mut parts = rawr_runtime::host::facade::Builder::new("parts", abi).unwrap();
-        for module in [
-            "row",
-            "shapes",
-            "__rawr_registry",
-            "__rawr_registry::shapes",
-            "__rawr_registry::row",
-        ] {
+        for module in ["row", "shapes"] {
             parts.module(module).unwrap();
         }
         engine
@@ -2673,12 +2667,6 @@ pub fn outline(circle: &Circle) -> f64 {
         let mut parts = rawr_runtime::host::facade::Builder::new("parts", abi).unwrap();
         parts.module("row").unwrap();
         parts.module("shapes").unwrap();
-        parts.module("__rawr_registry").unwrap();
-        parts.module("__rawr_registry::shapes").unwrap();
-        parts.module("__rawr_registry::row").unwrap();
-        parts
-            .type_::<()>("__rawr_registry::row::Row", &[], &[])
-            .unwrap();
         parts.type_::<()>("row::Row", &[], &[]).unwrap();
         engine
             .register_host_facade(parts.finish().unwrap())
@@ -2781,13 +2769,7 @@ pub fn outline(circle: &Circle) -> f64 {
         let mut engine = Engine::new();
         let abi = rawr_runtime::host::facade::Abi::new(1).unwrap();
         let mut parts = rawr_runtime::host::facade::Builder::new("parts", abi).unwrap();
-        for module in [
-            "shapes",
-            "shapes::inner",
-            "__rawr_registry",
-            "__rawr_registry::shapes",
-            "__rawr_registry::shapes::inner",
-        ] {
+        for module in ["shapes", "shapes::inner"] {
             parts.module(module).unwrap();
         }
         engine
@@ -2887,13 +2869,7 @@ pub fn outline(circle: &Circle) -> f64 {
         let mut engine = Engine::new();
         let abi = rawr_runtime::host::facade::Abi::new(1).unwrap();
         let mut parts = rawr_runtime::host::facade::Builder::new("parts", abi).unwrap();
-        for module in [
-            "shapes",
-            "shapes::inner",
-            "__rawr_registry",
-            "__rawr_registry::shapes",
-            "__rawr_registry::shapes::inner",
-        ] {
+        for module in ["shapes", "shapes::inner"] {
             parts.module(module).unwrap();
         }
         engine

@@ -560,7 +560,7 @@ impl Walk<'_> {
     /// may fill it where the body runs (D1159.1): iced_core's `impl<'a,
     /// Message> Shell<'a, Message>`, and never softbuffer's `impl<D:
     /// HasDisplayHandle, W> Surface<D, W>`. A body of any other kind, as a
-    /// trait impl's or a forwarder's, is never known to leave it free.
+    /// trait impl's, is never known to leave it free.
     fn unbounded(&self, within: &BTreeSet<usize>, touch: &Touch, parameter: &str) -> bool {
         let Some((impl_, _)) = self.inherent_member_in(within, &touch.caller) else {
             return false;

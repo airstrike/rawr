@@ -540,18 +540,8 @@ impl<'a> Parser<'a> {
             }
             #[cfg(feature = "rust-import")]
             Ty::Host { proof, arguments } => {
-                // A private item's facade path is its module's under the
-                // registry (`rawr_runtime::naming::REGISTRY`), which re-exports it
-                // from `rawr_runtime::naming::ITEMS`: its definition's path is the
-                // module's.
                 let path = proof.definition.path();
-                let path = path
-                    .split("::")
-                    .filter(|segment| {
-                        *segment != rawr_runtime::naming::REGISTRY
-                            && *segment != rawr_runtime::naming::ITEMS
-                    })
-                    .collect::<Vec<_>>();
+                let path = path.split("::").collect::<Vec<_>>();
                 if path.iter().any(|segment| segment.starts_with("__rawr")) {
                     return None;
                 }

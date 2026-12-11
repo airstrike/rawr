@@ -19,17 +19,11 @@ use rawr_resolve::project::polyglot::{module_items, placed, ModuleItem, Token};
 /// A runner's program, whose runner is built, takes no binding functions
 /// ([`Bindings::Left`]), and a check's binds only the concrete items
 /// `bound` names (`prepared`). A generic item stays only when `reached` asks
-/// for it ([`Asked`]). `registry` is the program's path to
-/// the module's forwarders in its crate's canonical copy (`canonical`),
-/// whose glob gives its bodies the module's private items as rustc lets
-/// the module's own name them. A module the program can't name takes its
-/// public items there too ([`rawr_runtime::naming::ITEMS`]): each module has one route to
-/// its items. Each binding its bindings leave out comes with it
+/// for it ([`Asked`]). Each binding its bindings leave out comes with it
 /// (`bound::LeftOut`).
 pub(crate) fn text<S: AsRef<str>>(
     text: &str,
     path: Option<&[S]>,
-    registry: Option<&[S]>,
     bindings: Bindings,
     imported: &[super::bound::Derived],
     reached: &dyn Fn(Asked<'_>) -> bool,
@@ -55,16 +49,6 @@ pub(crate) fn text<S: AsRef<str>>(
     generic.push_str(APPENDED);
     if let Some(path) = path {
         generic.push_str(&glob(path));
-    }
-    if let Some(registry) = registry {
-        generic.push_str(&format!("use {}::*;\n", joined(registry)));
-        if path.is_none() {
-            generic.push_str(&format!(
-                "use {}::{}::*;\n",
-                joined(registry),
-                rawr_runtime::naming::ITEMS
-            ));
-        }
     }
     let mut left_out = super::bound::LeftOut::new();
     if bindings == Bindings::Written {
@@ -1062,11 +1046,8 @@ mod tests {
             Some("use super::Near;@28")
         );
         assert_eq!(super::refused_import(text, 50), None);
-        // The registry glob rawr appends is never refused as the module's.
-        let appended = format!(
-            "{text}{}use crate::__rawr_registry::m::*;\n",
-            super::APPENDED
-        );
+        // The glob rawr appends is never refused as the module's.
+        let appended = format!("{text}{}use crate::m::*;\n", super::APPENDED);
         let glob = appended.rfind("use crate").expect("the appended glob");
         assert_eq!(super::refused_import(&appended, glob + 4), None);
         // A failure in the module's own struct is in no import, and in no
@@ -1205,7 +1186,6 @@ mod tests {
         let generic = super::text(
             text,
             Some(&["events", "tinted"][..]),
-            None,
             super::Bindings::Written,
             &[],
             &|_| true,
@@ -1253,7 +1233,6 @@ mod tests {
         let generic = super::text(
             text,
             Some(&["events", "tinted"][..]),
-            None,
             super::Bindings::Written,
             &[],
             &|_| true,
@@ -1301,7 +1280,6 @@ mod tests {
         let generic = super::text(
             text,
             Some(&["events", "stacked"][..]),
-            None,
             super::Bindings::Left,
             &[],
             &|_| true,
@@ -1332,7 +1310,6 @@ mod tests {
         let generic = super::text(
             text,
             Some(&["events", "tinted"][..]),
-            None,
             super::Bindings::Left,
             &[],
             &|_| true,
@@ -1366,7 +1343,6 @@ mod tests {
         let generic = super::text(
             text,
             Some(&["events", "tinted"][..]),
-            None,
             super::Bindings::Left,
             &[],
             &|_| true,
@@ -1387,7 +1363,6 @@ mod tests {
         let unreached = super::text(
             text,
             Some(&["events", "tinted"][..]),
-            None,
             super::Bindings::Left,
             &[],
             &|asked| asked != super::Asked::Item("Label"),
