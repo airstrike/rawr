@@ -34,10 +34,7 @@ fi
 mkdir -p "$runtime_home/runtime-builds/.cargo"
 printf '[profile.dev]\nincremental = true\n' \
   >"$runtime_home/runtime-builds/.cargo/config.toml"
-# A project outside this checkout builds with rustup's default toolchain,
-# while this checkout pins the extraction nightly, and the runtime is keyed
-# by rustc (D1184). Warm the default first, from the home directory where no
-# override applies, so a user's first run doesn't build it; then this
-# checkout's, for the tests run here.
-(cd "$HOME" && "$bin/rawr" cache warm)
+# A runner builds on rawr's nightly whatever toolchain its project names
+# (D1197.6), and the runtime is keyed by rustc (D1184), so one warm serves
+# every project's first run.
 "$bin/rawr" cache warm
