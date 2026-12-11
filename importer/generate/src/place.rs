@@ -82,6 +82,9 @@ pub(super) fn available(ty: &convert::Type) -> bool {
             owned: true,
             length: None,
         } => available(element),
+        // A tuple of such members, as a heap's `Vec<(u64, usize)>` holds
+        // (#2807).
+        convert::Type::Tuple(members) => !members.is_empty() && members.iter().all(available),
         // One of std's types Rawr's std holds as its Rust value crosses as
         // that value (`crossing::Std`), never as a crate's native place.
         convert::Type::Nominal { arguments, .. } => {
@@ -152,6 +155,22 @@ pub(super) fn around_slices(
     format!("let slice_witnesses = {witnesses};\n        {call}")
 }
 
+/// Whether a value of `ty` is `Copy`, as a tuple's descriptor reads its
+/// members: a builtin number, `bool` or `char`, a crate type the runner
+/// knows is `Copy`, or a tuple of those.
+fn copies(ty: &convert::Type) -> bool {
+    match ty {
+        convert::Type::Builtin(builtin) => {
+            *builtin != convert::Builtin::String && builtin.rust_name().is_some()
+        }
+        convert::Type::Nominal { definition, .. } => {
+            super::COPY_TYPES.with_borrow(|types| types.contains(definition.as_bytes()))
+        }
+        convert::Type::Tuple(members) => members.iter().all(copies),
+        _ => false,
+    }
+}
+
 /// The descriptor for an exact native value, with generated codecs only for
 /// real ownership transfers. Merely lending its storage invokes neither codec.
 pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
@@ -208,6 +227,18 @@ pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
             }
             let copy = super::COPY_TYPES.with_borrow(|types| types.contains(definition.as_bytes()));
             (accepts, copy, true)
+        }
+        // A tuple is checked member by member, and is `Copy` where each
+        // member is, as rustc derives it (#2807).
+        convert::Type::Tuple(members) if !members.is_empty() => {
+            let mut accepts = format!("witness.is_tuple({})", members.len());
+            for (at, member) in members.iter().enumerate() {
+                let descriptor = policy(member)?;
+                accepts.push_str(&format!(
+                    " && witness.argument_witness({at}).is_some_and(|witness| <{descriptor} as __rawr_runtime::place::Policy>::accepts(&witness))"
+                ));
+            }
+            (accepts, members.iter().all(copies), false)
         }
         _ => return Err(drift()),
     };

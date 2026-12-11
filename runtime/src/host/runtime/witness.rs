@@ -115,6 +115,16 @@ impl Witness {
         matches!(&*self.ty, Type::Builtin { name, .. } if name.as_str() == expected)
     }
 
+    /// Whether this witness names a tuple of `arity` members, each of
+    /// which [`Self::argument_witness`] gives. A generated native place
+    /// descriptor of a tuple checks this before it checks the members
+    /// (#2807).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_tuple(&self, arity: usize) -> bool {
+        matches!(&*self.ty, Type::Tuple(members) if members.len() == arity)
+    }
+
     /// Whether native storage has the same exact logical type in this runner,
     /// including when a later script generation reborrows a retained value.
     #[doc(hidden)]
@@ -192,5 +202,20 @@ mod tests {
         };
         let slice = Witness::issue(authority, Shared::new(slice));
         assert!(slice.argument_witness(0).unwrap().matches(authority, &ok));
+    }
+
+    #[test]
+    fn a_tuple_witness_gives_its_arity_and_members() {
+        let authority = Authority::issue();
+        let pair = Type::tuple(Box::new([Type::unit(), Type::option(Type::unit())]));
+        let pair = Witness::issue(authority, Shared::new(pair));
+        assert!(pair.is_tuple(2));
+        assert!(!pair.is_tuple(1));
+        assert!(pair
+            .argument_witness(1)
+            .unwrap()
+            .matches(authority, &Type::option(Type::unit())));
+        let option = Witness::issue(authority, Shared::new(Type::option(Type::unit())));
+        assert!(!option.is_tuple(1));
     }
 }
