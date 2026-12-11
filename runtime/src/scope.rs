@@ -2318,6 +2318,28 @@ pub fn joined() -> Option<Nonce> {
     anchor().or_else(|| JOINS.with(|joins| joins.borrow().last().copied()))
 }
 
+/// The region a call of the program's own function runs in when its value
+/// may keep a crate value borrowing what it takes, as `view(&state)` of
+/// `fn view(c: &Counter) -> Widget<'_, M>` keeps the widget
+/// `label(&c.label)` makes (#2818): a scope frame the caller's `let` opens,
+/// whose region the call's crate values join ([`open_joined`]). So such a
+/// value lives as long as the caller's scope, as rustc's lifetime of what
+/// it borrows says, and never only as long as the call that made it. Where
+/// a region is already joined, it encloses the caller's scope, and the
+/// call's values join it: `()`, with no frame of its own.
+pub fn region() -> crate::Dynamic {
+    if joined().is_some() {
+        return crate::Dynamic::UNIT;
+    }
+    crate::Dynamic::from(Opening::new("a borrowing call's region", |rest| {
+        // The pins first, so the region, whose values borrow them, drops
+        // before they do.
+        let pins = Pins::new();
+        let mut region = Region::anchored(&pins);
+        open_joined(&mut region, || rest(crate::Dynamic::UNIT))
+    }))
+}
+
 /// The tag of text the program lends at `'static`: a string literal, or a
 /// `const` of `&str`, passed where a crate's call borrows it for as long as
 /// its output lives. The call takes it pinned for the runner's life and
@@ -3577,6 +3599,40 @@ mod tests {
         let word = region.insert::<WordF>("four");
         region.keep(&ONE);
         assert_eq!(word.debug(), Err(Error::Expired));
+    }
+
+    /// A value a program function's call makes in its caller's region, as
+    /// `view(&state)`'s widget borrows `state`, outlives the call: it lives
+    /// as long as the caller's scope, the region's frame, and a region
+    /// opened inside that scope joins it (#2818).
+    #[test]
+    fn a_calls_value_lives_in_its_callers_region() {
+        use super::{RegionF, Scoped};
+        fn call(text: &str) -> Scoped {
+            let nonce = super::joined().expect("the caller's region");
+            super::with::<RegionF, _>(nonce, |region| {
+                let pins = region.pins().expect("pins");
+                region.insert::<WordF>(pins.pin(text.into()))
+            })
+            .unwrap()
+        }
+        assert!(super::joined().is_none());
+        let frame = super::region();
+        assert!(super::is_opening(&frame));
+        let mut kept = None;
+        let made = frame
+            .cast::<super::Opening>()
+            .open(&mut |_| {
+                assert!(super::region().is_unit());
+                let word = call("label");
+                assert_eq!(word.debug(), Ok(Some("\"label\"".to_owned())));
+                kept = Some(word);
+                Ok(crate::Dynamic::UNIT)
+            })
+            .unwrap();
+        assert!(made.is_unit());
+        assert_eq!(kept.unwrap().debug(), Err(Error::Expired));
+        assert!(super::joined().is_none());
     }
 
     /// A frame opens once; what its call gives back is there once it ends.

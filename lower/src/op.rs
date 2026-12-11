@@ -419,6 +419,10 @@ pub(super) enum PreludeOp {
     /// output's life, as a literal is: `lend(text)`, marked so the call
     /// pins it for the runner's life and opens no scope frame.
     StaticText,
+    /// The region a call of the program's own function runs in, ahead of
+    /// its statement, when its value may keep a crate value borrowing what
+    /// it takes (`scope::region`, #2818): `region()`.
+    Region,
     /// A set's `union`, `intersection`, `difference`,
     /// `symmetric_difference` (the keys, in order), `is_subset`,
     /// `is_superset` or `is_disjoint` with another, by code
@@ -633,6 +637,7 @@ impl PreludeOp {
             Self::VecCapacity => "vec.capacity",
             Self::FrameCopy => "scope.frame-copy",
             Self::StaticText => "scope.static-text",
+            Self::Region => "scope.region",
             Self::SetAlgebra => "set.algebra",
             Self::KeyedRange => "keyed.range",
             Self::IntMethod => "int.method",
@@ -754,7 +759,7 @@ impl PreludeOp {
             Self::CountedPtrEq | Self::WeakPtrEq => {
                 vec![TypeId::of::<Dynamic>(), TypeId::of::<Dynamic>()]
             }
-            Self::WeakNew => Vec::new(),
+            Self::WeakNew | Self::Region => Vec::new(),
             Self::DropParts
             | Self::CellBorrow
             | Self::CellSet
@@ -1436,6 +1441,7 @@ impl PreludeOp {
                 return Ok(Dynamic::from(capacity as rawr_runtime::INT));
             }
             Self::StaticText => return Ok(rawr_runtime::scope::lend_static(args[0].take())),
+            Self::Region => return Ok(rawr_runtime::scope::region()),
             Self::FrameCopy => {
                 let index = usize::try_from(args[1].as_int().unwrap_or(0)).unwrap_or(0);
                 return Ok(args[0]

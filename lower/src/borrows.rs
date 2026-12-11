@@ -2435,6 +2435,31 @@ impl Parser<'_> {
         kept
     }
 
+    /// Whether a call of the program's own function taking `inputs` and
+    /// giving `output` may give a crate value that borrows what it takes,
+    /// which lives in a scope frame's region (D558 tier 1): one its
+    /// caller's scope must hold, as rustc's lifetime of what it borrows
+    /// says (`region_call`, #2818).
+    pub(super) fn may_keep_crate_borrow(&self, inputs: &[Ty], output: &Ty) -> bool {
+        self.holds_crate_value(output) && inputs.iter().any(|input| self.may_hold_borrow(input))
+    }
+
+    /// Whether a value of type `ty` is or holds a crate's value.
+    fn holds_crate_value(&self, ty: &Ty) -> bool {
+        match self.inference.resolve(ty) {
+            Ty::Host { .. } => true,
+            Ty::Array { element, .. } | Ty::Option(element) | Ty::Boxed(element) => {
+                self.holds_crate_value(&element)
+            }
+            Ty::Tuple(members) => members.iter().any(|member| self.holds_crate_value(member)),
+            Ty::Result(ok, error) => self.holds_crate_value(&ok) || self.holds_crate_value(&error),
+            Ty::Script(_, arguments) => arguments
+                .iter()
+                .any(|argument| self.holds_crate_value(argument)),
+            _ => false,
+        }
+    }
+
     /// Whether a value of type `ty` may hold a borrow: its loans then flow
     /// into what holds it.
     pub(super) fn may_hold_borrow(&self, ty: &Ty) -> bool {

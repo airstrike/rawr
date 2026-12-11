@@ -958,6 +958,7 @@ impl<'a> Parser<'a> {
             self.move_local(argument)?;
         }
         let places = self.mutable_arguments(&arguments, copied)?;
+        let regional = places.is_empty() && self.may_keep_crate_borrow(&inputs, &output);
         let pointer = if choice { "[1]" } else { "" };
         let mut source = callee;
         source.push_text(format!("{pointer}.__rawr_call("));
@@ -992,7 +993,47 @@ impl<'a> Parser<'a> {
                 self.kept_by_call(call, &kept, None, &summary);
             }
         }
-        Ok(self.operator_expr(source, *output, call))
+        let value = self.operator_expr(source, *output, call);
+        Ok(if regional {
+            self.region_call(value)
+        } else {
+            value
+        })
+    }
+
+    /// A call of the program's own function whose value may keep a crate
+    /// value borrowing what it takes, as `view(&state)` of `fn view(c:
+    /// &Counter) -> Widget<'_, M>` keeps the widget `label(&c.label)` makes
+    /// (#2818): bound by a `let` at the start of its statement, as a host
+    /// call's frame is (`scoped_call`), behind a region the statement runs
+    /// in (`scope::region`). The crate values the call makes join that
+    /// region, so they live as long as the caller's scope, which encloses
+    /// what they borrow, as rustc's lifetimes say, and not only as long as
+    /// the call. Where no frame can open ahead of the statement, the call
+    /// stays where it is.
+    pub(super) fn region_call(&mut self, value: ParsedExpr) -> ParsedExpr {
+        if self.frames.is_empty() {
+            return value;
+        }
+        let effects = self
+            .frame_effects
+            .last()
+            .map(|(_, effects)| effects.clone());
+        let Ok(framed) = self.scoped_call(value.clone(), true, &[]) else {
+            if let (Some(effects), Some((_, noted))) = (effects, self.frame_effects.last_mut()) {
+                *noted = effects;
+            }
+            return value;
+        };
+        let region = self.temporary("region");
+        let mut lead = origin::Fragment::plain(format!("let {region} = "));
+        lead.push(self.prelude_op(PreludeOp::Region, []));
+        lead.push_text("; ");
+        if let Some(frame) = self.frames.last_mut().and_then(|frames| frames.last_mut()) {
+            lead.push(std::mem::take(&mut frame.inner));
+            frame.inner = lead;
+        }
+        framed
     }
 
     /// A function item passed to the host becomes its symbolic callable: a
@@ -1640,6 +1681,7 @@ impl<'a> Parser<'a> {
             self.reject_invocation(&argument.ty, argument.span, "passed to a function")?;
         }
         let mut witnesses = Vec::new();
+        let own = function.is_some();
         let output = if let Some(function) = function {
             if arguments.len() != function.definition.parameters.len() {
                 let declared = self.models.in_this_file(function.source);
@@ -1918,6 +1960,11 @@ impl<'a> Parser<'a> {
             self.kept_by_call(span(name_span.start(), end), &kept, None, &summary);
             output
         };
+        let inputs: Vec<Ty> = arguments
+            .iter()
+            .map(|argument| argument.ty.clone())
+            .collect();
+        let regional = own && self.may_keep_crate_borrow(&inputs, &output);
         let source = origin::Fragment::call(
             name.as_str(),
             arguments
@@ -1925,7 +1972,7 @@ impl<'a> Parser<'a> {
                 .map(ParsedExpr::rendered_source)
                 .chain(witnesses),
         );
-        Ok(ParsedExpr {
+        let value = ParsedExpr {
             prelude: origin::Fragment::default(),
             source,
             ty: output,
@@ -1934,7 +1981,12 @@ impl<'a> Parser<'a> {
             outcome: rawr_runtime::host::usage::Outcome::Conservative,
             evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
-        .retain_origin())
+        .retain_origin();
+        Ok(if regional {
+            self.region_call(value)
+        } else {
+            value
+        })
     }
 
     /// The arguments of a call of std's method `member` on the native

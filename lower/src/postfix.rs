@@ -2755,18 +2755,35 @@ pub(super) fn call_owner_method(
                 }
             }
         };
+        // What the value may borrow: the receiver, unless the method takes
+        // it, and the arguments.
+        let output = instantiate(&Ty::from_resolved(definition.output()), &substitution);
+        let mut inputs: Vec<Ty> = args.iter().map(|argument| argument.ty.clone()).collect();
+        inputs.push(match mode {
+            receiver::Mode::Owned => value.ty.clone(),
+            mode => Ty::Reference {
+                mutable: matches!(mode, receiver::Mode::Mutable),
+                target: Box::new(value.ty.clone()),
+            },
+        });
+        let regional = places.is_empty() && parser.may_keep_crate_borrow(&inputs, &output);
         let source = parser.copied_call(source, &places)?;
         let expression_span = span(value.span.start(), end);
-        return Ok(Ok(ParsedExpr {
+        let value = ParsedExpr {
             prelude: origin::Fragment::default(),
             source,
-            ty: instantiate(&Ty::from_resolved(definition.output()), &substitution),
+            ty: output,
             span: expression_span,
             lvalue: None,
             outcome: rawr_runtime::host::usage::Outcome::Conservative,
             evaluation: rawr_runtime::host::usage::Evaluation::Required,
         }
-        .retain_origin()));
+        .retain_origin();
+        return Ok(Ok(if regional {
+            parser.region_call(value)
+        } else {
+            value
+        }));
     }
     Ok(Err((value, args)))
 }
