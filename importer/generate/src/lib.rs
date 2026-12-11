@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        554,
+        555,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -31825,92 +31825,9 @@ fn render_generic_arguments(
                     .get(type_index)
                     .ok_or_else(|| request::drift("generated type substitution cardinality"))?;
                 type_index += 1;
-                let concrete = match ty {
-                    convert::Type::Nominal { .. }
-                    | convert::Type::Script { .. }
-                    | convert::Type::Option(_)
-                    | convert::Type::Range(_)
-                    | convert::Type::Borrowed { .. }
-                    | convert::Type::Result(..) => concrete_type(ty),
-                    // An object that owns its value, which no argument may
-                    // fill, as `St` of futures's `SelectAll::new()` is its
-                    // `Pin<Box<dyn Stream<Item = T> + Send>>` (D1142.4).
-                    convert::Type::Object(object) if object.pointer().owns() => concrete_type(ty),
-                    // In a type, which a scope family's declaration can't
-                    // leave to inference: the `Vec` a crate's `&[T]`
-                    // constant crosses as, as `pick_list(.., Backend::ALL,
-                    // ..)`'s `L` is. So is a `Vec` of script values' proxies,
-                    // which nothing else infers, as `next_value::<Vec<T>>`'s.
-                    convert::Type::Sequence {
-                        length: None,
-                        element,
-                        ..
-                    } if opening == b"<" || matches!(**element, convert::Type::Script { .. }) => {
-                        concrete_type(ty)
-                    }
-                    _ => None,
-                };
+                let written = substitution_text(ty, opening)?;
                 output
-                    .write_all(match ty {
-                        convert::Type::Inferred => b"_",
-                        convert::Type::Unit | convert::Type::Never => b"()" as &[u8],
-                        // Rust infers the range's integer type from the
-                        // call's bounds, as it does for `1..=6`.
-                        convert::Type::Builtin(convert::Builtin::InclusiveRange) => b"_",
-                        convert::Type::Builtin(convert::Builtin::String) => b"String",
-                        // `str` itself, as `F` of jiff's `strftime(&self,
-                        // format: &'f F)` is where a `&str` fills `&F`.
-                        convert::Type::Builtin(convert::Builtin::Str) => b"str",
-                        // A `&str` an opaque output captures, pinned for the
-                        // runner's life (`opaque_pinned_strings`).
-                        convert::Type::Builtin(convert::Builtin::StaticStr) => b"&'static str",
-                        convert::Type::Builtin(builtin) => {
-                            builtin.rust_name().unwrap_or_default().as_bytes()
-                        }
-                        // An imported type is written out where its path is
-                        // known; Rust infers it otherwise.
-                        convert::Type::Nominal { .. }
-                        | convert::Type::Script { .. }
-                        | convert::Type::Option(_)
-                        | convert::Type::Range(_)
-                        | convert::Type::Result(..)
-                        | convert::Type::Sequence { .. }
-                        | convert::Type::ConstArray { .. }
-                        | convert::Type::Tuple(_) => concrete.as_deref().unwrap_or("_").as_bytes(),
-                        // A borrowed trait object, which Rust infers from
-                        // the argument it fills (D872); an owning one as
-                        // its type.
-                        convert::Type::Object(_) => concrete.as_deref().unwrap_or("_").as_bytes(),
-                        // `&[u8]` or `&str`, as `Reader<&'a [u8]>` takes
-                        // (D558 tier 1).
-                        convert::Type::Borrowed { .. } if concrete.is_some() => {
-                            concrete.as_deref().unwrap_or("_").as_bytes()
-                        }
-                        convert::Type::FunctionItem { .. } | convert::Type::Borrowed { .. } => {
-                            return Err(request::drift(
-                                "static function item or borrow used as generic substitution",
-                            ));
-                        }
-                        convert::Type::ProfileMessage { payload, .. } => match payload.as_ref() {
-                            convert::Type::Unit => b"()",
-                            convert::Type::Builtin(builtin) if builtin.rust_name().is_some() => {
-                                builtin.rust_name().unwrap_or_default().as_bytes()
-                            }
-                            convert::Type::Builtin(convert::Builtin::InclusiveRange) => {
-                                b"std::ops::RangeInclusive<i64>"
-                            }
-                            convert::Type::Builtin(convert::Builtin::String) => b"String",
-                            _ => {
-                                return Err(request::drift(
-                                    "non-scalar profile message payload substitution",
-                                ));
-                            }
-                        },
-                        convert::Type::Constant(constant) => constant.as_bytes(),
-                        convert::Type::Parameter(_) => {
-                            return Err(request::drift("unconstrained generated substitution"));
-                        }
-                    })
+                    .write_all(written.as_bytes())
                     .map_err(request::unwritable)?;
             }
             rawr_import_vocabulary::classify::representability::signature::Kind::Constant => {
@@ -31933,6 +31850,104 @@ fn render_generic_arguments(
         return Ok(());
     }
     output.write_all(b">").map_err(request::unwritable)
+}
+
+/// A type substitution as a generic argument list that starts with
+/// `opening` writes it: its Rust name where the generator knows it, and
+/// `_` where rustc infers it from the call. A tuple is written member by
+/// member, so `MinHeap::<(u64, usize)>::new()` names the instance the
+/// program's later uses fixed, which nothing in the call itself gives
+/// rustc (#2806), and a member it can't name is left to rustc alone.
+fn substitution_text(ty: &convert::Type, opening: &[u8]) -> Result<String, request::Error> {
+    let concrete = match ty {
+        convert::Type::Nominal { .. }
+        | convert::Type::Script { .. }
+        | convert::Type::Option(_)
+        | convert::Type::Range(_)
+        | convert::Type::Borrowed { .. }
+        | convert::Type::Result(..) => concrete_type(ty),
+        // An object that owns its value, which no argument may fill, as
+        // `St` of futures's `SelectAll::new()` is its `Pin<Box<dyn
+        // Stream<Item = T> + Send>>` (D1142.4).
+        convert::Type::Object(object) if object.pointer().owns() => concrete_type(ty),
+        // In a type, which a scope family's declaration can't leave to
+        // inference: the `Vec` a crate's `&[T]` constant crosses as, as
+        // `pick_list(.., Backend::ALL, ..)`'s `L` is. So is a `Vec` of
+        // script values' proxies, which nothing else infers, as
+        // `next_value::<Vec<T>>`'s.
+        convert::Type::Sequence {
+            length: None,
+            element,
+            ..
+        } if opening == b"<" || matches!(**element, convert::Type::Script { .. }) => {
+            concrete_type(ty)
+        }
+        _ => None,
+    };
+    let inferred = || concrete.clone().unwrap_or_else(|| "_".to_owned());
+    Ok(match ty {
+        convert::Type::Inferred => "_".to_owned(),
+        convert::Type::Unit | convert::Type::Never => "()".to_owned(),
+        // Rust infers the range's integer type from the call's bounds, as
+        // it does for `1..=6`.
+        convert::Type::Builtin(convert::Builtin::InclusiveRange) => "_".to_owned(),
+        convert::Type::Builtin(convert::Builtin::String) => "String".to_owned(),
+        // `str` itself, as `F` of jiff's `strftime(&self, format: &'f F)`
+        // is where a `&str` fills `&F`.
+        convert::Type::Builtin(convert::Builtin::Str) => "str".to_owned(),
+        // A `&str` an opaque output captures, pinned for the runner's life
+        // (`opaque_pinned_strings`).
+        convert::Type::Builtin(convert::Builtin::StaticStr) => "&'static str".to_owned(),
+        convert::Type::Builtin(builtin) => builtin.rust_name().unwrap_or_default().to_owned(),
+        convert::Type::Tuple(members) => {
+            let members = members
+                .iter()
+                .map(|member| substitution_text(member, opening).unwrap_or_else(|_| "_".to_owned()))
+                .collect::<Vec<_>>();
+            match &members[..] {
+                [one] => format!("({one},)"),
+                members => format!("({})", members.join(", ")),
+            }
+        }
+        // An imported type is written out where its path is known; Rust
+        // infers it otherwise.
+        convert::Type::Nominal { .. }
+        | convert::Type::Script { .. }
+        | convert::Type::Option(_)
+        | convert::Type::Range(_)
+        | convert::Type::Result(..)
+        | convert::Type::Sequence { .. }
+        | convert::Type::ConstArray { .. } => inferred(),
+        // A borrowed trait object, which Rust infers from the argument it
+        // fills (D872); an owning one as its type.
+        convert::Type::Object(_) => inferred(),
+        // `&[u8]` or `&str`, as `Reader<&'a [u8]>` takes (D558 tier 1).
+        convert::Type::Borrowed { .. } if concrete.is_some() => inferred(),
+        convert::Type::FunctionItem { .. } | convert::Type::Borrowed { .. } => {
+            return Err(request::drift(
+                "static function item or borrow used as generic substitution",
+            ));
+        }
+        convert::Type::ProfileMessage { payload, .. } => match payload.as_ref() {
+            convert::Type::Unit => "()".to_owned(),
+            convert::Type::Builtin(builtin) if builtin.rust_name().is_some() => {
+                builtin.rust_name().unwrap_or_default().to_owned()
+            }
+            convert::Type::Builtin(convert::Builtin::InclusiveRange) => {
+                "std::ops::RangeInclusive<i64>".to_owned()
+            }
+            convert::Type::Builtin(convert::Builtin::String) => "String".to_owned(),
+            _ => {
+                return Err(request::drift(
+                    "non-scalar profile message payload substitution",
+                ));
+            }
+        },
+        convert::Type::Constant(constant) => constant.to_string(),
+        convert::Type::Parameter(_) => {
+            return Err(request::drift("unconstrained generated substitution"));
+        }
+    })
 }
 
 enum ProducerInputs<'a> {
@@ -34191,6 +34206,26 @@ mod tests {
                 && !given.contains("give_pointer"),
             "{given}"
         );
+    }
+
+    /// A tuple substitution names its members, as `MinHeap::<(u64,
+    /// usize)>::new()` needs where only later uses fixed `T` (#2806), and a
+    /// member rustc infers stays `_`.
+    #[test]
+    fn a_tuple_substitution_names_its_members() {
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
+        let pair = Type::Tuple(Box::new([
+            Type::Builtin(Builtin::U64),
+            Type::Builtin(Builtin::Usize),
+        ]));
+        assert_eq!(
+            super::substitution_text(&pair, b"::<").unwrap(),
+            "(u64, usize)"
+        );
+        let single = Type::Tuple(Box::new([Type::Builtin(Builtin::Bool)]));
+        assert_eq!(super::substitution_text(&single, b"<").unwrap(), "(bool,)");
+        let open = Type::Tuple(Box::new([Type::Inferred, Type::Builtin(Builtin::I32)]));
+        assert_eq!(super::substitution_text(&open, b"::<").unwrap(), "(_, i32)");
     }
 
     /// A closure that takes `&mut ()`, as `iced::run(|_: &mut (), _: ()|
