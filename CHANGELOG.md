@@ -38,6 +38,8 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - rawr no longer copies a dependency's source. Each crate builds from the source Cargo resolved, unchanged, and nothing is stored under rawr's home for it. A save that reaches a native value's private field now fails at that use with an error naming the field, while rustc's layout records are unbuilt. (#2801; part of #2796)
 - A runner builds its floor on rawr's nightly whatever toolchain the project names, so the layouts rawr records are the running build's. The program's own check stays on the project's toolchain. (#2797)
 - A dependency's code that a save runs from source reads and sets a private field of a native value at the offset rustc recorded for the running build, with state kept, and nothing of the dependency copied or rebuilt. (#2796; part of #2795)
+- A native call whose type only later uses fix, such as `MinHeap::new()` at `(u64, usize)`, builds: the runner writes tuple type arguments in full. (#2806)
+- A save that runs a dependency's private code on its native values works in place: a private `Vec` field is reached where native code holds it, with no copy, and the dependency's private methods run from its source. (#2807, #2791; part of #2795)
 
 ## 0.5.26 (2026-12-08)
 
