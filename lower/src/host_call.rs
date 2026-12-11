@@ -3671,6 +3671,52 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The referent of the private reference field `field` of type `ty`,
+    /// which a body of its crate's own run from source reaches through
+    /// `receiver`, as the receiver of the method the next tokens call:
+    /// whether it is lent mutably, where the reference is `&mut` and the
+    /// method takes `&mut self`, and the referent's type. `bus.push(m)`
+    /// of iced_core's `Shell<'a, Message>::bus: &'a mut Bus<Message>`
+    /// lends the `Bus` where it is (D1193.4, #2812).
+    #[cfg(feature = "rust-import")]
+    fn lent_private_referent(
+        &self,
+        field: &rawr_runtime::host::type_def::Field,
+        receiver: &ParsedExpr,
+        ty: &Ty,
+    ) -> Option<(bool, Ty)> {
+        let Ty::Reference { mutable, target } = self.inference.resolve(ty) else {
+            return None;
+        };
+        let target = self.inference.resolve(&target);
+        if !self.models.crate_source()
+            || field.public()
+            || !matches!(target, Ty::Host { .. })
+            || !receiver.prelude.is_empty()
+            || variable_name(receiver.source.as_str()).is_none()
+            || self.frames.is_empty()
+        {
+            return None;
+        }
+        let mut ahead = self.input.clone();
+        let (Some((Token::Period, _)), Some((Token::Identifier(member), _))) =
+            (ahead.next(), ahead.next())
+        else {
+            return None;
+        };
+        if !matches!(
+            ahead.next(),
+            Some((Token::LeftParen | Token::Unit | Token::DoubleColon, _))
+        ) {
+            return None;
+        }
+        let mode = self.member_receiver(&target, member.as_str())?;
+        Some((
+            mutable && mode == rawr_runtime::receiver::Mode::Mutable,
+            target,
+        ))
+    }
+
     /// Whether the field of type `ty` read from `receiver` is borrowed
     /// where it is read, as rustc borrows it: the whole operand of a `&`,
     /// the receiver of a method that takes it `&self`, its own or its
@@ -3817,7 +3863,15 @@ impl<'a> Parser<'a> {
         // holds: the field lent as the native place it is, at the offset
         // rustc recorded, so its methods and its indexing run in compiled
         // std where it is, and no read of it copies it (D1197, #2807).
-        if let Some(mutable) = self.placed_private_field(field, &receiver, &ty) {
+        // So is the referent of a private reference field a method's
+        // receiver, as `Shell::publish`'s `self.bus.push(message)` of a
+        // `bus: &'a mut Bus<Message>`, at any instance: it is reborrowed
+        // where it is, as rustc's `(*(*self).bus)` (D1193.4, #2812).
+        let placed = self
+            .placed_private_field(field, &receiver, &ty)
+            .map(|mutable| (mutable, ty.clone()))
+            .or_else(|| self.lent_private_referent(field, &receiver, &ty));
+        if let Some((mutable, ty)) = placed {
             let (kind, mode) = if mutable {
                 (
                     rawr_runtime::host::structural::Kind::LendMut,
@@ -3977,6 +4031,56 @@ impl<'a> Parser<'a> {
             let lent = self.scoped_call(lent, true, &[])?;
             self.mutably_lent_fields
                 .insert(lent.source.as_str().to_owned());
+            return Ok(lent);
+        }
+        // `&mut shell.bus` or `&shell.bus` of a private field of a generic
+        // struct native code holds, as a binding of iced_core's
+        // `Shell<'_, M>::bus` borrows it: the field's place, at the offset
+        // rustc recorded, lent where it is at any instance (D1193.1,
+        // D1197.3, #2812).
+        let borrowed = self.lent_mut_field == Some(receiver.span.start())
+            || self.lent_field == Some(receiver.span.start());
+        if !shared
+            && borrowed
+            && !field.public()
+            && !definition.parameters().is_empty()
+            && receiver.prelude.is_empty()
+            && variable_name(receiver.source.as_str()).is_some()
+            && !self.frames.is_empty()
+        {
+            let lent_mut = self.lent_mut_field == Some(receiver.span.start());
+            let (kind, mode) = if lent_mut {
+                (
+                    rawr_runtime::host::structural::Kind::LendMut,
+                    rawr_runtime::receiver::Mode::Mutable,
+                )
+            } else {
+                (
+                    rawr_runtime::host::structural::Kind::Borrow { field: 0 },
+                    rawr_runtime::receiver::Mode::Shared,
+                )
+            };
+            let lend = ImportedOperation {
+                kind,
+                operands: vec![(receiver.ty.clone(), receiver.span, true)].into_boxed_slice(),
+                output: ty.clone(),
+                receiver: Some(mode),
+            };
+            let helper = self.push_imported_op(&path, selector, Some(lend), operation)?;
+            let lent = ParsedExpr {
+                prelude: receiver.prelude,
+                source: origin::Fragment::call(&helper, [receiver.source]),
+                ty,
+                span: operation,
+                lvalue: None,
+                outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                evaluation: rawr_runtime::host::usage::Evaluation::Required,
+            };
+            let lent = self.scoped_call(lent, true, &[])?;
+            if lent_mut {
+                self.mutably_lent_fields
+                    .insert(lent.source.as_str().to_owned());
+            }
             return Ok(lent);
         }
         // `&mut held.messages` of a crate generic type's native instance,

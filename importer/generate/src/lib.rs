@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        559,
+        560,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -12607,8 +12607,17 @@ impl RecordedField {
         let (rust, place, referent) = match ty {
             // A reference to a type that carries no lifetime: the slot is
             // one place and its referent another (D1193.4).
+            // A referent at the runner's class, as `Bus<Message>` of
+            // iced_core's `Shell<'_, Message>::bus` at the program's
+            // message, is lent as a crate value at the class (#2812).
             convert::Type::Borrowed { mutable, ty: inner }
-                if lendable(inner) && !may_borrow(inner) && !carries_lifetime(inner) =>
+                if (lendable(inner)
+                    || matches!(inner.as_ref(), convert::Type::Nominal { .. })
+                        && place::lendable(inner)
+                        && std_value(inner).is_none()
+                        && concrete_type(inner).is_some())
+                    && !may_borrow(inner)
+                    && !carries_lifetime(inner) =>
             {
                 let inner = named(inner)?;
                 let (borrow, pointer) = if *mutable {
