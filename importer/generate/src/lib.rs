@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        567,
+        568,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -13910,6 +13910,16 @@ fn render_store(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request::Error>
         .map_err(request::unwritable);
     }
     render_take(0, 1, field.ty(), output)?;
+    // A field of the unit type, as palette's `standard: PhantomData<S>`, is
+    // stored as the field type's default, as a literal writes it
+    // (`render_field_value`).
+    if matches!(field.ty(), convert::Type::Unit) {
+        writeln!(
+            output,
+            "    let argument_0 = {{ let () = argument_0; ::core::default::Default::default() }};"
+        )
+        .map_err(request::unwritable)?;
+    }
     // A field of a struct that carries no lifetime is stored through its
     // own frame in a value native code lent (D1161).
     if carries_lifetimes(&path) {
