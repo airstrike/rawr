@@ -38,8 +38,10 @@
 //!   one crate (D613.3);
 //! - a native static library that both link from different packages, or
 //!   from one package at versions Cargo keeps apart (`native`);
-//! - the project's own rustflags or profile, which compile the rawr-field
-//!   its canonical copies depend on apart from the runtime's (D1195.1).
+//! - the project's own rustflags, `CARGO_INCREMENTAL`, or a profile setting
+//!   no package table takes (`panic`, `lto`, `rpath`), which compile the
+//!   rawr-field its canonical copies depend on apart from the runtime's
+//!   (D1195.1). Both sides write rawr-field's own table (`field_profile`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
@@ -421,21 +423,11 @@ impl Runtime {
         if !patched {
             return;
         }
-        // What the runtime's profile fixes for it (`wrapper_manifest`), with
-        // the profile's defaults the project's may change. Cargo strips the
-        // debug information of a unit compiled without it.
-        let mut settings = Table::new();
-        settings.insert("opt-level", self.level.clone());
-        settings.insert("debug", toml_edit::value(0));
-        settings.insert("debug-assertions", toml_edit::value(true));
-        settings.insert("overflow-checks", toml_edit::value(true));
-        settings.insert("incremental", toml_edit::value(false));
-        settings.insert("strip", toml_edit::value("debuginfo"));
         let packages = implicit(document.as_table_mut(), "profile")
             .and_then(|profiles| implicit(profiles, PROFILE))
             .and_then(|profile| implicit(profile, "package"));
         if let Some(packages) = packages {
-            packages.insert(FIELD, Item::Table(settings));
+            packages.insert(FIELD, Item::Table(field_profile(&self.level)));
         }
     }
 
@@ -1006,6 +998,27 @@ impl Toolchain {
     }
 }
 
+/// The profile rawr-field compiles at, in the runtime's manifest and in each
+/// runner's that holds a canonical copy, so the two are one crate (D1195.1).
+/// Every setting Cargo hashes into the crate's id is written, at `level`:
+/// a profile root's value, such as the `incremental = true` an installed
+/// rawr's `runtime-builds/.cargo/config.toml` gives the runtime or a
+/// project's `codegen-units`, never reaches a package's own table, so
+/// neither side's root splits the crate (#2794). Cargo's `CARGO_INCREMENTAL`
+/// still overrides it, and the runtime's build drops that variable.
+fn field_profile(level: &Item) -> Table {
+    let mut settings = Table::new();
+    settings.insert("opt-level", level.clone());
+    settings.insert("debug", toml_edit::value(0));
+    settings.insert("split-debuginfo", toml_edit::value("off"));
+    settings.insert("strip", toml_edit::value(false));
+    settings.insert("debug-assertions", toml_edit::value(true));
+    settings.insert("overflow-checks", toml_edit::value(true));
+    settings.insert("incremental", toml_edit::value(false));
+    settings.insert("codegen-units", toml_edit::value(16));
+    settings
+}
+
 /// The runtime's manifest: `rawr` as the runner names it, at a fixed profile
 /// with the opt-level setting for `rawr` and its dependencies.
 fn wrapper_manifest(root: &Path, dependency: &dyn toml_edit::TableLike, level: &Item) -> String {
@@ -1045,6 +1058,7 @@ fn wrapper_manifest(root: &Path, dependency: &dyn toml_edit::TableLike, level: &
     own.insert("opt-level", level.clone());
     let mut packages = Table::new();
     packages.insert("*", Item::Table(own));
+    packages.insert(FIELD, Item::Table(field_profile(level)));
     dev.insert("package", Item::Table(packages));
     let mut profile = Table::new();
     profile.insert("dev", Item::Table(dev));
@@ -1576,6 +1590,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         assert_eq!(settings["opt-level"].as_integer(), Some(3));
         assert_eq!(settings["debug"].as_integer(), Some(0));
         assert_eq!(settings["incremental"].as_bool(), Some(false));
+        // The runtime's manifest writes the same table, so no profile root
+        // on either side reaches it (#2794).
+        let wrapper = super::wrapper_manifest(
+            std::path::Path::new("/hosts/a"),
+            &toml_edit::Table::new(),
+            &toml_edit::value(3),
+        )
+        .parse::<super::DocumentMut>()
+        .unwrap();
+        assert_eq!(
+            wrapper["profile"]["dev"]["package"]["rawr-field"].to_string(),
+            settings.to_string()
+        );
         assert_eq!(
             document["profile"]["dev"]["opt-level"].as_integer(),
             Some(1),
@@ -1614,7 +1641,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
     /// `scope::keyed_field`, and it type-checks, as rawr-field is one crate
     /// between the copy and the runtime (D1195.1). The host is the runtime
     /// crate and its field crate under a stand-in `rawr` and package tier,
-    /// so the runtime compiles without the compiler above it. With a project rustflag that
+    /// so the runtime compiles without the compiler above it. The runtime
+    /// home has the incremental config an installed rawr writes and the
+    /// project its own profile roots, neither of which splits the crate
+    /// (#2794). With a project rustflag that
     /// enters the crate's hash, the two copies split and the failure names
     /// rawr-field, which sends the runner to the project's own runtime.
     #[test]
@@ -1649,6 +1679,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         .unwrap();
         fs::write(host.join("package/lib.rs"), "").unwrap();
 
+        // An installed rawr's runtime builds incrementally: its install
+        // writes this config over the runtime's profile (D1184.1). The
+        // runner's rawr-field takes none of it, so the runtime's must not
+        // either (#2794).
+        let builds = root.join("runtime-builds");
+        fs::create_dir_all(builds.join(".cargo")).unwrap();
+        fs::write(
+            builds.join(".cargo/config.toml"),
+            "[profile.dev]\nincremental = true\ncodegen-units = 64\n",
+        )
+        .unwrap();
         let environment = crate::cargo::config::Environment::capture()
             .and_then(|environment| environment.setting(super::OPT_LEVEL, "0"))
             .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
@@ -1666,7 +1707,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         // so the runtime compiles from its own copy of it.
         let digest = [7; 32];
         let build = super::build::Build::plan_in(
-            &root.join("runtime-builds"),
+            &builds,
             &host,
             dependency,
             &toolchain,
@@ -1685,7 +1726,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         let manifest = format!(
             "[package]\nname = \"rawr-generated-runner\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n\
              [dependencies]\n__rawr_internal = {internal}\ncopy = {{ path = \"copy\" }}\n\n\
-             [profile.dev]\nopt-level = 1\n\n\
+             [profile.dev]\nopt-level = 1\ncodegen-units = 4\nsplit-debuginfo = \"unpacked\"\n\n\
              [patch.crates-io]\nrawr-field = {{ path = {:?} }}\n\n[workspace]\n",
             host.join("field").display().to_string(),
         );
