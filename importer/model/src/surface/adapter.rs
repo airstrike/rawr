@@ -65,9 +65,10 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         drops: bool,
         /// The field is private, one its shape places (D1193.1): the
-        /// runner can't name it, and each operation on it fails with an
-        /// error that names it, as no layout record reaches its place yet
-        /// (D1197.3, D1197.7).
+        /// runner can't name it, and each operation on it reaches its place
+        /// at the offset rustc recorded for the instance, or fails with an
+        /// error that names it where the runner can't name its types
+        /// (D1197.3, D1197.4).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         private: bool,
     },

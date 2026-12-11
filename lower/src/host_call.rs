@@ -3183,15 +3183,15 @@ impl<'a> Parser<'a> {
         local
     }
 
-    /// The public field `member` of the crate struct `definition` that a
-    /// use at `member_span` names: `None` when the struct declares no field
-    /// of the name rawr holds. A program that names a field the struct's
-    /// crate keeps private gets rustc's E0616, from the shape's
-    /// visibility. A body of the crate's own run from source may name it,
-    /// as rustc compiled it, but the value is native and rawr reaches its
-    /// private structure only through rustc's recorded layout, which it
-    /// doesn't read yet: the use is refused where it is, by name (D1197.3,
-    /// D1197.7).
+    /// The field `member` of the crate struct `definition` that a use at
+    /// `member_span` names: `None` when the struct declares no field of the
+    /// name rawr holds. A program that names a field the struct's crate
+    /// keeps private gets rustc's E0616, from the shape's visibility. A
+    /// body of the crate's own run from source may name it, as rustc
+    /// compiled it, and its place is the one a public field's is: the
+    /// runner reaches it at the offset rustc recorded for the instance
+    /// (D1193.1, D1197.3). A field the shape withholds, which names no
+    /// type, is refused where it is, by name.
     #[cfg(feature = "rust-import")]
     pub(super) fn imported_field<'d>(
         &self,
@@ -3204,10 +3204,13 @@ impl<'a> Parser<'a> {
             return Ok(None);
         };
         let field = fields.iter().find(|field| field.name() == member);
-        let private = field.is_some_and(|field| !field.public())
-            || field.is_none() && places.withheld.iter().any(|name| *name == member);
+        let withheld = field.is_none() && places.withheld.iter().any(|name| *name == member);
+        let private = field.is_some_and(|field| !field.public()) || withheld;
         if private {
             let path = definition.path();
+            if self.models.crate_source() && !withheld {
+                return Ok(field);
+            }
             if self.models.crate_source() {
                 return Err(Error::native_private_field(
                     path.as_str(),

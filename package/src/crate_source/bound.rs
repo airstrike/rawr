@@ -1925,6 +1925,66 @@ impl Bound<'_> {
         );
     }
 
+    /// The rows of the private `field` of the struct `name` at
+    /// `arguments` that reach it as one place at the offset rustc recorded
+    /// (D1193.1, D1193.3, D1197.3): its read and its borrows, and its
+    /// store where the binding can name its type, so the floor holds them
+    /// at the instance where a body run from source reads, lends or sets
+    /// it, as heaps's `MinHeap::decrease_key` sets `self.data[i]`. A
+    /// lifetime parameter is any lifetime.
+    fn places(
+        &mut self,
+        name: &str,
+        shape: &Shape,
+        field: &Field,
+        arguments: &[(String, String)],
+        unnamed: &dyn Fn(&str) -> bool,
+    ) {
+        // A marker holds no value a body reads.
+        let marker = field.ty.split('<').next().unwrap_or_default();
+        if marker.rsplit("::").next() == Some("PhantomData") {
+            return;
+        }
+        // A place at the runner's class has no record: the runner names
+        // no instance of it whose layout rustc recorded.
+        if arguments.iter().any(|(_, ty)| ty == CLASS) {
+            return;
+        }
+        let lifetimes = shape
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.starts_with('\''))
+            .map(|lifetime| (lifetime.clone(), "'_".to_owned()));
+        let arguments = lifetimes
+            .chain(arguments.iter().cloned())
+            .collect::<Vec<_>>();
+        let Some(ty) = instance_of(name, &shape.parameters, &arguments) else {
+            return;
+        };
+        for borrow in ["&", "&mut "] {
+            self.key = format!("{name}.{}", field.name);
+            let binding = self.structural_name();
+            let opening = self.opening();
+            let _ = writeln!(
+                self.written,
+                "{opening}fn {binding}(__a0: {borrow}{ty}) {{\n    let _field = {borrow}__a0.{};\n}}",
+                field.name,
+            );
+        }
+        let value = substituted(&field.ty, &arguments);
+        if unnamed(&value) || raw_pointer(&value) || value.contains('\'') {
+            return;
+        }
+        self.key = format!("{name}.{}", field.name);
+        let binding = self.structural_name();
+        let opening = self.opening();
+        let _ = writeln!(
+            self.written,
+            "{opening}fn {binding}(__a0: &mut {ty}, __a1: {value}) {{\n    __a0.{} = __a1;\n}}",
+            field.name,
+        );
+    }
+
     /// One binding per selector of the struct or enum `item` (D1157.2),
     /// at `arguments`, its parameters' types, when it is generic: a
     /// shared borrow of each public field of a struct, and a value of
@@ -1949,14 +2009,17 @@ impl Bound<'_> {
         let Some(shape) = Shape::of(self.text, tokens, item) else {
             return;
         };
-        // A touched private field binds nothing: no other crate names it,
-        // and a body run from source reaches it only through rustc's
-        // recorded layout, which rawr doesn't read yet (D1197.3).
+        // A touched private field binds its place: no other crate names
+        // it, and the runner reaches it at the offset rustc recorded
+        // (D1197.3).
         if let (Form::Struct(fields), Some(only)) = (&shape.form, only)
-            && fields
+            && let Some(field) = fields
                 .iter()
-                .any(|field| !field.public && field.name == only)
+                .find(|field| !field.public && field.name == only)
         {
+            if !refused.contains(&only) {
+                self.places(name, &shape, field, arguments, unnamed);
+            }
             return;
         }
         // A public member's row at the class is no binding yet.

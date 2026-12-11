@@ -221,6 +221,25 @@ pub(super) fn floor_root(
                      &REGISTRATION\n        \
                  }}\n    \
              }};\n\
+         }}\n\
+         #[doc(hidden)]\n\
+         pub use __rawr_runtime::scope::layout::bind_running as __rawr_bind_running;\n\
+         /// Bind the families of each private field a runner's adapters\n\
+         /// reach, by its record's key and its name, to the struct's family\n\
+         /// and the field's, in the running floor's layout records (D1197.4).\n\
+         /// A crate that forbids unsafe code binds them through it. rawr's\n\
+         /// driver records the layout of each struct a binding names while it\n\
+         /// compiles the crate (D1197.3). A binding that fails leaves the\n\
+         /// field's operations to name it in their error.\n\
+         #[macro_export]\n\
+         macro_rules! bind_layouts {{\n    \
+             ($($owner:literal, $field:literal => $parent:ty, $place:ty;)*) => {{\n        \
+                 $(\n            \
+                     // SAFETY: the generator names, for each record's key, the\n            \
+                     // instance the key spells and the type of its field there.\n            \
+                     let _ = unsafe {{ $crate::__rawr_bind_running::<$parent, $place>($owner, $field) }};\n        \
+                 )*\n    \
+             }};\n\
          }}\n"
     ));
     root.into_bytes()
@@ -540,6 +559,12 @@ mod tests {
         assert!(!root.contains("alpha"), "{root}");
         assert!(!root.contains("rawr_generated_runner_floor"), "{root}");
         assert!(root.contains("macro_rules! register_piece"), "{root}");
+        // The root binds recorded fields' families through it (D1197.4).
+        assert!(root.contains("macro_rules! bind_layouts"), "{root}");
+        assert!(
+            root.contains("__rawr_runtime::scope::layout::bind_running as __rawr_bind_running"),
+            "{root}"
+        );
         assert!(root.contains(&format!("fn {REGISTER}()")), "{root}");
     }
 
