@@ -1016,6 +1016,80 @@ pub fn key(types: &[convert::Type]) -> [u8; 32] {
     digest.finalize().into()
 }
 
+/// [`key`] of the instance as the runner holds it: each program type the
+/// runner holds as its class, its proxy, written as the class, a script
+/// type of no path and no arguments. A structural row the runner binds at
+/// the class, as the prepared set's `Shell<'_, __RawrClassed>`, is then the
+/// row a save finds at `Shell<'_, Message>` of any such `Message`
+/// (D1159.3, D1193.3).
+#[must_use]
+pub fn classed_key(types: &[convert::Type]) -> [u8; 32] {
+    key(&types.iter().map(classed).collect::<Vec<_>>())
+}
+
+/// `ty` with each program type the runner holds as its class written as
+/// the class ([`classed_key`]).
+fn classed(ty: &convert::Type) -> convert::Type {
+    let all = |types: &[convert::Type]| types.iter().map(classed).collect();
+    let boxed = |ty: &convert::Type| Box::new(classed(ty));
+    match ty {
+        convert::Type::Script {
+            holder: convert::Holder::Proxy,
+            ..
+        } => convert::Type::Script {
+            path: Box::default(),
+            arguments: Box::default(),
+            holder: convert::Holder::Proxy,
+        },
+        convert::Type::Script {
+            path,
+            arguments,
+            holder,
+        } => convert::Type::Script {
+            path: path.clone(),
+            arguments: all(arguments),
+            holder: holder.clone(),
+        },
+        convert::Type::Nominal {
+            definition,
+            arguments,
+        } => convert::Type::Nominal {
+            definition: *definition,
+            arguments: all(arguments),
+        },
+        convert::Type::Tuple(members) => convert::Type::Tuple(all(members)),
+        convert::Type::Option(element) => convert::Type::Option(boxed(element)),
+        convert::Type::Range(element) => convert::Type::Range(boxed(element)),
+        convert::Type::Borrowed { mutable, ty } => convert::Type::Borrowed {
+            mutable: *mutable,
+            ty: boxed(ty),
+        },
+        convert::Type::Sequence {
+            element,
+            owned,
+            length,
+        } => convert::Type::Sequence {
+            element: boxed(element),
+            owned: *owned,
+            length: *length,
+        },
+        convert::Type::ConstArray { element, parameter } => convert::Type::ConstArray {
+            element: boxed(element),
+            parameter: *parameter,
+        },
+        convert::Type::ProfileMessage { mapper, payload } => convert::Type::ProfileMessage {
+            mapper: *mapper,
+            payload: boxed(payload),
+        },
+        convert::Type::Result(ok, err) => convert::Type::Result(boxed(ok), boxed(err)),
+        convert::Type::FunctionItem { input, output } => convert::Type::FunctionItem {
+            input: boxed(input),
+            output: boxed(output),
+        },
+        ty => ty.clone(),
+    }
+}
+
 /// [`key`] of an instance whose callables are the script functions
 /// `slots` (D594): each function is an instance of its own, as each Rust
 /// function is a type of its own.
@@ -1084,6 +1158,27 @@ pub fn key_with_items(
 #[cfg(test)]
 mod tests {
     use crate::classify::representability::convert;
+
+    /// A structural row at the class serves each program type the runner
+    /// holds as its class, as the prepared set's `__RawrClassed` and the
+    /// program's `Message` are, and a mirror is its own type (D1193.3).
+    #[test]
+    fn a_proxy_held_program_type_keys_as_the_class() {
+        let script = |path: &str, holder| convert::Type::Script {
+            path: path.into(),
+            arguments: Box::default(),
+            holder,
+        };
+        let classed = |ty| super::classed_key(&[convert::Type::Option(Box::new(ty))]);
+        assert_eq!(
+            classed(script("app::__RawrClassed", convert::Holder::Proxy)),
+            classed(script("app::Message", convert::Holder::Proxy)),
+        );
+        assert_ne!(
+            classed(script("app::Message", convert::Holder::Mirror)),
+            classed(script("app::Message", convert::Holder::Proxy)),
+        );
+    }
 
     /// An instance seals with its exact arguments and attaches function items.
     #[test]
