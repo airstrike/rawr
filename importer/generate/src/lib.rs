@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        555,
+        557,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -4327,12 +4327,12 @@ pub fn with_field<P: __rawr_runtime::scope::Family, F: __rawr_runtime::scope::Fa
 /// the offset rustc recorded in the floor's build (D1197.3), typed at
 /// `P`'s and `F`'s families, which the runner's root bound (D1197.4).
 #[allow(dead_code)]
-pub fn recorded_field<P: 'static, F: 'static>(
+pub fn recorded_field<P: __rawr_runtime::scope::Family, F: __rawr_runtime::scope::Family>(
     owner: &str,
     name: &str,
-) -> Result<__rawr_runtime::scope::Field<P, F>, Error> {
-    __rawr_runtime::scope::layout::running_member::<__rawr_runtime::scope::Fixed<P>, __rawr_runtime::scope::Fixed<F>>(owner, name)
-        .map_err(|error| Error::Value(format!("rawr can't reach the private field `{name}` of `{}`: {error}", core::any::type_name::<P>())))
+) -> Result<__rawr_runtime::scope::Member<P, F>, Error> {
+    __rawr_runtime::scope::layout::running_member::<P, F>(owner, name)
+        .map_err(|error| Error::Value(format!("rawr can't reach the private field `{name}` of `{}`: {error}", core::any::type_name::<P::Of<'static>>())))
 }
 
 /// The frame of `field` of the value whose frame is `parent`
@@ -4404,6 +4404,46 @@ pub fn lend_through_field<P: __rawr_runtime::scope::Family, F: __rawr_runtime::s
     lent: fn(__rawr_runtime::scope::Nonce) -> Result<Dynamic, Error>,
 ) -> Result<Dynamic, Error> {
     let projected = move |parent: __rawr_runtime::scope::Nonce| project_field(parent, field).and_then(lent);
+    if let Some(parent) = lent_value(arguments, 0) {
+        let value = projected(parent.nonce())?;
+        return Ok(Dynamic::from(__rawr_runtime::scope::Opening::new(field.name(), move |rest| rest(value))));
+    }
+    let lender = Lender::of(&**arguments.values.first().ok_or(Error::MissingArgument)?)?;
+    Ok(Dynamic::from(__rawr_runtime::scope::Opening::new(field.name(), move |rest| {
+        if mutable {
+            reach_lender_mut::<P::Of<'static>>(&lender, &mut |input| {
+                __rawr_runtime::scope::lend::<P, _>(input, |parent| {
+                    rest(projected(parent).map_err(place_error)?)
+                })
+            })
+        } else {
+            reach_lender::<P::Of<'static>>(&lender, &mut |input| {
+                __rawr_runtime::scope::lend_ref::<P, _>(input, |parent| {
+                    rest(projected(parent).map_err(place_error)?)
+                })
+            })
+        }
+    })))
+}
+
+/// `field` of the value the first argument holds, lent as the native
+/// place it is (D651) for the rest of the scope that borrows it, as
+/// `lend_through_field` lends any field: a std collection a private field
+/// holds, whose methods interpreted code then calls where it is, in
+/// compiled std, as a heap's `self.data.swap(i, parent)` (#2807). `V` is
+/// the field's descriptor, and `witness` proves the field's type.
+#[allow(dead_code)]
+pub fn lend_place_through_field<P: __rawr_runtime::scope::Family, V: __rawr_runtime::place::Policy>(
+    arguments: &mut Arguments<'_, '_, '_>,
+    field: __rawr_runtime::scope::Member<P, __rawr_runtime::scope::Fixed<V::Value>>,
+    mutable: bool,
+    witness: __rawr_runtime::host::runtime::Witness,
+) -> Result<Dynamic, Error> {
+    let projected = move |parent: __rawr_runtime::scope::Nonce| {
+        project_field(parent, field).and_then(|nonce| {
+            __rawr_runtime::place::field::<V>(nonce, &witness).map_err(|error| Error::Value(error.to_string()))
+        })
+    };
     if let Some(parent) = lent_value(arguments, 0) {
         let value = projected(parent.nonce())?;
         return Ok(Dynamic::from(__rawr_runtime::scope::Opening::new(field.name(), move |rest| rest(value))));
@@ -9989,7 +10029,9 @@ fn render_source(
             .map_or(0, |at| at + RUNTIME_GLOB.len());
         root.splice(at..at, PROGRAM_ROOT.iter().copied());
     }
-    root.extend_from_slice(root_main(&recorded_fields(plans)).as_bytes());
+    let recorded = recorded_fields(plans);
+    let checks = recorded_checks(plans, &recorded);
+    root.extend_from_slice(root_main(&recorded, &checks).as_bytes());
     sources.push((SOURCE_PATH.into(), root));
     let base = member::Member::Base {
         library: match (&program, script) {
@@ -10940,14 +10982,20 @@ mod __rawr_main;\n\
 /// binds the families of each private field its adapters reach at a
 /// recorded offset (`recorded`), through its floor's macro, as the root
 /// forbids unsafe code. rawr's driver records each such struct's layout
-/// while it compiles the root (D1197.3).
-fn root_main(recorded: &[RecordedField]) -> String {
+/// while it compiles the root (D1197.3), and each of `checks` then
+/// cross-checks a record against `offset_of!` (`recorded_checks`).
+fn root_main(recorded: &[RecordedField], checks: &[String]) -> String {
     let mut bound = String::new();
     if !recorded.is_empty() {
         bound.push_str("::rawr_generated_runner_floor::bind_layouts! {\n");
         for field in recorded {
             bound.push_str("        ");
             bound.push_str(&field.binding());
+            bound.push('\n');
+        }
+        for check in checks {
+            bound.push_str("        ");
+            bound.push_str(check);
             bound.push('\n');
         }
         bound.push_str("    }\n    ");
@@ -12500,20 +12548,38 @@ fn field_token(path: &str, name: &str) -> String {
 /// families to the types this names, through its floor's macro, which is
 /// where rawr's driver records the struct's layout under `key`, and each
 /// operation on the field takes its token, typed at them, from the
-/// running floor's records (D1197.4). Only a struct that carries no
-/// lifetime, at an instance and with a field type the runner can name, is
-/// reached so: any other private field's operation fails where it runs
-/// (`render_private_field`).
+/// running floor's records (D1197.4). A struct that carries a lifetime, as
+/// iced_core's `Shell<'_, M>`, is its family the runner declares, the one
+/// native code lends it under (D1193.4), and an instance may be the
+/// runner's class. A field whose type the runner can't name, or that
+/// borrows other than as a reference to a type that carries no lifetime,
+/// fails where its operation runs (`render_private_field`).
 struct RecordedField {
     /// The struct at its instance, as the runner names it.
     owner: String,
+    /// The family the struct is lent under.
+    parent: String,
     /// The field's type, as the runner names it.
     rust: String,
+    /// The field's family.
+    place: String,
+    /// What a reference field points to, which its lenders lend where it
+    /// is (`scope::deref`, D1193.4): `&'a mut Bus<M>`'s `Bus<M>`.
+    referent: Option<Referent>,
     /// The instance's key, which its record is found by
-    /// ([`type_id_key`]).
+    /// ([`type_id_key`], or the owner's spelling where the instance has
+    /// no `TypeId` key, as the class).
     key: String,
     /// The field's name, as rustc gives it.
     name: String,
+}
+
+/// The referent of a reference field ([`RecordedField::referent`]).
+struct Referent {
+    /// Its type, as the runner names it.
+    rust: String,
+    /// Whether the reference is `&mut`.
+    mutable: bool,
 }
 
 impl RecordedField {
@@ -12528,39 +12594,71 @@ impl RecordedField {
         else {
             return None;
         };
-        let instance = plan
-            .structural_instance()
-            .iter()
-            .map(|ty| concrete_type(ty).filter(|rust| !rust.contains('_')))
-            .collect::<Option<Vec<_>>>()?;
-        let path = rust_path(plan);
-        if carries_lifetimes(&path) || instance.iter().any(|rust| carries_lifetimes(rust)) {
-            return None;
-        }
-        let ty = field.ty();
-        if may_borrow(ty)
-            || carries_lifetime(ty)
-            || matches!(
-                ty,
-                convert::Type::Borrowed { .. }
-                    | convert::Type::Object(_)
-                    | convert::Type::Script { .. }
-                    | convert::Type::Inferred
-            )
-        {
-            return None;
-        }
-        let rust =
-            concrete_type(ty).filter(|rust| !rust.contains('_') && !carries_lifetimes(rust))?;
-        let key = type_id_key(plan.definition()?.as_bytes(), plan.structural_instance())?;
-        let owner = if instance.is_empty() {
-            path
+        let (path, owner, key) = recorded_owner(plan)?;
+        let parent = if owner.contains('\'') {
+            container_family(&path, &owner)?.named()?.to_owned()
         } else {
-            format!("{path}<{}>", instance.join(", "))
+            format!("__rawr_runtime::scope::Fixed<{owner}>")
+        };
+        let named = |ty: &convert::Type| {
+            concrete_type(ty).filter(|rust| !names_inferred(rust) && !rust.contains('\''))
+        };
+        let ty = field.ty();
+        let (rust, place, referent) = match ty {
+            // A reference to a type that carries no lifetime: the slot is
+            // one place and its referent another (D1193.4).
+            convert::Type::Borrowed { mutable, ty: inner }
+                if !may_borrow(inner)
+                    && !carries_lifetime(inner)
+                    && !matches!(
+                        **inner,
+                        convert::Type::Object(_)
+                            | convert::Type::Script { .. }
+                            | convert::Type::Inferred
+                            | convert::Type::Borrowed { .. }
+                    ) =>
+            {
+                let inner = named(inner)?;
+                let (borrow, pointer) = if *mutable {
+                    ("&mut ", "Mut")
+                } else {
+                    ("&", "Ref")
+                };
+                (
+                    format!("{borrow}{inner}"),
+                    format!(
+                        "__rawr_runtime::scope::{pointer}<__rawr_runtime::scope::Fixed<{inner}>>"
+                    ),
+                    Some(Referent {
+                        rust: inner,
+                        mutable: *mutable,
+                    }),
+                )
+            }
+            ty if may_borrow(ty)
+                || carries_lifetime(ty)
+                || matches!(
+                    ty,
+                    convert::Type::Borrowed { .. }
+                        | convert::Type::Object(_)
+                        | convert::Type::Script { .. }
+                        | convert::Type::Inferred
+                ) =>
+            {
+                return None;
+            }
+            ty => {
+                let rust = named(ty)?;
+                let place = format!("__rawr_runtime::scope::Fixed<{rust}>");
+                (rust, place, None)
+            }
         };
         Some(Self {
             owner,
+            parent,
             rust,
+            place,
+            referent,
             key,
             name: field
                 .name()
@@ -12576,7 +12674,7 @@ impl RecordedField {
     fn token(&self) -> String {
         format!(
             "recorded_field::<{}, {}>({:?}, {:?})?",
-            self.owner, self.rust, self.key, self.name
+            self.parent, self.place, self.key, self.name
         )
     }
 
@@ -12584,10 +12682,167 @@ impl RecordedField {
     /// floor's `bind_layouts!`.
     fn binding(&self) -> String {
         format!(
-            "{:?}, {:?} => __rawr_runtime::scope::Fixed<{}>, __rawr_runtime::scope::Fixed<{}>;",
-            self.key, self.name, self.owner, self.rust
+            "{:?}, {:?} => {}, {};",
+            self.key, self.name, self.parent, self.place
         )
     }
+}
+
+/// A literal of a struct its crate keeps a field of private, built in
+/// native storage at the offsets rustc recorded for its instance
+/// (D1197.3), as iced_core's `Tag(TypeId)`: the runner's root binds the
+/// struct's family and each field's (`fields`), and the adapter writes
+/// each field into the literal by its type, then takes the finished
+/// value. Only a struct that carries no lifetime, with fields of types the
+/// runner names, is built so.
+struct RecordedLiteral {
+    /// The struct at its instance, as the runner names it.
+    owner: String,
+    /// Each field's binding, in declaration order.
+    fields: Vec<RecordedField>,
+}
+
+impl RecordedLiteral {
+    /// The literal `plan` builds, when it is one only its crate writes.
+    fn of(plan: &Plan) -> Option<Self> {
+        let Operation::StructConstructor {
+            fields,
+            private: true,
+            ..
+        } = plan.operation()
+        else {
+            return None;
+        };
+        let (_, owner, key) = recorded_owner(plan)?;
+        if owner.contains('\'') {
+            return None;
+        }
+        let fields = fields
+            .iter()
+            .map(|field| {
+                let ty = field.ty();
+                if may_borrow(ty)
+                    || carries_lifetime(ty)
+                    || matches!(
+                        ty,
+                        convert::Type::Borrowed { .. }
+                            | convert::Type::Object(_)
+                            | convert::Type::Script { .. }
+                            | convert::Type::Inferred
+                    )
+                {
+                    return None;
+                }
+                let rust = concrete_type(ty)
+                    .filter(|rust| !names_inferred(rust) && !rust.contains('\''))?;
+                Some(RecordedField {
+                    owner: owner.clone(),
+                    parent: format!("__rawr_runtime::scope::Fixed<{owner}>"),
+                    place: format!("__rawr_runtime::scope::Fixed<{rust}>"),
+                    rust,
+                    referent: None,
+                    key: key.clone(),
+                    name: field
+                        .name()
+                        .strip_prefix("r#")
+                        .unwrap_or(field.name())
+                        .to_owned(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self { owner, fields })
+    }
+
+    /// The adapter's build of the literal from its fields' arguments,
+    /// `argument_0` on, after `render_fields`.
+    fn render(&self, output: &mut Vec<u8>) -> Result<(), request::Error> {
+        let owner = &self.owner;
+        let key = self.fields.first().map_or(owner, |field| &field.key);
+        let failed = format!("rawr can't build `{owner}` at rustc's layout of it");
+        writeln!(
+            output,
+            "    let failed = |error: __rawr_runtime::scope::layout::Error| Error::Value(format!(\"{{}}: {{error}}\", {failed:?}));
+    let mut literal = __rawr_runtime::scope::layout::running_literal({key:?}).map_err(failed)?;"
+        )
+        .map_err(request::unwritable)?;
+        for (index, field) in self.fields.iter().enumerate() {
+            writeln!(
+                output,
+                "    literal.write::<{}>({:?}, argument_{index}).map_err(failed)?;",
+                field.rust, field.name
+            )
+            .map_err(request::unwritable)?;
+        }
+        writeln!(
+            output,
+            "    let output: {owner} = literal.finish().and_then(|native| native.take::<{owner}>()).map_err(failed)?;
+    insert_native!(arguments.arena, output).map(Dynamic::from)"
+        )
+        .map_err(request::unwritable)
+    }
+}
+
+/// The struct a plan's field is of, at its instance: its path, its
+/// spelling there with each lifetime it declares as `'_`, and the key its
+/// layout record is found by ([`type_id_key`], or the spelling where the
+/// instance has no `TypeId` key, as the runner's class). `None` where the
+/// runner can't name an argument.
+fn recorded_owner(plan: &Plan) -> Option<(String, String, String)> {
+    let instance = plan
+        .structural_instance()
+        .iter()
+        .map(|ty| concrete_type(ty).filter(|rust| !names_inferred(rust)))
+        .collect::<Option<Vec<_>>>()?;
+    let path = rust_path(plan);
+    let lifetimes = SCOPED_PATHS
+        .with_borrow(|paths| paths.get(&path).map(|lifetimes| lifetimes.count))
+        .unwrap_or(0);
+    let parts = std::iter::repeat_n("'_".to_owned(), lifetimes as usize)
+        .chain(instance)
+        .collect::<Vec<_>>();
+    let owner = if parts.is_empty() {
+        path.clone()
+    } else {
+        format!("{path}<{}>", parts.join(", "))
+    };
+    let key = type_id_key(plan.definition()?.as_bytes(), plan.structural_instance())
+        .unwrap_or_else(|| owner.clone());
+    Some((path, owner, key))
+}
+
+/// Each cross-check of a record the runner's root binds against
+/// `offset_of!` of a field rawr's crate names (D1197's conditions): a
+/// public field of the same struct at the same instance, one entry of the
+/// floor's `bind_layouts!` after its bindings.
+fn recorded_checks(plans: &[Plan], recorded: &[RecordedField]) -> Vec<String> {
+    let keys = recorded
+        .iter()
+        .map(|field| field.key.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut checks = std::collections::BTreeSet::new();
+    for plan in plans {
+        let Operation::StructField {
+            field,
+            private: false,
+            ..
+        } = plan.operation()
+        else {
+            continue;
+        };
+        let Some((_, owner, key)) = recorded_owner(plan) else {
+            continue;
+        };
+        if !keys.contains(key.as_str()) {
+            continue;
+        }
+        let name = field.name().strip_prefix("r#").unwrap_or(field.name());
+        let at = owner.replace("'_", "'static");
+        checks.insert(format!(
+            "check {key:?}, {name:?} at ::core::mem::offset_of!({at}, {});",
+            field.name()
+        ));
+    }
+    checks.into_iter().collect()
 }
 
 /// The key a struct whose definition is `definition` has at `instance` in
@@ -12661,7 +12916,11 @@ fn type_id_key(definition: &[u8; 32], instance: &[convert::Type]) -> Option<Stri
 /// order of their keys: what the runner's root binds.
 fn recorded_fields(plans: &[Plan]) -> Vec<RecordedField> {
     let mut fields = std::collections::BTreeMap::new();
-    for recorded in plans.iter().filter_map(RecordedField::of) {
+    let literals = plans
+        .iter()
+        .filter_map(RecordedLiteral::of)
+        .flat_map(|literal| literal.fields);
+    for recorded in plans.iter().filter_map(RecordedField::of).chain(literals) {
         fields
             .entry((recorded.key.clone(), recorded.name.clone()))
             .or_insert(recorded);
@@ -12709,12 +12968,75 @@ fn render_recorded_lender(
     mutable: bool,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
+    // A reference field lends its referent, reborrowed through the slot
+    // for as long as the scope lends it, as rustc's `(*(*self).bus)`
+    // (D1193.4): writable only behind `&mut`.
+    if let Some(Referent {
+        rust,
+        mutable: writes,
+    }) = &recorded.referent
+    {
+        let mutable = mutable && *writes;
+        render_fixed_family(0, rust, mutable, output)?;
+        return writeln!(
+            output,
+            "    lend_through_field(arguments, {}, {mutable}, |nonce| {{
+        let nonce = __rawr_runtime::scope::deref::<{}>(nonce)
+            .ok_or(Error::Lent({:?}, __rawr_runtime::scope::Error::Expired))?;
+        Ok({})
+    }})\n}}\n",
+            recorded.token(),
+            recorded.place,
+            recorded.name,
+            lent_field(0, rust, mutable)
+        )
+        .map_err(request::unwritable);
+    }
     render_fixed_family(0, &recorded.rust, mutable, output)?;
     writeln!(
         output,
         "    lend_through_field(arguments, {}, {mutable}, |nonce| Ok({}))\n}}\n",
         recorded.token(),
         lent_field(0, &recorded.rust, mutable)
+    )
+    .map_err(request::unwritable)
+}
+
+/// Whether a field of type `ty` is a std collection rawr lends as the
+/// native place it is (D651): an owned `Vec` of elements a descriptor
+/// reaches, as a heap's `Vec<(u64, usize)>`.
+fn placed_sequence(ty: &convert::Type) -> bool {
+    matches!(
+        ty,
+        convert::Type::Sequence {
+            owned: true,
+            length: None,
+            ..
+        }
+    ) && place::available(ty)
+}
+
+/// The body of a lender of the private field a plan names, a std
+/// collection (`placed_sequence`), after its signature: the field's own
+/// frame, projected at the offset rustc recorded (`RecordedField`), lent
+/// `mutable` or shared as the native place it is, so interpreted code calls
+/// the collection's methods on it where it is, in compiled std, and no read
+/// of the field copies it (D1197, #2807). The call's witness of the field's
+/// type proves the place.
+fn render_recorded_place(
+    recorded: &RecordedField,
+    ty: &convert::Type,
+    mutable: bool,
+    output: &mut Vec<u8>,
+) -> Result<(), request::Error> {
+    let policy = place::policy(ty)?;
+    writeln!(
+        output,
+        "    let witness = output_witness()
+        .filter(|witness| <{policy} as __rawr_runtime::place::Policy>::accepts(witness))
+        .ok_or(Error::Unwitnessed)?;
+    lend_place_through_field::<_, {policy}>(arguments, {}, {mutable}, witness)\n}}\n",
+        recorded.token()
     )
     .map_err(request::unwritable)
 }
@@ -12926,9 +13248,12 @@ fn store_name(plan: &Plan) -> String {
 /// A field of a struct that is not generic has a lender, which `&value.
 /// field` reads it by (`render_field_lender`), and a mutable lender, which
 /// `value.field.inner = v` changes it in place by (`render_field_lender_mut`).
+/// So does a private field at an instance whose layout rustc recorded
+/// (`RecordedField`), as `self.data` of a `MinHeap<(u64, usize)>` that a
+/// body run from source lends where it is (#2807).
 fn has_lender(plan: &Plan) -> bool {
     matches!(plan.operation(), Operation::StructField { .. })
-        && plan.structural_instance().is_empty()
+        && (plan.structural_instance().is_empty() || RecordedField::of(plan).is_some())
 }
 
 /// The entry identity of a field's lender: its reader's, tagged.
@@ -12974,8 +13299,13 @@ fn render_field_lender_mut(plan: &Plan, output: &mut Vec<u8>) -> Result<(), requ
     // A private field's place is projected at the offset rustc recorded,
     // where it has one (`RecordedField`).
     if let Operation::StructField { private: true, .. } = plan.operation() {
-        if let Some(recorded) = RecordedField::of(plan).filter(|_| lendable(field.ty())) {
-            return render_recorded_lender(&recorded, true, output);
+        if let Some(recorded) = RecordedField::of(plan) {
+            if lendable(field.ty()) || recorded.referent.is_some() {
+                return render_recorded_lender(&recorded, true, output);
+            }
+            if placed_sequence(field.ty()) {
+                return render_recorded_place(&recorded, field.ty(), true, output);
+            }
         }
         render_private_field(plan, field.name(), output)?;
         return writeln!(output, "}}\n").map_err(request::unwritable);
@@ -13115,8 +13445,13 @@ fn render_field_lender(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request:
             "fn {name}(arguments: &mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error> {{"
         )
         .map_err(request::unwritable)?;
-        if let Some(recorded) = RecordedField::of(plan).filter(|_| lendable(field.ty())) {
-            return render_recorded_lender(&recorded, false, output);
+        if let Some(recorded) = RecordedField::of(plan) {
+            if lendable(field.ty()) || recorded.referent.is_some() {
+                return render_recorded_lender(&recorded, false, output);
+            }
+            if placed_sequence(field.ty()) {
+                return render_recorded_place(&recorded, field.ty(), false, output);
+            }
         }
         render_private_field(plan, field.name(), output)?;
         return writeln!(output, "}}\n").map_err(request::unwritable);
@@ -13197,7 +13532,10 @@ fn render_store(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request::Error>
     // recorded, its old value dropped there, where it has one
     // (`RecordedField`).
     if *private {
-        let Some(recorded) = RecordedField::of(plan) else {
+        // A reference field's slot is set only where the runtime proves
+        // the stored reference lives as long (D1193.4).
+        let Some(recorded) = RecordedField::of(plan).filter(|recorded| recorded.referent.is_none())
+        else {
             render_private_field(plan, name, output)?;
             return writeln!(output, "}}\n").map_err(request::unwritable);
         };
@@ -15297,6 +15635,31 @@ fn render_adapter_steps(
             )
             .map_err(request::unwritable)?;
         }
+        // A literal only its crate writes is built in native storage at
+        // rustc's recorded layout, where every field's type has a name
+        // (`RecordedLiteral`), and fails where it runs otherwise.
+        Operation::StructConstructor {
+            fields,
+            private: true,
+            ..
+        } => {
+            let Some(literal) = RecordedLiteral::of(plan) else {
+                let ty = structural_type(plan);
+                return writeln!(
+                    output,
+                    "    let _ = arguments;
+    Err(Error::Value({:?}.to_owned()))",
+                    format!(
+                        "rawr can't build `{ty}`, whose crate keeps a field private, in native \
+                         code yet: it names each field's type and rustc's layout of `{ty}` \
+                         (D1197.3)"
+                    )
+                )
+                .map_err(request::unwritable);
+            };
+            render_fields(fields, 0, output)?;
+            literal.render(output)?;
+        }
         Operation::StructConstructor { form, fields, .. } => {
             render_fields(fields, 0, output)?;
             let ty = structural_type(plan);
@@ -15315,7 +15678,10 @@ fn render_adapter_steps(
             // A private field's every operation reaches its place at the
             // offset rustc recorded, where it has one (`RecordedField`).
             if *private {
-                return match RecordedField::of(plan) {
+                // A reference field's slot is read only through its
+                // lenders, which reach its referent.
+                return match RecordedField::of(plan).filter(|recorded| recorded.referent.is_none())
+                {
                     Some(recorded) => render_recorded_read(plan, field, &recorded, output),
                     None => render_private_field(plan, field.name(), output),
                 };
@@ -30722,8 +31088,21 @@ fn lent_around(lends: &[LentInput], call: String) -> (String, String) {
         }})"
         );
         // A type that names no lifetime is lent under its `Fixed` family, so
-        // its frame proves its type to a field's projection (D1163.2).
-        let declared = if family.contains('\'') {
+        // its frame proves its type to a field's projection (D1163.2). One
+        // that names one is lent under the one family the runner declares
+        // for it, which a private field's token is typed at, so a body run
+        // from source reaches `shell.bus` of the `Shell` native code lent
+        // (D1193.4).
+        let named = family
+            .contains('\'')
+            .then(|| {
+                let path = target.split('<').next().unwrap_or(target);
+                container_family(path, target)
+            })
+            .flatten();
+        let declared = if let Some(name) = named.as_ref().and_then(family::Family::named) {
+            format!("type Lend{position} = {name};")
+        } else if family.contains('\'') {
             format!(
                 "struct Lend{position};
         impl __rawr_runtime::scope::Family for Lend{position} {{
@@ -34226,6 +34605,33 @@ mod tests {
         assert_eq!(super::substitution_text(&single, b"<").unwrap(), "(bool,)");
         let open = Type::Tuple(Box::new([Type::Inferred, Type::Builtin(Builtin::I32)]));
         assert_eq!(super::substitution_text(&open, b"::<").unwrap(), "(_, i32)");
+    }
+
+    /// A private `Vec<(u64, usize)>` is lent as the native place it is, its
+    /// tuple elements checked member by member (#2807).
+    #[test]
+    fn a_vec_of_number_tuples_is_lent_as_a_native_place() {
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
+        let pair = Type::Tuple(Box::new([
+            Type::Builtin(Builtin::U64),
+            Type::Builtin(Builtin::Usize),
+        ]));
+        let heap = Type::Sequence {
+            element: Box::new(pair),
+            owned: true,
+            length: None,
+        };
+        assert!(super::placed_sequence(&heap));
+        let policy = super::place::policy(&heap).unwrap();
+        assert!(
+            policy.starts_with("__rawr_runtime::place::sequence::Vector<NativePlace"),
+            "{policy}"
+        );
+        let mut source = Vec::new();
+        super::place::render_policies(&mut source);
+        let source = String::from_utf8(source).unwrap();
+        assert!(source.contains("witness.is_tuple(2)"), "{source}");
+        super::place::clear();
     }
 
     /// A closure that takes `&mut ()`, as `iced::run(|_: &mut (), _: ()|
