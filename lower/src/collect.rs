@@ -927,6 +927,102 @@ impl<'a> Parser<'a> {
         });
         if self.demand.is_none() {
             self.bind_exact_instances(item, requirements, span);
+            if !self.models.crate_source() {
+                for ty in operands
+                    .iter()
+                    .map(|(ty, ..)| ty)
+                    .chain(std::iter::once(output))
+                {
+                    self.expose_private_fields(ty, span)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Each private field of the crate struct instance `ty` names, through
+    /// any borrows, as a use of the field's place at that instance, so the
+    /// runner holds the field's read, lenders and store from its first
+    /// build (D1193.3). A native call that takes or gives such a value
+    /// exposes it, as `MinHeap::<(u64, usize)>::new()` gives the heap a
+    /// save may then run `decrease_key` on from the crate's source, which
+    /// reaches `self.data` with nothing rebuilt (D1197.3, #2807). An
+    /// instance the body leaves open exposes nothing.
+    #[cfg(feature = "rust-import")]
+    fn expose_private_fields(&mut self, ty: &Ty, span: Span) -> Result<(), Error> {
+        let mut ty = self.inference.resolve(ty);
+        while let Ty::Reference { target, .. } = ty {
+            ty = self.inference.resolve(&target);
+        }
+        let Ty::Host { proof, arguments } = ty else {
+            return Ok(());
+        };
+        let definition = &proof.definition;
+        let rawr_runtime::host::type_def::Shape::Struct { fields, .. } = definition.shape() else {
+            return Ok(());
+        };
+        let private = fields
+            .iter()
+            .filter(|field| !field.public())
+            .filter_map(rawr_runtime::host::type_def::Field::imported_identity)
+            .collect::<Vec<_>>();
+        if private.is_empty() {
+            return Ok(());
+        }
+        let Some(context) = self.imported.as_mut() else {
+            return Ok(());
+        };
+        let Ok(types) = arguments
+            .iter()
+            .map(|argument| {
+                imported_surface_type(&self.inference, &self.models, argument, span, context)
+            })
+            .collect::<Result<Box<[_]>, _>>()
+        else {
+            return Ok(());
+        };
+        if !types
+            .iter()
+            .all(rawr_import_vocabulary::classify::representability::convert::Type::all_native)
+        {
+            return Ok(());
+        }
+        let owner = definition.path();
+        for selector in private {
+            let path: ImmutableString = self
+                .models
+                .host
+                .structural_route(&owner, selector)
+                .map_or_else(|| owner.as_str().into(), Into::into);
+            self.reserve_imported_use(path.len(), selector)?;
+            let context = self
+                .imported
+                .as_mut()
+                .expect("imported lowering retains its allocation context");
+            let selector = selector.try_clone().map_err(|error| {
+                context.failure.replace(error.into());
+                Error::LoweringUnavailable {
+                    item: owner.as_str().into(),
+                    body: span,
+                }
+            })?;
+            context.uses.push(ImportedUse {
+                source: context.source,
+                path,
+                selector,
+                types: types.clone(),
+                open: false,
+                beyond_class: false,
+                unlent: false,
+                constants: Box::default(),
+                functions: Box::default(),
+                mappers: Box::default(),
+                callable: false,
+                slots: Box::default(),
+                fillers: Box::default(),
+                application: None,
+                span,
+            });
         }
         Ok(())
     }
