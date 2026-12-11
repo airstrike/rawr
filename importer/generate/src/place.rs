@@ -114,6 +114,25 @@ pub(super) fn lendable(ty: &convert::Type) -> bool {
     }
 }
 
+/// Whether a private field of `ty` that its record places is reached in
+/// place ([`available`]), where the program's own type may stand among a
+/// collection's elements, as iced_core's `Bus<Message>::messages:
+/// Vec<(Message, Receipt)>` holds the runner's class beside a crate value
+/// (#2810): the class is the one Rust type the runner holds the program's
+/// values in, and its descriptor accepts it by that type (`policy`).
+pub(super) fn recorded(ty: &convert::Type) -> bool {
+    match ty {
+        convert::Type::Script { arguments, .. } => arguments.is_empty(),
+        convert::Type::Sequence {
+            element,
+            owned: true,
+            length: None,
+        } => recorded(element),
+        convert::Type::Tuple(members) => !members.is_empty() && members.iter().all(recorded),
+        ty => available(ty),
+    }
+}
+
 pub(super) fn around(
     places: &[(usize, bool, String)],
     witnesses: &str,
@@ -228,6 +247,12 @@ pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
             let copy = super::COPY_TYPES.with_borrow(|types| types.contains(definition.as_bytes()));
             (accepts, copy, true)
         }
+        // The program's own type, held as the one Rust type the runner
+        // names it by, which reaching the element as its concrete type
+        // checks (`recorded`).
+        convert::Type::Script { arguments, .. } if arguments.is_empty() => {
+            ("true".to_owned(), false, false)
+        }
         // A tuple is checked member by member, and is `Copy` where each
         // member is, as rustc derives it (#2807).
         convert::Type::Tuple(members) if !members.is_empty() => {
@@ -297,7 +322,14 @@ impl {name} {{
     } else {
         String::new()
     };
-    let owner = if nominal {
+    // A tuple that holds a crate value or the program's own, which need
+    // not be `Send`, as `(Message, Receipt)` of iced_core's `Bus` holds an
+    // `Rc`, is owned in the arena on its thread too (#2810).
+    let arena_owned = nominal
+        || matches!(ty, convert::Type::Tuple(members) if members.iter().any(|member| {
+            matches!(member, convert::Type::Nominal { .. } | convert::Type::Script { .. })
+        }));
+    let owner = if arena_owned {
         format!("PlaceOwner<{rust}>")
     } else {
         "__rawr_runtime::place::ownership::Native".to_owned()

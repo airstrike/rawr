@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        562,
+        563,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -13067,7 +13067,8 @@ fn render_recorded_lender(
 
 /// Whether a field of type `ty` is a std collection rawr lends as the
 /// native place it is (D651): an owned `Vec` of elements a descriptor
-/// reaches, as a heap's `Vec<(u64, usize)>`.
+/// reaches, as a heap's `Vec<(u64, usize)>` or iced_core's `Bus`'s
+/// `Vec<(Message, Receipt)>` at the runner's class (#2810).
 fn placed_sequence(ty: &convert::Type) -> bool {
     matches!(
         ty,
@@ -13076,7 +13077,7 @@ fn placed_sequence(ty: &convert::Type) -> bool {
             length: None,
             ..
         }
-    ) && place::available(ty)
+    ) && place::recorded(ty)
 }
 
 /// The body of a lender of the private field a plan names, a std
