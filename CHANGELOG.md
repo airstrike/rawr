@@ -51,6 +51,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A save that adds a button in a row to an iced view now reloads in place and the button works: a widget run from its crate's source that writes through a reference field, as a button's click pushes its message onto the shell's bus, writes where the reference points, where it crashed the program. (#2825; part of #2810, #2764)
 - A program's own function or method whose value keeps a crate value borrowing what it takes, as `view(&state)` returning a widget that borrows the state's label, now gives that value to an interpreted caller for as long as the caller's scope holds it, as rustc's lifetimes say. Before, it expired when the call returned (E0597). (#2818)
 - A method a crate type lacks is looked up as rustc looks it up: a name a trait in scope declares asks for that one member, a name nothing in scope can give is E0599 at once with no extraction, and a missed member no longer asks for every method name the program calls under the type. (#2754)
+- A generic crate member whose signature would hold a range of something other than a number or a char at an instance, as rangemap's IntoIter<K, V>::next at the runner's class, is refused when the instance is admitted, so the runner builds without it rather than failing in the generator. (#2778)
 
 ## 0.5.26 (2026-12-08)
 
