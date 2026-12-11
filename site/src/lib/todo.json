@@ -53,7 +53,8 @@
         {"text":"A private tuple field of a crate struct, or a `Vec` of one, is now part of its shape, as iced_core's `Bus::messages: Vec<(T, Receipt)>`, so a body run from its crate's source uses it as a native place where rawr withheld it.","issues":[2816],"refs":[2810]},
         {"text":"A body run from its crate's source reads a private `&str` field, and a private field of a struct that borrows, as `Widget<'_, M>::label`, from the value a scope frame's region holds.","issues":[2817],"refs":[2810]},
         {"text":"A save whose crate code builds a private literal holding an Rc, as iced_core's Receipt(Rc::new(())), no longer stops there: std's Rc, Arc and Weak cross for any value rawr holds by value, and a shared pointer stays one native allocation across every crossing.","issues":[2820],"refs":[2810]},
-        {"text":"A save that adds a button in a row to an iced view now reloads in place: rows for a crate type are found by the type's identity whichever re-export reached it, a versioned crate's paths are read from the crate's own root, and TypeId::of::<T>() in a crate's generic function reads T's own id.","issues":[2823],"refs":[2810,2766]}
+        {"text":"A save that adds a button in a row to an iced view now reloads in place: rows for a crate type are found by the type's identity whichever re-export reached it, a versioned crate's paths are read from the crate's own root, and TypeId::of::<T>() in a crate's generic function reads T's own id.","issues":[2823],"refs":[2810,2766]},
+        {"text":"A widget run from its crate's source that calls a &self method on a field of a native value, as a button's update calls tree.state.downcast_ref::<State>(), borrows the field where it is, so hovering a button a save added no longer panics.","issues":[2824],"refs":[2810]}
       ]
     },
     "releases": [
@@ -6809,7 +6810,8 @@
     {"issue":2821,"title":"A crate's Weak<T> given back to rawr fails where it runs","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2822,"title":"A concrete body's recorded calls at a type with a lifetime fail the runner's build (E0521)","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2823,"title":"Rows for a crate type are found by its identity whichever path reached it","state":"closed","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2824,"title":"A from-source method's receiver that is a field of a native value is read by value, not lent","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2824,"title":"A from-source method's receiver that is a field of a native value is read by value, not lent","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2825,"title":"Bus::push run from source segfaults pushing into the native Vec<(class, Receipt)> it reaches through Shell's bus field","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8618,7 +8620,8 @@
             {"number":2807,"title":"Reach a native value's private `Vec` field in place, never read and stored back","state":"closed"},
             {"number":2808,"title":"Recorded layouts for structs that carry a lifetime, the runner's class instance, and private literals","state":"closed"},
             {"number":2809,"title":"Keep a dependency's template facts as positions in Cargo's source, never its body text","state":"closed"},
-            {"number":2812,"title":"Lend a private reference field's referent as the receiver of a method call on a generic struct","state":"closed"}
+            {"number":2812,"title":"Lend a private reference field's referent as the receiver of a method call on a generic struct","state":"closed"},
+            {"number":2824,"title":"A from-source method's receiver that is a field of a native value is read by value, not lent","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8626,7 +8629,7 @@
           "id": "check-after-install",
           "name": "Check after an install",
           "start": 80,
-          "size": 1,
+          "size": 0.9,
           "state": "now",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8666,7 +8669,7 @@
             {"number":2819,"title":"Text::new run from source can't build Text: its private `class: Theme::Class<'a>` field is withheld","state":"open"},
             {"number":2821,"title":"A crate's Weak<T> given back to rawr fails where it runs","state":"open"},
             {"number":2822,"title":"A concrete body's recorded calls at a type with a lifetime fail the runner's build (E0521)","state":"open"},
-            {"number":2824,"title":"A from-source method's receiver that is a field of a native value is read by value, not lent","state":"open"}
+            {"number":2825,"title":"Bus::push run from source segfaults pushing into the native Vec<(class, Receipt)> it reaches through Shell's bus field","state":"open"}
           ],
           "milestone": "0.6"
         },

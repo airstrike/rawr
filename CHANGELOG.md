@@ -47,6 +47,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A body run from its crate's source reads a private `&str` field, and a private field of a struct that borrows, as `Widget<'_, M>::label`, from the value a scope frame's region holds. (#2817; part of #2810)
 - A save whose crate code builds a private literal holding an Rc, as iced_core's Receipt(Rc::new(())), no longer stops there: std's Rc, Arc and Weak cross for any value rawr holds by value, and a shared pointer stays one native allocation across every crossing. (#2820; part of #2810)
 - A save that adds a button in a row to an iced view now reloads in place: rows for a crate type are found by the type's identity whichever re-export reached it, a versioned crate's paths are read from the crate's own root, and TypeId::of::<T>() in a crate's generic function reads T's own id. (#2823; part of #2810, #2766)
+- A widget run from its crate's source that calls a &self method on a field of a native value, as a button's update calls tree.state.downcast_ref::<State>(), borrows the field where it is, so hovering a button a save added no longer panics. (#2824; part of #2810)
 
 ## 0.5.26 (2026-12-08)
 
