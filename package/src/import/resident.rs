@@ -198,12 +198,16 @@ impl Owner {
             // running: a miss at a type the running build holds natively,
             // and a new crate item with no source form alike.
             Err(unbound) => {
-                // Under `RAWR_VERBOSE=1`, which use the running build lacks.
-                if !unbound.is_resident()
-                    && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
-                {
+                // Under `RAWR_VERBOSE=1`, which use the running build lacks,
+                // at its types.
+                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                    let held = if unbound.is_resident() {
+                        " of a type the running build holds"
+                    } else {
+                        ""
+                    };
                     eprintln!(
-                        "rawr runner: not covered: {}",
+                        "rawr runner: not covered{held}: {}",
                         unbound.describe(self.engine.host_registry())
                     );
                 }
