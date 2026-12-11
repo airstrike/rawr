@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 366;
+const CLASSIFIER_VERSION: u32 = 367;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -10221,8 +10221,14 @@ impl<'graph> Context<'graph> {
             let public = matches!(field.visibility(), model::Visibility::Public);
             // A private reference field is held as its pointer, whose
             // referent is a place of its own (D1193.4).
+            // A private tuple, or a `Vec` of one, is a place member by
+            // member, as iced_core's `Bus::messages: Vec<(T, Receipt)>`
+            // (#2810).
             let held = match &converted {
-                None if !public => self.pointer_field(&substituted)?,
+                None if !public => match self.placed_tuple(&substituted)? {
+                    Some(held) => Some(held),
+                    None => self.pointer_field(&substituted)?,
+                },
                 held => held.clone(),
             };
             let text = written(self.graph, generics, field.ty());
@@ -13659,6 +13665,59 @@ impl<'graph> Context<'graph> {
             mutable: matches!(mutability, model::Mutability::Mutable),
             ty: Box::new(target),
         }))
+    }
+
+    /// The type of a private field that is a tuple of types a field holds,
+    /// or a `Vec` of one, as iced_core's `Bus::messages: Vec<(T,
+    /// Receipt)>`: a place the runner reaches member by member at the
+    /// offset rustc recorded (D1197.3, #2810), where `convert` takes no
+    /// tuple an API item names. `None` for any other type.
+    fn placed_tuple(
+        &self,
+        ty: &model::Type,
+    ) -> Result<Option<representability::convert::Type>, Failure> {
+        use representability::convert::Type;
+        let member = |ty: &model::Type| match self.placed_tuple(ty)? {
+            Some(member) => Ok(Some(member)),
+            None => match self.convert_field(ty) {
+                Ok(member) => Ok(Some(member)),
+                Err(Failure::Reject(_)) => Ok(None),
+                Err(error) => Err(error),
+            },
+        };
+        match ty {
+            model::Type::Tuple(members) if !members.is_empty() => {
+                let mut converted = Vec::new();
+                for ty in members {
+                    let Some(ty) = member(ty)? else {
+                        return Ok(None);
+                    };
+                    converted.push(ty);
+                }
+                Ok(Some(Type::Tuple(converted.into_boxed_slice())))
+            }
+            model::Type::Definition { id, arguments }
+                if self
+                    .graph
+                    .definition_index(id)
+                    .and_then(|index| self.graph.definition_at(index))
+                    .is_some_and(|definition| {
+                        matches!(std_binding::of(definition), Some(Std::Vec))
+                    }) =>
+            {
+                let Some(element @ model::Type::Tuple(_)) =
+                    std_binding::type_argument(arguments, 0)
+                else {
+                    return Ok(None);
+                };
+                Ok(self.placed_tuple(element)?.map(|element| Type::Sequence {
+                    element: Box::new(element),
+                    owned: true,
+                    length: None,
+                }))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// A field's type as a struct or variant holds it: as `convert`, and an
