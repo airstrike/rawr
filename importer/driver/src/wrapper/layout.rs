@@ -14,7 +14,10 @@
 //! field  <name>  <offset>  <size>  <align>  <needs drop>  <family>
 //! ```
 //!
-//! A struct that carries no lifetime is its own family, spelled as its key.
+//! A struct is its own family, spelled as its key: one that carries no
+//! lifetime is bound as `Fixed<T>`, and one that carries one as the family
+//! the runner declares for it, whose `Of<'static>` this compile lays out
+//! (`at_static`).
 //! A field's family is its type as `type_name` spells it, which is the key
 //! of each type the runtime binds by name, as `u64` or
 //! `alloc::string::String`. Only a struct rustc lays out whole, sized and
@@ -89,7 +92,8 @@ impl<'tcx> Visitor<'tcx> for Bindings<'tcx> {
             && let rustc_ast::LitKind::Str(key, _) = literal.node
             && let Some(typeck) = self.typeck
             && let Some(family) = typeck.node_args(callee.hir_id).types().next()
-            && let Some(owner) = fixed(self.tcx, family)
+            && let Some(owner) =
+                fixed(self.tcx, family).or_else(|| at_static(self.tcx, path.res.def_id(), family))
         {
             self.owners.entry(key.to_string()).or_insert(owner);
         }
@@ -116,6 +120,45 @@ fn fixed<'tcx>(tcx: TyCtxt<'tcx>, family: Ty<'tcx>) -> Option<Ty<'tcx>> {
     }
     let ty = arguments.types().next()?;
     (!ty.has_param() && !ty.has_infer() && !ty.has_escaping_bound_vars()).then_some(ty)
+}
+
+/// `<family as Family>::Of<'static>`, for the family a runner declares for
+/// a type that carries a lifetime, as `Of<'x> = Shell<'x, __RawrClass>`:
+/// the struct at an instance whose lifetimes change no layout. The trait
+/// is the bound of `bind`'s first parameter. None when it doesn't
+/// normalize to a type with no parameters.
+fn at_static<'tcx>(tcx: TyCtxt<'tcx>, bind: DefId, family: Ty<'tcx>) -> Option<Ty<'tcx>> {
+    let bound = tcx
+        .predicates_of(bind)
+        .predicates
+        .iter()
+        .find_map(|(clause, _)| {
+            clause
+                .as_trait_clause()
+                .filter(|bound| tcx.item_name(bound.def_id()).as_str() == "Family")
+        })?
+        .def_id();
+    let of = tcx
+        .associated_items(bound)
+        .in_definition_order()
+        .find(|item| item.is_type() && item.name().as_str() == "Of")?
+        .def_id;
+    let projection = Ty::new_projection(
+        tcx,
+        ty::IsRigid::No,
+        of,
+        [
+            ty::GenericArg::from(family),
+            ty::GenericArg::from(tcx.lifetimes.re_static),
+        ],
+    );
+    let ty = tcx
+        .try_normalize_erasing_regions(
+            ty::TypingEnv::fully_monomorphized(),
+            ty::Unnormalized::new(projection),
+        )
+        .ok()?;
+    (!ty.has_param() && !ty.has_aliases() && !ty.has_infer()).then_some(ty)
 }
 
 /// The record of the struct `ty` under `key`: none for a type that is no
