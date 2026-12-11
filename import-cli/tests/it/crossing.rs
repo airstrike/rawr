@@ -5518,33 +5518,16 @@ fn a_call_in_an_instance_takes_an_open_parameter_from_the_callers_bound() {
     assert_eq!(rawr, "[note]\n[[note]]\n");
 }
 
-/// A program's value boxed as a crate trait's object the runner has no
-/// stand-in for, as iced's `Widget` while its `operate(&mut dyn
-/// Operation)` can't cross, is refused at check, rustc-style at the value,
-/// where it once panicked in the runner.
+/// A program's value boxed as a crate trait's object whose method takes a
+/// `&mut dyn` of another crate trait, as iced's `Widget::operate(&mut dyn
+/// Operation)`, beside a crate value boxed as the same object, runs as
+/// cargo runs it: the crate walks both through the trait. The output is
+/// `cargo run`'s.
 #[test]
-fn a_program_value_boxed_as_a_crate_object_with_no_stand_in_fails_at_check() {
-    let root = lane(Some("framed_walked.rs"));
-    let mut rawr = crate::support::rawr_import();
-    let run = rawr
-        .arg("check")
-        .arg(&*root)
-        .current_dir(&*root)
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("RUSTFLAGS")
-        .env_remove("RAWR_VERBOSE")
-        .env("RAWR_HOME", crate::support::runtime_home())
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&run.stderr);
-    assert!(!run.status.success(), "{stderr}");
-    assert!(
-        stderr.contains(
-            "error: coercing `Mood` to the native trait object `dyn events::held::Walked` is not \
-             supported yet"
-        ) && stderr.contains("--> src/main.rs:"),
-        "{stderr}"
-    );
+fn a_program_value_boxed_as_a_crate_object_that_takes_a_mut_object_runs() {
+    let (rawr, cargo) = both_printed("framed_walked.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr, "calm");
 }
 
 /// A crate's generic impl of its trait for a concrete crate type, `impl<M>
