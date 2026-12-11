@@ -479,7 +479,13 @@ impl Configuration {
                 Some(Fetched {
                     canonical: self.crates.member_canonical(header.id, name),
                     kind: member.kind,
-                    from_source: member.generic || self.crates.impl_from_source(header.id),
+                    // A private member runs from source wherever its crate's
+                    // body calls it: no other crate names it, so the build
+                    // holds no native form of it, as iced_core's
+                    // `Receipt::new` that `Bus::push` calls (D1197.2).
+                    from_source: member.generic
+                        || !member.public
+                        || self.crates.impl_from_source(header.id),
                     module: header.id.module,
                     impl_: Some(header.id),
                     file: module.file.clone(),

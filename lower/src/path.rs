@@ -885,11 +885,15 @@ impl<'a> Parser<'a> {
             // `Tree::new(widget)` of a crate type that declares `new`
             // inherently with no native code for it runs from source at
             // every instance: the call is kept for the reveal, which
-            // appends the piece that declares it (D1186.2, D1187.3).
+            // appends the piece that declares it (D1186.2, D1187.3). So is
+            // a private one a body of its crate's own calls, which no
+            // facade lists, as `Bus::push` calls `Receipt::new()`
+            // (D1197.2).
             #[cfg(feature = "rust-import")]
             if let item::Import::Type { definition, .. } = &binding.target
                 && matches!(self.peek(), Token::LeftParen | Token::Unit)
-                && definition.inherent(rawr_runtime::tokenizer::unraw(&member))
+                && (definition.inherent(rawr_runtime::tokenizer::unraw(&member))
+                    || self.models.crate_source())
                 && self
                     .models
                     .host_items(&format!("{}::{member}", definition.path()))
