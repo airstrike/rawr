@@ -66,6 +66,19 @@ fn printed_in(root: &std::path::Path) -> String {
         .join("\n")
 }
 
+/// The Rust sources of the adapter crate's `src` directory at `adapters`,
+/// joined: each `.rs` file, never the digest blobs beside them.
+fn adapter_sources(adapters: &std::path::Path) -> String {
+    let mut bound = String::new();
+    for entry in fs::read_dir(adapters).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|extension| extension == "rs") {
+            bound.push_str(&fs::read_to_string(path).unwrap());
+        }
+    }
+    bound
+}
+
 /// What both programs print after their first lines, as `cargo run` does.
 const EVENTS: &str = "1 view \n1 message Increment\n2 view count 1\n2 message Increment\n\
                       3 view count 2\n3 message Increment\nlast view count 3";
@@ -4725,10 +4738,7 @@ fn a_crate_generic_type_at_the_programs_arguments_crosses_as_a_trait_object() {
         "|calm| ~plain~ |blank| #~bright~#\n<~lent~>\n<*~lent~*>\n<+~given~+>\n(|~held~|)\n"
     );
     let adapters = root.join("target/rawr/runner/rawr-crates/adapters-events/src");
-    let mut bound = String::new();
-    for entry in fs::read_dir(&adapters).unwrap() {
-        bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
-    }
+    let bound = adapter_sources(&adapters);
     assert!(!bound.contains("events::framed::Framed"), "{bound}");
     let built = runners(&root.join("target/rawr/store"));
 
@@ -5117,10 +5127,7 @@ fn a_crate_module_reexported_from_another_crate_runs_from_its_source() {
     assert_eq!(rawr, cargo);
     assert_eq!(rawr, "0:3 1:5 2:8\n0:calm 1:deep\n");
     let adapters = root.join("target/rawr/runner/rawr-crates/adapters-events/src");
-    let mut bound = String::new();
-    for entry in fs::read_dir(&adapters).unwrap() {
-        bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
-    }
+    let bound = adapter_sources(&adapters);
     assert!(!bound.contains("tally::tallied"), "{bound}");
 }
 
@@ -5472,10 +5479,7 @@ fn a_crate_generic_method_takes_a_field_as_a_slice_and_lends_a_native_field() {
     assert_eq!(rawr, cargo);
     assert_eq!(rawr, "[\"calm\"]\n[\"BRIGHT\"]\n[\"NEW\"]\n");
     let adapters = root.join("target/rawr/runner/rawr-crates/adapters-events/src");
-    let mut bound = String::new();
-    for entry in fs::read_dir(&adapters).unwrap() {
-        bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
-    }
+    let bound = adapter_sources(&adapters);
     assert!(
         !bound.contains("diff_children"),
         "diff_children is bound:\n{bound}"
