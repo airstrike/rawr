@@ -3691,6 +3691,41 @@ impl Shape {
             Self::Enum { .. } => None,
         }
     }
+    /// The selector of the literal of a struct its crate keeps a field
+    /// private of, which only its crate's body writes and the runner builds
+    /// at rustc's recorded layout (D1197.3): every field, in declaration
+    /// order, as iced_core's `Tag(TypeId)`. `None` for a struct a program
+    /// may construct, or one with a field rawr holds no value of.
+    pub fn private_constructor(&self) -> Option<rawr_identity::Selector> {
+        let Self::Struct {
+            form,
+            fields,
+            constructible: false,
+            withheld,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if !withheld.is_empty() {
+            return None;
+        }
+        let named = fields
+            .iter()
+            .map(|field| match &field.selector {
+                rawr_identity::Selector::StructField(named) => Some(named.clone()),
+                _ => None,
+            })
+            .collect::<Option<Box<[_]>>>()?;
+        let form = match form {
+            Form::Unit => rawr_identity::Form::Unit,
+            Form::Tuple => rawr_identity::Form::Tuple {
+                arity: u32::try_from(named.len()).ok()?,
+            },
+            Form::Record => rawr_identity::Form::Named { fields: named },
+        };
+        Some(rawr_identity::Selector::StructConstructor(form))
+    }
     /// The names of a struct's private fields rawr holds no value of.
     pub fn withheld(&self) -> &[Box<str>] {
         match self {

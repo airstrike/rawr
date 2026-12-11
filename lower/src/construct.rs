@@ -1818,7 +1818,6 @@ impl<'a> Parser<'a> {
             fields,
             constructible,
             unsupported,
-            places,
             ..
         } = definition.shape()
         else {
@@ -1844,7 +1843,7 @@ impl<'a> Parser<'a> {
         let private = if *constructible || !self.models.crate_source() {
             None
         } else {
-            private_constructor(*form, fields, places)
+            definition.private_constructor()
         };
         if !constructible && private.is_none() {
             let reason = if self.models.crate_source() {
@@ -2150,35 +2149,4 @@ fn unknown_literal_field<'a>(
         pattern: false,
         hint: rawr_resolve::FieldHint::new(field, available, false),
     }
-}
-
-/// The selector of the literal of a struct with `fields`, in `form`, whose
-/// crate keeps one private, which only its crate's body writes and the
-/// runner builds at rustc's recorded layout (D1197.3): every field, in
-/// declaration order. `None` when a field's type is one rawr holds no
-/// value of (`withheld`), or a field has no selector.
-#[cfg(feature = "rust-import")]
-fn private_constructor(
-    form: rawr_runtime::host::type_def::Form,
-    fields: &[rawr_runtime::host::type_def::Field],
-    places: &rawr_runtime::host::type_def::Places,
-) -> Option<rawr_identity::Selector> {
-    if !places.withheld.is_empty() {
-        return None;
-    }
-    let named = fields
-        .iter()
-        .map(|field| match field.imported_identity()? {
-            rawr_identity::Selector::StructField(named) => Some(named.clone()),
-            _ => None,
-        })
-        .collect::<Option<Box<[_]>>>()?;
-    let form = match form {
-        rawr_runtime::host::type_def::Form::Unit => rawr_identity::Form::Unit,
-        rawr_runtime::host::type_def::Form::Tuple => rawr_identity::Form::Tuple {
-            arity: u32::try_from(named.len()).ok()?,
-        },
-        rawr_runtime::host::type_def::Form::Record => rawr_identity::Form::Named { fields: named },
-    };
-    Some(rawr_identity::Selector::StructConstructor(form))
 }

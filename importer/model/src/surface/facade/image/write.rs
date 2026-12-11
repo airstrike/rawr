@@ -320,6 +320,9 @@ impl Writer {
                 .or_insert_with(|| (ty.body.parameters.len(), Vec::new()))
                 .1
                 .push((hidden(&ty.path), index));
+            // A struct's literal only its crate writes is found as its
+            // public constructor is (D1197.3).
+            let private = ty.body.shape.private_constructor();
             match &ty.body.shape {
                 Shape::Struct {
                     constructor,
@@ -329,6 +332,7 @@ impl Writer {
                     structural.extend(
                         constructor
                             .iter()
+                            .chain(&private)
                             .map(|selector| (selector.fingerprint(), index)),
                     );
                     structural.extend(

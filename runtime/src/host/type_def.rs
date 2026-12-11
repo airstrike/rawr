@@ -651,6 +651,45 @@ impl Definition {
         }
     }
 
+    /// The selector of the literal of a struct its crate keeps a field
+    /// private of, which only its crate's body writes and the runner builds
+    /// at rustc's recorded layout (D1197.3): every field, in declaration
+    /// order, as iced_core's `Tag(TypeId)`. `None` for a struct a program
+    /// may construct, one with a field whose type rawr holds no value of
+    /// (`Places::withheld`) or with a field that has no selector.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub fn private_constructor(&self) -> Option<ImportedSelector> {
+        let Shape::Struct {
+            form,
+            fields,
+            constructible: false,
+            places,
+            ..
+        } = self.shape()
+        else {
+            return None;
+        };
+        if !places.withheld.is_empty() {
+            return None;
+        }
+        let named = fields
+            .iter()
+            .map(|field| match field.imported_identity()? {
+                rawr_identity::Selector::StructField(named) => Some(named.clone()),
+                _ => None,
+            })
+            .collect::<Option<Box<[_]>>>()?;
+        let form = match form {
+            Form::Unit => rawr_identity::Form::Unit,
+            Form::Tuple => rawr_identity::Form::Tuple {
+                arity: u32::try_from(named.len()).ok()?,
+            },
+            Form::Record => rawr_identity::Form::Named { fields: named },
+        };
+        Some(rawr_identity::Selector::StructConstructor(form))
+    }
+
     /// Return the declared structural type parameters in order.
     #[must_use]
     pub const fn parameters(&self) -> &[ImmutableString] {

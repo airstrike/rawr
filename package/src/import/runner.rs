@@ -627,6 +627,10 @@ fn structural_path<'facade>(
                 ..
             } => constructor
                 .iter()
+                .cloned()
+                // The literal its crate's body writes of a struct with a
+                // private field (D1197.3).
+                .chain(definition.private_constructor())
                 .filter(|selector| selector.fingerprint() == *row.selector())
                 .map(|_| host::structural::Kind::Constructor)
                 .chain(fields.iter().filter_map(|field| {
@@ -718,7 +722,13 @@ fn structural_path<'facade>(
     }
     found
         .map(|(path, kind, _)| (path, kind))
-        .expect("each structural adapter's selector names an item")
+        .unwrap_or_else(|| {
+            panic!(
+                "each structural adapter's selector names an item: `{}`'s {:?} row names none",
+                row.owner(),
+                row.kind()
+            )
+        })
 }
 
 #[cfg(test)]
