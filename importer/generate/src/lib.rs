@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        565,
+        566,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -4372,6 +4372,21 @@ pub fn read_matched<T: 'static>(
     arguments: &mut Arguments<'_, '_, '_>,
     read: &mut dyn FnMut(&T),
 ) -> Result<(), Error> {
+    // A field a body borrowed of a value native code lent, as a from-source
+    // `downcast_ref`'s `match self` of a button's `&tree.state` reads it
+    // (#2824): read through the value it was borrowed from.
+    if let Some(projected) = arguments
+        .values
+        .first()
+        .and_then(|value| value.read_lock::<__rawr_runtime::scope::Projected>().map(|projected| projected.clone()))
+    {
+        return reach_lender::<T>(&Lender::Projected(projected), &mut |input| {
+            read(input);
+            Ok(Dynamic::UNIT)
+        })
+        .map(|_| ())
+        .map_err(|error| Error::Value(error.to_string()));
+    }
     let place = arguments.values.first().and_then(|value| __rawr_runtime::place::get(value));
     match (place, lent_value(arguments, 0)) {
         (Some(place), _) => lend(arguments.arena, || {

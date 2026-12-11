@@ -3555,6 +3555,15 @@ impl<'a> Parser<'a> {
     /// arguments end when the build's facade names the method.
     #[cfg(feature = "rust-import")]
     pub(super) fn sourced_mutable_member_follows(&self) -> bool {
+        self.sourced_member_follows(true)
+    }
+
+    /// Whether the next tokens call a crate type's method that runs from
+    /// source and takes `&self` (`mutable` false) or `&mut self`, as
+    /// [`Self::sourced_mutable_member_follows`] finds it: the receiver is
+    /// the place lent, never a read of it, as rustc's autoref borrows it.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn sourced_member_follows(&self, mutable: bool) -> bool {
         let mut ahead = self.input.clone();
         let (Some((Token::Period, _)), Some((Token::Identifier(_), at))) =
             (ahead.next(), ahead.next())
@@ -3604,7 +3613,7 @@ impl<'a> Parser<'a> {
                         .parameters
                         .first()
                         .map(|input| &input.ty),
-                    Some(resolved::Type::Reference { mutable: true, .. })
+                    Some(resolved::Type::Reference { mutable: lent, .. }) if *lent == mutable
                 )
             })
     }
@@ -3729,6 +3738,14 @@ impl<'a> Parser<'a> {
             Token::Period => {
                 let mut ahead = self.input.clone();
                 ahead.next();
+                // A method that runs from source and takes `&self`, as a
+                // from-source `Button::update` calls
+                // `tree.state.downcast_ref::<State>()`: the field is lent
+                // where it is, never read out of the struct (#2824).
+                #[cfg(feature = "rust-import")]
+                if self.sourced_member_follows(false) {
+                    return true;
+                }
                 let (
                     Some((Token::Identifier(member), _)),
                     Some((Token::LeftParen | Token::Unit, _)),
