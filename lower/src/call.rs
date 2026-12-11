@@ -574,14 +574,19 @@ impl<'a> Parser<'a> {
             let place = &place;
             // `twice(&mut |x| v.push(x))` or `draw(&mut Frame { count: 0
             // })`: a temporary the callee changes where it is, or calls;
-            // nothing is stored back.
+            // nothing is stored back. Nor is a `&mut` of a value native
+            // code holds, as iced_core's `self.bus.push(m)` reborrows the
+            // `Bus` a `&'a mut Bus<Message>` field refers to: the callee
+            // changes it where native code holds it (D1193.4).
             if place.lvalue.is_none()
                 && let Ty::Reference {
                     mutable: true,
                     target,
                 } = self.inference.resolve(&place.ty)
-                && (matches!(self.inference.resolve(&target), Ty::FnItem { .. })
-                    || self.mutable_temporaries.contains(&place.span))
+                && (matches!(
+                    self.inference.resolve(&target),
+                    Ty::FnItem { .. } | Ty::Host { .. }
+                ) || self.mutable_temporaries.contains(&place.span))
             {
                 places.push(place.clone());
                 continue;
