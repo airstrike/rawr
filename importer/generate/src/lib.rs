@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        566,
+        567,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -10274,6 +10274,7 @@ fn render_source(
     let Support {
         base: base_files,
         program: program_files,
+        program_families,
     } = support;
     // The runner's binary holds what names the program, under the script
     // crate's name (D594).
@@ -10307,7 +10308,7 @@ fn render_source(
     }
     let recorded = recorded_fields(plans);
     let checks = recorded_checks(plans, &recorded);
-    root.extend_from_slice(root_main(&recorded, &checks).as_bytes());
+    root.extend_from_slice(root_main(&recorded, &checks, &program_families).as_bytes());
     sources.push((SOURCE_PATH.into(), root));
     let base = member::Member::Base {
         library: match (&program, script) {
@@ -10505,6 +10506,9 @@ impl Rendered {
 struct Support {
     base: Files,
     program: Files,
+    /// The families the program's module declares, which the runner's
+    /// root names through that module.
+    program_families: std::collections::BTreeSet<String>,
 }
 
 /// One crate's families, impls and trait imports.
@@ -10535,6 +10539,7 @@ impl Support {
         let mut support = Self {
             base: Files::default(),
             program: Files::default(),
+            program_families: std::collections::BTreeSet::new(),
         };
         for files in [&mut support.base, &mut support.program] {
             files.families.extend_from_slice(FAMILIES_HEADER.as_bytes());
@@ -10619,7 +10624,14 @@ impl Support {
             sorted[index] |= used;
         }
         for (index, found) in families.iter().enumerate() {
-            let files = support.files(sorted[group_of[index]]);
+            let program = sorted[group_of[index]];
+            if program
+                && found.declares()
+                && let Some(name) = found.name()
+            {
+                support.program_families.insert(name.to_owned());
+            }
+            let files = support.files(program);
             files.families.extend_from_slice(found.text().as_bytes());
         }
         for (index, found) in impls.iter().enumerate() {
@@ -11260,13 +11272,17 @@ mod __rawr_main;\n\
 /// forbids unsafe code. rawr's driver records each such struct's layout
 /// while it compiles the root (D1197.3), and each of `checks` then
 /// cross-checks a record against `offset_of!` (`recorded_checks`).
-fn root_main(recorded: &[RecordedField], checks: &[String]) -> String {
+fn root_main(
+    recorded: &[RecordedField],
+    checks: &[String],
+    program_families: &std::collections::BTreeSet<String>,
+) -> String {
     let mut bound = String::new();
     if !recorded.is_empty() {
         bound.push_str("::rawr_generated_runner_floor::bind_layouts! {\n");
         for field in recorded {
             bound.push_str("        ");
-            bound.push_str(&field.binding());
+            bound.push_str(&field.binding(program_families));
             bound.push('\n');
         }
         for check in checks {
@@ -12976,11 +12992,14 @@ impl RecordedField {
     }
 
     /// The runner root's binding of the field's families, one entry of its
-    /// floor's `bind_layouts!`.
-    fn binding(&self) -> String {
-        // A family the runner declares is its runner module's, which the
-        // root reaches through its glob of the base crate.
-        let parent = if self.parent.starts_with("RawrFamily") {
+    /// floor's `bind_layouts!`. A family the runner declares is named in
+    /// the module that declares it: the program's module, of
+    /// `program_families`, or else the base's runner module, which the
+    /// root reaches through its glob of the base crate.
+    fn binding(&self, program_families: &std::collections::BTreeSet<String>) -> String {
+        let parent = if program_families.contains(&self.parent) {
+            format!("crate::__rawr_program::{}", self.parent)
+        } else if self.parent.starts_with("RawrFamily") {
             format!("crate::__rawr_runner::{}", self.parent)
         } else {
             self.parent.clone()
