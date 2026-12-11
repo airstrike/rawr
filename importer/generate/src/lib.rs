@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        570,
+        571,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -15702,8 +15702,12 @@ fn made_entry_body(
         let mut rendered = Vec::new();
         render_matcher(plan, matcher, &mut rendered)?;
         let rendered = String::from_utf8(rendered).map_err(request::unwritable)?;
+        // The body is what follows the adapter's `fn` line, past any
+        // attribute before it, as a variant's test writes
+        // `#[allow(unreachable_patterns)]`.
         let body = rendered
-            .split_once('\n')
+            .find("fn ")
+            .and_then(|header| rendered[header..].split_once('\n'))
             .and_then(|(_, body)| body.trim_end().strip_suffix('}'))
             .ok_or_else(|| request::drift("a matcher's adapter"))?;
         let items = body.lines().any(|line| {
