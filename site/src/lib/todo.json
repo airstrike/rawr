@@ -49,7 +49,9 @@
         {"text":"A save that runs a dependency's private code on its native values works in place: a private `Vec` field is reached where native code holds it, with no copy, and the dependency's private methods run from its source.","issues":[2807,2791],"refs":[2795]},
         {"text":"rawr keeps no copy of a dependency's source text: its kept template facts hold positions in the file Cargo resolved, checked by that file's digest.","issues":[2809],"refs":[2795]},
         {"text":"Code that a save runs from source reaches a private field of a native struct that carries a lifetime, such as iced_core's `Shell`, through rustc's recorded layout, and builds a private literal such as `Tag(TypeId)` in native storage. Each record is checked against `offset_of!` when the runner starts.","issues":[2808],"refs":[2764]},
-        {"text":"A save that runs a crate body from source reaches what that body touches: public and private fields of native values at the instance it uses, literals of structs with private fields or of tuple structs, types of modules no other crate names, a method on a private reference field's referent, and private associated functions, as iced's button reads size.width, builds Tag(TypeId) and calls self.bus.push(message) and Receipt::new().","issues":[2812],"refs":[2789,2764]}
+        {"text":"A save that runs a crate body from source reaches what that body touches: public and private fields of native values at the instance it uses, literals of structs with private fields or of tuple structs, types of modules no other crate names, a method on a private reference field's referent, and private associated functions, as iced's button reads size.width, builds Tag(TypeId) and calls self.bus.push(message) and Receipt::new().","issues":[2812],"refs":[2789,2764]},
+        {"text":"A private tuple field of a crate struct, or a `Vec` of one, is now part of its shape, as iced_core's `Bus::messages: Vec<(T, Receipt)>`, so a body run from its crate's source uses it as a native place where rawr withheld it.","issues":[2816],"refs":[2810]},
+        {"text":"A body run from its crate's source reads a private `&str` field, and a private field of a struct that borrows, as `Widget<'_, M>::label`, from the value a scope frame's region holds.","issues":[2817],"refs":[2810]}
       ]
     },
     "releases": [
@@ -6796,7 +6798,11 @@
     {"issue":2812,"title":"Lend a private reference field's referent as the receiver of a method call on a generic struct","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2813,"title":"Layout records for pieces and enum tag encodings","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2814,"title":"A from-source helpers::button whose module a recorded start opened fails Button::new's inference","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2815,"title":"Prepared bindings that still bind nothing on iced","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2815,"title":"Prepared bindings that still bind nothing on iced","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2816,"title":"A private tuple field, or a Vec of one, is part of its struct's shape","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2817,"title":"Read a private &str field and a borrowing struct's private field from its scope region","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2818,"title":"A borrowing value returned from an interpreted call lives in its own region, not in the owner of what it borrows","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2819,"title":"Text::new run from source can't build Text: its private `class: Theme::Class<'a>` field is withheld","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8648,7 +8654,9 @@
             {"number":2811,"title":"Read a template row's text back from its file outside tests","state":"open"},
             {"number":2813,"title":"Layout records for pieces and enum tag encodings","state":"open"},
             {"number":2814,"title":"A from-source helpers::button whose module a recorded start opened fails Button::new's inference","state":"open"},
-            {"number":2815,"title":"Prepared bindings that still bind nothing on iced","state":"open"}
+            {"number":2815,"title":"Prepared bindings that still bind nothing on iced","state":"open"},
+            {"number":2818,"title":"A borrowing value returned from an interpreted call lives in its own region, not in the owner of what it borrows","state":"open"},
+            {"number":2819,"title":"Text::new run from source can't build Text: its private `class: Theme::Class<'a>` field is withheld","state":"open"}
           ],
           "milestone": "0.6"
         },
