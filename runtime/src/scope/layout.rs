@@ -37,6 +37,16 @@
 //! A file of another floor's build is refused whole. A record is read
 //! only under the floor its digest names.
 //!
+//! # The running floor's records
+//!
+//! A runner admits the file beside its executable once, under the digest
+//! beside it ([`Layouts::running`]). Its root binds the families of each
+//! private field its adapters reach to the types they name, through its
+//! floor's macro, since generated crates forbid unsafe code
+//! ([`Layouts::bind_member`]). An adapter then takes the field's token
+//! typed at those families ([`Layouts::member`]), as it takes a public
+//! field's from `field!`.
+//!
 //! # Only admitted records mint tokens
 //!
 //! Safe code admits no records, so no safe code passes an offset to a
@@ -74,13 +84,13 @@ mod tests;
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 
 pub use error::Error;
 pub use literal::{Literal, Native};
 pub use record::{Drops, Malformed, Record, Refused, Shape, Slot};
 
-use super::Keyed;
+use super::{Family, Keyed, Member};
 use crate::std_value::type_id::Key;
 
 /// The file beside the runner that holds its floor's layout records.
@@ -147,5 +157,145 @@ impl Layouts {
     #[must_use]
     pub fn record(&self, key: &Key) -> Option<&Record> {
         self.records.get(key)
+    }
+
+    /// The records of the floor this process runs on, admitted once from
+    /// the file its build wrote beside the executable, under the digest
+    /// written beside it. `None` when the process stands on no floor, or
+    /// its build recorded nothing.
+    ///
+    /// # Errors
+    ///
+    /// When the file names another floor's digest or is not a record file,
+    /// as [`Layouts::admit`]; every later call gives the same refusal.
+    pub fn running() -> Result<Option<&'static Self>, &'static Refused> {
+        static RUNNING: OnceLock<Result<Option<Layouts>, Refused>> = OnceLock::new();
+        RUNNING
+            .get_or_init(|| {
+                let Some((path, floor)) = running_file() else {
+                    return Ok(None);
+                };
+                // SAFETY: the floor's build wrote the file beside the
+                // runner it built, from what rawr's driver recorded of
+                // rustc's `layout_of` in that build, under its digest, and
+                // froze it there; a file of any other build names another
+                // digest and is refused.
+                unsafe { Self::read(&path, &floor) }.map(Some)
+            })
+            .as_ref()
+            .map(Option::as_ref)
+    }
+
+    /// Bind the family of the record of `owner` to `P` and the family of
+    /// its field `field` to `F` ([`Layouts::bind`]), so the field's token
+    /// is typed at `P` and `F` ([`Layouts::member`]). Generated crates,
+    /// which forbid unsafe code, call it through their floor's macro.
+    ///
+    /// # Errors
+    ///
+    /// As [`Layouts::bind`], and when no record is of `owner` or has
+    /// `field`.
+    ///
+    /// # Safety
+    ///
+    /// `P::Of<'x>`, at every `'x`, is the instance `owner` keys, and
+    /// `F::Of<'x>` the type of its field `field` there, in the build these
+    /// records were admitted for.
+    pub unsafe fn bind_member<P: Family, F: Family>(
+        &self,
+        owner: &Key,
+        field: &str,
+    ) -> Result<(), Error> {
+        let record = self
+            .record(owner)
+            .ok_or_else(|| Error::Unrecorded(owner.clone()))?;
+        let (_, slot) = record.field(field).ok_or_else(|| Error::NoField {
+            owner: owner.clone(),
+            field: field.into(),
+        })?;
+        // SAFETY: the caller's.
+        unsafe {
+            self.bind::<P>(record.family())?;
+            self.bind::<F>(slot.family())
+        }
+    }
+
+    /// The token of the field `field` of the instance `owner`, typed at
+    /// the families [`Layouts::bind_member`] bound its record's to, as
+    /// `field!` gives a token where rawr can name the field (D1197.4).
+    ///
+    /// # Errors
+    ///
+    /// As [`Layouts::token`], and [`Error::Unbound`] when the record's
+    /// families are not bound to `P` and `F`.
+    pub fn member<P: Family, F: Family>(
+        &self,
+        owner: &Key,
+        field: &str,
+    ) -> Result<Member<P, F>, Error> {
+        let keyed = self.token(owner, field)?;
+        Member::typed(keyed).ok_or_else(|| Error::Unbound {
+            owner: owner.clone(),
+            field: field.into(),
+        })
+    }
+}
+
+/// The record file beside this process's executable and the digest of the
+/// floor it stands on, when it stands on one and its build recorded any.
+#[cfg(all(feature = "rust-import", unix, not(target_arch = "wasm32")))]
+fn running_file() -> Option<(std::path::PathBuf, String)> {
+    let floor = crate::piece::Digest::running().ok()?;
+    let path = std::env::current_exe().ok()?.parent()?.join(LAYOUT_FILE);
+    path.is_file().then(|| (path, floor.to_string()))
+}
+
+/// No floor: a runner that links its crates statically has no records.
+#[cfg(not(all(feature = "rust-import", unix, not(target_arch = "wasm32"))))]
+fn running_file() -> Option<(std::path::PathBuf, String)> {
+    None
+}
+
+/// Bind the families of the field `field` of the instance `owner` in the
+/// running floor's records ([`Layouts::running`]) to `P` and `F`
+/// ([`Layouts::bind_member`]). A runner's root calls it, through its
+/// floor's macro, for each private field its adapters reach, before any of
+/// them runs; rawr's driver records `layout_of` of each `P` it names while
+/// it compiles the root. Nothing is bound where the process has no
+/// records.
+///
+/// # Errors
+///
+/// As [`Layouts::bind_member`], and when the records were refused.
+///
+/// # Safety
+///
+/// As [`Layouts::bind_member`].
+pub unsafe fn bind_running<P: Family, F: Family>(owner: &str, field: &str) -> Result<(), Error> {
+    match Layouts::running() {
+        // SAFETY: the caller's.
+        Ok(Some(layouts)) => unsafe { layouts.bind_member::<P, F>(&Key::new(owner), field) },
+        Ok(None) => Ok(()),
+        Err(refused) => Err(Error::Refused(refused.to_string().into())),
+    }
+}
+
+/// The token of the field `field` of the instance `owner` in the running
+/// floor's records, typed at `P` and `F` ([`Layouts::member`]): what an
+/// adapter of a private field reaches its place by (D1197.4).
+///
+/// # Errors
+///
+/// As [`Layouts::member`], and when the process has no records or they
+/// were refused.
+pub fn running_member<P: Family, F: Family>(
+    owner: &str,
+    field: &str,
+) -> Result<Member<P, F>, Error> {
+    let owner = Key::new(owner);
+    match Layouts::running() {
+        Ok(Some(layouts)) => layouts.member(&owner, field),
+        Ok(None) => Err(Error::Unrecorded(owner)),
+        Err(refused) => Err(Error::Refused(refused.to_string().into())),
     }
 }

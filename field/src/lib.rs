@@ -224,6 +224,29 @@ impl<P: Family, F: Family> Member<P, F> {
         }
     }
 
+    /// The typed token of `keyed`, when it keys its frames by `P` and `F`
+    /// and its sizes are theirs: a token rawr's runtime minted from a
+    /// record whose families it bound to `P` and `F` (D1197.4). Its field
+    /// is the one `keyed` names, a direct field of every `P::Of<'x>` whose
+    /// type is `F::Of<'x>`, since every value a frame keyed by `P` holds
+    /// is a `P::Of<'_>` and every one a frame keyed by `F` holds is an
+    /// `F::Of<'_>` ([`Keyed::recorded`]). `None` for any other token.
+    #[must_use]
+    pub fn typed(keyed: Keyed) -> Option<Self> {
+        let typed = Self {
+            offset: keyed.offset,
+            name: keyed.name,
+            families: PhantomData,
+        };
+        let expected = typed.keyed();
+        (expected.parent == keyed.parent
+            && expected.field == keyed.field
+            && expected.size == keyed.size
+            && expected.align == keyed.align
+            && expected.within == keyed.within)
+            .then_some(typed)
+    }
+
     /// The token of the field `place` reaches in a `P::Of<'x>` at every
     /// `'x`, at `offset` in it, named `name`. Called by [`member!`] alone.
     ///

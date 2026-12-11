@@ -38,6 +38,16 @@ pub enum Error {
     Unwritten(&'static str),
     /// The type implements `Drop`, and rawr can't name it to drop it.
     Undroppable(Key),
+    /// The running floor's records were refused, as this message says.
+    Refused(Box<str>),
+    /// The field's token is not of the families its use names: its
+    /// record's families were not bound to them.
+    Unbound {
+        /// The instance.
+        owner: Key,
+        /// The field.
+        field: Box<str>,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -80,6 +90,12 @@ impl std::fmt::Display for Error {
                 f,
                 "`{}` implements `Drop`, and rawr can't name it to drop it",
                 key.text()
+            ),
+            Self::Refused(why) => f.write_str(why),
+            Self::Unbound { owner, field } => write!(
+                f,
+                "the field `{field}` of `{}` is not bound to the types its runner names",
+                owner.text()
             ),
         }
     }

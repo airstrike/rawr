@@ -388,3 +388,44 @@ fn records_of_another_floor_are_refused() {
         })
     ));
 }
+
+/// A field's token is typed at the families its record's are bound to,
+/// as a runner's adapter names them, and finds the frame `field!`'s does;
+/// one read before any binding is no token of those families, and its
+/// family stays the marker it took (D1197.4, D1163.4).
+#[test]
+fn a_bound_members_token_is_typed_at_its_families() {
+    let layouts = admit(&tree_records());
+    // SAFETY: `Fixed<Tree>::Of<'x>` is `Tree`, which `dep::Tree` keys, and
+    // `Fixed<u32>::Of<'x>` is `u32`, the type of its field `size`.
+    unsafe { layouts.bind_member::<Fixed<Tree>, Fixed<u32>>(&key("dep::Tree"), "size") }.unwrap();
+    let size = layouts
+        .member::<Fixed<Tree>, Fixed<u32>>(&key("dep::Tree"), "size")
+        .unwrap();
+    assert_eq!(size.offset(), offset_of!(Tree, size));
+    let mut tree = Tree {
+        size: 1,
+        secret: Secret {
+            depth: 2,
+            weight: 3,
+        },
+    };
+    assert_eq!(*size.of(&tree), 1);
+    scope::lend::<Fixed<Tree>, _>(&mut tree, |n| {
+        let typed = scope::field(n, rawr_field::field!(Tree, size)).unwrap();
+        assert_eq!(scope::field(n, size), Ok(typed));
+    });
+    assert!(matches!(
+        layouts.member::<Fixed<Tree>, Fixed<u64>>(&key("dep::Tree"), "size"),
+        Err(Error::Unbound { owner, field }) if owner == key("dep::Tree") && &*field == "size"
+    ));
+
+    let unbound = admit(&tree_records());
+    assert!(matches!(
+        unbound.member::<Fixed<Tree>, Fixed<u32>>(&key("dep::Tree"), "size"),
+        Err(Error::Unbound { .. })
+    ));
+    // SAFETY: as above.
+    let late = unsafe { unbound.bind_member::<Fixed<Tree>, Fixed<u32>>(&key("dep::Tree"), "size") };
+    assert_eq!(late, Err(Error::Fixed(family::Key::new("dep::Tree"))));
+}
