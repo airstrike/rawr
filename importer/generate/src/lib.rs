@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        569,
+        570,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -5200,6 +5200,31 @@ pub fn lent_or_leased_shared<'h, 'r: 'h, T: 'static>(
     }
     let handle = native_handle(arguments, index, false)?;
     Ok(&*held.insert(arguments.arena.lease_place(handle)?).get_mut())
+}
+
+/// [`lent_or_leased`] at the type `witness` names, as an opaque table's
+/// entry reaches its operand.
+#[allow(dead_code)]
+pub fn lent_or_leased_like<'h, 'r: 'h, T: 'static>(
+    _witness: std::marker::PhantomData<T>,
+    arguments: &mut Arguments<'_, '_, '_>,
+    lent: &mut LentArguments<'r>,
+    index: usize,
+    held: &'h mut Option<PlaceHeld<T>>,
+) -> Result<&'h mut T, Error> {
+    lent_or_leased(arguments, lent, index, held)
+}
+
+/// [`lent_or_leased_shared`] at the type `witness` names.
+#[allow(dead_code)]
+pub fn lent_or_leased_shared_like<'h, 'r: 'h, T: 'static>(
+    _witness: std::marker::PhantomData<T>,
+    arguments: &mut Arguments<'_, '_, '_>,
+    lent: &mut LentArguments<'r>,
+    index: usize,
+    held: &'h mut Option<PlaceHeld<T>>,
+) -> Result<&'h T, Error> {
+    lent_or_leased_shared(arguments, lent, index, held)
 }
 
 pub fn take_native<T: 'static>(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<T, Error> {
@@ -15561,14 +15586,20 @@ fn opaque_table_source(
             // The operand is taken at the type of the value this call made, and
             // so is each other input of that type, as `hover(a, b)` takes two
             // (#1368).
-            let mut body = body.replace(
-                &format!("take_native(arguments, {position})"),
-                &format!("take_like(arguments, {position}, _w)"),
+            let mut body = lent_like(
+                &body.replace(
+                    &format!("take_native(arguments, {position})"),
+                    &format!("take_like(arguments, {position}, _w)"),
+                ),
+                position,
             );
             for other in &others {
-                body = body.replace(
-                    &format!("take_native(arguments, {other})"),
-                    &format!("take_like(arguments, {other}, _w)"),
+                body = lent_like(
+                    &body.replace(
+                        &format!("take_native(arguments, {other})"),
+                        &format!("take_like(arguments, {other}, _w)"),
+                    ),
+                    *other,
                 );
             }
             if holding {
@@ -15780,6 +15811,28 @@ fn shape_witnesses(body: &str, position: usize, only: bool, reach: Reach) -> Str
         }
     }
     shaped
+}
+
+/// `body` with the operand at `position`, of the opaque type, reached at
+/// the type the table's witness names where native code may have lent it,
+/// as a value taken is (`take_like`): the `&self` of `Widget::labels` that
+/// a program's impl delegates to the value it holds, beside the `&mut
+/// Vec<String>` native code lends (#913), names no type rustc can infer.
+fn lent_like(body: &str, position: usize) -> String {
+    let mut body = body.to_owned();
+    for mutable in [false, true] {
+        body = body.replace(
+            &format!("({position}, {mutable}, reach_lent::<_> as Reach)"),
+            &format!("({position}, {mutable}, reach_lent_like(_w))"),
+        );
+    }
+    for helper in ["lent_or_leased", "lent_or_leased_shared"] {
+        body = body.replace(
+            &format!("{helper}::<_>(arguments, lent, {position}, "),
+            &format!("{helper}_like(_w, arguments, lent, {position}, "),
+        );
+    }
+    body
 }
 
 /// `line`, `let name: Type = taken;` of an operand of `ty`, with what it
