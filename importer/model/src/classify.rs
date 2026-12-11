@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 363;
+const CLASSIFIER_VERSION: u32 = 364;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -9033,6 +9033,10 @@ impl<'graph> Context<'graph> {
             (_, model::Polarity::Negative, _, _) => Some(reject::Kind::NegativeImplementation),
             (_, _, true, _) => Some(reject::Kind::ConstImplementation),
             (_, _, _, true) => Some(reject::Kind::DefaultImplementation),
+            // `Drop::drop` of a generic type's impl, as futures-util's
+            // `impl<T> Drop for BiLockGuard<'_, T>`: Rust calls it only as
+            // drop glue (E0040), at any instance (#2698).
+            _ if self.drop_member(definition) => Some(reject::Kind::Destructor),
             // An implementation that declares only lifetimes is this type's
             // own (D558 tier 0) only when its self type is the type with
             // nothing but lifetimes filled in. One for another type that
