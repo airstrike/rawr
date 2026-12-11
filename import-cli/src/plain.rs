@@ -172,9 +172,10 @@ impl crate::Profile for Plain {
     }
 }
 
-/// Demand every Rust path a failure missed, at `level`. A member a trait
-/// provides arrives only when named: each method the source calls is
-/// demanded on the type at once, as a builder chain names several.
+/// Demand every Rust path a failure missed, at `level`. A member missed
+/// on a crate type is demanded alone: the lowering's method lookup asks
+/// for what else it lacks, as the type's `deref`, and a name no trait in
+/// scope declares is E0599, which asks for nothing (D1190).
 fn demand_more(
     error: &rawr_package::Error,
     request_demand: &[Demanded],
@@ -196,8 +197,6 @@ fn demand_more(
     let probing = misses
         .iter()
         .any(|(_, _, owner)| owner.is_some_and(|owner| !missed_type(owner)));
-    // The source's method names, read once for every miss of the pass.
-    let mut methods = None;
     for &(path, through_alias, owner) in &misses {
         if owner.is_some_and(missed_type) && !probing {
             continue;
@@ -206,35 +205,8 @@ fn demand_more(
             crate::demandable(path, through_alias, request_demand, level, graph)
                 .map(|path| Demanded::new(path, level)),
         );
-        // A member the type lacks may be its `Deref` target's, which the
-        // method probe reaches through its `deref` and `deref_mut` (#762).
-        // Only a crate's type is extracted: std's `String` is no crate.
-        if let Some(owner) = owner
-            && programs_spelling(owner)
-            && crate::from_demand(owner, through_alias, request_demand, graph)
-        {
-            crate_demand.extend(
-                methods
-                    .get_or_insert_with(|| graph.rust_method_names())
-                    .iter()
-                    .map(|name| &**name)
-                    .chain(["deref", "deref_mut"])
-                    .map(|name| Demanded::new(format!("{owner}::{name}"), level)),
-            );
-        }
     }
     rawr_import_model::crate_demand::join(crate_demand);
-}
-
-/// Whether `owner`, the type of a missed member, is spelled as the program
-/// names it. Only there are the source's method names demanded. The same
-/// miss under each spelling through a crate's hidden segment or the hidden
-/// source dependency (#1450) demands its member alone: iced's `Application`
-/// has 826 such spellings, and each method name under each one was 136,290
-/// paths for one miss.
-fn programs_spelling(owner: &str) -> bool {
-    !rawr_runtime::host::path::is_hidden(owner)
-        && !rawr_runtime::host::path::through_source_dependency(owner)
 }
 
 /// Keep with the configuration each path of `demand` that `known`, the
@@ -1678,20 +1650,6 @@ mod tests {
         assert_eq!(carried(super::Resolve::Last, &fewer), 2);
         assert_eq!(carried(super::Resolve::Last, &more), 0);
         assert_eq!(carried(super::Resolve::Own, &fewer), 0);
-    }
-
-    /// A missed member's method names are demanded under the program's
-    /// spelling of its type, never under the spellings through a hidden
-    /// crate segment or the hidden source dependency.
-    #[test]
-    fn method_names_are_demanded_under_the_programs_spelling_alone() {
-        assert!(super::programs_spelling("iced::Application"));
-        assert!(!super::programs_spelling(
-            "__rawr_source_iced_core::angle::Application"
-        ));
-        assert!(!super::programs_spelling(
-            "iced::__rawr_crate_iced_core_83b4d3c3e0fc96fe::Application"
-        ));
     }
 
     /// A check is keyed by the build of rawr that made it, so a start
