@@ -515,3 +515,38 @@ fn a_written_result_is_a_path_at_the_function_s_own_type_parameters() {
         None
     );
 }
+
+/// A piece of a crate module the build holds forwarders for ends with
+/// the glob of its copy's registry, as the module's own form does, so a
+/// member's body reaches the module's private items: iced_core's
+/// `Bus::push` calls the private `Receipt::tracking` through
+/// `Receipt__tracking` (#2791). A module whose forwarders the build
+/// doesn't hold takes no such glob.
+#[test]
+fn a_piece_reaches_its_module_s_forwarders() {
+    use rawr_runtime::host::facade;
+    use rawr_runtime::naming::REGISTRY;
+    let mut engine = rawr_runtime::Engine::new();
+    let mut deep = facade::Builder::new("deep", facade::Abi::new(1).unwrap()).unwrap();
+    deep.module("shell").unwrap();
+    deep.module(REGISTRY).unwrap();
+    deep.module(format!("{REGISTRY}::shell")).unwrap();
+    deep.module("plain").unwrap();
+    engine.register_host_facade(deep.finish().unwrap()).unwrap();
+    let registry = engine.host_registry();
+    let piece = |module: &str| {
+        let program = ["deep".into(), module.into()];
+        let held = super::Held::new(&program, registry).with_forwarders(
+            &program,
+            &[module.to_owned()],
+            registry,
+        );
+        held.piece("fn push() {}\n", &program, &["push"].into_iter().collect())
+    };
+    assert!(
+        piece("shell").contains(&format!("use deep::{REGISTRY}::shell::*;")),
+        "{}",
+        piece("shell")
+    );
+    assert!(!piece("plain").contains(REGISTRY), "{}", piece("plain"));
+}
