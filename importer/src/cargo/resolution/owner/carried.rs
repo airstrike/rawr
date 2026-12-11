@@ -9,6 +9,11 @@
 //! and the driver grows the tables. The round binds no harness, runs no
 //! build and seals no bundle. Anything that does not replay goes the
 //! ordinary way.
+//!
+//! A round's probe plan is also kept beside the project's staged tables,
+//! so the first round of a later process, which carries nothing, runs it
+//! again for the crates whose tables lack a unit before it builds the
+//! harness (#2755).
 
 use std::path::{Path, PathBuf};
 
@@ -106,31 +111,56 @@ impl super::Evaluation {
             .carry(&self.limits)
             .demand(&self.request.demand)
             .ok()?;
-        match self.shared_parts(&carried.basis(&plan), tables) {
+        let unreplayed = match self.shared_parts(&carried.basis(&plan), tables) {
             Ok(parts) => return Some(parts),
-            // The carried round's key names Cargo's view, not the crates'
-            // files: after an edit to the project the key holds, but the
-            // build is another, which its harness probes once (#1794). A
-            // crate with no table, as one its settlement sent to be
-            // extracted again (D742), is extracted under a build of its own:
-            // the carried probe reads the artifacts the table was refused
-            // for, and grows no table that has no entry (D1153.1).
-            Err(Unreplayed::Changed(_) | Unreplayed::Missing(_)) => return None,
-            Err(Unreplayed::Unanswered | Unreplayed::Lacking(_)) => {}
+            Err(unreplayed) => unreplayed,
+        };
+        if !self.reprobed(carried.reprobe()?, &unreplayed, &plan) {
+            return None;
         }
+        self.shared_parts(&carried.basis(&plan), tables).ok()
+    }
+
+    /// Whether `reprobe`, a probe plan of this build that an earlier round
+    /// bound, ran again for the crates `unreplayed` says lack a unit of
+    /// this demand, and grew the staged tables `plan` names. A crate whose
+    /// inputs changed is of another build, which its harness probes once
+    /// (#1794): the round's key names Cargo's view, not the crates' files.
+    /// A crate with no table, as one its settlement sent to be extracted
+    /// again (D742), is extracted under a build of its own: the probe run
+    /// again reads the artifacts the table was refused for, and grows no
+    /// table that has no entry (D1153.1).
+    pub(super) fn reprobed(&self, reprobe: &Reprobe, unreplayed: &Unreplayed, plan: &Plan) -> bool {
+        let crates = match unreplayed {
+            Unreplayed::Changed(_) | Unreplayed::Missing(_) => return false,
+            Unreplayed::Unanswered => None,
+            Unreplayed::Lacking(crates) => Some(&**crates),
+        };
         let rawr = self.cached.context.rawr();
         let native = crate::process::Native::from_attestation(&self.cached.attestation);
-        carried
-            .reprobe()?
-            .run(
-                &native.production(),
-                &self.request.demand,
-                &rawr.join("reprobe"),
-                &self.limits,
-            )
-            .ok()?;
+        let ran = reprobe.run(
+            &native.production(),
+            &self.request.demand,
+            crates,
+            &rawr.join("reprobe"),
+            &self.limits,
+        );
+        if ran.is_err() {
+            return false;
+        }
         crate::bindings::restage(&crate::bindings::staged(rawr), &plan.shared_keys());
-        self.shared_parts(&carried.basis(&plan), tables).ok()
+        true
+    }
+
+    /// The probe plan the project keeps of this demand's build, which an
+    /// earlier process bound (#2755): none when `latest` carries a round
+    /// of the build, whose own plan this round already ran.
+    pub(super) fn kept_reprobe(&self, latest: &Latest, attestation: &[u8; 32]) -> Option<Reprobe> {
+        let build = key(&self.request, attestation)?;
+        if latest.of(&build).is_some() {
+            return None;
+        }
+        Reprobe::kept(&crate::bindings::staged(self.cached.context.rawr()), &build)
     }
 }
 

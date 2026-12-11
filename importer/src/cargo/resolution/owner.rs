@@ -1270,10 +1270,23 @@ impl Evaluation {
         let mut narrowed = None;
         if !self.request.stops_for_calls() {
             crate::progress::phase("loading cached bindings");
-            match self.shared_parts(&basis, &mut tables) {
+            let mut answer = Answer::Hit;
+            let attestation = self.cached.attestation.content().digest().as_bytes();
+            let mut replayed = self.shared_parts(&basis, &mut tables);
+            // A round of this build an earlier process completed kept its
+            // probe plan: it runs again for the crates whose tables lack a
+            // unit, and no harness is built (#2755).
+            if let Err(unreplayed) = &replayed
+                && let Some(reprobe) = self.kept_reprobe(&memos.carried, &attestation)
+                && self.reprobed(&reprobe, unreplayed, basis.plan)
+            {
+                answer = Answer::Carried;
+                replayed = self.shared_parts(&basis, &mut tables);
+            }
+            match replayed {
                 Ok(parts) => {
                     left.shared = Some(parts);
-                    left.answer = Some(Answer::Hit);
+                    left.answer = Some(answer);
                     return Err(node::Error::State(SHARED));
                 }
                 Err(unreplayed) => match unreplayed.narrowed() {
@@ -1441,6 +1454,7 @@ impl Evaluation {
             reprobe,
             carried::key(&self.request, &attestation.as_bytes()),
         ) {
+            reprobe.keep(&crate::bindings::staged(self.cached.context.rawr()), &key);
             memos.carried.keep(key, carrying.probed(reprobe));
         }
         Ok(bundled)
