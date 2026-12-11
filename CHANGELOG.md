@@ -49,6 +49,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A save that adds a button in a row to an iced view now reloads in place: rows for a crate type are found by the type's identity whichever re-export reached it, a versioned crate's paths are read from the crate's own root, and TypeId::of::<T>() in a crate's generic function reads T's own id. (#2823; part of #2810, #2766)
 - A widget run from its crate's source that calls a &self method on a field of a native value, as a button's update calls tree.state.downcast_ref::<State>(), borrows the field where it is, so hovering a button a save added no longer panics. (#2824; part of #2810)
 - A save that adds a button in a row to an iced view now reloads in place and the button works: a widget run from its crate's source that writes through a reference field, as a button's click pushes its message onto the shell's bus, writes where the reference points, where it crashed the program. (#2825; part of #2810, #2764)
+- A program's own function or method whose value keeps a crate value borrowing what it takes, as `view(&state)` returning a widget that borrows the state's label, now gives that value to an interpreted caller for as long as the caller's scope holds it, as rustc's lifetimes say. Before, it expired when the call returned (E0597). (#2818)
 
 ## 0.5.26 (2026-12-08)
 
