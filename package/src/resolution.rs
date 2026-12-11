@@ -3689,6 +3689,35 @@ impl<'a> Resolver<'a> {
                         });
                     }
                     Target::Item(key) => item::Import::ScriptItem { key },
+                    // A `use` that re-exports a macro under the name of an
+                    // item of another namespace, as `pub use
+                    // crate::controls_caption as caption;` beside `fn
+                    // caption`, binds the macro alone, as rustc's binds each
+                    // namespace on its own: the import binds the item at the
+                    // written path beside it, so `caption(..)` calls the
+                    // function and `caption!(..)` the macro.
+                    Target::HostItem {
+                        mut definitions,
+                        owner,
+                    } if definitions
+                        .iter()
+                        .all(|definition| definition.kind().is_macro()) =>
+                    {
+                        let written = rawr_resolve::std_reexport(&path.join("::"), self.host);
+                        if let Some(host::Entry::Item(beside) | host::Entry::ModuleItem(beside)) =
+                            self.host.entry(&written)
+                        {
+                            let mut merged = definitions.into_vec();
+                            merged.extend(
+                                beside
+                                    .iter()
+                                    .filter(|definition| !definition.kind().is_macro())
+                                    .cloned(),
+                            );
+                            definitions = merged.into_boxed_slice();
+                        }
+                        item::Import::Item { definitions, owner }
+                    }
                     Target::HostItem { definitions, owner } => {
                         item::Import::Item { definitions, owner }
                     }
