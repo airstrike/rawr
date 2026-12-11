@@ -200,8 +200,16 @@ impl<'a> Parser<'a> {
     /// lent (#2000). A value that borrows them keeps the frames open for
     /// the rest of the block, as `statement_frames` binds them.
     fn frame_value(&mut self, value: &mut ParsedExpr) {
+        // A region's crate values, as the widget `view(&state)` makes, may
+        // be held by a crate value made from them, as `simulator(view(&
+        // state))`'s, though no flow of the program's says so: the value
+        // keeps the region (#2818).
+        let regional = self
+            .frames
+            .last()
+            .is_some_and(|frames| frames.iter().any(|frame| frame.region));
         let borrows_nothing = !self.may_hold_borrow(&value.ty)
-            || self.flow().origins(value.span).is_some_and(<[_]>::is_empty);
+            || (!regional && self.flow().origins(value.span).is_some_and(<[_]>::is_empty));
         if !borrows_nothing || matches!(self.inference.resolve(&value.ty), Ty::Reference { .. }) {
             return;
         }

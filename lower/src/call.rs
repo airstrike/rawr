@@ -1032,6 +1032,7 @@ impl<'a> Parser<'a> {
         if let Some(frame) = self.frames.last_mut().and_then(|frames| frames.last_mut()) {
             lead.push(std::mem::take(&mut frame.inner));
             frame.inner = lead;
+            frame.region = true;
         }
         framed
     }

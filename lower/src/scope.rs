@@ -102,13 +102,17 @@ pub(super) type ArrayElements = (
 /// what keeps the frame, `inner` binds and opens it ahead of the statement,
 /// and `after` stores the copies it gives back once it has ended. `drops`
 /// is whether the value it holds may use what it borrows when it drops,
-/// so the frame must last as long as Rust keeps that value.
+/// so the frame must last as long as Rust keeps that value. `region` is
+/// whether it opens a region a program function's call makes its crate
+/// values in (`region_call`), which a value made from them later in the
+/// statement holds where no flow of the program's sees it.
 #[derive(Default)]
 pub(super) struct Frame {
     pub(super) outer: origin::Fragment,
     pub(super) inner: origin::Fragment,
     pub(super) after: origin::Fragment,
     pub(super) drops: bool,
+    pub(super) region: bool,
 }
 
 pub(super) struct Branch {
