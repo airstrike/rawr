@@ -9,8 +9,8 @@ use super::Fields;
 /// One store entry under Rawr's home.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Entry {
-    /// A file written whole by one rename: a cell's edges or calls, or a
-    /// crate index.
+    /// A file written whole by one rename: a cell's edges, calls or
+    /// template rows, or a crate index.
     File(PathBuf),
     /// A directory published under the guard `.lock-<key>` beside it in
     /// `store`: a table's bindings, an inventory entry or a crate's
@@ -24,6 +24,9 @@ pub enum Entry {
 pub(super) const EDGES: &str = "edges";
 /// Each linked crate's cell of calls, by its cell key (D1132.2).
 pub(super) const CALLS: &str = "calls";
+/// Each crate's kept template rows, by its cell key (D1188.1): where its
+/// generic items are in its files, never their text (D1197.1).
+pub(super) const TEMPLATES: &str = "template-rows";
 /// Each runner's prepared set, by its key, with its refusals beside it as
 /// `<key>.<build>.refused`.
 pub(super) const PREPARED: &str = "prepared";
@@ -51,7 +54,8 @@ impl Entry {
 
 impl Fields {
     /// The store entries under Rawr's home `home` these fields name:
-    /// - `edges` and `calls` by the cell key and the crate's name;
+    /// - `edges`, `calls` and template rows by the cell key and the
+    ///   crate's name;
     /// - bindings and inventories by the extraction and inventory keys,
     ///   under each protocol the fields cover;
     /// - classification records by the records key, under each protocol
@@ -80,7 +84,9 @@ impl Fields {
         let mut entries = BTreeSet::new();
         for cell in named("cell") {
             for name in named("name") {
-                for (store, extension) in [(EDGES, "edges"), (CALLS, "calls")] {
+                for (store, extension) in
+                    [(EDGES, "edges"), (CALLS, "calls"), (TEMPLATES, "templates")]
+                {
                     let file = format!("{name}-{cell}.{extension}");
                     entries.insert(Entry::File(home.join(store).join(file)));
                 }

@@ -3,12 +3,16 @@
 //! crate's Merkle key (D1126.2) and this module's [`FORMAT`], so every
 //! project whose configuration shares the crate reads its rows. A row is a
 //! function of the key alone, as a cell of the prepared walk's rows is
-//! (`reach::cell`): the item's fragment as a piece needs it, each path it
-//! writes resolved through its crate's index scope, its erased facts and
-//! the calls rustc's record of its crate holds for it (D1131.1). A row
-//! holds no verdict, facade, `TypeId`, program module name or dense id
-//! (D1167.4): what depends on the build is asked of it at the save
-//! ([`erased::Build`]).
+//! (`reach::cell`): where the item's fragment is, as a piece needs it,
+//! each path it writes resolved through its crate's index scope, its
+//! erased facts and the calls rustc's record of its crate holds for it
+//! (D1131.1). A row holds no verdict, facade, `TypeId`, program module
+//! name or dense id (D1167.4): what depends on the build is asked of it at
+//! the save ([`erased::Build`]).
+//!
+//! A row holds no text of its crate (D1197.1): its fragment is a range of
+//! the file Cargo resolved, with that file's digest ([`span`]). A row whose
+//! file's digest has changed is stale and fills again.
 //!
 //! Rows fill when a save first asks for one, and off the save's path for
 //! the crates the program links ([`fill_in_background`]). A cell only
@@ -29,12 +33,19 @@ use super::reach::cell::Cells;
 pub(crate) mod batch;
 pub(crate) mod erased;
 pub(crate) mod save;
+pub(crate) mod span;
 #[cfg(test)]
 pub(crate) mod tests;
 
 /// The format of a templates cell, which a cell's file keeps beside its
-/// key: a cell of another format is read as no cell.
-pub(crate) const FORMAT: u32 = 1;
+/// key: a cell of another format is read as no cell. Format 1 kept each
+/// fragment's text and lived under `templates`, which rawr's home now
+/// retires whole.
+pub(crate) const FORMAT: u32 = 2;
+
+/// The store under rawr's home that keeps the cells, by crate name and
+/// cell key, as `<name>-<key>.templates`.
+const STORE: &str = "template-rows";
 
 /// A crate item by its place in its package: its module's path from its
 /// crate's root and its name, `impl#N::name` for a member of the module's
@@ -67,16 +78,27 @@ pub(crate) struct Row {
     pub(crate) calls: Vec<erased::Called>,
 }
 
-/// An item's text as a piece of its module needs it (D1187.3).
+/// Where an item's text is, as a piece of its module needs it (D1187.3).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Fragment {
-    /// Its text, as its file writes it.
-    pub(crate) text: String,
+    /// The file its module is in, as it held when the row filled.
+    pub(crate) source: span::Source,
+    /// Where its text is in that file.
+    pub(crate) bytes: Range<usize>,
     /// Each item of its module its text names, in the order the text first
     /// names it: what a piece's closure follows from it.
     pub(crate) siblings: Vec<Sibling>,
-    /// Each `use` item of its module, as written.
-    pub(crate) uses: Vec<String>,
+    /// Where each `use` item of its module is in that file.
+    pub(crate) uses: Vec<Range<usize>>,
+}
+
+impl Fragment {
+    /// Its text, read from its file now: none when the file no longer
+    /// holds what it held.
+    #[cfg(test)]
+    pub(crate) fn text(&self) -> Option<String> {
+        self.source.text(self.bytes.clone())
+    }
 }
 
 /// An item of its module a fragment names.
@@ -97,9 +119,8 @@ pub(crate) enum SiblingKind {
 /// A path a fragment writes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Written {
-    pub(crate) segments: Vec<String>,
-    /// Where it starts, from the item's start.
-    pub(crate) at: usize,
+    /// Where it is, from the item's start.
+    pub(crate) bytes: Range<usize>,
     /// What it names: an item, or an associated item of one as
     /// `Item::name`. None for a module, or a name the index can't place.
     pub(crate) target: Option<Target>,
@@ -123,6 +144,9 @@ pub(crate) struct Templates {
     cells: BTreeMap<usize, Cell>,
     /// Each crate's record of calls, read once: none when it has none.
     records: BTreeMap<usize, Option<String>>,
+    /// The digest of each file a row is in, read once: none when it
+    /// can't be read.
+    digests: BTreeMap<PathBuf, Option<span::Digest>>,
 }
 
 impl Templates {
@@ -131,10 +155,11 @@ impl Templates {
     pub(crate) fn new(linked: BTreeSet<usize>, directory: &Path, home: &Path) -> Self {
         Self {
             keys: Cells::new(linked, directory, home.join("edges")),
-            store: home.join("templates"),
+            store: home.join(STORE),
             calls: home.join("calls"),
             cells: BTreeMap::new(),
             records: BTreeMap::new(),
+            digests: BTreeMap::new(),
         }
     }
 
@@ -146,7 +171,11 @@ impl Templates {
             return None;
         }
         let stale = match self.cell(crates, package).rows.get(place) {
-            Some(row) => row.erased.is_none() && self.record(crates, package).is_some(),
+            Some(row) => {
+                let unread = row.erased.is_none();
+                let source = row.fragment.source.clone();
+                !self.holds(&source) || unread && self.record(crates, package).is_some()
+            }
             None => true,
         };
         if stale {
@@ -184,7 +213,9 @@ impl Templates {
         }
         let mut grown = false;
         for place in places {
-            if self.cell(crates, package).rows.contains_key(&place) {
+            let kept = self.cell(crates, package).rows.get(&place);
+            let source = kept.map(|row| row.fragment.source.clone());
+            if source.is_some_and(|source| self.holds(&source)) {
                 continue;
             }
             if let Some(row) = self.filled(crates, package, &place) {
@@ -228,6 +259,20 @@ impl Templates {
         self.cells.entry(package).or_default()
     }
 
+    /// The digest of the file at `file`, read once.
+    fn digest(&mut self, file: &Path) -> Option<span::Digest> {
+        *self
+            .digests
+            .entry(file.to_path_buf())
+            .or_insert_with(|| span::Digest::read(file))
+    }
+
+    /// Whether the file `source` names still holds what it held: a row in
+    /// a file that doesn't is stale.
+    fn holds(&mut self, source: &span::Source) -> bool {
+        self.digest(source.file()) == Some(source.digest())
+    }
+
     fn record(&mut self, crates: &Crates, package: usize) -> Option<&str> {
         if !self.records.contains_key(&package) {
             let file = self.record_file(crates, package);
@@ -268,8 +313,10 @@ impl Templates {
             }
         };
         let text = crates.text(package, &module.file)?;
+        let digest = self.digest(&module.file)?;
+        let source = span::Source::new(module.file.clone(), digest);
         let tokens = rawr_resolve::project::polyglot::placed(&text);
-        let fragment = fragment(&text, &tokens, bytes.clone())?;
+        let fragment = fragment(source, &text, &tokens, bytes.clone())?;
         let paths = written(crates, id, &tokens, bytes);
         let caller = erased::caller(crates, package, place)?;
         let (erased, calls) = match self.record(crates, package) {
@@ -335,12 +382,22 @@ fn keep(file: &Path, bytes: &[u8]) {
     }
 }
 
-/// The fragment of the item at `bytes` of its module's file `text`,
-/// whose tokens are `tokens`: its text, the items of the file it names and
-/// the file's `use` items. A word names an item wherever it is written,
-/// as a piece's closure reads it (`interpreted::Closure`).
-fn fragment(text: &str, tokens: &[(Token<'_>, usize)], bytes: Range<usize>) -> Option<Fragment> {
-    let own = text.get(bytes.clone())?;
+/// The fragment of the item at `bytes` of its module's file `source`,
+/// whose text is `text` and its tokens `tokens`: where it is, the items of
+/// the file it names and where the file's `use` items are. A word names
+/// an item wherever it is written, as a piece's closure reads it
+/// (`interpreted::Closure`). None when `text` isn't the file's whole
+/// length, as a file that changed since it was read isn't.
+fn fragment(
+    source: span::Source,
+    text: &str,
+    tokens: &[(Token<'_>, usize)],
+    bytes: Range<usize>,
+) -> Option<Fragment> {
+    let read = std::fs::metadata(source.file()).ok()?.len();
+    if usize::try_from(read).ok()? != text.len() || text.get(bytes.clone()).is_none() {
+        return None;
+    }
     let items = rawr_resolve::project::polyglot::module_items(text, tokens);
     let mut siblings = Vec::new();
     let mut seen = BTreeSet::new();
@@ -369,10 +426,11 @@ fn fragment(text: &str, tokens: &[(Token<'_>, usize)], bytes: Range<usize>) -> O
     let uses = items
         .iter()
         .filter(|item| item.keyword == "use")
-        .filter_map(|item| text.get(item.bytes.clone()).map(str::to_owned))
+        .map(|item| item.bytes.clone())
         .collect();
     Some(Fragment {
-        text: own.to_owned(),
+        source,
+        bytes,
         siblings,
         uses,
     })
@@ -401,6 +459,7 @@ fn written(
             continue;
         }
         let mut segments = vec![(*first).to_owned()];
+        let mut end = start + first.len();
         index += 1;
         while let (
             Some((Token::Punct(b':'), _)),
@@ -412,6 +471,7 @@ fn written(
             tokens.get(index + 2),
         ) {
             segments.push((*next).to_owned());
+            end = tokens[index + 2].1 + next.len();
             index += 3;
         }
         if segments.len() < 2 {
@@ -425,8 +485,7 @@ fn written(
             .resolve(module, &segments, namespace)
             .and_then(|resolved| target(crates, &resolved));
         paths.push(Written {
-            segments,
-            at: start - bytes.start,
+            bytes: start - bytes.start..end - bytes.start,
             target,
         });
     }
@@ -528,14 +587,16 @@ pub(crate) fn fill_in_background(
 #[cfg(test)]
 impl Templates {
     /// Rewrites the package at `package`'s cell as one of `format` kept
-    /// under `key`, its own when none is given, each of its rows' texts
-    /// `text`: a cell another rawr, or another crate, kept.
+    /// under `key`, its own when none is given, each of its rows' text an
+    /// empty range of a file whose digest is `digest`, its own when none
+    /// is given: a cell another rawr, another crate or another text of the
+    /// crate's file kept.
     pub(crate) fn forge(
         &mut self,
         crates: &Crates,
         package: usize,
         (format, key): (u32, Option<&str>),
-        text: &str,
+        digest: Option<span::Digest>,
     ) {
         let file = self.file(crates, package);
         let own = self.key(crates, package);
@@ -543,7 +604,11 @@ impl Templates {
         cell.format = format;
         cell.key = key.map_or(own, str::to_owned);
         for row in cell.rows.values_mut() {
-            text.clone_into(&mut row.fragment.text);
+            row.fragment.bytes = 0..0;
+            if let Some(digest) = digest {
+                let file = row.fragment.source.file().to_path_buf();
+                row.fragment.source = span::Source::new(file, digest);
+            }
         }
         let bytes = rmp_serde::to_vec(&cell).expect("a cell serializes");
         keep(&file, &bytes);

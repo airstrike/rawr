@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::store::{
-    BINDINGS, CALLS, CLASSIFIED, CRATE_INDEX, EDGES, FORMATS, INVENTORIES, PREPARED,
+    BINDINGS, CALLS, CLASSIFIED, CRATE_INDEX, EDGES, FORMATS, INVENTORIES, PREPARED, TEMPLATES,
 };
 use super::wheel::{Held, WHEELS};
 use super::{Entry, Env, Id, Registration, Registry, Wheel};
@@ -197,7 +197,7 @@ impl Registry {
     fn stored(&self) -> Vec<Entry> {
         let home = &self.home;
         let mut stored = Vec::new();
-        for store in [EDGES, CALLS] {
+        for store in [EDGES, CALLS, TEMPLATES] {
             stored.extend(names(&home.join(store)).map(Entry::File));
         }
         for protocol in names(&home.join(FORMATS)) {
@@ -493,7 +493,7 @@ mod tests {
             retired,
             Retired {
                 wheels: 1,
-                entries: 3,
+                entries: 4,
                 registrations: 0,
                 prepared: 0,
             }
@@ -501,6 +501,10 @@ mod tests {
         assert_eq!(names(&home.join("wheels")), ["0b", "0c"]);
         assert_eq!(names(&home.join("edges")), ["y-0b.edges", "z-0c.edges"]);
         assert_eq!(names(&home.join("calls")), ["y-0b.calls", "z-0c.calls"]);
+        assert_eq!(
+            names(&home.join("template-rows")),
+            ["y-0b.templates", "z-0c.templates"]
+        );
         let bindings = home.join("formats/7/bindings");
         assert_eq!(names(&bindings), ["eb", "shared"]);
         assert!(bindings.join("shared/table.json").is_file());
@@ -552,7 +556,7 @@ mod tests {
             registry.sweep(),
             Retired {
                 wheels: 2,
-                entries: 2 * 3 + 2,
+                entries: 2 * 4 + 3,
                 registrations: 1,
                 prepared: 0,
             }
@@ -566,7 +570,7 @@ mod tests {
         reader.unlock().unwrap();
         drop((lease, reader));
         let retired = registry.sweep();
-        assert_eq!((retired.wheels, retired.entries), (2, 3 + 1));
+        assert_eq!((retired.wheels, retired.entries), (2, 4 + 1));
         assert_eq!(names(&home.join("wheels")), ["0a", "0e"]);
         assert_eq!(names(&bindings), ["ea", "ee"]);
         drop(fs::remove_dir_all(&root));
@@ -585,6 +589,7 @@ mod tests {
         for orphan in [
             "edges/w-ff.edges",
             "calls/w-ff.calls",
+            "template-rows/w-ff.templates",
             "formats/6/crate-index/w-00.index",
         ] {
             let path = home.join(orphan);
@@ -599,9 +604,10 @@ mod tests {
             fs::create_dir_all(home.join(orphan)).unwrap();
         }
         let retired = Registry::new(&home).clean();
-        assert_eq!((retired.wheels, retired.entries), (0, 6));
+        assert_eq!((retired.wheels, retired.entries), (0, 7));
         assert_eq!(names(&home.join("edges")), ["x-0a.edges"]);
         assert_eq!(names(&home.join("calls")), ["x-0a.calls"]);
+        assert_eq!(names(&home.join("template-rows")), ["x-0a.templates"]);
         assert_eq!(names(&home.join("formats/7/bindings")), ["ea"]);
         assert!(names(&home.join("formats/7/classified/1-2-3-4")).is_empty());
         drop(fs::remove_dir_all(&root));

@@ -175,9 +175,10 @@ fn a_first_use_with_rows_kept_equals_one_without_them_and_a_fresh_compile() {
 }
 
 /// A cell kept under another format, or another crate's key, is read as
-/// no cell: its row is filled again from the crate's source (D1188.1).
+/// no cell, and a row whose file's digest has changed is stale: its row is
+/// filled again from the crate's source (D1188.1, D1197.1).
 #[test]
-fn a_cell_of_another_format_or_key_is_ignored() {
+fn a_cell_of_another_format_key_or_digest_is_ignored() {
     let growing = growing("templates-forged");
     let home = home(&growing, "forged");
     kept::keep_in(home.clone());
@@ -187,19 +188,26 @@ fn a_cell_of_another_format_or_key_is_ignored() {
         module: vec!["shapes".into()],
         name: "twice".into(),
     };
-    for (forged, label) in [
-        ((template::FORMAT + 1, None), "another format"),
-        ((template::FORMAT, Some("another")), "another key"),
+    let another = template::span::Digest::of(b"another text");
+    for (forged, digest, label) in [
+        ((template::FORMAT + 1, None), None, "another format"),
+        ((template::FORMAT, Some("another")), None, "another key"),
+        ((template::FORMAT, None), Some(another), "another digest"),
     ] {
-        templates(&growing, &crates, &home).forge(&crates, parts, forged, "forged");
+        templates(&growing, &crates, &home).forge(&crates, parts, forged, digest);
         let mut read = templates(&growing, &crates, &home);
         let row = read.row(&crates, parts, &twice).expect("`twice` has a row");
+        let text = row.fragment.text().expect("the row's file holds its text");
         assert!(
-            row.fragment.text.starts_with("pub fn twice"),
-            "a cell of {label} is no cell: {:?}",
-            row.fragment.text
+            text.starts_with("pub fn twice"),
+            "a cell of {label} is filled again: {text:?}"
         );
     }
+    let kept = std::fs::read(templates(&growing, &crates, &home).file(&crates, parts)).unwrap();
+    assert!(
+        !kept.windows(12).any(|window| window == b"pub fn twice"),
+        "the cell keeps where `twice` is, never its text (D1197.1)"
+    );
 }
 
 /// The program that calls `marked` at its enum `Message`, whose variants

@@ -100,10 +100,12 @@ enum Base {
 }
 
 impl Base {
-    /// What an older rawr kept straight under the base, before formats.
+    /// What an older rawr kept straight under the base, before formats:
+    /// in the home, the template rows that kept their crates' text
+    /// (D1197.1), which `template-rows` replaced.
     fn legacy(self) -> Vec<&'static str> {
         match self {
-            Self::Home => vec![BINDINGS, INVENTORIES],
+            Self::Home => vec![BINDINGS, INVENTORIES, "templates"],
             Self::Project => Kept::ALL.iter().map(|kept| kept.name()).collect(),
         }
     }
