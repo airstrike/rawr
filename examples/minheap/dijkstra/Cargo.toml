@@ -1,0 +1,11 @@
+[package]
+name = "dijkstra"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Its own workspace, as a user's project is.
+[workspace]
+
+[dependencies]
+heaps = { path = "../heaps" }
