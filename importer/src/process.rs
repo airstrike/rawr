@@ -1285,6 +1285,18 @@ fn find_driver_in() -> Result<PathBuf> {
     canonical_program_in("metadata probe driver", &candidate)
 }
 
+/// The driver a runner's build observes the compile of its root with
+/// (D1197.3): the one this process's toolchain extracts with, the
+/// compiler the floor builds on (D1197.6).
+#[cfg(feature = "rustc-driver")]
+pub(crate) fn runner_driver(environment: &crate::cargo::config::Environment) -> Result<PathBuf> {
+    let command_environment = environment
+        .entries()
+        .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+        .collect::<Vec<_>>();
+    active_driver(environment, &command_environment)
+}
+
 /// The driver for the toolchain this process adopted: the one beside
 /// `rawr-import` for the pinned nightly, else the one built for it in rawr's
 /// home (`toolchain::Built`), built first if there is none.

@@ -25,6 +25,13 @@ pub const ROOTS: &str = "RAWR_IMPORT_RECORD";
 /// directory of each crate whose calls the wrapper records (D1131.1).
 pub const CALLS: &str = "RAWR_IMPORT_CALLS";
 
+/// The environment variable that names the manifest directory of a
+/// runner's root crate and, after a tab, the file its compile writes
+/// rustc's layout of each struct it binds a private field of to (D1197.3).
+/// The driver is the runner build's workspace wrapper, and observes every
+/// other unit without changing it: each runs rustc itself.
+pub const LAYOUT: &str = "RAWR_IMPORT_LAYOUT";
+
 /// What starts a row of a crate's cell of calls that records a touch of a
 /// type's structure rather than a call (D1157.1), which no caller's path
 /// starts with: `+`, the caller, the touch's kind, the type, its

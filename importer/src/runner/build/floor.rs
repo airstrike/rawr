@@ -43,6 +43,17 @@ pub(crate) const DIGEST_FILE: &str = "rawr-floor.digest";
 /// the floor linked with its seal, and the link search its build scripts
 /// added.
 pub(crate) const UNITS_FILE: &str = "rawr-floor.units";
+/// The file beside the runner that holds its floor's layout records,
+/// which `rawr::scope::layout::LAYOUT_FILE` reads (D1197.3).
+pub(crate) const LAYOUT_FILE: &str = "rawr-floor.layout";
+/// The first column of [`LAYOUT_FILE`]'s header, with its format's version.
+const LAYOUT_HEADER: &str = "rawr.layout/v1";
+/// The file in the runner's target directory the compile of its root
+/// writes its layout records to.
+const RECORDS: &str = "rawr-runner.layout";
+/// The variable that names the wrapper Cargo runs the workspace's own
+/// units through.
+const WORKSPACE_WRAPPER: &str = "RUSTC_WORKSPACE_WRAPPER";
 /// The environment variables that give Cargo its flags before any config.
 const RUSTFLAGS: &str = "RUSTFLAGS";
 const ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
@@ -54,6 +65,20 @@ pub(super) struct Floor {
     /// `rustc -vV`.
     version: String,
     rustc: std::path::PathBuf,
+    /// How rawr's driver observes the build, when it does.
+    observed: Option<Observed>,
+}
+
+/// rawr's driver as the runner build's workspace wrapper, which records
+/// rustc's layout of each struct the runner's root binds a private field
+/// of while it compiles the root (D1197.3). Every other unit runs rustc
+/// itself, so each compiles as rustc makes it of its unchanged source.
+struct Observed {
+    driver: std::path::PathBuf,
+    /// The manifest directory of the runner's root.
+    root: std::path::PathBuf,
+    /// The file the root's compile writes its records to.
+    records: std::path::PathBuf,
 }
 
 /// Whether a runner built for `target` stands on a floor. One built for
@@ -93,7 +118,63 @@ impl Floor {
             flags: flags.into(),
             version: toolchain.version().to_owned(),
             rustc: toolchain.rustc().to_path_buf(),
+            observed: None,
         })
+    }
+
+    /// Have `driver`, rawr's driver for the floor's compiler, observe the
+    /// build of the runner whose root is the package at `root`, and record
+    /// the layouts its root binds (`Observed`).
+    #[cfg_attr(
+        not(feature = "rustc-driver"),
+        allow(
+            dead_code,
+            reason = "only a build with rawr's driver observes the runner's"
+        )
+    )]
+    pub(super) fn observe(&mut self, driver: std::path::PathBuf, root: &Path) {
+        let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let records = root.join("target").join(RECORDS);
+        self.observed = Some(Observed {
+            driver,
+            root,
+            records,
+        });
+    }
+
+    /// Write [`LAYOUT_FILE`] into `destination` beside the floor whose
+    /// digest is `digest`: the header that names the digest, then the
+    /// records the runner's root's compile wrote, when the driver observed
+    /// it and it bound any field. A root fresh from an earlier build keeps
+    /// the records its compile wrote then, of the same types on the same
+    /// compiler.
+    fn join_layouts(&self, destination: &Path, digest: &str) -> Result<(), node::Error> {
+        let Some(observed) = &self.observed else {
+            return Ok(());
+        };
+        let records = match fs::read_to_string(&observed.records) {
+            Ok(records) => records,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(source) => {
+                return Err(node::Error::Io {
+                    operation: "read the layouts the runner's root recorded",
+                    path: observed.records.clone(),
+                    source,
+                });
+            }
+        };
+        if records.is_empty() {
+            return Ok(());
+        }
+        let file = destination.join(LAYOUT_FILE);
+        fs::write(&file, format!("{LAYOUT_HEADER}\t{digest}\n{records}")).map_err(|source| {
+            node::Error::Io {
+                operation: "write the runner's floor layouts",
+                path: file.clone(),
+                source,
+            }
+        })?;
+        crate::store::bundle::freeze_file(&file)
     }
 
     /// Give the runner's Cargo build the floor's flags after the ones
@@ -139,6 +220,22 @@ impl Floor {
             OsString::from(crate::cargo::toolchain::active().name()),
         ));
         environment.push((OsString::from(rustc), self.rustc.clone().into_os_string()));
+        environment.retain(|(key, _)| {
+            !matches!(
+                key.to_str(),
+                Some(WORKSPACE_WRAPPER | rawr_import_model::record::LAYOUT)
+            )
+        });
+        if let Some(observed) = &self.observed {
+            environment.push((
+                OsString::from(WORKSPACE_WRAPPER),
+                observed.driver.clone().into_os_string(),
+            ));
+            let mut named = observed.root.clone().into_os_string();
+            named.push("\t");
+            named.push(&observed.records);
+            environment.push((OsString::from(rawr_import_model::record::LAYOUT), named));
+        }
     }
 
     /// Copy the floor that the build whose JSON is `messages` linked into
@@ -183,12 +280,13 @@ impl Floor {
             })?;
         let digest = self.digest(messages, hasher.finalize().into(), environment);
         let file = destination.join(DIGEST_FILE);
-        fs::write(&file, digest).map_err(|source| node::Error::Io {
+        fs::write(&file, &digest).map_err(|source| node::Error::Io {
             operation: "write the runner's floor digest",
             path: file.clone(),
             source,
         })?;
         crate::store::bundle::freeze_file(&file)?;
+        self.join_layouts(destination, &digest)?;
         let file = destination.join(UNITS_FILE);
         fs::write(&file, self.units(messages, &copy)).map_err(|source| node::Error::Io {
             operation: "write the runner's floor units",
@@ -478,6 +576,7 @@ mod tests {
             flags: vec!["-C".to_owned(), "prefer-dynamic".to_owned()],
             version: "rustc 1.0.0\n".to_owned(),
             rustc: std::path::PathBuf::from("/absent/rustc"),
+            observed: None,
         }
     }
 
@@ -553,6 +652,47 @@ mod tests {
         assert_eq!(value("RUSTC"), ["/absent/rustc"]);
         assert!(value("CARGO_BUILD_RUSTC").is_empty());
         let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// rawr's driver observes the build of the runner's root, and the
+    /// records its compile wrote join the floor's digest beside it, one
+    /// header over them (D1197.3).
+    #[test]
+    fn the_roots_layout_records_join_under_the_floors_digest() {
+        let root = std::env::temp_dir().join(format!("rawr-floor-layouts-{}", std::process::id()));
+        let destination = root.join("bundle");
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        std::fs::create_dir_all(&destination).unwrap();
+        let mut floor = floor();
+        floor.observe(std::path::PathBuf::from("/driver"), &root);
+        let mut environment = Vec::new();
+        floor.configure(&root, &root, "aarch64-apple-darwin", &mut environment);
+        let value = |name: &str| {
+            environment
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.to_string_lossy().into_owned())
+        };
+        assert_eq!(value("RUSTC_WORKSPACE_WRAPPER").as_deref(), Some("/driver"));
+        let named = value(rawr_import_model::record::LAYOUT).unwrap();
+        let (manifest, records) = named.split_once('\t').unwrap();
+        assert_eq!(
+            std::path::Path::new(manifest),
+            std::fs::canonicalize(&root).unwrap()
+        );
+        floor.join_layouts(&destination, "digest-a").unwrap();
+        assert!(
+            !destination.join(super::LAYOUT_FILE).exists(),
+            "no records, no file"
+        );
+        let record = "type\tk\tk\tdep::T\t8\t8\tnone\nfield\tx\t0\t8\t8\t0\tu64\n";
+        std::fs::write(records, record).unwrap();
+        floor.join_layouts(&destination, "digest-a").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(destination.join(super::LAYOUT_FILE)).unwrap(),
+            format!("rawr.layout/v1\tdigest-a\n{record}")
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A package id names its package after `#`, or by its directory when

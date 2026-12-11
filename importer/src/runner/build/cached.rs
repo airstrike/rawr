@@ -284,9 +284,19 @@ impl Setup {
             .collect::<Vec<_>>();
         let toolchain = crate::runner::runtime::runner_toolchain(lane.compilers(), context)?;
         // The runner links its resident crates from one floor (D1149).
-        let floor = toolchain
+        #[cfg_attr(not(feature = "rustc-driver"), allow(unused_mut))]
+        let mut floor = toolchain
             .as_ref()
             .and_then(|toolchain| super::floor::Floor::new(toolchain, context.target()));
+        // rawr's driver observes the compile of the runner's root, which
+        // records rustc's layout of each struct it binds a private field of
+        // (D1197.3).
+        #[cfg(feature = "rustc-driver")]
+        if let Some(floor) = &mut floor {
+            let driver = crate::process::runner_driver(context.environment())
+                .map_err(|error| node::Error::Importer(Box::new(error)))?;
+            floor.observe(driver, &work_directory(context.rawr()));
+        }
         if let Some(floor) = &floor {
             floor.configure(
                 context.project(),
