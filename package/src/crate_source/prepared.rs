@@ -162,8 +162,9 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// only where the check proves the field `Copy`. Format 63 binds a touched
 /// private field's read, borrows and store as one place, through the token
 /// its copy mints (D1193.3), and 64 none of a field that holds the class
-/// by value (#707).
-const FORMAT: u32 = 64;
+/// by value (#707). Format 65 binds that field's place at the class too
+/// (#2791).
+const FORMAT: u32 = 65;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

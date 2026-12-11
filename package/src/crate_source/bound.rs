@@ -736,15 +736,6 @@ fn derived_traits(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> Vec<&
 /// Whether `written` names a raw pointer type (`*const T`, `*mut T`),
 /// which a program can't write, so a function whose signature has one
 /// binds nothing (D1120.4).
-/// Whether the written type `written` names `word` as a whole word, as
-/// `Vec<(T, Receipt)>` names `T`.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-fn names_word(written: &str, word: &str) -> bool {
-    written
-        .split(|character: char| !(character.is_alphanumeric() || character == '_'))
-        .any(|part| part == word)
-}
-
 fn raw_pointer(written: &str) -> bool {
     polyglot::placed(written).windows(2).any(|pair| {
         matches!(
@@ -2323,17 +2314,16 @@ impl Bound<'_> {
         if marker.rsplit("::").next() == Some("PhantomData") {
             return;
         }
-        // Nor a field that holds the class by value, as iced_core's
-        // `Bus<T>` holds `messages: Vec<(T, Receipt)>` and iced_runtime's
-        // `Task<T>` a stream of `Action<T>`: the class would reach the
-        // native types the field holds it in (#707). A reference field's
-        // referent is a place of its own (D1193.4), as `Shell::bus` is.
-        let reference = field.ty.trim_start().starts_with('&');
-        if arguments.iter().any(|(parameter, ty)| {
-            ty == CLASS
-                && (shape.constrained.contains(parameter)
-                    || !reference && names_word(&field.ty, parameter))
-        }) {
+        // A parameter a bound constrains has no instance at the class.
+        // A field that holds the class by value is a place at the class
+        // all the same, as iced_core's `Bus<T>` holds `messages: Vec<(T,
+        // Receipt)>` that `Bus::push` run from source pushes to: native
+        // code holds that instance, so its place is bound there (D1193.3,
+        // #2791).
+        if arguments
+            .iter()
+            .any(|(parameter, ty)| ty == CLASS && shape.constrained.contains(parameter))
+        {
             return;
         }
         let lifetimes = shape
@@ -3655,6 +3645,9 @@ mod tests {
             // A reference field at the class is a pointer whose referent
             // is a place of its own (D1193.4).
             "(__a0: &mut Guard<'_, __RawrClassed>) {\n    let _field = &mut __a0.lock;\n}",
+            // A field that holds the class by value is a place at the
+            // class, as `Bus<T>::messages` (#2791).
+            "(__a0: &mut Held<__RawrClassed>) {\n    let _field = &mut __a0.inner;\n}",
         ] {
             assert!(bound.contains(expected), "{expected}\n{bound}");
         }
@@ -3663,9 +3656,6 @@ mod tests {
             "__a0.bus = ",
             "Shell<'_, __RawrClassed>",
             "Held<__RawrClassed>, __a1: __RawrClassed",
-            // A field that holds the class by value binds no place at the
-            // class (#707).
-            "(__a0: &Held<__RawrClassed>) {\n    let _field = &__a0.inner;",
         ] {
             assert!(!bound.contains(absent), "{absent}\n{bound}");
         }
