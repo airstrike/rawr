@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        557,
+        558,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -12608,15 +12608,7 @@ impl RecordedField {
             // A reference to a type that carries no lifetime: the slot is
             // one place and its referent another (D1193.4).
             convert::Type::Borrowed { mutable, ty: inner }
-                if !may_borrow(inner)
-                    && !carries_lifetime(inner)
-                    && !matches!(
-                        **inner,
-                        convert::Type::Object(_)
-                            | convert::Type::Script { .. }
-                            | convert::Type::Inferred
-                            | convert::Type::Borrowed { .. }
-                    ) =>
+                if lendable(inner) && !may_borrow(inner) && !carries_lifetime(inner) =>
             {
                 let inner = named(inner)?;
                 let (borrow, pointer) = if *mutable {

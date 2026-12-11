@@ -113,6 +113,14 @@ thread_local! {
         const { RefCell::new(BTreeMap::new()) };
 }
 
+/// Whether `implementor`'s value is one `object` coerces: a native type's
+/// impl gives no associated type the runner reads, so it is none of an
+/// object that binds one, as `dyn Stream<Item = Action<M>>` takes no
+/// `rawr_hot::Generations`, whose `Item` is `u64` (E0271).
+fn bound(object: &Object, implementor: &Implementor) -> bool {
+    object.bindings().is_empty() || !matches!(implementor.kind, Kind::Native(_))
+}
+
 /// The name of the stand-in a program's value of any type crosses as
 /// where native code takes `object`, written once per object type:
 /// `None` when the trait's vtable has a method the runner can't write
@@ -721,6 +729,7 @@ pub(super) fn render_owned(
             .map(|found| {
                 found
                     .iter()
+                    .filter(|implementor| bound(object, implementor))
                     .map(|implementor| {
                         (
                             implementor.tag.clone(),
@@ -903,7 +912,12 @@ pub(super) fn render_lent_input(
     let mut kept = String::new();
     IMPLEMENTORS.with_borrow(|implementors| -> Result<(), request::Error> {
         let found = implementors.get(object.principal().as_bytes());
-        for (position, implementor) in found.into_iter().flatten().enumerate() {
+        for (position, implementor) in found
+            .into_iter()
+            .flatten()
+            .filter(|implementor| bound(object, implementor))
+            .enumerate()
+        {
             let made = match &implementor.kind {
                 // The text of the program's `format_args!`, formatted in a
                 // `let` of its own before the object is made.
