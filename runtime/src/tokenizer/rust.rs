@@ -10,7 +10,8 @@ use crate::{Engine, Position};
 /// spaces from the next unless `space_between` says no. `None` when a
 /// position is not in `text`.
 /// The integer literal `source` writes at `position`, when it writes one
-/// there whose value is `value`, with its radix, separators and suffix.
+/// there whose value is `value`, with its radix and separators: its suffix
+/// is the next token's.
 fn integer_as_written(source: &str, position: Position, value: crate::INT) -> Option<String> {
     let line = source.split('\n').nth(position.line()?.checked_sub(1)?)?;
     let written = line
@@ -18,6 +19,24 @@ fn integer_as_written(source: &str, position: Position, value: crate::INT) -> Op
         .skip(position.position()?.checked_sub(1)?)
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
         .collect::<String>();
+    // A suffix, as `_u32` of `0xffffff_u32`, is a token of its own after
+    // the number, which is printed after it: the number is written
+    // without it, so the suffix is never printed twice.
+    let start =
+        if written.starts_with("0x") || written.starts_with("0o") || written.starts_with("0b") {
+            2
+        } else {
+            0
+        };
+    let suffixes: &[char] = if start == 0 {
+        &['u', 'i', 'f']
+    } else {
+        &['u', 'i']
+    };
+    let written = match written[start..].find(suffixes) {
+        Some(at) => written[..start + at].trim_end_matches('_').to_owned(),
+        None => written,
+    };
     let digits = written.replace('_', "");
     let (radix, body) = match digits.get(..2) {
         Some("0x") => (16, &digits[2..]),
@@ -211,4 +230,22 @@ pub fn lex_rust(engine: &Engine, source: &str) -> Vec<(Token, Position)> {
         }
     }
     tokens
+}
+
+#[cfg(test)]
+mod tests {
+    /// A suffixed literal prints its suffix once, as the token after the
+    /// number, where a macro's input passes `0xffffff_u32` on.
+    #[test]
+    fn a_suffixed_literal_prints_its_suffix_once() {
+        let source = "f(0xffffff_u32, 50_u8)";
+        let tokens = super::lex_rust(&crate::Engine::new_raw(), source)
+            .into_iter()
+            .filter(|(token, _)| *token != super::Token::EOF)
+            .collect::<Vec<_>>();
+        let text = super::token_text_in(&tokens, Some(source));
+        assert_eq!(text.matches("u32").count(), 1, "{text}");
+        assert_eq!(text.matches("u8").count(), 1, "{text}");
+        assert!(text.contains("0xffffff"), "{text}");
+    }
 }
