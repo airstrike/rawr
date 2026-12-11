@@ -4388,6 +4388,7 @@ fn build<'contract>(
             None,
             shape,
             0,
+            None,
             &mut runner::account::Contract::new(allocation),
         ) {
             Ok(_) | Err(host::Error::DuplicateFacadeEntry { .. }) => {}
@@ -4573,6 +4574,10 @@ fn build<'contract>(
             Representability::Struct(plan) => plan.dropped() as usize,
             _ => 0,
         };
+        let spelled = match entry.outcome.representability() {
+            Representability::Struct(plan) => plan.spelled().map(ImmutableString::from),
+            _ => None,
+        };
         // What `.await` on a value of the type gives, when it is a future.
         // Its `Output` may name the output of a future that fills one of
         // its parameters (`signature::with_awaited`).
@@ -4600,6 +4605,7 @@ fn build<'contract>(
             future,
             shape,
             dropped,
+            spelled,
             &mut runner::account::Contract::new(allocation),
         )?;
     }

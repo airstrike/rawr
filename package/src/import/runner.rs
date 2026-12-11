@@ -836,6 +836,7 @@ fn build(
                     .map_err(|source| entry_error(facade.root(), ty.path(), source))?,
                 shape,
                 ty.dropped() as usize,
+                ty.spelled().map(ImmutableString::from),
                 allocation,
             )
             .map_err(|source| entry_error(facade.root(), ty.path(), source.into()))?;
@@ -1207,6 +1208,7 @@ pub(crate) fn imported_type(
     .with_associated(associated)
     .with_future(ty.future().map(self::ty).transpose()?)
     .with_dropped(ty.dropped() as usize)
+    .with_spelled(ty.spelled().map(ImmutableString::from))
     .with_inherent(ty.inherent().map(ImmutableString::from).collect())
     .with_implemented(ty.implemented().map(self::implemented)))
 }

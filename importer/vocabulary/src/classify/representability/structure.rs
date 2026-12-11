@@ -272,6 +272,13 @@ pub struct Plan {
     /// or with them all (`classify::dropped_parameters`).
     #[serde(default, skip_serializing_if = "crate::written::zero")]
     dropped: u32,
+    /// rustc's `type_name` of the type an alias that is its only name
+    /// names, as `events::widgets::fallback::Renderer<events::widgets::
+    /// backend::Gpu, events::widgets::backend::Soft>` of `widgets::
+    /// Renderer`: the type is the alias's own to rawr, but rustc spells it
+    /// by its definition and arguments.
+    #[serde(default, skip_serializing_if = "crate::written::none")]
+    spelled: Option<Box<str>>,
     /// The crate implements `Drop` for the type: no field moves out of a
     /// value of it (E0509).
     #[serde(default, skip_serializing_if = "crate::written::unset")]
@@ -369,6 +376,7 @@ impl Plan {
             unsupported: None,
             layout: None,
             dropped: 0,
+            spelled: None,
             drops: false,
             shape: Vec::new(),
         }
@@ -503,6 +511,19 @@ impl Plan {
     #[must_use]
     pub const fn dropped(&self) -> u32 {
         self.dropped
+    }
+
+    /// The plan, with rustc's `type_name` of the type an alias that is its
+    /// only name names.
+    #[must_use]
+    pub fn with_spelled(mut self, spelled: Option<Box<str>>) -> Self {
+        self.spelled = spelled;
+        self
+    }
+
+    /// rustc's `type_name` of the type, where rawr names it by an alias.
+    pub fn spelled(&self) -> Option<&str> {
+        self.spelled.as_deref()
     }
 
     /// The plan, with rustc's layout of the type.

@@ -556,6 +556,12 @@ impl<'a> Parser<'a> {
             }
             #[cfg(feature = "rust-import")]
             Ty::Host { proof, arguments } => {
+                // A type rawr names by the alias that is its only name is
+                // the alias's target to rustc, as `widgets::Renderer` is
+                // `fallback::Renderer<backend::Gpu, backend::Soft>`.
+                if let Some(spelled) = proof.definition.spelled() {
+                    return Some(spelled.to_string());
+                }
                 let path = proof.definition.path();
                 let path = path.split("::").collect::<Vec<_>>();
                 if path.iter().any(|segment| segment.starts_with("__rawr")) {

@@ -1505,13 +1505,15 @@ impl Builder {
             None,
             shape,
             0,
+            None,
             allocation,
         )
     }
 
     /// [`imported_type`](Self::imported_type) of an opaque `impl Trait`
     /// type, with the associated types it binds, or of a struct a path may
-    /// write with `dropped` type arguments it drops.
+    /// write with `dropped` type arguments it drops, and that rustc's
+    /// `type_name` spells `spelled` where rawr names it by an alias.
     #[cfg(feature = "rust-import")]
     #[allow(clippy::too_many_arguments)]
     pub fn imported_opaque_type(
@@ -1525,6 +1527,7 @@ impl Builder {
         future: Option<host::type_ref::Type>,
         shape: crate::Shared<host::type_def::Shape>,
         dropped: usize,
+        spelled: Option<ImmutableString>,
         allocation: &mut impl host::ImportAllocation,
     ) -> Result<&mut Self, host::Error> {
         let relative = host::path::Path::parse_imported(path, allocation)?;
@@ -1540,7 +1543,8 @@ impl Builder {
         )?
         .with_associated(associated)
         .with_future(future)
-        .with_dropped(dropped);
+        .with_dropped(dropped)
+        .with_spelled(spelled);
         self.insert_type(definition)?;
         Ok(self)
     }

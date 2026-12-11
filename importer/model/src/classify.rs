@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 369;
+const CLASSIFIER_VERSION: u32 = 370;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -10035,7 +10035,8 @@ impl<'graph> Context<'graph> {
             {
                 self.instance_alias_plan(ty).map(|plan| {
                     Representability::Struct(
-                        plan.with_dropped(dropped_parameters(ty, generics).unwrap_or(0)),
+                        plan.with_dropped(dropped_parameters(ty, generics).unwrap_or(0))
+                            .with_spelled(rustc_type_name(self.graph, ty).map(Into::into)),
                     )
                 })
             }
@@ -16706,6 +16707,64 @@ pub(crate) fn blanket_call(
 }
 
 /// The crate type aliases that are the only name of the type they name, by
+/// `ty` as rustc's `type_name` spells it: each nominal type by its
+/// definition's path from its crate's root, with its type arguments and no
+/// lifetimes, as `events::widgets::fallback::Renderer<events::widgets::
+/// backend::Gpu, events::widgets::backend::Soft>`. `None` for a type it
+/// can't spell so, as a parameter, a projection or an opaque type.
+fn rustc_type_name(graph: &api::Graph, ty: &model::Type) -> Option<String> {
+    let list = |types: &[&model::Type]| {
+        types
+            .iter()
+            .map(|ty| rustc_type_name(graph, ty))
+            .collect::<Option<Vec<_>>>()
+            .map(|names| names.join(", "))
+    };
+    match ty {
+        model::Type::Primitive(name) => Some(name.to_string()),
+        model::Type::Never => Some("!".to_owned()),
+        model::Type::Definition { id, arguments } => {
+            let definition = graph.definition_at(graph.definition_index(id)?)?;
+            let segments = definition.display_path().collect::<Vec<_>>();
+            // The driver writes a path from the crate's root for an item of
+            // the crate it extracts, and from the crate's name for another's.
+            let krate = id.unit().crate_name();
+            let mut path = match segments.first() {
+                Some(first) if *first == krate => String::new(),
+                _ => format!("{krate}::"),
+            };
+            path.push_str(&segments.join("::"));
+            let types = arguments
+                .iter()
+                .filter_map(|argument| match argument {
+                    model::Argument::Type(ty) => Some(Some(ty)),
+                    model::Argument::Lifetime(_) => None,
+                    model::Argument::Const(_) => Some(None),
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(match types.as_slice() {
+                [] => path,
+                types => format!("{path}<{}>", list(types)?),
+            })
+        }
+        model::Type::Tuple(members) => match members.as_ref() {
+            [one] => Some(format!("({},)", rustc_type_name(graph, one)?)),
+            members => Some(format!("({})", list(&members.iter().collect::<Vec<_>>())?)),
+        },
+        model::Type::Slice(element) => Some(format!("[{}]", rustc_type_name(graph, element)?)),
+        model::Type::Reference { mutability, ty, .. } => Some(format!(
+            "&{}{}",
+            if matches!(mutability, model::Mutability::Mutable) {
+                "mut "
+            } else {
+                ""
+            },
+            rustc_type_name(graph, ty)?
+        )),
+        _ => None,
+    }
+}
+
 /// definition index (`Context::instance_aliases`).
 pub(crate) fn instance_aliases(graph: &api::Graph) -> Box<[usize]> {
     instance_aliases_among(graph, &exported_by_root(graph))

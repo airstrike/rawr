@@ -19,7 +19,7 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-pub const SCHEMA: u32 = 105;
+pub const SCHEMA: u32 = 106;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -842,6 +842,10 @@ struct TypeBody {
     /// alias whose type names none (`structure::Plan::dropped`).
     #[serde(default, skip_serializing_if = "is_zero")]
     dropped: u32,
+    /// rustc's `type_name` of the type an alias that is its only name
+    /// names (`structure::Plan::spelled`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spelled: Option<Box<str>>,
     /// The names of the type's public inherent items, which a check knows
     /// though no level read an item of one: a call of one is a miss, never
     /// a trait's item of the name (D1127.2).
@@ -1775,6 +1779,7 @@ impl Plan {
                                 opaque: true,
                                 layout: None,
                                 dropped: 0,
+                                spelled: None,
                                 inherent: Box::default(),
                                 implemented: None,
                                 shape: Shape::Struct {
@@ -2178,6 +2183,7 @@ pub(crate) fn iced_semantic_fixture() -> Box<[u8]> {
                 associated: Box::default(),
                 layout: None,
                 dropped: 0,
+                spelled: None,
                 inherent: Box::default(),
                 implemented: None,
                 shape: Shape::Struct {
@@ -2271,6 +2277,7 @@ pub(crate) fn iced_text_module_fixture(bytes: &[u8]) -> Box<[u8]> {
                     associated: Box::default(),
                     layout: None,
                     dropped: 0,
+                    spelled: None,
                     inherent: Box::default(),
                     implemented: None,
                     shape: Shape::Struct {
@@ -2330,6 +2337,7 @@ pub(crate) fn iced_projection_fixture() -> Box<[u8]> {
             associated: Box::default(),
             layout: None,
             dropped: 0,
+            spelled: None,
             inherent: Box::default(),
             implemented: None,
             shape: Shape::Struct {
@@ -2499,6 +2507,7 @@ fn runner_fixture(foreign: bool) -> Box<[u8]> {
                     opaque: false,
                     layout: None,
                     dropped: 0,
+                    spelled: None,
                     inherent: Box::default(),
                     implemented: None,
                     shape: Shape::Struct {
@@ -3614,6 +3623,11 @@ impl TypeDefinition {
     pub fn dropped(&self) -> u32 {
         self.body.dropped
     }
+    /// Return rustc's `type_name` of the type an alias that is its only
+    /// name names, where the facade names it by the alias.
+    pub fn spelled(&self) -> Option<&str> {
+        self.body.spelled.as_deref()
+    }
     /// Return the names of the type's public inherent items, sorted,
     /// whether or not an item of one was read.
     pub fn inherent(&self) -> impl ExactSizeIterator<Item = &str> {
@@ -4121,6 +4135,10 @@ fn written_type_definition(
         Representability::Struct(plan) => plan.dropped(),
         _ => 0,
     };
+    let spelled = match outcome.representability() {
+        Representability::Struct(plan) => plan.spelled().map(Box::from),
+        _ => None,
+    };
     let inherent = match outcome.representability() {
         Representability::Struct(plan) => plan.inherent(),
         Representability::Enum(plan) => plan.inherent(),
@@ -4252,6 +4270,7 @@ fn written_type_definition(
             associated: Box::default(),
             layout,
             dropped,
+            spelled,
             inherent,
             implemented,
             shape,

@@ -145,6 +145,10 @@ struct Generics {
     /// `canvas::Geometry<Renderer>` writes the defaulted parameter of an
     /// alias whose type names none of them.
     dropped: usize,
+    /// rustc's `type_name` of the type an alias that is its only name
+    /// names, which rawr names by the alias.
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    spelled: Option<ImmutableString>,
     /// The names of a crate type's public inherent items, sorted, which a
     /// check knows though no level read an item of one (D1127.2).
     #[cfg_attr(feature = "rust-import", serde(default))]
@@ -617,6 +621,7 @@ impl Definition {
                     associated: Box::default(),
                     future: None,
                     dropped: 0,
+                    spelled: None,
                     inherent: Box::default(),
                     implemented: None,
                 })
@@ -757,6 +762,16 @@ impl Definition {
         self
     }
 
+    /// The type, with rustc's `type_name` of what the alias that is its
+    /// only name names.
+    #[cfg(feature = "rust-import")]
+    pub fn with_spelled(mut self, spelled: Option<ImmutableString>) -> Self {
+        if spelled.is_some() {
+            self.generics.get_or_insert_default().spelled = spelled;
+        }
+        self
+    }
+
     /// The type, with the names of its public inherent items, sorted.
     #[cfg(feature = "rust-import")]
     pub fn with_inherent(mut self, inherent: Box<[ImmutableString]>) -> Self {
@@ -810,6 +825,14 @@ impl Definition {
         self.generics
             .as_ref()
             .map_or(0, |generics| generics.dropped)
+    }
+
+    /// rustc's `type_name` of the type, where rawr names it by the alias
+    /// that is its only name.
+    pub fn spelled(&self) -> Option<&ImmutableString> {
+        self.generics
+            .as_ref()
+            .and_then(|generics| generics.spelled.as_ref())
     }
 
     #[cfg(feature = "rust-import")]
@@ -906,6 +929,7 @@ impl Definition {
             && self.exact_arity == other.exact_arity
             && self.defaults() == other.defaults()
             && self.dropped() == other.dropped()
+            && self.spelled() == other.spelled()
             && self.inherent_names() == other.inherent_names()
             && self.implemented() == other.implemented()
     }
