@@ -103,12 +103,11 @@ impl<'l> Literal<'l> {
     ///
     /// # Errors
     ///
-    /// When no record is of `key`, its family's type has another shape, or
+    /// When no record is of `key` or a cross-check found it unlike this
+    /// build ([`Layouts::check`]), its family's type has another shape, or
     /// the type implements `Drop` and rawr can't name it to drop it.
     pub fn new(layouts: &'l Layouts, key: &Key) -> Result<Self, Error> {
-        let record = layouts
-            .record(key)
-            .ok_or_else(|| Error::Unrecorded(key.clone()))?;
+        let record = layouts.minting(key)?;
         let family = layouts.binding(record.family(), record.shape())?;
         if record.drops() == Drops::Own && family.glue().is_none() {
             return Err(Error::Undroppable(key.clone()));

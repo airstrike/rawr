@@ -224,20 +224,27 @@ pub(super) fn floor_root(
          }}\n\
          #[doc(hidden)]\n\
          pub use __rawr_runtime::scope::layout::bind_running as __rawr_bind_running;\n\
+         #[doc(hidden)]\n\
+         pub use __rawr_runtime::scope::layout::check_running as __rawr_check_layout;\n\
          /// Bind the families of each private field a runner's adapters\n\
          /// reach, by its record's key and its name, to the struct's family\n\
          /// and the field's, in the running floor's layout records (D1197.4).\n\
          /// A crate that forbids unsafe code binds them through it. rawr's\n\
          /// driver records the layout of each struct a binding names while it\n\
          /// compiles the crate (D1197.3). A binding that fails leaves the\n\
-         /// field's operations to name it in their error.\n\
+         /// field's operations to name it in their error. Each `check` then\n\
+         /// cross-checks a record against `offset_of!` of a field the crate\n\
+         /// names, so a record unlike the build mints nothing.\n\
          #[macro_export]\n\
          macro_rules! bind_layouts {{\n    \
-             ($($owner:literal, $field:literal => $parent:ty, $place:ty;)*) => {{\n        \
+             ($($owner:literal, $field:literal => $parent:ty, $place:ty;)* $(check $checked:literal, $named:literal at $offset:expr;)*) => {{\n        \
                  $(\n            \
                      // SAFETY: the generator names, for each record's key, the\n            \
                      // instance the key spells and the type of its field there.\n            \
                      let _ = unsafe {{ $crate::__rawr_bind_running::<$parent, $place>($owner, $field) }};\n        \
+                 )*\n        \
+                 $(\n            \
+                     let _ = $crate::__rawr_check_layout($checked, $named, $offset);\n        \
                  )*\n    \
              }};\n\
          }}\n"
@@ -563,6 +570,11 @@ mod tests {
         assert!(root.contains("macro_rules! bind_layouts"), "{root}");
         assert!(
             root.contains("__rawr_runtime::scope::layout::bind_running as __rawr_bind_running"),
+            "{root}"
+        );
+        // And cross-checks records against `offset_of!` (D1197).
+        assert!(
+            root.contains("__rawr_runtime::scope::layout::check_running as __rawr_check_layout"),
             "{root}"
         );
         assert!(root.contains(&format!("fn {REGISTER}()")), "{root}");

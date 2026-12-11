@@ -103,6 +103,9 @@ pub struct Layouts {
     /// Each record's key, by its family.
     by_family: HashMap<family::Key, Key>,
     families: RwLock<HashMap<family::Key, family::Binding>>,
+    /// Each record a cross-check found unlike the running build, with why
+    /// ([`Layouts::check`]): nothing is minted from it.
+    disagreed: RwLock<HashMap<Key, Error>>,
 }
 
 impl Layouts {
@@ -129,6 +132,7 @@ impl Layouts {
             records,
             by_family,
             families: RwLock::default(),
+            disagreed: RwLock::default(),
         };
         layouts.bind_known();
         Ok(layouts)
@@ -157,6 +161,57 @@ impl Layouts {
     #[must_use]
     pub fn record(&self, key: &Key) -> Option<&Record> {
         self.records.get(key)
+    }
+
+    /// The record of the instance `key`, to mint a token or a literal
+    /// from.
+    ///
+    /// # Errors
+    ///
+    /// When no record is of `key`, or a cross-check found it unlike the
+    /// running build ([`Layouts::check`]).
+    pub(super) fn minting(&self, key: &Key) -> Result<&Record, Error> {
+        if let Some(disagreed) = self
+            .disagreed
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(key)
+        {
+            return Err(disagreed.clone());
+        }
+        self.record(key)
+            .ok_or_else(|| Error::Unrecorded(key.clone()))
+    }
+
+    /// Cross-check the record of the instance `owner` against the running
+    /// build, where rawr's own crate names its field `field` and gives
+    /// `offset`, the field's `offset_of!` there: a record that gives the
+    /// field another offset mints no token or literal again (D1197's
+    /// conditions). A record or field this file doesn't hold is nothing to
+    /// check.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Offset`], when the offsets differ.
+    pub fn check(&self, owner: &Key, field: &str, offset: usize) -> Result<(), Error> {
+        let Some((_, slot)) = self.record(owner).and_then(|record| record.field(field)) else {
+            return Ok(());
+        };
+        if slot.offset() == offset {
+            return Ok(());
+        }
+        let error = Error::Offset {
+            owner: owner.clone(),
+            field: field.into(),
+            recorded: slot.offset(),
+            compiled: offset,
+        };
+        self.disagreed
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(owner.clone())
+            .or_insert_with(|| error.clone());
+        Err(error)
     }
 
     /// The records of the floor this process runs on, admitted once from
@@ -275,6 +330,23 @@ pub unsafe fn bind_running<P: Family, F: Family>(owner: &str, field: &str) -> Re
     match Layouts::running() {
         // SAFETY: the caller's.
         Ok(Some(layouts)) => unsafe { layouts.bind_member::<P, F>(&Key::new(owner), field) },
+        Ok(None) => Ok(()),
+        Err(refused) => Err(Error::Refused(refused.to_string().into())),
+    }
+}
+
+/// Cross-check the record of `owner` in the running floor's records
+/// against `offset`, the `offset_of!` of its field `field` in this build
+/// ([`Layouts::check`]). A runner's root calls it, through its floor's
+/// macro, for each field rawr's own crate names of a struct it binds a
+/// private field of. Nothing is checked where the process has no records.
+///
+/// # Errors
+///
+/// As [`Layouts::check`], and when the records were refused.
+pub fn check_running(owner: &str, field: &str, offset: usize) -> Result<(), Error> {
+    match Layouts::running() {
+        Ok(Some(layouts)) => layouts.check(&Key::new(owner), field, offset),
         Ok(None) => Ok(()),
         Err(refused) => Err(Error::Refused(refused.to_string().into())),
     }

@@ -13,15 +13,14 @@ impl Layouts {
     ///
     /// # Errors
     ///
-    /// When no record is of `owner`, or has `field`, or a family's type
+    /// When no record is of `owner`, or has `field`, or a cross-check
+    /// found it unlike this build ([`Layouts::check`]), or a family's type
     /// has another shape than the record gives it.
     ///
     /// [`scope::keyed_field`]: crate::scope::keyed_field
     /// [`scope::deref`]: crate::scope::deref
     pub fn token(&self, owner: &Key, field: &str) -> Result<Keyed, Error> {
-        let record = self
-            .record(owner)
-            .ok_or_else(|| Error::Unrecorded(owner.clone()))?;
+        let record = self.minting(owner)?;
         let (_, slot) = record.field(field).ok_or_else(|| Error::NoField {
             owner: owner.clone(),
             field: field.into(),

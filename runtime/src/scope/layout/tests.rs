@@ -429,3 +429,30 @@ fn a_bound_members_token_is_typed_at_its_families() {
     let late = unsafe { unbound.bind_member::<Fixed<Tree>, Fixed<u32>>(&key("dep::Tree"), "size") };
     assert_eq!(late, Err(Error::Fixed(family::Key::new("dep::Tree"))));
 }
+
+/// A record whose offset of a field rawr's crate names differs from the
+/// running build's `offset_of!` mints nothing again, and one that agrees
+/// still mints (D1197's conditions).
+#[test]
+fn a_record_unlike_offset_of_mints_nothing() {
+    let layouts = admit(&tree_records());
+    let size = offset_of!(Tree, size);
+    assert_eq!(layouts.check(&key("dep::Tree"), "size", size), Ok(()));
+    assert!(layouts.token(&key("dep::Tree"), "secret").is_ok());
+    let wrong = size + 1;
+    assert_eq!(
+        layouts.check(&key("dep::Tree"), "size", wrong),
+        Err(Error::Offset {
+            owner: key("dep::Tree"),
+            field: "size".into(),
+            recorded: size,
+            compiled: wrong,
+        })
+    );
+    assert!(matches!(
+        layouts.token(&key("dep::Tree"), "secret"),
+        Err(Error::Offset { .. })
+    ));
+    // Another record is untouched.
+    assert!(layouts.token(&key("dep::Secret"), "depth").is_ok());
+}

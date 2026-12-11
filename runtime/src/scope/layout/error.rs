@@ -48,6 +48,19 @@ pub enum Error {
         /// The field.
         field: Box<str>,
     },
+    /// The record gives a field another offset than `offset_of!` does in
+    /// the running build, so no token or literal of the instance is
+    /// minted from it.
+    Offset {
+        /// The instance.
+        owner: Key,
+        /// The field.
+        field: Box<str>,
+        /// The offset the record gives it.
+        recorded: usize,
+        /// The offset `offset_of!` gives it.
+        compiled: usize,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -95,6 +108,17 @@ impl std::fmt::Display for Error {
             Self::Unbound { owner, field } => write!(
                 f,
                 "the field `{field}` of `{}` is not bound to the types its runner names",
+                owner.text()
+            ),
+            Self::Offset {
+                owner,
+                field,
+                recorded,
+                compiled,
+            } => write!(
+                f,
+                "the layout record of `{}` puts `{field}` at byte {recorded}, and this build's \
+                 `offset_of!` at byte {compiled}",
                 owner.text()
             ),
         }
