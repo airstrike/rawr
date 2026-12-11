@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        571,
+        572,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -5842,7 +5842,10 @@ pub fn attest_within(
     let Ok(elements) = value.as_array_ref() else {
         return Ok(());
     };
-    if elements.is_empty() {
+    // An array of another type's witness is no tuple or array of it, as
+    // an adapter's output beside the copies it gives back is not: the
+    // adapter attested the output itself.
+    if elements.is_empty() || !witness.holds_members() {
         return Ok(());
     }
     // A tuple's members have a witness each; an array's elements share its

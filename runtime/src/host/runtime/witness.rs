@@ -133,6 +133,16 @@ impl Witness {
         self.authority.same_runner(other.authority) && self.ty.same(&other.ty)
     }
 
+    /// Whether this witness names a tuple or an array, whose members or
+    /// elements [`Self::argument_witness`] gives: a value of another type
+    /// that rawr holds as an array is no member list of it, as an adapter's
+    /// output beside the copies it gives back is not.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn holds_members(&self) -> bool {
+        matches!(&*self.ty, Type::Tuple(_) | Type::Array { .. })
+    }
+
     /// The element witness of a variable-length sequence, when this is one.
     #[doc(hidden)]
     #[must_use]
