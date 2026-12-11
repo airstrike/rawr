@@ -71,6 +71,10 @@ pub(super) struct ModuleText<'a> {
     pub(super) bindings: generic::Bindings,
     /// The program's path to it, when the program can name it.
     pub(super) path: Option<&'a [ImmutableString]>,
+    /// Each type it declares that an ancestor the program can name
+    /// re-exports, with the program's path to it there
+    /// (`crate_source::located::Located::reexported`).
+    pub(super) reexported: &'a [crate::crate_source::generic::Reexported],
     /// The program's path it stands for.
     pub(super) own: &'a [ImmutableString],
     /// Whether it is its crate's root.
@@ -93,13 +97,14 @@ impl std::fmt::Debug for ModuleText<'_> {
             instances,
             bindings,
             path,
+            reexported,
             own,
             root,
         } = self;
         write!(
             formatter,
             "{kept:?}|{included:?}|{sourced:?}|{failed:?}|{unheld:?}|{bound:?}|{refusing:?}|{imported:?}|\
-             {instances:?}|{bindings:?}|{path:?}|{own:?}|{root:?}"
+             {instances:?}|{bindings:?}|{path:?}|{reexported:?}|{own:?}|{root:?}"
         )
     }
 }
@@ -180,7 +185,7 @@ impl ModuleText<'_> {
         let text = |text: &str, reached: &dyn Fn(Asked<'_>) -> bool| {
             generic::text(
                 text,
-                self.path,
+                (self.path, self.reexported),
                 self.bindings,
                 self.imported,
                 reached,

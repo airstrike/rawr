@@ -1059,7 +1059,7 @@ impl Held {
     fn piece(&self, text: &str, module: &[ImmutableString], declares: &BTreeSet<&str>) -> String {
         let mut piece = super::generic::text(
             text,
-            self.module.then_some(module),
+            (self.module.then_some(module), &[]),
             super::generic::Bindings::Left,
             &[],
             &|asked| matches!(asked, super::generic::Asked::Item(item) if declares.contains(item)),

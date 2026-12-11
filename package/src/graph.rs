@@ -180,6 +180,9 @@ struct CrateModule {
     /// Those of each of its ancestors, from its crate's root down
     /// (`crate_source::located::Located::ancestors`).
     ancestors: Vec<ChildRoutes>,
+    /// Each type it declares that an ancestor the program can name
+    /// re-exports (`crate_source::located::Located::reexported`).
+    reexported: Vec<super::crate_source::generic::Reexported>,
 }
 
 /// Each module a crate module declares, by name, sorted, with the path
@@ -2585,6 +2588,7 @@ impl<'a> Builder<'a> {
                 instances: &instances,
                 bindings,
                 path: nameable.then_some(&*path),
+                reexported: &found.reexported,
                 own: &path,
                 root: found.module.is_empty(),
             };
@@ -2715,31 +2719,45 @@ impl<'a> Builder<'a> {
         // A crate the path dependency names by a dependency of its own is
         // in its extern prelude too, as `events` names `parts`.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let (mount, nameable, children, ancestors, (externs, extern_dependencies)) = self.packages
-            [package.0]
-            .cargo
-            .as_ref()
-            .and_then(|cargo| {
-                let located = super::crate_source::located::locate(&cargo.path, path)?;
-                let externs =
-                    super::crate_source::located::externs(&cargo.path, &located.package.id);
-                Some((located, externs))
-            })
-            .map_or(
-                (None, true, Vec::new(), Vec::new(), Default::default()),
-                |(located, externs)| {
+        let (mount, nameable, children, ancestors, (externs, extern_dependencies), reexported) =
+            self.packages[package.0]
+                .cargo
+                .as_ref()
+                .and_then(|cargo| {
+                    let located = super::crate_source::located::locate(&cargo.path, path)?;
+                    let externs =
+                        super::crate_source::located::externs(&cargo.path, &located.package.id);
+                    Some((located, externs))
+                })
+                .map_or(
                     (
-                        located.mount.clone(),
-                        located.nameable,
-                        located.children.clone(),
-                        located.ancestors.clone(),
-                        externs,
-                    )
-                },
-            );
+                        None,
+                        true,
+                        Vec::new(),
+                        Vec::new(),
+                        Default::default(),
+                        Vec::new(),
+                    ),
+                    |(located, externs)| {
+                        (
+                            located.mount.clone(),
+                            located.nameable,
+                            located.children.clone(),
+                            located.ancestors.clone(),
+                            externs,
+                            located.reexported.clone(),
+                        )
+                    },
+                );
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-        let (mount, nameable, children, ancestors, (externs, extern_dependencies)) =
-            (None, true, Vec::new(), Vec::new(), (Vec::new(), Vec::new()));
+        let (mount, nameable, children, ancestors, (externs, extern_dependencies), reexported) = (
+            None,
+            true,
+            Vec::new(),
+            Vec::new(),
+            (Vec::new(), Vec::new()),
+            Vec::new(),
+        );
         let found = |file| CrateModule {
             file,
             root: Box::new([alias.clone()]),
@@ -2756,6 +2774,7 @@ impl<'a> Builder<'a> {
             nameable,
             children: children.clone(),
             ancestors: ancestors.clone(),
+            reexported: reexported.clone(),
         };
         let flat = file.with_extension("rs");
         if self.is_file(&flat) {
@@ -2809,6 +2828,7 @@ impl<'a> Builder<'a> {
             nameable: located.nameable,
             children: located.children.clone(),
             ancestors: located.ancestors.clone(),
+            reexported: located.reexported.clone(),
         })
     }
 

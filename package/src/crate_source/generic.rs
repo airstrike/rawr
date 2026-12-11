@@ -5,6 +5,11 @@ use std::collections::BTreeMap;
 
 use rawr_resolve::project::polyglot::{module_items, placed, ModuleItem, Token};
 
+/// A type a module declares, by its name, with the program's path to it
+/// where an ancestor re-exports it
+/// (`crate_source::located::Located::reexported`).
+pub(crate) type Reexported = (String, Box<[rawr_runtime::ImmutableString]>);
+
 /// The crate module's file `text` with only its generic items, its `use`
 /// declarations and its `macro_rules!` definitions at their places
 /// (`polyglot::generic_items`), everything else blank but its line breaks,
@@ -23,7 +28,7 @@ use rawr_resolve::project::polyglot::{module_items, placed, ModuleItem, Token};
 /// (`bound::LeftOut`).
 pub(crate) fn text<S: AsRef<str>>(
     text: &str,
-    path: Option<&[S]>,
+    (path, reexported): (Option<&[S]>, &[Reexported]),
     bindings: Bindings,
     imported: &[super::bound::Derived],
     reached: &dyn Fn(Asked<'_>) -> bool,
@@ -47,8 +52,25 @@ pub(crate) fn text<S: AsRef<str>>(
     }
     generic.push_str(&items.declared);
     generic.push_str(APPENDED);
-    if let Some(path) = path {
-        generic.push_str(&glob(path));
+    match path {
+        Some(path) => generic.push_str(&glob(path)),
+        // A module no other crate names has no glob: each type of it an
+        // ancestor re-exports is imported from there, so its bindings
+        // name it as its own text does, unless the module's text declares
+        // it here, as a generic type the program runs from source.
+        None => {
+            let tokens = placed(&generic);
+            let declared = module_items(&generic, &tokens)
+                .into_iter()
+                .filter_map(|item| item.name)
+                .collect::<Vec<_>>();
+            let imports = reexported
+                .iter()
+                .filter(|(name, _)| !declared.contains(&name.as_str()))
+                .map(|(_, path)| format!("use {};\n", joined(path)))
+                .collect::<String>();
+            generic.push_str(&imports);
+        }
     }
     let mut left_out = super::bound::LeftOut::new();
     if bindings == Bindings::Written {
@@ -1185,7 +1207,7 @@ mod tests {
                     pub type Named<'a> = &'a str;\n";
         let generic = super::text(
             text,
-            Some(&["events", "tinted"][..]),
+            (Some(&["events", "tinted"][..]), &[]),
             super::Bindings::Written,
             &[],
             &|_| true,
@@ -1232,7 +1254,7 @@ mod tests {
                     }\n";
         let generic = super::text(
             text,
-            Some(&["events", "tinted"][..]),
+            (Some(&["events", "tinted"][..]), &[]),
             super::Bindings::Written,
             &[],
             &|_| true,
@@ -1279,7 +1301,7 @@ mod tests {
                     }\n";
         let generic = super::text(
             text,
-            Some(&["events", "stacked"][..]),
+            (Some(&["events", "stacked"][..]), &[]),
             super::Bindings::Left,
             &[],
             &|_| true,
@@ -1309,7 +1331,7 @@ mod tests {
                     }\n";
         let generic = super::text(
             text,
-            Some(&["events", "tinted"][..]),
+            (Some(&["events", "tinted"][..]), &[]),
             super::Bindings::Left,
             &[],
             &|_| true,
@@ -1342,7 +1364,7 @@ mod tests {
                     impl<T> Meta for Option<T> where T: Meta {}\n";
         let generic = super::text(
             text,
-            Some(&["events", "tinted"][..]),
+            (Some(&["events", "tinted"][..]), &[]),
             super::Bindings::Left,
             &[],
             &|_| true,
@@ -1362,7 +1384,7 @@ mod tests {
         // One for a type the program reaches by no name stays native.
         let unreached = super::text(
             text,
-            Some(&["events", "tinted"][..]),
+            (Some(&["events", "tinted"][..]), &[]),
             super::Bindings::Left,
             &[],
             &|asked| asked != super::Asked::Item("Label"),

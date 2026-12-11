@@ -78,6 +78,12 @@ pub(crate) struct Located {
     /// `stream` writes `crate::abortable::Abortable`, takes the child's
     /// route.
     pub(crate) ancestors: Vec<ChildRoutes>,
+    /// Each type the module declares that an ancestor another crate can
+    /// name re-exports, by its name and the program's path to it, when
+    /// the module itself is not nameable: iced_core's `mouse::button`
+    /// declares `Button`, which `mouse` re-exports. Its program module,
+    /// which has no glob of the native module, imports each by that path.
+    pub(crate) reexported: Vec<super::generic::Reexported>,
 }
 
 /// Each module a module declares, by name, sorted, with the path from its
@@ -428,7 +434,12 @@ impl Graph {
         // may be private too, as arboard's `mod platform;` holding `mod osx;
         // pub use osx::*;` is.
         let nameable = self.nameable(mount.as_deref().unwrap_or(path));
-        Some(Located {
+        let reexported = if nameable {
+            Vec::new()
+        } else {
+            self.reexported(&module)
+        };
+        let mut located = Located {
             children: self.child_routes(&module),
             ancestors: self.ancestor_routes(&module),
             features: self.features(module.package).to_vec(),
@@ -441,7 +452,66 @@ impl Graph {
             file: module.file,
             package,
             module: module.path.into_boxed_slice(),
-        })
+            reexported: Vec::new(),
+        };
+        if let Some(alias) = located.alias() {
+            located.reexported = reexported
+                .into_iter()
+                .map(|(name, route)| {
+                    let path = std::iter::once(alias.clone())
+                        .chain(route)
+                        .chain(std::iter::once(ImmutableString::from(name.as_str())))
+                        .collect();
+                    (name, path)
+                })
+                .collect();
+        }
+        Some(located)
+    }
+
+    /// Each type `module` declares that one of its ancestors another crate
+    /// can name re-exports under its own name, by a public `use` of it or
+    /// a public glob of the module, with that ancestor's route from the
+    /// crate's root ([`Graph::route`]), nearest ancestor first.
+    fn reexported(&self, module: &Module) -> Vec<(String, Vec<ImmutableString>)> {
+        let mut left = self
+            .parsed(module)
+            .declared
+            .iter()
+            .map(|(_, name)| name.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        let same = |other: &Module| other.package == module.package && other.path == module.path;
+        let mut found = Vec::new();
+        let mut at = self.parent(module);
+        while let Some(ancestor) = at {
+            if left.is_empty() {
+                break;
+            }
+            if let Some(route) = self.route(&ancestor) {
+                let parsed = self.parsed(&ancestor);
+                for import in &parsed.public_imports {
+                    let named = match &import.bound {
+                        Bound::Glob => self
+                            .resolve(&ancestor, &import.path, HOPS)
+                            .filter(|globbed| same(globbed))
+                            .map(|_| left.iter().cloned().collect::<Vec<_>>()),
+                        Bound::Name(name) => import
+                            .path
+                            .split_last()
+                            .filter(|(last, _)| *last == name && left.contains(name))
+                            .and_then(|(_, parent)| self.resolve(&ancestor, parent, HOPS))
+                            .filter(|parent| same(parent))
+                            .map(|_| vec![name.clone()]),
+                    };
+                    for name in named.into_iter().flatten() {
+                        left.remove(&name);
+                        found.push((name, route.clone()));
+                    }
+                }
+            }
+            at = self.parent(&ancestor);
+        }
+        found
     }
 }
 
@@ -1882,6 +1952,69 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(public, ["kept"]);
         assert_eq!(parsed.imports.len(), 3);
+    }
+
+    /// A type of a module no other crate names, which an ancestor
+    /// re-exports by name, is reached at that ancestor's path,
+    /// as iced_core's `Size` of `mod size;` is at its root and its
+    /// `mouse::Button` of `mouse`'s `mod button;`.
+    #[test]
+    fn a_private_modules_type_is_reached_where_an_ancestor_reexports_it() {
+        let root = std::env::temp_dir().join(format!("rawr-reexported-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |path: &str, text: &str| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let package = |name: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+        };
+        write(
+            "Cargo.toml",
+            &format!(
+                "{}[dependencies]\nouter = {{ path = \"outer\" }}\n[workspace]\n",
+                package("program")
+            ),
+        );
+        write("src/main.rs", "fn main() {}\n");
+        write("outer/Cargo.toml", &package("outer"));
+        write(
+            "outer/src/lib.rs",
+            "mod size;\npub use size::Size;\npub mod mouse;\n",
+        );
+        write(
+            "outer/src/size.rs",
+            "pub struct Size<T> { pub width: T }\npub struct Hidden;\n",
+        );
+        write(
+            "outer/src/mouse.rs",
+            "mod button;\npub use button::Button;\n",
+        );
+        write("outer/src/mouse/button.rs", "pub enum Button { Left }\n");
+        let graph = super::Graph::read(&root.join("Cargo.toml")).unwrap();
+        let reexported = |path: &[&str]| {
+            let path = path
+                .iter()
+                .map(|segment| super::ImmutableString::from(*segment))
+                .collect::<Vec<_>>();
+            let located = graph.located(&path).unwrap();
+            assert!(!located.nameable);
+            located
+                .reexported
+                .iter()
+                .map(|(name, path)| (name.clone(), path.join("::")))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            reexported(&["outer", "size"]),
+            [("Size".to_owned(), "outer::Size".to_owned())]
+        );
+        assert_eq!(
+            reexported(&["outer", "mouse", "button"]),
+            [("Button".to_owned(), "outer::mouse::Button".to_owned())]
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A package's features are the ones rustc compiles it with: a weak
