@@ -712,6 +712,28 @@ impl Arguments {
             }
             _ => return Err(crate::Error::InstanceMismatch),
         };
+        // A member whose values the bridge can't write at these types is
+        // no member at them, as rangemap's `IntoIter<K, V>::next` gives a
+        // `Range<K>`, which no Rawr value is at the runner's class (#2778).
+        let written = |ty: &convert::Type| ranges_written(ty, parameters, &self.types);
+        let held = match (form, representability) {
+            (Some(item), _) => {
+                let signature = item.signature();
+                signature.inputs().iter().all(written) && written(signature.output())
+            }
+            (_, representability::Representability::Struct(plan)) => {
+                plan.fields().iter().all(|field| written(field.ty()))
+            }
+            (_, representability::Representability::Enum(plan)) => plan
+                .variants()
+                .iter()
+                .flat_map(representability::enumeration::Variant::fields)
+                .all(|field| written(field.ty())),
+            _ => true,
+        };
+        if !held {
+            return Err(crate::Error::InstanceMismatch);
+        }
         let type_parameters = parameters
             .iter()
             .filter(|parameter| parameter.kind() == representability::signature::Kind::Type)
@@ -956,6 +978,54 @@ impl Binder {
     }
 }
 
+/// Whether each `Range` `ty` holds is of an element the bridge writes
+/// where `types` fill `parameters`' type parameters in order: a number or
+/// a `char`, as Rawr's ranges are. A parameter `types` doesn't fill stays
+/// as the plan classified it.
+fn ranges_written(
+    ty: &convert::Type,
+    parameters: &[representability::signature::Parameter],
+    types: &[convert::Type],
+) -> bool {
+    let written = |ty: &convert::Type| ranges_written(ty, parameters, types);
+    match ty {
+        convert::Type::Range(element) => {
+            let filled = match element.as_ref() {
+                convert::Type::Parameter(index) => parameters
+                    .iter()
+                    .filter(|parameter| parameter.kind() == representability::signature::Kind::Type)
+                    .position(|parameter| parameter.index() == *index)
+                    .and_then(|position| types.get(position)),
+                _ => None,
+            };
+            filled.is_none_or(|element| {
+                matches!(element, convert::Type::Builtin(builtin)
+                    if builtin.is_number() || *builtin == convert::Builtin::Char)
+            })
+        }
+        convert::Type::Option(element)
+        | convert::Type::Borrowed { ty: element, .. }
+        | convert::Type::Sequence { element, .. }
+        | convert::Type::ConstArray { element, .. }
+        | convert::Type::ProfileMessage {
+            payload: element, ..
+        } => written(element),
+        convert::Type::Result(ok, err) => written(ok) && written(err),
+        convert::Type::FunctionItem { input, output } => written(input) && written(output),
+        convert::Type::Tuple(members) => members.iter().all(written),
+        convert::Type::Nominal { arguments, .. } | convert::Type::Script { arguments, .. } => {
+            arguments.iter().all(written)
+        }
+        convert::Type::Object(object) => object.types().all(written),
+        convert::Type::Unit
+        | convert::Type::Never
+        | convert::Type::Builtin(_)
+        | convert::Type::Parameter(_)
+        | convert::Type::Inferred
+        | convert::Type::Constant(_) => true,
+    }
+}
+
 fn concrete_type(ty: &convert::Type, depth: usize, limit: usize) -> Result<(), crate::Error> {
     let actual = depth.checked_add(1).ok_or(crate::Error::Limit {
         resource: "surface type depth",
@@ -1158,6 +1228,52 @@ pub fn key_with_items(
 #[cfg(test)]
 mod tests {
     use crate::classify::representability::convert;
+
+    /// A member whose value holds a `Range` of its parameter is no member
+    /// at the runner's class, whose range Rawr can't write, as rangemap's
+    /// `IntoIter<K, V>::next` gives `Option<(Range<K>, V)>`; at a number it
+    /// is (#2778).
+    #[test]
+    fn a_range_of_the_class_is_no_member() {
+        use crate::classify::representability::{callable, signature, Representability};
+        let next = Representability::FunctionItem(callable::Item::new(
+            signature::Signature::new(
+                Box::new([signature::Parameter::new(
+                    0,
+                    "K".into(),
+                    signature::Kind::Type,
+                )]),
+                Box::default(),
+                convert::Type::Option(Box::new(convert::Type::Tuple(Box::new([
+                    convert::Type::Range(Box::new(convert::Type::Parameter(0))),
+                    convert::Type::Unit,
+                ])))),
+            ),
+            None,
+            None,
+            Box::default(),
+            Box::default(),
+        ));
+        let standard = crate::limits::Limits::standard();
+        let at = |ty| {
+            super::Arguments::new(
+                Box::new([ty]),
+                Box::default(),
+                Box::default(),
+                None,
+                &standard,
+            )
+            .expect("the arguments are bounded")
+            .matches(&next)
+        };
+        let class = convert::Type::Script {
+            path: Box::default(),
+            arguments: Box::default(),
+            holder: convert::Holder::Proxy,
+        };
+        assert!(matches!(at(class), Err(crate::Error::InstanceMismatch)));
+        assert!(at(convert::Type::Builtin(convert::Builtin::U32)).is_ok());
+    }
 
     /// A structural row at the class serves each program type the runner
     /// holds as its class, as the prepared set's `__RawrClassed` and the
