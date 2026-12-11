@@ -17,15 +17,15 @@ pub enum Scope {
     /// crate: no layout when it declares none.
     Declared,
     /// The program's runner: a package that declares no dependency still
-    /// links its own crate, and each linked copy is named to the
+    /// links its own crate, and each linked crate is named to the
     /// authoritative build for its calls.
     Runner,
 }
 
 /// The program's Rust side as [`Graph::rust_layout`] wrote it: the
 /// project, its Cargo authority and profile, the dependencies it declares,
-/// the packages rawr generated for its own crate, the `[patch]`es of its
-/// opened copies, and the directories whose builds record and are called.
+/// the packages rawr generated for its own crate, and the directories
+/// whose builds record and are called.
 /// It proves nothing: a request built from it validates its aliases, its
 /// paths and its cache root again.
 #[derive(Clone, Debug)]
@@ -35,8 +35,6 @@ pub struct Layout {
     cargo_authority: PathBuf,
     dependencies: Vec<Dependency>,
     crates: Vec<Dependency>,
-    patches: Vec<Patch>,
-    copied: bool,
     recorded: Vec<PathBuf>,
     called: Vec<PathBuf>,
 }
@@ -60,8 +58,7 @@ impl Layout {
         &self.cargo_authority
     }
 
-    /// The dependencies the program's manifest declares, each opened copy
-    /// named at its copy.
+    /// The dependencies the program's manifest declares.
     #[must_use]
     pub fn dependencies(&self) -> &[Dependency] {
         &self.dependencies
@@ -74,32 +71,6 @@ impl Layout {
         &self.crates
     }
 
-    /// The `[patch]` of each opened copy of a crate no path dependency is.
-    #[must_use]
-    pub fn patches(&self) -> &[Patch] {
-        &self.patches
-    }
-
-    /// Whether the build holds a crate's canonical copy, each of which
-    /// depends on rawr's field crate, which the request then patches in at
-    /// the path rawr's runtime compiles it from (D1194.1).
-    #[must_use]
-    pub fn copied(&self) -> bool {
-        self.copied
-    }
-
-    /// The `[patch]` of rawr's field crate in rawr's sources at `root`,
-    /// which every canonical copy depends on at any version (D1194.1):
-    /// `None` when the build holds no copy.
-    #[must_use]
-    pub fn field_patch(&self, root: &Path) -> Option<Patch> {
-        self.copied.then(|| Patch {
-            source: "crates-io".to_owned(),
-            name: FIELD_PACKAGE.to_owned(),
-            directory: root.join("field"),
-        })
-    }
-
     /// The generated packages whose check records the native instances of
     /// marked generics (D866).
     #[must_use]
@@ -107,8 +78,8 @@ impl Layout {
         &self.recorded
     }
 
-    /// The linked copies named to the authoritative build for their calls
-    /// (D1135.1); none outside [`Scope::Runner`].
+    /// The linked crates' package directories, named to the authoritative
+    /// build for their calls (D1135.1); none outside [`Scope::Runner`].
     #[must_use]
     pub fn called(&self) -> &[PathBuf] {
         &self.called
@@ -266,8 +237,8 @@ impl Graph {
             (None, _, _) => return Ok(None),
         };
         script_project(entry)?;
-        let (config, patches) = opened_crates(self, &config, copies)?;
-        let app = app_crate(self, &config, copies)?;
+        linked_crates(self, &config, copies);
+        let app = app_crate(self, copies)?;
         let called = match scope {
             Scope::Declared => Vec::new(),
             Scope::Runner => copies.named_calls(),
@@ -279,8 +250,6 @@ impl Graph {
             cargo_authority: config.cargo_authority.clone(),
             dependencies,
             crates: app.crates,
-            patches,
-            copied: !copies.named.is_empty(),
             recorded: app.recorded,
             called,
         }))
@@ -938,29 +907,39 @@ pub struct Copies {
     /// Each linked asset's original as it was linked: its length and its
     /// modification time.
     linked: std::collections::HashMap<std::path::PathBuf, (u64, std::time::SystemTime)>,
-    /// Every linked crate's copy the program's last load made, each named
-    /// to the authoritative build for its calls (D1135.1).
+    /// Every linked crate's package directory the program's last load
+    /// found, each named to the authoritative build for its calls
+    /// (D1135.1).
     named: Vec<std::path::PathBuf>,
-    /// Each linked crate's copy whose cell of calls was missing when the
-    /// program was last loaded, with the cell's file (D1132.2).
-    called: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    /// Each linked crate whose cell of calls was missing when the program
+    /// was last loaded (D1132.2).
+    called: Vec<Called>,
     /// Whether one of `called` may still stop the authoritative build for
     /// its rows in this process.
     calls_missing: bool,
 }
 
-/// How many times each copy whose cell of calls was missing has stopped an
-/// authoritative build in this process. A unit checked before its entry was
-/// tracked writes no rows, so its first stop invalidates it and a second one
-/// reads them (D1135.2); a copy never stops a third time.
+/// A linked crate whose cell of calls is missing (D1132.2): its package
+/// directory, its package id when it is a registry or git package, whose
+/// id names no directory, and the cell's file.
+struct Called {
+    directory: std::path::PathBuf,
+    id: Option<String>,
+    file: std::path::PathBuf,
+}
+
+/// How many times each crate whose cell of calls was missing has stopped
+/// an authoritative build in this process. A unit checked before its entry
+/// was tracked writes no rows, so its first stop invalidates it and a
+/// second one reads them (D1135.2); a crate never stops a third time.
 static CALLS_STOPS: std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, u8>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// The stops a copy whose cell of calls is missing may make (D1135.2).
-const CALLS_STOPS_PER_COPY: u8 = 2;
+/// The stops a crate whose cell of calls is missing may make (D1135.2).
+const CALLS_STOPS_PER_CRATE: u8 = 2;
 
 impl Copies {
-    /// Every linked copy, named for its calls whenever a start has linked
+    /// Every linked crate, named for its calls whenever a start has linked
     /// crates, so each unit's tracked entry never changes between processes
     /// (D1135.1). Whether the build stops for missing rows is
     /// [`Self::calls_missing`].
@@ -969,16 +948,16 @@ impl Copies {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.calls_missing = false;
-        for (copy, _) in &self.called {
-            let stopped = stops.entry(copy.clone()).or_default();
-            if *stopped < CALLS_STOPS_PER_COPY {
+        for called in &self.called {
+            let stopped = stops.entry(called.directory.clone()).or_default();
+            if *stopped < CALLS_STOPS_PER_CRATE {
                 *stopped += 1;
                 self.calls_missing = true;
             }
         }
         if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
             eprintln!(
-                "rawr: the authoritative build names {} linked copies for their calls, {} of them \
+                "rawr: the authoritative build names {} linked crates for their calls, {} of them \
                  without a cell{}",
                 self.named.len(),
                 self.called.len(),
@@ -992,7 +971,7 @@ impl Copies {
         self.named.clone()
     }
 
-    /// Whether the last layout named a copy whose cell of calls is
+    /// Whether the last layout named a crate whose cell of calls is
     /// missing and may still stop, so its build is to stop for the rows.
     #[must_use]
     pub fn calls_missing(&self) -> bool {
@@ -1000,7 +979,7 @@ impl Copies {
     }
 
     /// Keeps each of `rows`, by its unit's package id, in the cell of the
-    /// copy it was built from (D1132.2), and says how many cells it wrote.
+    /// crate it was built from (D1132.2), and says how many cells it wrote.
     ///
     /// # Errors
     ///
@@ -1008,14 +987,14 @@ impl Copies {
     pub fn keep_calls(&self, rows: &[(Box<str>, String)]) -> std::io::Result<usize> {
         let mut kept = 0;
         for (package, text) in rows {
-            let Some(directory) = rawr_import_model::record::package_directory(package) else {
-                continue;
-            };
-            let Some((_, file)) = self
-                .called
-                .iter()
-                .find(|(copy, _)| std::fs::canonicalize(copy).is_ok_and(|copy| copy == directory))
-            else {
+            let directory = rawr_import_model::record::package_directory(package);
+            let Some(Called { file, .. }) = self.called.iter().find(|called| {
+                called.id.as_deref() == Some(&**package)
+                    || directory.as_ref().is_some_and(|directory| {
+                        std::fs::canonicalize(&called.directory)
+                            .is_ok_and(|named| named == *directory)
+                    })
+            }) else {
                 continue;
             };
             if let Some(parent) = file.parent() {
@@ -1054,28 +1033,18 @@ impl Copies {
     }
 }
 
-/// `config` with each path dependency whose modules rawr reads generic code
-/// from for the program's items (`crate_source::modules_in`) named
-/// through the runner's canonical copy of it (`crate_source::canonical`),
-/// written beside the runner as `opened-<name>` in the project's Rawr
-/// directory, and the `[patch]` of each other crate's source tree with
-/// such a module, whose copy is shared in rawr's home. A copy is the
-/// crate as written with the forwarders of its private items, so it is
-/// the same whatever modules the program reaches of it. Both the runner
-/// and the bindings read that copy, so the program's own `cargo build`
-/// keeps the crate as written.
-fn opened_crates(
-    graph: &Graph,
-    config: &Config,
-    copies: &mut Copies,
-) -> Result<(Config, Vec<Patch>), Error> {
+/// Each crate whose generic code the program's items reach
+/// (`crate_source::modules_in`) or whose generic items the
+/// configuration's reach touches (`crate_source::linked`), by its own
+/// package directory: the source Cargo resolved, which every build
+/// compiles unchanged (D1197.1). Each is named to the authoritative build
+/// for its calls (D1135.1), and each whose cell of calls is missing is
+/// kept with the cell's file (D1132.2).
+fn linked_crates(graph: &Graph, config: &Config, copies: &mut Copies) {
     let entry = graph.entry_package();
     let rawr = copies.rawr_directory_here(entry.root());
     let modules = super::crate_source::modules_in(&rawr, &graph.crate_source_items());
     let mut crates = super::crate_source::crates(&modules);
-    // A path dependency whose generic items the program's reach touches
-    // is linked from the first start on, so a later save that runs one
-    // from source keeps the runner (D1120.3).
     let path_dependencies = config
         .dependencies
         .iter()
@@ -1097,307 +1066,68 @@ fn opened_crates(
             crates.push(name);
         }
     }
-    let mut config = config.clone();
-    let mut patches = Vec::new();
-    // Each copy of a linked crate whose cell of calls is missing, named to
-    // the authoritative build by the copy's directory, which Cargo builds
-    // (D1132.2).
     copies.called.clear();
     copies.named.clear();
-    let missing = entry.crate_source_called();
-    let called_for = |original: &Path| {
-        let original = std::fs::canonicalize(original).unwrap_or_else(|_| original.to_path_buf());
-        missing.iter().find_map(|(directory, file)| {
-            let directory = std::fs::canonicalize(directory).unwrap_or_else(|_| directory.clone());
-            (directory == original).then(|| file.clone())
-        })
-    };
     if crates.is_empty() && linked.trees.is_empty() {
-        return Ok((config, patches));
+        return;
     }
-    let mut dependencies = config.dependencies.into_vec();
-    // Each linked path crate's directory and its copy's: a copy's own path
-    // dependency on another linked crate names that crate's copy, so Cargo
-    // sees one package where the program and the copy both use it.
-    let opened = dependencies
-        .iter()
-        .filter(|dependency| crates.contains(&dependency.alias))
-        .filter_map(|dependency| match &dependency.source {
-            manifest::rust::Source::Path(crate_directory) => Some((
-                std::fs::canonicalize(crate_directory).unwrap_or_else(|_| crate_directory.clone()),
-                rawr.join(format!("opened-{}", dependency.alias)),
-            )),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    for dependency in &mut dependencies {
-        let manifest::rust::Source::Path(crate_directory) = &dependency.source else {
-            continue;
-        };
-        if !crates.contains(&dependency.alias) {
-            continue;
+    let missing = entry.crate_source_called();
+    let canonical = |directory: &Path| {
+        std::fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf())
+    };
+    let mut directories = Vec::new();
+    for dependency in &config.dependencies {
+        if let manifest::rust::Source::Path(directory) = &dependency.source
+            && crates.contains(&dependency.alias)
+        {
+            directories.push((canonical(directory), None));
         }
-        let directory = rawr.join(format!("opened-{}", dependency.alias));
-        let files = super::crate_source::canonical::files(crate_directory, &directory, &opened)
-            .map_err(|source| Error::Io {
-                operation: "read crate",
-                path: crate_directory.clone(),
-                source,
-            })?;
-        write_changed(files, &mut copies.written)?;
-        if let Some(file) = called_for(crate_directory) {
-            copies.called.push((directory.clone(), file));
-        }
-        copies.named.push(directory.clone());
-        dependency.source = manifest::rust::Source::Path(directory);
     }
-    // A module of a crate no path dependency is, as a registry or git
-    // crate, or one reached through another crate's re-exports: the
-    // canonical copy of its source tree, its packages instrumented and
-    // every other file linked, patched in for every crate that uses it.
-    let mut trees: Vec<Tree> = Vec::new();
-    // The program's graph, whose lock pins each copy's original.
-    let lock = program
+    // A registry or git package: the one Cargo unpacked or checked out.
+    let located = program
         .as_ref()
         .and_then(|program| super::crate_source::located::graph(program.manifest()));
-    // A registry or git package whose generic items the program's own
-    // paths reach is linked from the first start on, as a path
-    // dependency is.
-    if !linked.trees.is_empty()
-        && let Some(located) = program
-            .as_ref()
-            .and_then(|program| super::crate_source::located::graph(program.manifest()))
-    {
+    if let Some(located) = &located {
         for id in &linked.trees {
-            let Some(index) = located.index_of(id) else {
-                continue;
-            };
-            let package = located.package(index);
-            let Some(source) = package.patch_source() else {
-                continue;
-            };
-            let root = package.copy_root();
-            if trees.iter().all(|tree| tree.root != root) {
-                trees.push(Tree {
-                    root,
-                    source,
-                    packages: located.siblings(index),
-                });
+            if let Some(index) = located.index_of(id) {
+                let package = located.package(index);
+                directories.push((canonical(&package.directory), Some(package.id.clone())));
             }
         }
     }
     for path in &modules {
-        let direct = dependencies.iter().any(|dependency| {
+        let direct = config.dependencies.iter().any(|dependency| {
             matches!(dependency.source, manifest::rust::Source::Path(_))
                 && path.first() == Some(&dependency.alias)
         });
         if direct {
             continue;
         }
-        let Some(located) = super::crate_source::located::locate(&config.cargo_authority, path)
-        else {
-            continue;
-        };
-        let Some(source) = located.package.patch_source() else {
-            continue;
-        };
-        let root = located.package.copy_root();
-        if trees.iter().all(|tree| tree.root != root) {
-            trees.push(Tree {
-                root,
-                source,
-                packages: located.siblings.clone(),
-            });
+        if let Some(found) = super::crate_source::located::locate(&config.cargo_authority, path)
+            && found.package.source.is_some()
+        {
+            directories.push((
+                canonical(&found.package.directory),
+                Some(found.package.id.clone()),
+            ));
         }
     }
-    for Tree {
-        root,
-        source,
-        packages,
-    } in trees
-    {
-        let destination = canonical_tree(&root);
-        let io = |error| Error::Io {
-            operation: "link crate",
-            path: root.clone(),
-            source: error,
-        };
-        // A pinned copy is a function of its original's content and the
-        // copy's format, which its pins name, and each pin is written once
-        // its copy is whole: a tree whose every package holds its pin is
-        // the copy already, and isn't instrumented again.
-        let pins = packages
+    for (directory, id) in directories {
+        if copies.named.contains(&directory) {
+            continue;
+        }
+        if let Some((_, file)) = missing
             .iter()
-            .map(|package| {
-                let file = destination
-                    .join(package.directory.strip_prefix(&root).ok()?)
-                    .join(rawr_location::canonical::PIN_FILE);
-                Some((file, pin(package, lock.as_deref())?))
-            })
-            .collect::<Option<Vec<_>>>();
-        let whole = pins.as_ref().is_some_and(|pins| {
-            pins.iter().all(|(file, pin)| {
-                std::fs::read_to_string(file).ok().as_deref() == Some(pin.as_str())
-            })
-        });
-        if !whole {
-            let instrumented = packages
-                .iter()
-                .flat_map(|package| {
-                    super::crate_source::canonical::instrumented(&package.directory)
-                })
-                .collect();
-            let git = packages
-                .first()
-                .and_then(|package| package.source.as_deref())
-                .and_then(super::crate_source::canonical::Git::of);
-            super::crate_source::canonical::linked(
-                &root,
-                &destination,
-                &instrumented,
-                git.as_ref(),
-            )
-            .map_err(io)?;
-        }
-        // Every package of the tree comes from the copy, so a sibling its
-        // manifest names by a workspace path is the one its other
-        // dependents use.
-        for package in packages {
-            let Ok(relative) = package.directory.strip_prefix(&root) else {
-                continue;
-            };
-            // The copy is the original's content in the copy's format, so
-            // the importer shares its tables per machine (D1126.1).
-            if let Some(pin) = pin(&package, lock.as_deref()) {
-                let file = destination
-                    .join(relative)
-                    .join(rawr_location::canonical::PIN_FILE);
-                if std::fs::read_to_string(&file).ok().as_deref() != Some(pin.as_str()) {
-                    std::fs::write(&file, &pin).map_err(io)?;
-                }
-            }
-            if let Some(file) = called_for(&package.directory) {
-                copies.called.push((destination.join(relative), file));
-            }
-            copies.named.push(destination.join(relative));
-            patches.push(Patch {
-                source: source.clone(),
-                name: package.name.clone(),
-                directory: destination.join(relative),
+            .find(|(original, _)| canonical(original) == directory)
+        {
+            copies.called.push(Called {
+                directory: directory.clone(),
+                id,
+                file: file.clone(),
             });
         }
+        copies.named.push(directory);
     }
-    config.dependencies = dependencies.into_boxed_slice();
-    Ok((config, patches))
-}
-
-/// Where the canonical copy of the source tree at `root` lives: in rawr's
-/// home, outside every project, since the tree is a workspace of its own,
-/// as a git checkout's is, which the runner names by its path as Cargo
-/// names any package outside the project's workspace. The copy is a
-/// function of the tree and the copy's format, so every project shares it.
-pub(crate) fn canonical_tree(root: &Path) -> std::path::PathBuf {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::hash::DefaultHasher::new();
-    root.hash(&mut hasher);
-    super::crate_source::canonical::FORMAT.hash(&mut hasher);
-    let name: Vec<_> = root
-        .iter()
-        .rev()
-        .take(2)
-        .map(|component| component.to_string_lossy())
-        .collect();
-    super::manifest::script::home()
-        .join("canonical")
-        .join(format!("{}-{:016x}", name.join("-"), hasher.finish()))
-}
-
-/// The pin of the canonical copy of `package`, a registry or git package:
-/// the copy's format and the original's checksum in the lock of `graph`,
-/// the program's, or its commit. `None` when neither is
-/// known, and the copy stays the project's.
-fn pin(
-    package: &super::crate_source::located::Package,
-    graph: Option<&super::crate_source::located::Graph>,
-) -> Option<String> {
-    let source = package.source.as_deref()?;
-    let origin = if source.starts_with("registry+") {
-        format!("checksum {}", graph?.checksum(&package.id)?)
-    } else {
-        let (_, commit) = source.strip_prefix("git+")?.rsplit_once('#')?;
-        format!("commit {commit}")
-    };
-    Some(format!(
-        "canonical {} {} {origin}\n",
-        super::crate_source::canonical::FORMAT,
-        package.id
-    ))
-}
-
-/// A source tree whose canonical copy holds a crate-source module.
-struct Tree {
-    /// The tree: a git checkout's root, or a registry package.
-    root: std::path::PathBuf,
-    /// Its `[patch]` source.
-    source: String,
-    /// The packages of the program's graph it holds.
-    packages: Vec<super::crate_source::located::Package>,
-}
-
-/// rawr's field crate, which every canonical copy depends on and a build
-/// that holds one patches in (D1194.1).
-pub const FIELD_PACKAGE: &str = "rawr-field";
-
-/// A package a [`Layout`]'s `[patch]` names its opened copy for.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Patch {
-    source: String,
-    name: String,
-    directory: std::path::PathBuf,
-}
-
-impl Patch {
-    /// The `[patch]` source: `crates-io`, or a git URL.
-    #[must_use]
-    pub fn source(&self) -> &str {
-        &self.source
-    }
-
-    /// The package's name.
-    #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// Its opened copy.
-    #[must_use]
-    pub fn directory(&self) -> &Path {
-        &self.directory
-    }
-}
-
-/// `cargo` with each path dependency whose canonical copy, one of
-/// `opened`, `config` names (`opened_crates`) at that copy, so Cargo sees
-/// one package where the crate without its marked modules and the runner
-/// both use it.
-fn with_opened(
-    cargo: &super::manifest::cargo::Cargo,
-    config: &Config,
-    opened: &[std::path::PathBuf],
-) -> super::manifest::cargo::Cargo {
-    let mut cargo = cargo.clone();
-    for dependency in &mut cargo.dependencies {
-        let manifest::rust::Source::Path(_) = &dependency.source else {
-            continue;
-        };
-        if let Some(copy) = config.dependencies.iter().find(|copy| {
-            copy.alias == dependency.alias
-                && matches!(&copy.source, manifest::rust::Source::Path(path) if opened.contains(path))
-        }) {
-            dependency.source = copy.source.clone();
-        }
-    }
-    cargo
 }
 
 /// The digest [`Copies`] keeps of a copy's text.
@@ -1405,12 +1135,9 @@ fn digest(text: &str) -> u64 {
     ahash::RandomState::with_seeds(0x7261_7772, 0x636f_7079, 0x7368_6164, 0x6f77).hash_one(text)
 }
 
-fn app_crate(graph: &Graph, config: &Config, copies: &mut Copies) -> Result<App, Error> {
+fn app_crate(graph: &Graph, copies: &mut Copies) -> Result<App, Error> {
     let entry = graph.entry_package();
-    let opened = entry
-        .cargo()
-        .map(|cargo| with_opened(cargo, config, &copies.named));
-    let (Some(alias), Some(cargo)) = (entry.rust_crate(), opened.as_ref()) else {
+    let (Some(alias), Some(cargo)) = (entry.rust_crate(), entry.cargo()) else {
         if let Some(module) = entry.native_root().or_else(|| entry.rust_modules().first()) {
             return Err(Error::UnpackagedModule {
                 path: module.path().to_path_buf(),
@@ -3078,7 +2805,6 @@ mod tests {
     }
 
     use crate::manifest::cargo::Cargo;
-    use crate::manifest::rust::{Config, Source};
 
     fn cargo(path: &Path, text: &str) -> Cargo {
         Cargo::parse(
@@ -3089,37 +2815,6 @@ mod tests {
         )
         .unwrap()
         .unwrap()
-    }
-
-    /// The crate without its marked modules names a path dependency the
-    /// program's check opened by its canonical copy, as the runner does,
-    /// so Cargo locks one package of that name, where it failed with a
-    /// "package collision in the lockfile" between `events` and
-    /// `opened-events`. Another path dependency stays where it is.
-    #[test]
-    fn the_programs_native_crate_names_an_opened_path_dependency_by_its_copy() {
-        let package = Path::new("/p/app");
-        let cargo = cargo(
-            &package.join("Cargo.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-             events = { path = \"events\" }\nparts = { path = \"parts\" }\n",
-        );
-        let copy = PathBuf::from("/p/app/target/rawr/opened-events");
-        let mut dependencies = cargo.dependencies.to_vec();
-        dependencies[0].source = Source::Path(copy.clone());
-        let config = Config::from_cargo(&cargo.path, dependencies.into_boxed_slice());
-        let generated = super::app_manifest(
-            &super::with_opened(&cargo, &config, std::slice::from_ref(&copy)),
-            Path::new("lib.rs"),
-        );
-        assert!(
-            generated.contains("events = { path = \"/p/app/target/rawr/opened-events\" }"),
-            "{generated}"
-        );
-        assert!(
-            generated.contains("parts = { path = \"/p/app/parts\" }"),
-            "{generated}"
-        );
     }
 
     /// A generated manifest declares each dependency by the package's own

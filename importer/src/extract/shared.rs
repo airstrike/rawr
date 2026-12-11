@@ -125,12 +125,10 @@ pub(crate) fn local_closures(units: &[u8], metadata: &Metadata) -> Box<[Box<str>
     let Ok(document) = serde_json::from_slice::<Document>(units) else {
         return Box::default();
     };
-    // A canonical copy is pinned content, not a project's path package
-    // (D1126.1).
     let path = |unit: &Unit| {
-        metadata.package(&unit.pkg_id).is_some_and(|package| {
-            matches!(package.source(), PackageSource::Path { .. }) && package.pinned().is_none()
-        })
+        metadata
+            .package(&unit.pkg_id)
+            .is_some_and(|package| matches!(package.source(), PackageSource::Path { .. }))
     };
     let mut dependents = vec![Vec::new(); document.units.len()];
     for (index, unit) in document.units.iter().enumerate() {
@@ -232,11 +230,6 @@ fn key(
                 ..
             } => crate::extract::engine::hex(checksum),
             PackageSource::Git { oid, .. } => oid.to_string(),
-            // rawr's canonical copy of a registry or git package is the
-            // original's content in the copy's format (D1126.1).
-            PackageSource::Path { .. } if let Some(pin) = package.pinned() => {
-                format!("pinned:{pin}")
-            }
             // A path package's files are checked before replay, not named
             // by the key; only the project keeps such a table.
             PackageSource::Path { .. } if local => {
@@ -442,54 +435,6 @@ mod tests {
     }
 
     const SEMVER_TARGET: &str = "/registry/semver/src/lib.rs";
-
-    /// rawr's canonical copy of a registry package is a path package with a
-    /// pin: it is shared, keyed by its pin, and reaches no path package, as
-    /// the original would (D1126.1). Another pin is another key.
-    #[test]
-    fn a_pinned_canonical_copy_is_shared_by_its_pin() {
-        let pinned = |pin: &str| {
-            Metadata::fixture_packages([
-                registry(SEMVER, 1),
-                registry(LIBC, 2),
-                registry(PM2, 3),
-                registry(MACROS, 4),
-                local().pinned_fixture(pin),
-            ])
-        };
-        let path_crate = selected(LOCAL, "/project/local/src/lib.rs");
-        let shared = keys(
-            &units(),
-            &pinned("a"),
-            &[path_crate],
-            "commit",
-            "host",
-            "host",
-            "",
-        );
-        let copy = &shared["/project/local/src/lib.rs"];
-        assert!(!copy.local);
-        let other = keys(
-            &units(),
-            &pinned("b"),
-            &[path_crate],
-            "commit",
-            "host",
-            "host",
-            "",
-        );
-        assert_ne!(other["/project/local/src/lib.rs"].key, copy.key);
-        let units = serde_json::to_vec(&serde_json::json!({
-            "units": [
-                { "pkg_id": LOCAL, "target": { "kind": ["lib"], "src_path": "/l.rs" },
-                  "mode": "check", "features": [], "dependencies": [] },
-                { "pkg_id": SEMVER, "target": { "kind": ["lib"], "src_path": "/s.rs" },
-                  "mode": "check", "features": [], "dependencies": [{ "index": 0 }] },
-            ]
-        }))
-        .unwrap();
-        assert!(super::local_closures(&units, &pinned("a")).is_empty());
-    }
 
     /// `libc` is a library of the target and, with the same features, a
     /// host dependency of `pm2`'s build script, as a check build for a

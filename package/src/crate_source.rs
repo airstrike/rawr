@@ -34,8 +34,6 @@ use rawr_runtime::ImmutableString;
 
 pub(crate) mod bound;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) mod canonical;
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 #[cfg_attr(
     not(test),
     allow(
@@ -559,58 +557,6 @@ impl Prepared {
 pub(crate) fn field(field: &str, mutable: bool) -> String {
     rawr_lower::accessor(field, mutable)
 }
-
-/// The offset of the field `field` of the struct `owner` in its crate's
-/// canonical copy (`bound::places`, D1193.2): `const fn() -> usize`,
-/// generic over the struct's parameters, which gives `offset_of!(owner,
-/// field)` and names neither the struct's lifetimes nor the field's type.
-/// A tuple struct's field is named by its index.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn offset(owner: &str, field: &str) -> String {
-    format!("{OFFSET}{owner}__{field}")
-}
-
-/// The projection of the field `field` of the struct `owner` in its
-/// crate's canonical copy (`bound::places`, D1193.2): `fn(&Owner) ->
-/// &Field`, generic over the struct's parameters, its lifetimes all late.
-/// With [`offset`] it is the pair a field token is minted from.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn place(owner: &str, field: &str) -> String {
-    format!("{PLACE}{owner}__{field}")
-}
-
-/// The token of the field `field` of the struct `owner` in its crate's
-/// canonical copy (`bound::minted`, D1194.2): `const fn() ->
-/// rawr_field::Member<..>`, generic over the struct's type and const
-/// parameters, minted with `field!` or `member!` in the struct's own
-/// module.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn token(owner: &str, field: &str) -> String {
-    format!("{TOKEN}{owner}__{field}")
-}
-
-/// The keyed token of the field `field` of the struct `owner` in its
-/// crate's canonical copy (`bound::minted`, D1194.3): `fn() ->
-/// rawr_field::Keyed`, [`token`]'s without its types, which names no type
-/// a crate may keep private.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn keyed(owner: &str, field: &str) -> String {
-    format!("{KEYED}{owner}__{field}")
-}
-
-/// The prefixes of a field's token and keyed token ([`token`], [`keyed`]),
-/// which no name a crate writes starts with.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const TOKEN: &str = "__rawr_token__";
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const KEYED: &str = "__rawr_keyed__";
-
-/// The prefixes of a field's offset and projection (`offset`, `place`),
-/// which no name a crate writes starts with.
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const OFFSET: &str = "__rawr_offset__";
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const PLACE: &str = "__rawr_place__";
 
 /// The prefixes of the methods of a private enum's wrapper that make its
 /// structural surface (`bound::forwarders`, D1130.3), which no name a

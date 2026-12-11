@@ -1,9 +1,10 @@
-//! The crates whose canonical copy the runner links from a configuration's
-//! first start (D1122.1): each package the configuration's untyped walk
-//! reaches a from-source item of (`Reach::configured`), so no save
-//! switches a crate's copy. A path dependency is linked by the name the
-//! program writes it by, and a registry or git package through its source
-//! tree's copy.
+//! The crates the runner links from a configuration's first start
+//! (D1122.1): each package the configuration's untyped walk reaches a
+//! from-source item of (`Reach::configured`), so no save switches the
+//! crates the authoritative build records calls for. A path dependency is
+//! linked by the name the program writes it by, and a registry or git
+//! package by its package id. Each compiles from the source Cargo
+//! resolved, unchanged (D1197.1).
 //!
 //! The set is a function of the configuration alone, walked once per
 //! configuration: an edit to the program walks nothing again.
@@ -25,7 +26,7 @@ const LINKED: &str = "crate-source-linked";
 /// The prefix of a registry or git package's line in [`LINKED`].
 const TREE: &str = "tree ";
 
-/// The crates a program's runner links as their canonical copies.
+/// The crates a program's runner links.
 #[derive(Debug, Default)]
 pub(crate) struct Linked {
     /// The path dependencies, by the names the program writes them by.
@@ -35,7 +36,7 @@ pub(crate) struct Linked {
 }
 
 /// The crates of `program`'s configuration, in the project whose Rawr
-/// directory is `rawr`, whose canonical copy the runner links, walked once
+/// directory is `rawr`, which the runner links, walked once
 /// per configuration ([`super::prepared::configuration_key`]); `key`, the
 /// program's, keys them when no program is given. `path_dependencies` are
 /// the names the program writes its path dependencies by. With

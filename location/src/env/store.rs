@@ -16,7 +16,7 @@ pub enum Entry {
     /// `store`: a table's bindings, an inventory entry or a crate's
     /// classification records.
     Guarded { store: PathBuf, key: Box<str> },
-    /// A directory with no guard: a canonical copy of a source tree.
+    /// A directory with no guard: a wheel's own.
     Tree(PathBuf),
 }
 
@@ -24,8 +24,6 @@ pub enum Entry {
 pub(super) const EDGES: &str = "edges";
 /// Each linked crate's cell of calls, by its cell key (D1132.2).
 pub(super) const CALLS: &str = "calls";
-/// The canonical copies of source trees (D1120.3).
-pub(super) const CANONICAL: &str = "canonical";
 /// Each runner's prepared set, by its key, with its refusals beside it as
 /// `<key>.<build>.refused`.
 pub(super) const PREPARED: &str = "prepared";
@@ -58,7 +56,7 @@ impl Fields {
     ///   under each protocol the fields cover;
     /// - classification records by the records key, under each protocol
     ///   and each records and facade version the fields cover;
-    /// - the crate index and the canonical copy by their keys.
+    /// - the crate index by its key.
     ///
     /// An entry named here may not exist.
     #[must_use]
@@ -87,9 +85,6 @@ impl Fields {
                     entries.insert(Entry::File(home.join(store).join(file)));
                 }
             }
-        }
-        for canonical in named("canonical") {
-            entries.insert(Entry::Tree(home.join(CANONICAL).join(canonical)));
         }
         for protocol in &protocols {
             for index in named("index") {
@@ -143,7 +138,6 @@ mod tests {
             ("inventory", "v1"),
             ("records", "serde-r1"),
             ("index", "serde-00ff.index"),
-            ("canonical", "serde-1.0.228-00aa"),
             ("format", "protocol 77"),
             ("format", "records 1-2-3-4"),
             ("format", "facade facade-5-6"),
@@ -159,7 +153,6 @@ mod tests {
         let expected = [
             Entry::File(home.join("edges/serde-c0.edges")),
             Entry::File(home.join("calls/serde-c0.calls")),
-            Entry::Tree(home.join("canonical/serde-1.0.228-00aa")),
             Entry::File(home.join("formats/77/crate-index/serde-00ff.index")),
             guarded("formats/77/bindings", "e1"),
             guarded("formats/77/inventories", "v1"),
@@ -175,6 +168,6 @@ mod tests {
             home.join("formats/77/bindings/e1")
         );
         fields.insert("format", "protocol 78");
-        assert_eq!(fields.entries(home).len(), 2 + 1 + 2 * 5);
+        assert_eq!(fields.entries(home).len(), 2 + 2 * 5);
     }
 }

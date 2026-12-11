@@ -25,11 +25,6 @@ use std::fmt::Write as _;
 use super::{attribute_close, closing, first, ident, public, raw, split, top_colon, Bound, Owner};
 use rawr_resolve::project::polyglot::{self, ModuleItem, Token};
 
-mod minted;
-mod placed;
-
-pub(in crate::crate_source) use placed::places;
-
 /// The private types of a module that a forwarder may take or give as
 /// their wrappers, and those the forwarders written so far do.
 struct Private<'t> {
@@ -468,11 +463,7 @@ fn without_default(written: &str) -> &str {
 
 /// The `#[cfg(..)]` attributes of `item`, each on a line of its own, so a
 /// forwarder is compiled where its item is: a `#[test]` is `#[cfg(test)]`.
-pub(in crate::crate_source) fn cfgs(
-    text: &str,
-    tokens: &[(Token<'_>, usize)],
-    item: &ModuleItem<'_>,
-) -> String {
+fn cfgs(text: &str, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> String {
     let mut written = String::new();
     let mut index = first(tokens, item);
     while let Some((Token::Punct(b'#'), start)) = tokens.get(index) {

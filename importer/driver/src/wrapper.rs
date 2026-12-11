@@ -43,7 +43,7 @@ pub(crate) fn wraps(arguments: &[String]) -> bool {
 /// Run the compilation `arguments` (the driver, then rustc and its
 /// arguments) asks for.
 pub(crate) fn run(arguments: &[String]) -> Result<ExitCode, String> {
-    let compiler = &capped(&arguments[1..]);
+    let compiler = &arguments[1..];
     if let Some(out) = measured(compiler) {
         return measure(compiler, out);
     }
@@ -74,30 +74,6 @@ pub(crate) fn run(arguments: &[String]) -> Result<ExitCode, String> {
             result: None,
         },
     )
-}
-
-/// The file a canonical copy's package directory holds its pin in,
-/// `rawr_location::canonical::PIN_FILE`, which the driver doesn't link.
-const PIN_FILE: &str = ".rawr-pinned";
-
-/// `compiler` with `--cap-lints=allow` when it compiles a package that is
-/// rawr's canonical copy of a registry or git package (D1126.1), one whose
-/// directory holds its pin. Cargo caps the lints of every package that is
-/// not a path package, so a lint a newer rustc denies never fails a
-/// dependency's build. A copy is a path package to Cargo, so its lints
-/// stay uncapped unless the wrapper caps them as Cargo caps the
-/// original's.
-fn capped(compiler: &[String]) -> Vec<String> {
-    let mut compiler = compiler.to_vec();
-    let copy = env::var_os("CARGO_MANIFEST_DIR")
-        .is_some_and(|directory| Path::new(&directory).join(PIN_FILE).is_file());
-    let given = compiler
-        .iter()
-        .any(|argument| argument.starts_with("--cap-lints"));
-    if copy && !given && compiler.iter().any(|argument| argument == "--crate-name") {
-        compiler.push("--cap-lints=allow".to_owned());
-    }
-    compiler
 }
 
 /// A unit Cargo asks rustc to compile: its manifest directory and the

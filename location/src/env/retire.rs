@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::store::{
-    BINDINGS, CALLS, CANONICAL, CLASSIFIED, CRATE_INDEX, EDGES, FORMATS, INVENTORIES, PREPARED,
+    BINDINGS, CALLS, CLASSIFIED, CRATE_INDEX, EDGES, FORMATS, INVENTORIES, PREPARED,
 };
 use super::wheel::{Held, WHEELS};
 use super::{Entry, Env, Id, Registration, Registry, Wheel};
@@ -150,7 +150,6 @@ impl Registry {
     pub fn sweep(&self) -> Retired {
         let wheels = self.home.join(WHEELS);
         reclaim(&wheels);
-        reclaim(&self.home.join(CANONICAL));
         let live = self.live();
         let candidates = fs::read_dir(&wheels)
             .into_iter()
@@ -201,7 +200,6 @@ impl Registry {
         for store in [EDGES, CALLS] {
             stored.extend(names(&home.join(store)).map(Entry::File));
         }
-        stored.extend(names(&home.join(CANONICAL)).map(Entry::Tree));
         for protocol in names(&home.join(FORMATS)) {
             stored.extend(names(&protocol.join(CRATE_INDEX)).map(Entry::File));
             let mut guarded = vec![protocol.join(BINDINGS), protocol.join(INVENTORIES)];
@@ -597,16 +595,14 @@ mod tests {
             "formats/7/bindings/orphan",
             "formats/7/inventories/orphan",
             "formats/7/classified/1-2-3-4/w-00",
-            "canonical/w-1.0.0-00",
         ] {
             fs::create_dir_all(home.join(orphan)).unwrap();
         }
         let retired = Registry::new(&home).clean();
-        assert_eq!((retired.wheels, retired.entries), (0, 7));
+        assert_eq!((retired.wheels, retired.entries), (0, 6));
         assert_eq!(names(&home.join("edges")), ["x-0a.edges"]);
         assert_eq!(names(&home.join("calls")), ["x-0a.calls"]);
         assert_eq!(names(&home.join("formats/7/bindings")), ["ea"]);
-        assert!(names(&home.join("canonical")).is_empty());
         assert!(names(&home.join("formats/7/classified/1-2-3-4")).is_empty());
         drop(fs::remove_dir_all(&root));
     }

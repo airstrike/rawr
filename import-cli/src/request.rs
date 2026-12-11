@@ -45,9 +45,6 @@ pub fn runner(
     .environment(environment)
     .profile(layout.profile());
     builder = builder.cargo_authority(layout.cargo_authority());
-    for patch in layout.patches().iter().chain(&field_patch(layout)?) {
-        builder = builder.patch(patch.source(), patch.name(), patch.directory());
-    }
     for dependency in layout.dependencies().iter().chain(layout.crates()) {
         builder = builder.dependency(declared(dependency)?);
     }
@@ -88,9 +85,6 @@ pub fn inventory(
     .environment(environment)
     .profile(layout.profile());
     builder = builder.cargo_authority(layout.cargo_authority());
-    for patch in layout.patches().iter().chain(&field_patch(layout)?) {
-        builder = builder.patch(patch.source(), patch.name(), patch.directory());
-    }
     // The probe declares what the program does; the inventory declares
     // its whole library closure, each crate by its own name.
     if closure.is_empty() {
@@ -106,17 +100,6 @@ pub fn inventory(
         .inventory()
         .policy(Policy::manifest().seal())
         .build()
-}
-
-/// The `[patch]` of rawr's field crate, which each canonical copy in the
-/// build depends on, at rawr's own sources, which the runner names rawr's
-/// runtime at too, so the copies and the runtime share one crate
-/// (D1194.1).
-fn field_patch(layout: &rust::Layout) -> rawr_import::Result<Option<rust::Patch>> {
-    if !layout.copied() {
-        return Ok(None);
-    }
-    Ok(layout.field_patch(&rawr_import::host::root()?))
 }
 
 /// `dependency` as the request declares it.

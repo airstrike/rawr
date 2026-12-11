@@ -98,9 +98,9 @@ fn record_in(
 }
 
 /// The fields of the wheel `id`, the package at `package` in `graph`
-/// (D1153.10): its cell key and crate name, its crate index's and
-/// canonical copy's keys when it is a registry or git package, the
-/// importer's keys of it, and the formats they all cover.
+/// (D1153.10): its cell key and crate name, its crate index's key when
+/// it is a registry or git package, the importer's keys of it, and the
+/// formats they all cover.
 fn fields(id: &env::Id, keys: Option<&env::Keys>, graph: &Graph, package: usize) -> env::Fields {
     let mut fields = env::Fields::default();
     fields.insert("cell", id.as_str());
@@ -109,12 +109,6 @@ fn fields(id: &env::Id, keys: Option<&env::Keys>, graph: &Graph, package: usize)
     if entry.source.is_some() {
         fields.insert("index", &super::index::store::key(graph, package));
     }
-    if entry.patch_source().is_some() {
-        let canonical = crate::rust::canonical_tree(&entry.copy_root());
-        if let Some(name) = canonical.file_name() {
-            fields.insert("canonical", &name.to_string_lossy());
-        }
-    }
     for (kind, key) in keys.into_iter().flat_map(|keys| keys.of(&entry.id)) {
         fields.insert(kind.as_str(), key);
     }
@@ -122,7 +116,6 @@ fn fields(id: &env::Id, keys: Option<&env::Keys>, graph: &Graph, package: usize)
         ("protocol", rawr_import_model::extract::PROTOCOL),
         ("cell", super::reach::cell::FORMAT),
         ("index", super::index::store::FORMAT),
-        ("canonical", super::canonical::FORMAT),
     ];
     for (name, format) in formats {
         fields.insert("format", &format!("{name} {format}"));
@@ -337,7 +330,7 @@ mod tests {
         assert_eq!(named("records"), ["shared-entry"]);
         assert!(named("format").contains(&"protocol 1".to_owned()));
         assert_eq!(named("name"), ["shared"]);
-        // A path package has no shared index or canonical copy: its fields
+        // A path package has no shared index: its fields
         // name its cells, and its table under each protocol they cover.
         let entries = fields.entries(&home);
         assert_eq!(entries.len(), 4, "{entries:#?}");

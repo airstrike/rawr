@@ -8,7 +8,6 @@
 //! removes it. What Rawr shares across projects lives in its home's envs
 //! ([`env`]).
 
-pub mod canonical;
 pub mod copy;
 pub mod env;
 mod here;

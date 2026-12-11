@@ -45,9 +45,6 @@ pub(crate) struct Located {
     /// The features Cargo resolved for the defining package, which its
     /// `cfg`s read.
     pub(crate) features: Vec<String>,
-    /// The packages of the program's graph from the defining package's
-    /// source, itself among them.
-    pub(crate) siblings: Vec<Package>,
     /// The bytes of an inline module's items in the file it shares with
     /// its parent, of which a program module of it holds only these.
     pub(crate) inline: Option<std::ops::Range<usize>>,
@@ -159,9 +156,6 @@ pub(crate) struct Graph {
     /// The files whose state this graph was read from: Cargo's view of the
     /// graph and the texts both follow them ([`Graph::current`]).
     stamps: Vec<(PathBuf, Option<Stamp>)>,
-    /// Each registry package's checksum in the workspace's lock, by its
-    /// package id.
-    checksums: BTreeMap<String, String>,
 }
 
 /// When a file was last changed and how long it is: a file whose stamp
@@ -427,12 +421,6 @@ impl Graph {
             })
             .map(|edge| ImmutableString::from(edge.name.as_str()));
         let package = self.packages[module.package].clone();
-        let siblings: Vec<Package> = self
-            .packages
-            .iter()
-            .filter(|other| other.source.is_some() && other.source == package.source)
-            .cloned()
-            .collect();
         let mount: Option<Box<[ImmutableString]>> = self
             .globbed_privately(&module)
             .then(|| path[..path.len() - 1].into());
@@ -453,7 +441,6 @@ impl Graph {
             file: module.file,
             package,
             module: module.path.into_boxed_slice(),
-            siblings,
         })
     }
 }
@@ -492,22 +479,6 @@ impl Graph {
     /// The package whose id is `id`, by its index.
     pub(crate) fn index_of(&self, id: &str) -> Option<usize> {
         self.index(id)
-    }
-
-    /// The packages of the graph in the source tree of the registry or
-    /// git package at `index` (`Package::copy_root`), itself among them.
-    pub(crate) fn siblings(&self, index: usize) -> Vec<Package> {
-        let package = &self.packages[index];
-        let root = package.copy_root();
-        self.packages
-            .iter()
-            .filter(|other| {
-                other.source.is_some()
-                    && other.source == package.source
-                    && other.directory.starts_with(&root)
-            })
-            .cloned()
-            .collect()
     }
 
     /// The package at `index`.
@@ -888,19 +859,6 @@ impl Package {
         }
     }
 
-    /// The `[patch]` source a workspace root names this package's source
-    /// by: `crates-io`, or its git repository's URL. `None` for a path
-    /// package.
-    pub(crate) fn patch_source(&self) -> Option<String> {
-        let source = self.source.as_deref()?;
-        if source.starts_with("registry+") {
-            return Some("crates-io".to_owned());
-        }
-        let url = source.strip_prefix("git+")?;
-        let end = url.find(['?', '#']).unwrap_or(url.len());
-        Some(url[..end].to_owned())
-    }
-
     /// The directory a copy of this package starts from: its git
     /// checkout's root, which holds the workspace its manifest inherits
     /// from, or the package's own directory.
@@ -920,44 +878,7 @@ impl Package {
     }
 }
 
-/// Each registry package's checksum in the lock at `lock`, by its package
-/// id (`source#name@version`).
-fn checksums(lock: &Path) -> BTreeMap<String, String> {
-    let Ok(text) = std::fs::read_to_string(lock) else {
-        return BTreeMap::new();
-    };
-    let Ok(document) = text.parse::<toml_edit::DocumentMut>() else {
-        return BTreeMap::new();
-    };
-    let Some(packages) = document
-        .get("package")
-        .and_then(toml_edit::Item::as_array_of_tables)
-    else {
-        return BTreeMap::new();
-    };
-    packages
-        .iter()
-        .filter_map(|package| {
-            let field = |name: &str| package.get(name).and_then(toml_edit::Item::as_str);
-            Some((
-                format!(
-                    "{}#{}@{}",
-                    field("source")?,
-                    field("name")?,
-                    field("version")?
-                ),
-                field("checksum")?.to_owned(),
-            ))
-        })
-        .collect()
-}
-
 impl Graph {
-    /// The checksum the workspace's lock gives the registry package `id`.
-    pub(crate) fn checksum(&self, id: &str) -> Option<&str> {
-        self.checksums.get(id).map(String::as_str)
-    }
-
     /// `cargo metadata` of the program whose manifest is `manifest`, read
     /// offline for the platform its build targets. Unfiltered, Cargo needs
     /// every platform's packages on disk, and a lock that names one no build
@@ -1023,7 +944,6 @@ impl Graph {
         let lock = json["workspace_root"]
             .as_str()
             .map(|root| Path::new(root).join("Cargo.lock"));
-        let checksums = lock.as_deref().map(checksums).unwrap_or_default();
         let stamps = std::iter::once(manifest.to_path_buf())
             .chain(lock)
             .chain(
@@ -1053,7 +973,6 @@ impl Graph {
             externs: RefCell::new(BTreeMap::new()),
             written: RefCell::new(BTreeMap::new()),
             stamps,
-            checksums,
         })
     }
 

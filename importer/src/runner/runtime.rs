@@ -14,9 +14,7 @@
 //! from), the full `rustc -vV` of the project's compiler, which names its
 //! commit and host target, the runtime's manifest with its features and
 //! profile, the `[profile.dev]` tables of the Cargo config files the build
-//! reads (the user's Cargo home among them), the opt-level setting, the
-//! flags of a runner's floor, which the runtime compiles with too so a
-//! canonical copy's rawr-field is the runtime's (D1195.1), and the
+//! reads (the user's Cargo home among them), the opt-level setting, and the
 //! hashing seed rawr's build script reads. A key that misses compiles a new entry, so a runner never links a
 //! copy compiled for another key. An entry holds only copies of the
 //! libraries a runner links: every entry whose key agrees but for rawr's
@@ -37,11 +35,7 @@
 //!   such as `futures_core::Stream`, which rustc reports as two versions of
 //!   one crate (D613.3);
 //! - a native static library that both link from different packages, or
-//!   from one package at versions Cargo keeps apart (`native`);
-//! - the project's own rustflags, `CARGO_INCREMENTAL`, or a profile setting
-//!   no package table takes (`panic`, `lto`, `rpath`), which compile the
-//!   rawr-field its canonical copies depend on apart from the runtime's
-//!   (D1195.1). Both sides write rawr-field's own table (`field_profile`).
+//!   from one package at versions Cargo keeps apart (`native`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
@@ -68,11 +62,6 @@ const DOMAIN: &[u8] = b"rawr.runtime/v7";
 const PACKAGE: &str = "rawr-shared-runtime";
 /// The generated runner's package in its lockfile.
 const RUNNER: &str = "rawr-generated-runner";
-/// rawr's field crate, which each canonical copy depends on and the runtime
-/// re-exports (D1194.1).
-const FIELD: &str = "rawr-field";
-/// The profile the runner builds with: `cargo build`'s.
-const PROFILE: &str = "dev";
 /// The user setting that lowers the runtime's opt-level (T302).
 pub const OPT_LEVEL: &str = "RAWR_RUNTIME_OPT_LEVEL";
 /// The opt-level of the runtime (`rawr` and its dependencies) when
@@ -96,11 +85,6 @@ pub(crate) struct Runtime {
     native: BTreeSet<native::Link>,
     /// The project's cargo, which settles the runner's lockfile.
     cargo: PathBuf,
-    /// The path the runtime compiled rawr-field from, which the runner
-    /// patches it in at (D1195.1).
-    field: PathBuf,
-    /// The opt-level setting the runtime compiled at.
-    level: Item,
     /// A shared lock on the entry: cleanup never removes it while held.
     _lease: File,
 }
@@ -325,13 +309,9 @@ fn runner_digest(manifest: &[u8], lock: &[u8]) -> String {
 /// and the linker's messages: a crate both name whose types cross, or a
 /// symbol both define.
 pub(crate) fn link_failure(stderr: &str) -> Option<String> {
-    // A crate compiled with other settings than the runtime's copy has the
-    // same crate id and another hash, as rawr-field does under a project's
-    // own rustflags (D1195.1).
     for marker in [
         "multiple different versions of crate `",
         "two different versions of crate `",
-        "found crates (`",
     ] {
         if let Some(at) = stderr.find(marker) {
             let name = stderr[at + marker.len()..].split('`').next().unwrap_or("?");
@@ -367,7 +347,6 @@ impl Runtime {
             .and_then(|table| table.get("path"))
             .and_then(Item::as_str)
             .map(str::to_owned);
-        self.field(document);
         if let Some(profiles) = document
             .get_mut("profile")
             .and_then(Item::as_table_like_mut)
@@ -388,47 +367,6 @@ impl Runtime {
             }
         }
         Some(())
-    }
-
-    /// The runner's manifest `document` with its `[patch]` of rawr-field at
-    /// the path the runtime compiled it from, and the crate at the profile
-    /// the runtime compiled it at, so the canonical copies' rawr-field and
-    /// the runtime's are one crate (D1195.1). rustc takes them as one only
-    /// from one source path with one set of settings. A manifest with no
-    /// such patch holds no copy, and is left as it is.
-    fn field(&self, document: &mut DocumentMut) {
-        let mut patched = false;
-        let path = toml_edit::Value::from(self.field.to_string_lossy().as_ref());
-        let registries = document
-            .get_mut("patch")
-            .and_then(Item::as_table_like_mut)
-            .into_iter()
-            .flat_map(|patch| patch.iter_mut())
-            .filter_map(|(_, registry)| registry.as_table_like_mut());
-        for registry in registries {
-            for (name, entry) in registry.iter_mut() {
-                let Some(entry) = entry.as_table_like_mut() else {
-                    continue;
-                };
-                let package = entry
-                    .get("package")
-                    .and_then(Item::as_str)
-                    .unwrap_or(name.get());
-                if package == FIELD {
-                    entry.insert("path", Item::Value(path.clone()));
-                    patched = true;
-                }
-            }
-        }
-        if !patched {
-            return;
-        }
-        let packages = implicit(document.as_table_mut(), "profile")
-            .and_then(|profiles| implicit(profiles, PROFILE))
-            .and_then(|profile| implicit(profile, "package"));
-        if let Some(packages) = packages {
-            packages.insert(FIELD, Item::Table(field_profile(&self.level)));
-        }
     }
 
     /// The runner's lockfile `document` without `rawr` and what only it
@@ -499,19 +437,6 @@ impl Runtime {
                 .find_map(|runtime| project.conflict(runtime))
         })
     }
-}
-
-/// The table at `key` in `parent`, made implicit when it is not there, so
-/// only the tables below it are written. `None` when `key` holds a value.
-fn implicit<'a>(parent: &'a mut dyn toml_edit::TableLike, key: &str) -> Option<&'a mut Table> {
-    parent
-        .entry(key)
-        .or_insert_with(|| {
-            let mut table = Table::new();
-            table.set_implicit(true);
-            Item::Table(table)
-        })
-        .as_table_mut()
 }
 
 /// Settle the runner's lockfile in `work`, written from the `pruned` lock
@@ -998,27 +923,6 @@ impl Toolchain {
     }
 }
 
-/// The profile rawr-field compiles at, in the runtime's manifest and in each
-/// runner's that holds a canonical copy, so the two are one crate (D1195.1).
-/// Every setting Cargo hashes into the crate's id is written, at `level`:
-/// a profile root's value, such as the `incremental = true` an installed
-/// rawr's `runtime-builds/.cargo/config.toml` gives the runtime or a
-/// project's `codegen-units`, never reaches a package's own table, so
-/// neither side's root splits the crate (#2794). Cargo's `CARGO_INCREMENTAL`
-/// still overrides it, and the runtime's build drops that variable.
-fn field_profile(level: &Item) -> Table {
-    let mut settings = Table::new();
-    settings.insert("opt-level", level.clone());
-    settings.insert("debug", toml_edit::value(0));
-    settings.insert("split-debuginfo", toml_edit::value("off"));
-    settings.insert("strip", toml_edit::value(false));
-    settings.insert("debug-assertions", toml_edit::value(true));
-    settings.insert("overflow-checks", toml_edit::value(true));
-    settings.insert("incremental", toml_edit::value(false));
-    settings.insert("codegen-units", toml_edit::value(16));
-    settings
-}
-
 /// The runtime's manifest: `rawr` as the runner names it, at a fixed profile
 /// with the opt-level setting for `rawr` and its dependencies.
 fn wrapper_manifest(root: &Path, dependency: &dyn toml_edit::TableLike, level: &Item) -> String {
@@ -1058,7 +962,6 @@ fn wrapper_manifest(root: &Path, dependency: &dyn toml_edit::TableLike, level: &
     own.insert("opt-level", level.clone());
     let mut packages = Table::new();
     packages.insert("*", Item::Table(own));
-    packages.insert(FIELD, Item::Table(field_profile(level)));
     dev.insert("package", Item::Table(packages));
     let mut profile = Table::new();
     profile.insert("dev", Item::Table(dev));
@@ -1152,8 +1055,6 @@ fn ensure(
             key: key.to_owned(),
             native,
             cargo: toolchain.cargo.clone(),
-            field: build.field().to_path_buf(),
-            level: build.level().clone(),
             _lease: lock,
         },
         compiled,
@@ -1363,8 +1264,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
             .into_iter()
             .collect(),
             cargo: PathBuf::from("cargo"),
-            field: PathBuf::from("/home/rawr/runtime-builds/4567/source/field"),
-            level: toml_edit::value(3),
             _lease: fs::File::create(root.join("lock")).unwrap(),
         }
     }
@@ -1571,247 +1470,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         assert!(script.ends_with("}\n"), "{script}");
     }
 
-    /// A runner whose build holds a canonical copy takes rawr-field from
-    /// where the runtime compiled it, at the runtime's settings (D1195.1).
-    #[test]
-    fn the_runner_takes_rawr_field_from_the_runtime_s_source() {
-        let runtime = runtime();
-        let manifest = "[package]\nname = \"rawr-generated-runner\"\n\n[dependencies]\n\
-            __rawr_internal = { package = \"rawr\", path = \"/hosts/a\" }\n\n\
-            [profile.dev]\nopt-level = 1\n\n\
-            [patch.crates-io]\nrawr-field = { path = \"/hosts/a/field\" }\n";
-        let mut document = manifest.parse::<super::DocumentMut>().unwrap();
-        runtime.manifest(&mut document).unwrap();
-        assert_eq!(
-            document["patch"]["crates-io"]["rawr-field"]["path"].as_str(),
-            Some("/home/rawr/runtime-builds/4567/source/field")
-        );
-        let settings = &document["profile"]["dev"]["package"]["rawr-field"];
-        assert_eq!(settings["opt-level"].as_integer(), Some(3));
-        assert_eq!(settings["debug"].as_integer(), Some(0));
-        assert_eq!(settings["incremental"].as_bool(), Some(false));
-        // The runtime's manifest writes the same table, so no profile root
-        // on either side reaches it (#2794).
-        let wrapper = super::wrapper_manifest(
-            std::path::Path::new("/hosts/a"),
-            &toml_edit::Table::new(),
-            &toml_edit::value(3),
-        )
-        .parse::<super::DocumentMut>()
-        .unwrap();
-        assert_eq!(
-            wrapper["profile"]["dev"]["package"]["rawr-field"].to_string(),
-            settings.to_string()
-        );
-        assert_eq!(
-            document["profile"]["dev"]["opt-level"].as_integer(),
-            Some(1),
-            "the project's own profile stays"
-        );
-
-        let manifest = "[package]\nname = \"rawr-generated-runner\"\n\n[dependencies]\n\
-            __rawr_internal = { package = \"rawr\", path = \"/hosts/a\" }\n";
-        let mut document = manifest.parse::<super::DocumentMut>().unwrap();
-        runtime.manifest(&mut document).unwrap();
-        assert!(
-            document.get("profile").is_none(),
-            "a runner with no copy names no rawr-field: {document}"
-        );
-    }
-
-    /// Each file below `from` in `to`, but a build's `target`.
-    fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
-        fs::create_dir_all(to).unwrap();
-        for entry in fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            let (from, to) = (entry.path(), to.join(entry.file_name()));
-            if entry.file_type().unwrap().is_dir() {
-                if entry.file_name() != "target" {
-                    copy_tree(&from, &to);
-                }
-            } else {
-                fs::copy(&from, &to).unwrap();
-            }
-        }
-    }
-
-    /// A shared runtime compiled from a written host, as an installed rawr
-    /// compiles it, and a runner linked to it whose canonical copy mints a
-    /// field token: the runner passes the token to `scope::field` and
-    /// `scope::keyed_field`, and it type-checks, as rawr-field is one crate
-    /// between the copy and the runtime (D1195.1). The host is the runtime
-    /// crate and its field crate under a stand-in `rawr` and package tier,
-    /// so the runtime compiles without the compiler above it. The runtime
-    /// home has the incremental config an installed rawr writes and the
-    /// project its own profile roots, neither of which splits the crate
-    /// (#2794). With a project rustflag that
-    /// enters the crate's hash, the two copies split and the failure names
-    /// rawr-field, which sends the runner to the project's own runtime.
-    #[test]
-    fn a_runner_on_the_shared_runtime_passes_a_copy_s_token_to_scope_field() {
-        use std::process::{Command, Stdio};
-
-        let root = scratch("field");
-        let _ = fs::remove_dir_all(&root);
-        let sources = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
-        let host = root.join("host");
-        for crate_directory in ["field", "runtime", "codegen", "std-table"] {
-            copy_tree(&sources.join(crate_directory), &host.join(crate_directory));
-        }
-        fs::copy(sources.join("Cargo.lock"), host.join("Cargo.lock")).unwrap();
-        fs::write(host.join("README.md"), "").unwrap();
-        fs::write(
-            host.join("Cargo.toml"),
-            "[package]\nname = \"rawr\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n\
-             [lib]\npath = \"lib.rs\"\n\n[dependencies]\n\
-             rawr-runtime = { path = \"runtime\", default-features = false, features = [\"std\"] }\n\
-             rawr-package = { path = \"package\" }\n",
-        )
-        .unwrap();
-        fs::write(host.join("lib.rs"), "pub use rawr_runtime;\n").unwrap();
-        // The package tier a runner links by name too (D1168.3), empty.
-        fs::create_dir_all(host.join("package")).unwrap();
-        fs::write(
-            host.join("package/Cargo.toml"),
-            "[package]\nname = \"rawr-package\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n\
-             [lib]\npath = \"lib.rs\"\n",
-        )
-        .unwrap();
-        fs::write(host.join("package/lib.rs"), "").unwrap();
-
-        // An installed rawr's runtime builds incrementally: its install
-        // writes this config over the runtime's profile (D1184.1). The
-        // runner's rawr-field takes none of it, so the runtime's must not
-        // either (#2794).
-        let builds = root.join("runtime-builds");
-        fs::create_dir_all(builds.join(".cargo")).unwrap();
-        fs::write(
-            builds.join(".cargo/config.toml"),
-            "[profile.dev]\nincremental = true\ncodegen-units = 64\n",
-        )
-        .unwrap();
-        let environment = crate::cargo::config::Environment::capture()
-            .and_then(|environment| environment.setting(super::OPT_LEVEL, "0"))
-            .and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true"))
-            .unwrap();
-        let toolchain = super::Toolchain::ask(&root, &environment, None).unwrap();
-        let internal = format!(
-            "{{ package = \"rawr\", path = {:?} }}",
-            host.display().to_string()
-        );
-        let declared = format!("rawr = {internal}")
-            .parse::<super::DocumentMut>()
-            .unwrap();
-        let dependency = declared["rawr"].as_table_like().unwrap();
-        // A digest that is not zero: the host is written, not a checkout,
-        // so the runtime compiles from its own copy of it.
-        let digest = [7; 32];
-        let build = super::build::Build::plan_in(
-            &builds,
-            &host,
-            dependency,
-            &toolchain,
-            &environment,
-            &digest,
-        )
-        .unwrap();
-        assert_ne!(build.field(), host.join("field"));
-        let key = build.entry_key(&digest);
-        let entry = root.join("runtime").join(&key[..16]);
-        let (runtime, _) = super::ensure(&entry, &key, &build, &toolchain, &environment).unwrap();
-
-        let runner = root.join("runner");
-        fs::create_dir_all(runner.join("src")).unwrap();
-        fs::create_dir_all(runner.join("copy/src")).unwrap();
-        let manifest = format!(
-            "[package]\nname = \"rawr-generated-runner\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n\
-             [dependencies]\n__rawr_internal = {internal}\ncopy = {{ path = \"copy\" }}\n\n\
-             [profile.dev]\nopt-level = 1\ncodegen-units = 4\nsplit-debuginfo = \"unpacked\"\n\n\
-             [patch.crates-io]\nrawr-field = {{ path = {:?} }}\n\n[workspace]\n",
-            host.join("field").display().to_string(),
-        );
-        let mut document = manifest.parse::<super::DocumentMut>().unwrap();
-        runtime.manifest(&mut document).unwrap();
-        fs::write(runner.join("Cargo.toml"), document.to_string()).unwrap();
-        fs::write(
-            runner.join("build.rs"),
-            runtime.build_script("fn main() {\n}\n").unwrap(),
-        )
-        .unwrap();
-        fs::write(
-            runner.join("src/main.rs"),
-            "extern crate rawr_runtime;\n\n\
-             fn frames<N: Into<rawr_runtime::scope::Nonce>>(typed: N, keyed: N) {\n    \
-                 let _ = rawr_runtime::scope::field(typed, copy::token());\n    \
-                 let _ = rawr_runtime::scope::keyed_field(keyed, copy::keyed());\n\
-             }\n\n\
-             fn main() {\n    let _ = frames::<rawr_runtime::scope::Nonce>;\n}\n",
-        )
-        .unwrap();
-        fs::write(
-            runner.join("copy/Cargo.toml"),
-            "[package]\nname = \"copy\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-             [dependencies]\n__rawr_field = { package = \"rawr-field\", version = \"*\" }\n",
-        )
-        .unwrap();
-        fs::write(
-            runner.join("copy/src/lib.rs"),
-            "pub struct Point {\n    pub x: u32,\n    y: u8,\n}\n\n\
-             pub fn token() -> __rawr_field::Field<Point, u32> {\n    \
-                 __rawr_field::field!(Point, x)\n}\n\n\
-             pub fn keyed() -> __rawr_field::Keyed {\n    \
-                 __rawr_field::field!(Point, y).keyed()\n}\n",
-        )
-        .unwrap();
-
-        // The runner's units take the floor's flags after the project's
-        // own, as its build gives them (`build::floor`).
-        let floor =
-            crate::runner::build::floor::Floor::new(&toolchain, crate::cargo::toolchain::HOST)
-                .map(|floor| floor.flags().to_vec())
-                .unwrap_or_default();
-        let compile = |project: &[&str]| {
-            let flags = project
-                .iter()
-                .map(|flag| (*flag).to_owned())
-                .chain(floor.iter().cloned())
-                .collect::<Vec<_>>();
-            Command::new(&toolchain.cargo)
-                .args(["build", "--quiet", "--offline", "--manifest-path"])
-                .arg(runner.join("Cargo.toml"))
-                .arg("--target-dir")
-                .arg(runner.join("target"))
-                .env_clear()
-                .envs(environment.entries())
-                .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"))
-                .env("RUSTC", &toolchain.rustc)
-                .stdin(Stdio::null())
-                .output()
-                .unwrap()
-        };
-        let output = compile(&[]);
-        assert!(
-            output.status.success(),
-            "the copy's token reaches the runtime's `scope::field`:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let output = compile(&["-C", "overflow-checks=off"]);
-        assert!(
-            !output.status.success(),
-            "a flag in rawr-field's hash splits it"
-        );
-        let reason = super::link_failure(&String::from_utf8_lossy(&output.stderr));
-        assert!(
-            reason
-                .as_deref()
-                .is_some_and(|reason| reason.contains("`rawr_field`")),
-            "{reason:?}:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        drop(runtime);
-        fs::remove_dir_all(root).unwrap();
-    }
-
     #[test]
     fn crossing_types_and_shared_native_libraries_are_named() {
         let stderr = "error[E0277]: the trait bound `Ticks: Stream` is not satisfied\n\
@@ -1819,10 +1477,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         let reason = super::link_failure(stderr).unwrap();
         assert!(reason.contains("`futures_core`"), "{reason}");
         assert_eq!(super::link_failure("error[E0308]: mismatched types"), None);
-        let colliding =
-            "error: found crates (`rawr_field` and `rawr_field`) with colliding StableCrateId values\n";
-        let reason = super::link_failure(colliding).unwrap();
-        assert!(reason.contains("`rawr_field`"), "{reason}");
         let messages = br#"{"reason":"build-script-executed","package_id":"path+file:///work/asm#sha2-asm@0.6.4","linked_libs":["static=sha2-asm","dylib=System"],"linked_paths":[],"cfgs":[],"env":[],"out_dir":"/o"}
 "#;
         let parsed = crate::cargo::messages::Messages::parse(messages);

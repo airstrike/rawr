@@ -53,10 +53,10 @@ pub(super) const WHEELS: &str = "wheels";
 const FILE: &str = "fields";
 /// The file whose lock guards a change to [`FILE`].
 const GUARD: &str = ".lock";
-/// The format of [`FILE`]: bump it when its lines change. Format 2 names
-/// the crate, its index, its canonical copy and its inventory entries, so
-/// the fields name every store entry of the wheel.
-const FORMAT: u32 = 2;
+/// The format of [`FILE`]: bump it when its lines change. Format 3 names
+/// the crate, its index and its inventory entries, so the fields name
+/// every store entry of the wheel, and no canonical copy (D1197.7).
+const FORMAT: u32 = 3;
 
 impl Id {
     /// The id `key` names: `None` unless it is lowercase hex.

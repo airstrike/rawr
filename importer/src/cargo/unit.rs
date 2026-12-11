@@ -251,32 +251,6 @@ pub(crate) struct Package {
     root: Arc<Path>,
     source: PackageSource,
     features: Option<Box<[Box<str>]>>,
-    /// A path package's pin when it is rawr's canonical copy of a registry
-    /// or git package ([`pin`]): its content is the original's, so it is
-    /// shared per machine as the original would be (D1126.1).
-    pinned: Option<Arc<str>>,
-}
-
-/// The pin of the path package at `directory`, rawr's canonical copy of a
-/// registry or git package, read once per directory and process: the copy
-/// is written once under rawr's home and never changes under its pin.
-/// `None` for any other package.
-pub(crate) fn pin(directory: &Path) -> Option<Arc<str>> {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static PINS: OnceLock<Mutex<HashMap<PathBuf, Option<Arc<str>>>>> = OnceLock::new();
-    let pins = PINS.get_or_init(Mutex::default);
-    if let Some(known) = pins.lock().ok()?.get(directory) {
-        return known.clone();
-    }
-    let read = std::fs::read_to_string(directory.join(rawr_location::canonical::PIN_FILE))
-        .ok()
-        .map(|text| Arc::from(text.trim()))
-        .filter(|text: &Arc<str>| !text.is_empty());
-    pins.lock()
-        .ok()?
-        .insert(directory.to_path_buf(), read.clone());
-    read
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -319,11 +293,6 @@ impl Package {
         &self.source
     }
 
-    /// Its pin, when it is a canonical copy ([`pin`]).
-    pub(crate) fn pinned(&self) -> Option<&str> {
-        self.pinned.as_deref()
-    }
-
     pub(super) fn shared_name(&self) -> Arc<str> {
         Arc::clone(&self.name)
     }
@@ -352,15 +321,7 @@ impl Package {
             root: root.into(),
             source,
             features: Some(Box::default()),
-            pinned: None,
         }
-    }
-
-    /// The fixture as rawr's canonical copy pinned at `pin`.
-    #[cfg(test)]
-    pub(crate) fn pinned_fixture(mut self, pin: &str) -> Self {
-        self.pinned = Some(pin.into());
-        self
     }
 }
 
@@ -3036,10 +2997,6 @@ fn parse_package_budgeted(
         None => return Err(invalid("has no `source`")),
     };
     let package_id: Arc<str> = package_id.into();
-    let pinned = match source {
-        PackageSource::Path { .. } => pin(&root),
-        PackageSource::Registry { .. } | PackageSource::Git { .. } => None,
-    };
     Ok((
         Arc::clone(&package_id),
         Package {
@@ -3050,7 +3007,6 @@ fn parse_package_budgeted(
             root: root.into(),
             source,
             features: None,
-            pinned,
         },
     ))
 }
@@ -7206,7 +7162,6 @@ mod tests {
                 cargo_id: format!("path+file:///{id}").into(),
             },
             features: Some(Box::default()),
-            pinned: None,
         };
         let mut metadata = metadata([package("z-root"), package("a-root")]);
 

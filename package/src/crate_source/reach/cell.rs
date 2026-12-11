@@ -240,7 +240,6 @@ impl Cells {
         let mut digest = sha2::Sha256::new();
         digest.update(FORMAT.to_le_bytes());
         digest.update(store::FORMAT.to_le_bytes());
-        digest.update(super::super::canonical::FORMAT.to_le_bytes());
         digest.update(self.toolchain.text().as_bytes());
         for flag in self.toolchain.profile_of(entry) {
             digest.update(flag.as_bytes());
