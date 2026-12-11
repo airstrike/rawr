@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        561,
+        562,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -4321,6 +4321,26 @@ pub fn with_field<P: __rawr_runtime::scope::Family, F: __rawr_runtime::scope::Fa
             __rawr_runtime::scope::lend_ref::<P, _>(parent, |parent| projected(parent).and_then(body))
         })?
     }
+}
+
+/// The field `field` of the value in a scope frame's region `scoped`
+/// names (D558 tier 1), read by `read` through the field's own frame, as
+/// `read_field` reads one of a value the arena holds.
+#[allow(dead_code)]
+pub fn read_scoped_field<P: __rawr_runtime::scope::Regional, F: 'static, R>(
+    scoped: __rawr_runtime::scope::Scoped,
+    field: __rawr_runtime::scope::Member<P, __rawr_runtime::scope::Fixed<F>>,
+    read: impl FnOnce(&F) -> R,
+) -> Result<R, Error> {
+    __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| {
+        let parent = region.get::<P>(scoped).map_err(|error| Error::Lent(scoped.name(), error))?;
+        __rawr_runtime::scope::lend_ref::<P, _>(parent, |parent| {
+            let nonce = project_field(parent, field)?;
+            __rawr_runtime::scope::with_ref::<__rawr_runtime::scope::Fixed<F>, _>(nonce, read)
+                .map_err(|error| Error::Lent(field.name(), error))
+        })
+    })
+    .map_err(|error| Error::Lent(scoped.name(), error))?
 }
 
 /// The token of the private field `name` of the instance `owner` keys, at
@@ -12963,30 +12983,41 @@ fn render_recorded_read(
     let token = recorded.token();
     let name = &recorded.name;
     let path = &recorded.owner;
+    let _ = plan;
     // A `&str` slot's text is copied out inside the frame, so no
     // reference outlives it.
-    if matches!(field.ty(), convert::Type::Borrowed { mutable: false, ty }
-        if **ty == convert::Type::Builtin(convert::Builtin::Str))
-    {
-        return writeln!(
-            output,
-            "    let output = read_field(arguments, {token}, |field| String::from(*field))?;
-    Ok(Dynamic::from(output))"
-        )
-        .map_err(request::unwritable);
-    }
-    let read = if copy_field(field.ty()) {
-        format!("read_field(arguments, {token}, |field| *field)?")
+    let text = matches!(field.ty(), convert::Type::Borrowed { mutable: false, ty }
+        if **ty == convert::Type::Builtin(convert::Builtin::Str));
+    let (reader, rest) = if text {
+        ("|field| String::from(*field)", String::new())
+    } else if copy_field(field.ty()) {
+        ("|field| *field", String::new())
     } else if plain_value(field.ty()) {
-        format!("read_field(arguments, {token}, |field| Clone::clone(field))?")
+        ("|field| Clone::clone(field)", String::new())
     } else {
-        format!(
-            "read_field(arguments, {token}, |field| field_copy!(field))?.ok_or_else(|| Error::Value({:?}.to_owned()))?",
-            format!("cannot move out of `{name}`, a private field of `{path}`, which rawr reaches only as a place (E0507)")
+        (
+            "|field| field_copy!(field)",
+            format!(
+                ".ok_or_else(|| Error::Value({:?}.to_owned()))?",
+                format!("cannot move out of `{name}`, a private field of `{path}`, which rawr reaches only as a place (E0507)")
+            ),
         )
     };
-    let _ = plan;
+    // A struct that carries a lifetime may be a value of a scope frame's
+    // region (D558 tier 1), as `events::label(&counter.label)` gives a
+    // `Widget<'_, M>` that borrows the state: its field is projected from
+    // the region's value, under the family the region keeps it by.
+    let read = if path.contains('\'') {
+        format!(
+            "match scoped_value(arguments, 0) {{ Some(scoped) => read_scoped_field(scoped, {token}, {reader})?, None => read_field(arguments, {token}, {reader})? }}{rest}"
+        )
+    } else {
+        format!("read_field(arguments, {token}, {reader})?{rest}")
+    };
     writeln!(output, "    let output = {read};").map_err(request::unwritable)?;
+    if text {
+        return writeln!(output, "    Ok(Dynamic::from(output))").map_err(request::unwritable);
+    }
     render_give(field.ty(), "output", output)
 }
 
