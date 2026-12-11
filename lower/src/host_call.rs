@@ -2856,8 +2856,14 @@ impl<'a> Parser<'a> {
     ) -> Result<Result<ParsedExpr, ParsedExpr>, Error> {
         let calls = self.pending_arguments.is_some()
             || matches!(self.peek(), Token::LeftParen | Token::Unit);
+        // A body of the crate's own run from source may call the type's
+        // private inherent method too, as heaps's `decrease_key` calls
+        // `self.position(old)`, which no facade lists: its source is found
+        // by its path, or the miss stands (D1197.2, #2791).
+        let inherent = definition.inherent(rawr_runtime::tokenizer::unraw(member))
+            || self.models.crate_source();
         if !calls
-            || !definition.inherent(rawr_runtime::tokenizer::unraw(member))
+            || !inherent
             || self
                 .models
                 .host_items(&format!("{}::{member}", definition.path()))
@@ -3603,6 +3609,68 @@ impl<'a> Parser<'a> {
             })
     }
 
+    /// Whether the private field `field` of type `ty`, which a body of its
+    /// crate's own run from source reaches through `receiver`, is lent as
+    /// the native place it is (`Some`, mutably or not) rather than read:
+    /// a `Vec` that the next tokens call a method of or index, as sift_up's
+    /// `self.data.swap(i, parent)` and `self.data[i] >= self.data[parent]`
+    /// do. It is lent mutably where the method takes `&mut self` or the
+    /// index is assigned to, as rustc's autoref and `IndexMut` borrow it
+    /// (#2807).
+    #[cfg(feature = "rust-import")]
+    fn placed_private_field(
+        &self,
+        field: &rawr_runtime::host::type_def::Field,
+        receiver: &ParsedExpr,
+        ty: &Ty,
+    ) -> Option<bool> {
+        if !self.models.crate_source()
+            || field.public()
+            || !matches!(
+                self.inference.resolve(ty),
+                Ty::Array {
+                    kind: sequence::Kind::Vec,
+                    ..
+                }
+            )
+            || !receiver.prelude.is_empty()
+            || variable_name(receiver.source.as_str()).is_none()
+            || self.frames.is_empty()
+        {
+            return None;
+        }
+        let mut ahead = self.input.clone();
+        match ahead.next() {
+            Some((Token::Period, _)) => {
+                let Some((Token::Identifier(member), _)) = ahead.next() else {
+                    return None;
+                };
+                if !matches!(ahead.next(), Some((Token::LeftParen | Token::Unit, _))) {
+                    return None;
+                }
+                Some(
+                    self.member_receiver(ty, member.as_str())
+                        == Some(rawr_runtime::receiver::Mode::Mutable),
+                )
+            }
+            Some((Token::LeftBracket, _)) => {
+                let mut depth = 1_usize;
+                while depth > 0 {
+                    match ahead.next()? {
+                        (Token::LeftBracket, _) => depth += 1,
+                        (Token::RightBracket, _) => depth -= 1,
+                        _ => {}
+                    }
+                }
+                Some(matches!(
+                    ahead.next(),
+                    Some((token, _)) if token == Token::Equals || compound_operator(&token).is_some()
+                ))
+            }
+            _ => None,
+        }
+    }
+
     /// Whether the field of type `ty` read from `receiver` is borrowed
     /// where it is read, as rustc borrows it: the whole operand of a `&`,
     /// the receiver of a method that takes it `&self`, its own or its
@@ -3744,6 +3812,46 @@ impl<'a> Parser<'a> {
             Some(&definition),
         )?;
         let operation = span(receiver.span.start(), member_span.end());
+        // `self.data.swap(i, parent)` in a body of the crate's own run from
+        // source, where `data` is a private `Vec` of a value native code
+        // holds: the field lent as the native place it is, at the offset
+        // rustc recorded, so its methods and its indexing run in compiled
+        // std where it is, and no read of it copies it (D1197, #2807).
+        if let Some(mutable) = self.placed_private_field(field, &receiver, &ty) {
+            let (kind, mode) = if mutable {
+                (
+                    rawr_runtime::host::structural::Kind::LendMut,
+                    rawr_runtime::receiver::Mode::Mutable,
+                )
+            } else {
+                (
+                    rawr_runtime::host::structural::Kind::Borrow { field: 0 },
+                    rawr_runtime::receiver::Mode::Shared,
+                )
+            };
+            let lend = ImportedOperation {
+                kind,
+                operands: vec![(receiver.ty.clone(), receiver.span, true)].into_boxed_slice(),
+                output: ty.clone(),
+                receiver: Some(mode),
+            };
+            let helper = self.push_imported_op(&path, selector, Some(lend), operation)?;
+            let lent = ParsedExpr {
+                prelude: receiver.prelude,
+                source: origin::Fragment::call(&helper, [receiver.source]),
+                ty,
+                span: operation,
+                lvalue: None,
+                outcome: rawr_runtime::host::usage::Outcome::Conservative,
+                evaluation: rawr_runtime::host::usage::Evaluation::Required,
+            };
+            let lent = self.scoped_call(lent, true, &[])?;
+            if mutable {
+                self.mutably_lent_fields
+                    .insert(lent.source.as_str().to_owned());
+            }
+            return Ok(lent);
+        }
         // A Copy field, or one Rawr holds as its own value (a `String`), is
         // read where it is and leaves the struct whole, as Rust reads
         // `font.family`; a by-value use moves only the field (`move_local`).
