@@ -124,7 +124,6 @@ mod pattern;
 mod places;
 mod poll;
 mod postfix;
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 mod proof;
 #[cfg(feature = "rust-import")]
 mod provided;
