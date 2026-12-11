@@ -438,6 +438,12 @@ struct Frame {
     /// reference or `Box` it is behind, each time it is claimed
     /// ([`deref`]).
     deref: Option<Deref>,
+    /// Where the value is in the referent `deref` reaches: a field of a
+    /// referent, as `messages` of `*shell.bus`, is that many bytes into
+    /// it, and `place` stays the pointer's, so each claim reborrows
+    /// through the pointer and never reads the pointer's own bytes as the
+    /// field (#2825). Zero for a referent itself.
+    within: usize,
     /// The accesses running on the frames of its fields, and of theirs.
     below: Below,
 }
@@ -453,6 +459,7 @@ impl Frame {
             shared: 0,
             parent: None,
             deref: None,
+            within: 0,
             below: Below {
                 exclusive: 0,
                 shared: 0,
@@ -464,6 +471,25 @@ impl Frame {
 /// How a referent's frame reaches its value from the place of the pointer
 /// it is behind: a reborrow through it, mutable or shared ([`Pointer`]).
 type Deref = unsafe fn(*mut (), bool) -> *mut ();
+
+impl Frame {
+    /// Where the frame's value is: its place, or, for a referent or a
+    /// field of one, `within` bytes into what a reborrow through the
+    /// pointer at its place reaches, mutable when `mutable`.
+    ///
+    /// # Safety
+    ///
+    /// As [`Deref`]'s: the frame is on the stack, so its pointer's place
+    /// is valid, and no access of the pointer or of what holds it runs
+    /// that the reborrow would invalidate.
+    unsafe fn address(&self, mutable: bool) -> *mut () {
+        match self.deref {
+            // SAFETY: the caller's.
+            Some(deref) => unsafe { deref(self.place, mutable) }.wrapping_byte_add(self.within),
+            None => self.place,
+        }
+    }
+}
 
 /// The parent of a field's or a referent's frame: its nonce, and which of
 /// its places the frame is.
@@ -538,8 +564,8 @@ fn frame_of<R>(nonce: Nonce, visit: impl FnOnce(Option<&mut Frame>) -> R) -> R {
 pub fn place(nonce: Nonce) -> Option<*mut ()> {
     let referent = FRAMES.with_borrow(|frames| {
         let at = frames.iter().rposition(|frame| frame.nonce == nonce)?;
-        let deref = frames[at].deref?;
-        // A referent is read through its pointer, which a mutable access
+        frames[at].deref?;
+        // A referent, or a field of one, is read through its pointer, which a mutable access
         // running on it or on what holds it must not see read.
         if conflicts(frames, at, true) {
             return Some(None);
@@ -548,7 +574,7 @@ pub fn place(nonce: Nonce) -> Option<*mut ()> {
         // place is valid while its frame is on the stack. No mutable access
         // runs on the pointer or on what holds it, so a shared reborrow
         // through it, which ends before this returns, invalidates nothing.
-        Some(Some(unsafe { deref(frames[at].place, false) }))
+        Some(Some(unsafe { frames[at].address(false) }))
     });
     match referent {
         Some(place) => place,
@@ -683,7 +709,7 @@ fn claim_in(
         // live that the reborrow would invalidate, and none that writes is
         // made while the claim lasts. Mutable only when the claim is, and
         // then the frame is writable.
-        Some(deref) => unsafe { deref(frame.place, !shared) },
+        Some(_) => unsafe { frame.address(!shared) },
         None => frame.place,
     })
 }
@@ -959,17 +985,32 @@ pub fn keyed_field(parent: impl Into<Nonce>, field: Keyed) -> Result<Option<Nonc
         if overlaps {
             return Err(Error::Mismatch);
         }
-        let place = frames[at].place.wrapping_byte_add(field.offset());
         debug_assert!(
             span.end <= field.within(),
             "`member!` gives the offset of a field inside its struct"
         );
-        debug_assert!(
-            place.addr().is_multiple_of(field.align()),
-            "`member!` refuses a misaligned field, and a `P::Of<'_>` is aligned"
-        );
         let nonce = fresh();
-        let mut child = Frame::new(nonce, field.field(), place, frames[at].writable);
+        // A field of a referent is reached through the pointer the
+        // referent is behind, at each claim, `offset` bytes into what it
+        // reaches: the pointer's own place holds the pointer, never the
+        // referent's fields (#2825).
+        let mut child = match frames[at].deref {
+            Some(deref) => {
+                let mut child =
+                    Frame::new(nonce, field.field(), frames[at].place, frames[at].writable);
+                child.deref = Some(deref);
+                child.within = frames[at].within + field.offset();
+                child
+            }
+            None => {
+                let place = frames[at].place.wrapping_byte_add(field.offset());
+                debug_assert!(
+                    place.addr().is_multiple_of(field.align()),
+                    "`member!` refuses a misaligned field, and a `P::Of<'_>` is aligned"
+                );
+                Frame::new(nonce, field.field(), place, frames[at].writable)
+            }
+        };
         child.parent = Some(own);
         frames.insert(at + 1, child);
         Ok(Some(nonce))
@@ -1003,6 +1044,12 @@ pub fn deref<P: Pointer>(pointer: Nonce) -> Option<Nonce> {
         }
         if let Some(child) = frames[at..].iter().find(|frame| frame.parent == Some(own)) {
             return Some(child.nonce);
+        }
+        // A pointer that is itself in a referent, as a `&mut` field of
+        // `*shell.bus`, has no place of its own to reborrow through yet:
+        // its referent is refused rather than read at the wrong place.
+        if frames[at].deref.is_some() {
+            return None;
         }
         let nonce = fresh();
         let writable = frames[at].writable && P::WRITES;
@@ -4469,6 +4516,37 @@ mod tests {
         );
         assert_eq!(shell.status, 2);
         assert_eq!(bus.messages, [1, 9, 10]);
+    }
+
+    /// A field of a reference field's referent, as `Bus::push`'s
+    /// `self.messages.push(m)` reaches `messages` of `*shell.bus`, is at its
+    /// offset in the referent, reached through the reference at each claim,
+    /// never at that offset from the reference's own place, which holds the
+    /// reference (#2825).
+    #[test]
+    fn a_field_of_a_referent_is_reached_through_its_pointer() {
+        const MESSAGES: Member<Fixed<Bus>, Fixed<Vec<u32>>> =
+            crate::member!(Fixed<Bus>, messages: Fixed<Vec<u32>>);
+        let mut bus = Bus::default();
+        let mut shell = Shell {
+            bus: &mut bus,
+            status: 0,
+            redraw: 0,
+            clipboard: counted(0, &std::rc::Rc::default()),
+        };
+        super::lend::<ShellF, _>(&mut shell, |n| {
+            let slot = super::field(n, BUS).unwrap().unwrap();
+            let referent = super::deref::<BusF>(slot).unwrap();
+            let messages = super::field(referent, MESSAGES).unwrap().unwrap();
+            super::with::<Fixed<Vec<u32>>, _>(messages, |messages| messages.push(5)).unwrap();
+            assert_eq!(
+                super::with_ref::<Fixed<Vec<u32>>, _>(messages, Vec::len),
+                Ok(1)
+            );
+            assert_eq!(super::with_ref::<BusF, _>(slot, |_| ()), Ok(()));
+        });
+        assert_eq!(depth(), 0);
+        assert_eq!(bus.messages, [5]);
     }
 
     /// A `Box` field has two places too: the box, and what it holds,
