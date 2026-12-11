@@ -861,6 +861,134 @@ fn a_crate_types_missed_method_is_looked_up_as_rustc_does() {
     assert!(!absent(None, Named::None));
 }
 
+/// A trait in scope that declares the missed method gives it only when it
+/// is implemented for the type (D1190). One with no type parameters may be
+/// implemented only in the type's crate or its own, so when both lists are
+/// read whole and lack the pair the name is E0599. One with type
+/// parameters may be implemented in a third crate, which nothing reads
+/// yet, so its miss is demanded (#2760).
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_trait_in_scope_that_no_crate_implements_for_the_type_gives_nothing() {
+    use host::facade::Implementors;
+    use host::type_def::implemented::{Deref, Implemented};
+    const PAIR: [u8; 32] = [0x31; 32];
+    const NAMED: [u8; 32] = [0x52; 32];
+    /// The lookup's outcome: `true` for E0599, `false` for the miss.
+    fn absent(own: Option<&[[u8; 32]]>, implementors: Option<Implementors>, generic: bool) -> bool {
+        let mut builder = facade::Builder::new("imported", facade::Abi::new(1).unwrap()).unwrap();
+        let mut allocation = host::TestImportAllocation::default();
+        builder
+            .imported_type(
+                "Pair",
+                host::type_def::import::Identity::new(PAIR),
+                &[],
+                Box::default(),
+                Box::default(),
+                host::type_def::Shape::Struct {
+                    form: host::type_def::Form::Record,
+                    constructor: Some(rawr_identity::Selector::Unavailable),
+                    fields: Box::from([host::type_def::Field::new(
+                        "left".into(),
+                        type_ref::Type::builtin(type_ref::Builtin::I64),
+                        rawr_identity::Selector::Unavailable,
+                    )]),
+                    constructible: true,
+                    unsupported: None,
+                    layout: None,
+                    places: Default::default(),
+                }
+                .into(),
+                &mut allocation,
+            )
+            .unwrap();
+        if let Some(own) = own {
+            builder.implemented("Pair", Implemented::new(own, Deref::Absent));
+        }
+        builder.imported_module("Named", &mut allocation).unwrap();
+        let parameters = if generic {
+            Box::from([crate::ImmutableString::from("M")])
+        } else {
+            Box::default()
+        };
+        let defaults = if generic {
+            Box::from([None])
+        } else {
+            Box::default()
+        };
+        builder
+            .trait_header(
+                "Named",
+                NAMED,
+                parameters,
+                defaults,
+                None,
+                None,
+                Box::default(),
+                Box::default(),
+            )
+            .unwrap()
+            .trait_methods(Some(&[Box::from("missing")]))
+            .trait_implementors(implementors);
+        let (facade, _) = builder
+            .finish_imported(Box::default(), &mut allocation)
+            .unwrap();
+        let mut engine = Engine::new();
+        engine
+            .register_host_facade(facade)
+            .expect("the facade installs");
+        let program = imported_program(
+            &engine,
+            "use imported::Pair; use imported::Named; let pair = Pair { left: 1 }; pair.missing()",
+        );
+        let error = symbolic_imported(&engine, program)
+            .map(|_| ())
+            .expect_err("the facade holds no `missing`")
+            .into_error();
+        let rawr_resolve::compile::Kind::Resolution(resolution) = error.kind() else {
+            panic!("the miss or E0599: {error}");
+        };
+        let resolution = match resolution {
+            rawr_resolve::Error::ImportedApplicationRequired {
+                miss: Some(miss), ..
+            } => &**miss,
+            resolution => resolution,
+        };
+        match resolution {
+            rawr_resolve::Error::UnknownMember { .. } => false,
+            rawr_resolve::Error::InvalidHostOperation { reason, .. }
+                if reason.contains("E0599") =>
+            {
+                true
+            }
+            _ => panic!("the miss or E0599: {error}"),
+        }
+    }
+    let none = || Some(Implementors::new(&[], false));
+    // Neither crate implements it, and no third crate can.
+    assert!(absent(Some(&[]), none(), false));
+    // The type's own crate implements it.
+    assert!(!absent(Some(&[NAMED]), none(), false));
+    // The trait's own crate implements it for the type.
+    assert!(!absent(
+        Some(&[]),
+        Some(Implementors::new(&[PAIR], false)),
+        false
+    ));
+    // The trait's crate implements it for a parameter, which may be the type.
+    assert!(!absent(
+        Some(&[]),
+        Some(Implementors::new(&[], true)),
+        false
+    ));
+    // The trait's crate's impls weren't read whole.
+    assert!(!absent(Some(&[]), None, false));
+    // The type's crate's impls weren't read whole.
+    assert!(!absent(None, none(), false));
+    // A third crate may implement a trait with type parameters (#2760).
+    assert!(!absent(Some(&[]), none(), true));
+}
+
 /// A crate trait's associated type of a builtin type, written `<f64 as
 /// Num>::Err`, is what the crate's impl header for `f64` gives (D1128.2).
 /// With no impl header for `f64`, the declared output is the projection,

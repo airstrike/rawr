@@ -38,9 +38,13 @@ enum Bound {
     /// No trait of a crate: a type, a function, a module, a std path or
     /// the program's own item.
     Other,
-    /// A crate trait whose functions are read whole, and whether one of
-    /// them has the name.
-    Trait(bool),
+    /// A crate trait that gives the type no method of the name: none of
+    /// its functions, read whole, has it, or no crate of the program can
+    /// implement it for the type ([`unimplemented`]).
+    Nothing,
+    /// A crate trait that declares the name and may be implemented for
+    /// the type.
+    Declares,
     /// Possibly a crate trait whose functions are unread.
     Unread,
 }
@@ -77,11 +81,11 @@ impl Parser<'_> {
             return Lookup::Missing(Missing::Trait);
         }
         let mut unread = false;
-        for bound in self.bound_in_scope(at, member) {
+        for bound in self.bound_in_scope(definition, at, member) {
             match bound {
-                Bound::Trait(true) => return Lookup::Missing(Missing::Impl),
+                Bound::Declares => return Lookup::Missing(Missing::Impl),
                 Bound::Unread => unread = true,
-                Bound::Trait(false) | Bound::Other => {}
+                Bound::Nothing | Bound::Other => {}
             }
         }
         if unread {
@@ -93,9 +97,15 @@ impl Parser<'_> {
         }
     }
 
-    /// What each import in scope at `at` binds, for a lookup of `member`:
-    /// the module's and those of the blocks around `at`.
-    fn bound_in_scope(&self, at: Span, member: &str) -> Vec<Bound> {
+    /// What each import in scope at `at` binds, for a lookup of `member`
+    /// on the crate type `definition`: the module's and those of the
+    /// blocks around `at`.
+    fn bound_in_scope(
+        &self,
+        definition: &rawr_runtime::host::type_def::Definition,
+        at: Span,
+        member: &str,
+    ) -> Vec<Bound> {
         let Some(imports) = self.models.lexical.get(&self.models.context) else {
             return Vec::new();
         };
@@ -119,15 +129,21 @@ impl Parser<'_> {
                 continue;
             }
             for (name, written) in used.bindings() {
-                bound.push(self.bound(&name.text, &written, member));
+                bound.push(self.bound(definition, &name.text, &written, member));
             }
         }
         bound
     }
 
     /// What the import of `written` as `name` binds, for a lookup of
-    /// `member`.
-    fn bound(&self, name: &ImmutableString, written: &[ImmutableString], member: &str) -> Bound {
+    /// `member` on the crate type `definition`.
+    fn bound(
+        &self,
+        definition: &rawr_runtime::host::type_def::Definition,
+        name: &ImmutableString,
+        written: &[ImmutableString],
+        member: &str,
+    ) -> Bound {
         use rawr_resolve::item::Import;
         let binding = self
             .models
@@ -145,7 +161,11 @@ impl Parser<'_> {
             && let Some(header) = self.models.host.trait_header(&path)
         {
             return match header.methods() {
-                Some(methods) => Bound::Trait(methods.iter().any(|name| name.as_str() == member)),
+                Some(methods) if !methods.iter().any(|name| name.as_str() == member) => {
+                    Bound::Nothing
+                }
+                Some(_) if unimplemented(header, definition) => Bound::Nothing,
+                Some(_) => Bound::Declares,
                 None => Bound::Unread,
             };
         }
@@ -174,6 +194,30 @@ impl Parser<'_> {
             _ => Bound::Other,
         }
     }
+}
+
+/// Whether no crate of the program can implement the trait `header` heads
+/// for the crate type `definition`, so it gives the type no method. The
+/// orphan rule lets only the type's crate and the trait's crate implement
+/// a trait with no type parameters, and both lists are read whole and
+/// lack it. A trait with type parameters may also be implemented in any
+/// crate that names a type of its own as an argument, whose impls are
+/// unread (#2760), so it may be implemented.
+fn unimplemented(
+    header: &rawr_runtime::host::facade::TraitHeader,
+    definition: &rawr_runtime::host::type_def::Definition,
+) -> bool {
+    let rawr_runtime::host::type_def::Identity::Imported(ty) = definition.identity() else {
+        return false;
+    };
+    let identity = header.identity();
+    header.parameters().is_empty()
+        && definition
+            .implemented()
+            .is_some_and(|own| !own.implements(&identity))
+        && header
+            .implementors()
+            .is_some_and(|implementors| !implementors.may_implement(ty.as_bytes()))
 }
 
 /// Whether `root` is the first segment of a std path, whose traits the
