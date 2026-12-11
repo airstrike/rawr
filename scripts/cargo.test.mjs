@@ -172,3 +172,17 @@ test("a build that names no profile builds with local where the workspace define
   assert.deepEqual(withProfile("bench", ["bench"], true), []);
   assert.deepEqual(withProfile("test", ["test"], false), []);
 });
+
+test("nextest builds with local through its own Cargo options", () => {
+  assert.deepEqual(withProfile("nextest", ["nextest", "run", "--profile", "ci"], true), ["--cargo-profile", "local"]);
+  assert.deepEqual(withProfile("nextest", ["nextest", "run", "--cargo-profile", "dev"], true), []);
+  assert.deepEqual(messageFormat(["nextest", "run", "--message-format", "libtest-json"], "--cargo-message-format"), {
+    options: ["nextest", "run", "--message-format", "libtest-json"],
+    format: "json-render-diagnostics",
+    json: false,
+  });
+  assert.equal(
+    rewrite("cargo nextest run --fail-fast", "/w/cargo.mjs"),
+    "'/w/cargo.mjs' nextest run --fail-fast",
+  );
+});

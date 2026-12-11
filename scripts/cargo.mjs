@@ -8,7 +8,10 @@
 // JSON messages are read from Cargo's stdout (everything else on it, a test's
 // or a program's output, passes through) and recorded as the build's key:
 // its arguments before `--`, the directory it ran in, its toolchain and its
-// flags. A `--message-format` of `human` or `short` becomes Cargo's JSON with
+// flags. `nextest <command>` (cargo-nextest's `run`, `list` or `archive`)
+// is recorded as well, through its `--cargo-message-format`, since its own
+// `--message-format` is the tests' output. A `--message-format` of `human`
+// or `short` becomes Cargo's JSON with
 // diagnostics rendered that way on stderr; a JSON one passes its messages
 // through as well. A run of a key replaces the key's record. A build that did
 // not finish adds what it reached to the record instead, so a compile error
@@ -61,8 +64,8 @@
 // still builds `rawr-import-driver`, which needs a nightly's rustc-dev.
 //
 // In a workspace that defines a `local` profile, as rawr's does, a `build`,
-// `check`, `clippy`, `test`, `run` or `doc` that names no profile builds
-// with it, so tests and installs (scripts/install-local.sh) share
+// `check`, `clippy`, `test`, `run`, `doc` or `nextest` that names no profile
+// builds with it (nextest's `--cargo-profile`; its `--profile` is its own), so tests and installs (scripts/install-local.sh) share
 // `<target>/local` and no `<target>/debug` grows beside it. `bench` keeps
 // its own profile.
 //
@@ -78,11 +81,11 @@ import fs from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const RECORDED = new Set(["build", "b", "check", "c", "clippy", "test", "t", "bench", "run", "r", "doc", "d"]);
+const RECORDED = new Set(["build", "b", "check", "c", "clippy", "test", "t", "bench", "run", "r", "doc", "d", "nextest"]);
 const DIRECTORIES = ["deps", ".fingerprint", "build", "examples"];
 // How long a key's record stands without a run of the key.
 const IDLE = 24 * 60 * 60 * 1000;
-const PROFILED = new Set(["build", "b", "check", "c", "clippy", "test", "t", "run", "r", "doc", "d"]);
+const PROFILED = new Set(["build", "b", "check", "c", "clippy", "test", "t", "run", "r", "doc", "d", "nextest"]);
 
 function wrap(typed) {
   const args = withToolchain(typed);
@@ -95,7 +98,10 @@ function wrap(typed) {
     const { status, signal } = spawnSync("cargo", args, { stdio: "inherit" });
     exit(status, signal);
   }
-  const { options, format, json } = messageFormat(given);
+  // `nextest run` is two words, and Cargo's format is its `--cargo-message-format`.
+  const words = rest[0] === "nextest" ? 2 : 1;
+  const flag = words === 2 ? "--cargo-message-format" : "--message-format";
+  const { options, format, json } = messageFormat(given, flag);
   const state = join(targetDirectory(options, metadata.target_directory), ".rawr-builds");
   const running = join(state, "running", String(process.pid));
   fs.mkdirSync(dirname(running), { recursive: true });
@@ -105,7 +111,8 @@ function wrap(typed) {
   process.on("SIGINT", () => {});
   const tail = separator < 0 ? [] : rest.slice(separator);
   const profile = withProfile(rest[0], options, localProfile(metadata.workspace_root));
-  const cargo = spawn("cargo", [...toolchain, rest[0], `--message-format=${format}`, ...profile, ...options.slice(1), ...tail], {
+  const command = [...toolchain, ...options.slice(0, words), `${flag}=${format}`, ...profile, ...options.slice(words), ...tail];
+  const cargo = spawn("cargo", command, {
     stdio: ["inherit", "pipe", "inherit"],
   });
   const messages = [];
@@ -137,15 +144,15 @@ function wrap(typed) {
   });
 }
 
-// The options without their `--message-format`s, and the format Cargo runs
-// with: JSON on stdout, with diagnostics rendered on stderr as `human` or
+// The options without their `flag`s (`--message-format`, or nextest's
+// `--cargo-message-format`), and the format Cargo runs with: JSON on stdout, with diagnostics rendered on stderr as `human` or
 // `short` would print them, or the caller's own JSON format, which it reads.
-export function messageFormat(given) {
+export function messageFormat(given, flag = "--message-format") {
   const options = [];
   const values = [];
   for (let at = 0; at < given.length; at += 1) {
-    if (given[at] === "--message-format") values.push(...(given[++at] ?? "").split(","));
-    else if (given[at].startsWith("--message-format=")) values.push(...given[at].split("=")[1].split(","));
+    if (given[at] === flag) values.push(...(given[++at] ?? "").split(","));
+    else if (given[at].startsWith(`${flag}=`)) values.push(...given[at].split("=")[1].split(","));
     else options.push(given[at]);
   }
   if (values.some((value) => value.startsWith("json"))) return { options, format: values.join(","), json: true };
@@ -155,13 +162,15 @@ export function messageFormat(given) {
 
 // The profile options a command adds to `options`: `--profile local` for a
 // subcommand that builds with a profile, in a workspace that defines `local`
-// (`defined`), when the command names none.
+// (`defined`), when the command names none. nextest names Cargo's profile
+// with `--cargo-profile`.
 export function withProfile(subcommand, options, defined) {
   if (!defined || !PROFILED.has(subcommand)) return [];
+  const option = subcommand === "nextest" ? "--cargo-profile" : "--profile";
   const named = options.some(
-    (arg) => arg === "--release" || arg === "-r" || arg === "--profile" || arg.startsWith("--profile="),
+    (arg) => arg === "--release" || arg === "-r" || arg === option || arg.startsWith(`${option}=`),
   );
-  return named ? [] : ["--profile", "local"];
+  return named ? [] : [option, "local"];
 }
 
 // Whether the workspace at `root` defines a `local` profile.
