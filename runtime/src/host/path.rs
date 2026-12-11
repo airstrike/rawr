@@ -252,7 +252,8 @@ pub(crate) fn visible(path: &str) -> String {
 /// `text` with each path through a crate's hidden segment written from
 /// that crate's own root, as rustc names an item of a crate the program
 /// does not name: `iced::__rawr_crate_iced_core_83b4d3c3e0fc96fe::text::Span`
-/// is `iced_core::text::Span`. A type of Rawr's std is std's own, at its
+/// is `iced_core::text::Span`, and so is the path through a segment that
+/// carries the crate's version. A type of Rawr's std is std's own, at its
 /// `std` path: `rawr_std::io::Error` is `std::io::Error`.
 pub fn public(text: &str) -> std::borrow::Cow<'_, str> {
     match std_root(text) {
@@ -297,7 +298,17 @@ fn hidden(text: &str) -> std::borrow::Cow<'_, str> {
             .filter(|(name, id)| {
                 !name.is_empty() && id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
             })
-            .map(|(name, _)| name);
+            .map(|(name, _)| name)
+            // A crate the graph holds at two versions has its version in
+            // its segment, `iced_core__0_15_0_dev`, which rustc never
+            // writes, as the runner's coverage reads the segment
+            // (`segment::named`): `iced_core` (#2810).
+            .map(|name| match name.rsplit_once("__") {
+                Some((crate_name, version)) if !crate_name.is_empty() && !version.is_empty() => {
+                    crate_name
+                }
+                _ => name,
+            });
         let Some(crate_name) = crate_name else {
             output.push_str(&rest[..at + HIDDEN_CRATE.len()]);
             rest = after;
@@ -369,5 +380,11 @@ mod tests {
             "fn(&b::X) -> d_e::Y"
         );
         assert_eq!(super::public("iced::widget::Text"), "iced::widget::Text");
+        assert_eq!(
+            super::public(
+                "iced::__rawr_crate_iced_core__0_15_0_dev_2dcfb0c592682c5c::widget::Text"
+            ),
+            "iced_core::widget::Text"
+        );
     }
 }
