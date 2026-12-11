@@ -492,7 +492,23 @@ impl<'a> Parser<'a> {
                     .definition()
                     .key()
                     .clone();
-                let modules = key.modules();
+                // A crate module a body reaches from the program is one
+                // module the program names by its crate's path, as
+                // `__rawr_crate____rawr_source_iced_widget__button` is
+                // iced_widget's `button`, whose private `State` a body run
+                // from source keys by that path (#2810).
+                let modules = match key.modules().split_first() {
+                    Some((first, rest))
+                        if let Some(path) = rawr_runtime::naming::path_of(first) =>
+                    {
+                        path.into_iter()
+                            .map(ImmutableString::from)
+                            .chain(rest.iter().cloned())
+                            .collect::<Vec<_>>()
+                    }
+                    _ => key.modules().to_vec(),
+                };
+                let modules = modules.as_slice();
                 // A crate module's item rawr reads from source is under the
                 // program's hidden dependency on its crate, whose path from
                 // the crate's root is the item's own. rustc's `type_name`

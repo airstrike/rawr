@@ -75,6 +75,48 @@ pub(super) fn directs(generic: &item::Generic) -> bool {
     })
 }
 
+/// Whether `function`'s body reads the `TypeId` of `generic`'s type, as
+/// iced_core's `Tag::of::<T>()` writes `TypeId::of::<T>()`: the id is the
+/// type's own, which only a body at that type knows, so each instance
+/// reads it at its type, as rustc's monomorphised body does (#2810). A
+/// const, callable or crate parameter is never an instance's.
+fn observes_id(function: &item::Function, generic: &item::Generic) -> bool {
+    use rawr_runtime::item::BodyTokenKind as Token;
+    if generic.constant.is_some()
+        || generic.host
+        || generic.fixed.is_some()
+        || !generic.crate_bounds.is_empty()
+    {
+        return false;
+    }
+    let name = &generic.name.text;
+    function.body.syntax.tokens().windows(7).any(|window| {
+        let [type_id, colons, of, turbofish, open, parameter, close] = window else {
+            return false;
+        };
+        matches!(
+            (
+                type_id.kind(),
+                colons.kind(),
+                of.kind(),
+                turbofish.kind(),
+                open.kind(),
+                parameter.kind(),
+                close.kind(),
+            ),
+            (
+                Token::Identifier(type_id),
+                Token::DoubleColon,
+                Token::Identifier(of),
+                Token::DoubleColon,
+                Token::LessThan,
+                Token::Identifier(parameter),
+                Token::GreaterThan,
+            ) if type_id == "TypeId" && of == "of" && parameter == name
+        )
+    })
+}
+
 /// The template `function` at `types`, the types of its `parameters`: its
 /// signature names them where it names the parameters, which it no longer
 /// declares, as D629's instances are written.
@@ -182,7 +224,11 @@ pub(super) fn method_template_parameters(
 /// The parameters of `function` its instances give types, in the order it
 /// declares them, when it is a template.
 pub(super) fn template_parameters(function: &item::Function) -> Option<Box<[ImmutableString]>> {
-    let mut instanced = function.generics.iter().map(directs).collect::<Vec<_>>();
+    let mut instanced = function
+        .generics
+        .iter()
+        .map(|generic| directs(generic) || observes_id(function, generic))
+        .collect::<Vec<_>>();
     // A parameter a bound of one of them names is the type that bound's
     // impl gives it: `T` of `C: Conv<T>`.
     loop {
