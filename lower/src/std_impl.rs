@@ -1531,9 +1531,22 @@ impl Parser<'_> {
                 Ty::Host { proof, .. } if proof.alias.is_none() => Some(&proof.definition),
                 ty => ty.host_alias(),
             };
-            if let Some(definition) =
-                definition.filter(|definition| definition.identity().imported().is_some())
-            {
+            // A type whose own crate's impls were read whole says whether
+            // it implements `Deref` or `DerefMut`: one it doesn't is no
+            // missing fact, and nothing is demanded (D1190).
+            let derefs = |definition: &rawr_runtime::host::type_def::Definition| {
+                use rawr_runtime::host::type_def::implemented::Deref;
+                definition
+                    .implemented()
+                    .is_none_or(|own| match own.deref() {
+                        Deref::Absent => false,
+                        Deref::Shared => !mutable,
+                        Deref::Mutable => true,
+                    })
+            };
+            if let Some(definition) = definition.filter(|definition| {
+                definition.identity().imported().is_some() && derefs(definition)
+            }) {
                 self.recovered.push(Error::UnknownMember {
                     owner: definition.path().into(),
                     member: name.into(),

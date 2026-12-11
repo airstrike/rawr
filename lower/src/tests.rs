@@ -718,7 +718,8 @@ fn a_trait_method_is_never_an_unread_inherent_ones() {
 /// A method a crate type misses is looked up as rustc does (D1190): a
 /// name a trait in scope declares, or one a fact the lookup lacks may
 /// give, is the miss the check demands; a name no trait in scope declares,
-/// of a type that doesn't deref, is E0599, which demands nothing.
+/// of a type that doesn't deref, is E0599, which demands nothing. The
+/// probe asks for the type's `deref` only while it may implement `Deref`.
 #[cfg(feature = "rust-import")]
 #[test]
 fn a_crate_types_missed_method_is_looked_up_as_rustc_does() {
@@ -805,10 +806,19 @@ fn a_crate_types_missed_method_is_looked_up_as_rustc_does() {
             &engine,
             &format!("use imported::Pair; {used}let pair = Pair {{ left: 1 }}; pair.missing()"),
         );
-        let error = symbolic_imported(&engine, program)
-            .map(|_| ())
-            .expect_err("the facade holds no `missing`")
-            .into_error();
+        let rawr_resolve::ImportedFailure::Lowering(mut failure) =
+            symbolic_imported(&engine, program)
+                .map(|_| ())
+                .expect_err("the facade holds no `missing`")
+        else {
+            panic!("a lowering failure");
+        };
+        // The probe asks for the type's `deref` only while it may have one.
+        let deref_asked = failure.take_unknowns().iter().any(|unknown| {
+            matches!(unknown, rawr_resolve::Error::UnknownMember { member, .. } if member == "deref")
+        });
+        assert_eq!(deref_asked, deref != Some(Deref::Absent));
+        let error = failure.into_error();
         let rawr_resolve::compile::Kind::Resolution(resolution) = error.kind() else {
             panic!("the miss or E0599: {error}");
         };
