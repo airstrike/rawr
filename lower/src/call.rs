@@ -1004,37 +1004,34 @@ impl<'a> Parser<'a> {
     /// A call of the program's own function whose value may keep a crate
     /// value borrowing what it takes, as `view(&state)` of `fn view(c:
     /// &Counter) -> Widget<'_, M>` keeps the widget `label(&c.label)` makes
-    /// (#2818): bound by a `let` at the start of its statement, as a host
-    /// call's frame is (`scoped_call`), behind a region the statement runs
-    /// in (`scope::region`). The crate values the call makes join that
-    /// region, so they live as long as the caller's scope, which encloses
-    /// what they borrow, as rustc's lifetimes say, and not only as long as
-    /// the call. Where no frame can open ahead of the statement, the call
-    /// stays where it is.
+    /// (#2818): its statement runs behind a region a frame opens ahead of it
+    /// (`scope::region`). The crate values the call makes join that region,
+    /// so they live as long as the caller's scope, which encloses what they
+    /// borrow, as rustc's lifetimes say, and not only as long as the call.
+    /// The call stays where it is written: the frame binds no value of it,
+    /// so the value lives as long as what holds it, as an async function's
+    /// future dropped before it ends lets go of what it took. Where no frame
+    /// can open ahead of the statement, the call stays as it is.
     pub(super) fn region_call(&mut self, value: ParsedExpr) -> ParsedExpr {
-        if self.frames.is_empty() {
-            return value;
-        }
-        let effects = self
-            .frame_effects
-            .last()
-            .map(|(_, effects)| effects.clone());
-        let Ok(framed) = self.scoped_call(value.clone(), true, &[]) else {
-            if let (Some(effects), Some((_, noted))) = (effects, self.frame_effects.last_mut()) {
-                *noted = effects;
-            }
+        let Some(frames) = self.frames.last_mut() else {
             return value;
         };
-        let region = self.temporary("region");
-        let mut lead = origin::Fragment::plain(format!("let {region} = "));
-        lead.push(self.prelude_op(PreludeOp::Region, []));
-        lead.push_text("; ");
-        if let Some(frame) = self.frames.last_mut().and_then(|frames| frames.last_mut()) {
-            lead.push(std::mem::take(&mut frame.inner));
-            frame.inner = lead;
-            frame.region = true;
+        // One region a statement opens holds every call's values.
+        if frames.iter().any(|frame| frame.region) {
+            return value;
         }
-        framed
+        let region = self.temporary("region");
+        let mut frame = Frame {
+            region: true,
+            ..Frame::default()
+        };
+        frame.inner.push_text(format!("let {region} = "));
+        frame.inner.push(self.prelude_op(PreludeOp::Region, []));
+        frame.inner.push_text("; ");
+        if let Some(frames) = self.frames.last_mut() {
+            frames.push(frame);
+        }
+        value
     }
 
     /// A function item passed to the host becomes its symbolic callable: a
