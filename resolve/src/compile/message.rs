@@ -306,6 +306,9 @@ pub(super) fn resolution(error: &crate::Error, f: &mut fmt::Formatter<'_>) -> fm
         crate::Error::NotYet { path, .. } => {
             write!(f, "rawr doesn't run `{path}` yet")
         }
+        crate::Error::NativePrivateField { owner, field, .. } => {
+            write!(f, "{}", crate::error::NativePrivateField { owner, field })
+        }
         crate::Error::TypeAnnotationsNeeded { parameter, .. } => write!(
             f,
             "Type annotations needed: cannot infer the type of the type parameter '{parameter}'"

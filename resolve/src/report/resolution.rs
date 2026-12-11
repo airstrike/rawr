@@ -2742,6 +2742,9 @@ fn resolution_message(error: &crate::Error) -> String {
         crate::Error::SlicePattern { ty, .. } => crate::SlicePattern(ty).to_string(),
         crate::Error::RepeatedRest { slice, .. } => crate::RepeatedRest(*slice).to_string(),
         crate::Error::NotYet { path, .. } => format!("rawr doesn't run `{path}` yet"),
+        crate::Error::NativePrivateField { owner, field, .. } => {
+            crate::error::NativePrivateField { owner, field }.to_string()
+        }
         crate::Error::TypeAnnotationsNeeded { parameter, .. } => {
             format!("type annotations needed: cannot infer the type of the type parameter `{parameter}`")
         }

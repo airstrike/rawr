@@ -1006,22 +1006,6 @@ impl<'a> Parser<'a> {
                 return Ok(value);
             }
             let Some(items) = self.models.host_items(&path).map(<[_]>::to_vec) else {
-                // A crate type's private associated function, which its own
-                // module calls from source, as iced_core's `Bus::push`
-                // calls `Receipt::new()`: the forwarder its module's child
-                // declares for it, which the registry's glob brings in
-                // (D1120.3).
-                #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-                if matches!(&binding.target, item::Import::Type { definition, .. } if definition.identity().imported().is_some())
-                    && let Some(forwarder) = self.private_forwarder(&binding.qualified, &member)
-                {
-                    self.pending_turbofish = None;
-                    self.splice_tokens(vec![(
-                        Token::Identifier(Box::new(forwarder.as_str().into())),
-                        member_span.start(),
-                    )]);
-                    return self.parse_primary();
-                }
                 #[cfg(feature = "rust-import")]
                 if let Some(error) = self.pending_family_call(&path, &member, member_span) {
                     return Err(error);

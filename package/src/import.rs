@@ -2803,6 +2803,7 @@ fn diagnostic_path(error: &rawr_resolve::Error) -> Option<(String, ImportedNames
         | R::StdPath { .. }
         | R::UnknownTrait { .. }
         | R::NotYet { .. }
+        | R::NativePrivateField { .. }
         | R::TypeAnnotationsNeeded { .. }
         | R::CannotCompare { .. }
         | R::BinaryOperation { .. }

@@ -1728,6 +1728,18 @@ pub enum Error {
         /// The use.
         reference: Span,
     },
+    /// A field its crate keeps private, of a value native code holds,
+    /// which a body run from source names: rawr reaches its place only
+    /// through rustc's recorded layout of its struct, which it doesn't
+    /// read yet (D1197.3, D1197.7).
+    NativePrivateField {
+        /// The struct's path.
+        owner: ImmutableString,
+        /// The field's name.
+        field: ImmutableString,
+        /// The use.
+        reference: Span,
+    },
     /// A local used where it may not have a value yet, which rustc refuses
     /// (E0381): `let x: i32; println!("{x}");`.
     Uninitialized {
@@ -1961,6 +1973,16 @@ impl Error {
         Self::private_field("E0616", owner, field, reference)
     }
 
+    /// A read or write of the private field `field` of the native struct
+    /// `owner` by a body run from source ([`Error::NativePrivateField`]).
+    pub fn native_private_field(owner: &str, field: &str, reference: Span) -> Self {
+        Self::NativePrivateField {
+            owner: owner.into(),
+            field: field.into(),
+            reference,
+        }
+    }
+
     /// rustc's E0451 for a struct literal or pattern that names the field
     /// `field` of the struct `owner` from outside the module the field is
     /// private to.
@@ -2129,7 +2151,7 @@ impl Error {
             Self::UnscopedMethod { .. } => Category::UnscopedMethod,
             Self::InvalidAssignee { .. } => Category::InvalidAssignee,
             Self::StdPath { .. } | Self::UnknownTrait { .. } => Category::StdPath,
-            Self::NotYet { .. } => Category::NotYet,
+            Self::NotYet { .. } | Self::NativePrivateField { .. } => Category::NotYet,
             Self::TypeAnnotationsNeeded { .. } => Category::TypeAnnotationsNeeded,
             Self::ArgumentCount { .. } => Category::ArgumentCount,
             Self::CannotCompare { .. } => Category::CannotCompare,
@@ -2220,6 +2242,7 @@ impl Error {
             Self::StdPath { message, .. } => message.as_str(),
             Self::UnknownTrait { name, .. } => name.as_str(),
             Self::NotYet { path, .. } => path.as_str(),
+            Self::NativePrivateField { field, .. } => field.as_str(),
             Self::TypeAnnotationsNeeded { parameter, .. } => parameter.as_str(),
             Self::ArgumentCount { name, .. } => name.as_str(),
             Self::CannotCompare { lhs, .. } => lhs.as_str(),
@@ -2311,7 +2334,8 @@ impl Error {
             Self::InvalidAssignee { operator, .. } => *operator,
             Self::StdPath { reference, .. }
             | Self::UnknownTrait { reference, .. }
-            | Self::NotYet { reference, .. } => *reference,
+            | Self::NotYet { reference, .. }
+            | Self::NativePrivateField { reference, .. } => *reference,
             Self::TypeAnnotationsNeeded { reference, .. } => *reference,
             Self::ArgumentCount { call, .. } => *call,
             Self::Syntax { at, .. }
@@ -2429,6 +2453,7 @@ impl Error {
             | Self::StdPath { .. }
             | Self::UnknownTrait { .. }
             | Self::NotYet { .. }
+            | Self::NativePrivateField { .. }
             | Self::TypeAnnotationsNeeded { .. }
             | Self::CannotCompare { .. }
             | Self::BinaryOperation { .. }
@@ -3245,6 +3270,23 @@ impl Error {
     }
 }
 
+/// rawr's message for [`Error::NativePrivateField`].
+pub(crate) struct NativePrivateField<'a> {
+    pub(crate) owner: &'a str,
+    pub(crate) field: &'a str,
+}
+
+impl fmt::Display for NativePrivateField<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { owner, field } = self;
+        write!(
+            formatter,
+            "rawr can't reach the private field `{field}` of `{owner}` in native code yet: it \
+             needs rustc's layout of `{owner}` (D1197.3)"
+        )
+    }
+}
+
 /// rustc's E0529 for a slice pattern on a value of type `0`.
 pub struct SlicePattern<'a>(pub &'a str);
 
@@ -3998,6 +4040,15 @@ impl fmt::Display for Written<'_> {
             Error::NotYet { path, reference } => {
                 write!(formatter, "rawr doesn't run `{path}` yet at {reference}")
             }
+            Error::NativePrivateField {
+                owner,
+                field,
+                reference,
+            } => write!(
+                formatter,
+                "{} at {reference}",
+                NativePrivateField { owner, field }
+            ),
             Error::Uninitialized {
                 name,
                 possibly,

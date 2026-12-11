@@ -1322,11 +1322,6 @@ impl<'a> Parser<'a> {
                 .imported_member_elsewhere(&resolved, &member)
                 .unwrap_or(definition),
         };
-        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let receiver = match self.private_method_call(receiver, &definition.path(), &member)? {
-            Ok(call) => return Ok(call),
-            Err(receiver) => receiver,
-        };
         #[cfg(feature = "rust-import")]
         let receiver =
             match self.crate_source_method_call(receiver, &definition, &member, member_span)? {
@@ -1737,64 +1732,6 @@ impl<'a> Parser<'a> {
 
     /// `value.name_mut()` of a facade type: a `&mut` place whose reader is
     /// `value.name()` and whose store is `Type::name_mut(value, new)`.
-    /// `receiver.member(..)` of a crate type's private method, which its
-    /// own module calls from source, as iced_core's `Bus::push` calls
-    /// `receipt.tracking()`: the forwarder its module's child declares
-    /// for it, `Type__member(receiver, ..)`, which the registry's glob
-    /// brings in (D1120.3). The receiver back when there is none.
-    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-    pub(super) fn private_method_call(
-        &mut self,
-        receiver: ParsedExpr,
-        owner: &str,
-        member: &str,
-    ) -> Result<Result<ParsedExpr, ParsedExpr>, Error> {
-        if self.pending_arguments.is_some()
-            || !matches!(self.peek(), Token::LeftParen | Token::Unit)
-        {
-            return Ok(Err(receiver));
-        }
-        let Some(target) = self
-            .private_forwarder(owner, member)
-            .and_then(|forwarder| self.models.import(&forwarder))
-            .map(|binding| binding.target.clone())
-        else {
-            return Ok(Err(receiver));
-        };
-        let (item::Import::Item { definitions, owner }
-        | item::Import::ModuleItem { definitions, owner }) = target
-        else {
-            return Ok(Err(receiver));
-        };
-        let (written, end) = if matches!(self.peek(), Token::Unit) {
-            (Vec::new(), self.next().1)
-        } else {
-            self.parse_call_arguments("host method arguments")?
-        };
-        let call = span(receiver.span.start(), end);
-        // The forwarder takes the receiver as the method does: `&self` as
-        // a `&Type`, which the call borrows from the receiver's place.
-        let mut receiver = receiver;
-        let borrowed = definitions
-            .first()
-            .and_then(|item| item.signature().parameters().first())
-            .and_then(|parameter| match parameter.shape() {
-                rawr_runtime::host::type_ref::Shape::Reference { mutable, .. } => Some(*mutable),
-                _ => None,
-            });
-        if let Some(mutable) = borrowed
-            && !matches!(self.inference.resolve(&receiver.ty), Ty::Reference { .. })
-        {
-            receiver.ty = Ty::Reference {
-                mutable,
-                target: Box::new(receiver.ty),
-            };
-        }
-        let arguments = std::iter::once(receiver).chain(written).collect();
-        self.call_host_function(&definitions, owner, arguments, call)
-            .map(Ok)
-    }
-
     pub(super) fn parse_host_accessor(
         &mut self,
         receiver: ParsedExpr,
@@ -3246,12 +3183,15 @@ impl<'a> Parser<'a> {
         local
     }
 
-    /// The field `member` of the crate struct `definition` that a use at
-    /// `member_span` names, public or private alike (D1193.1): `None` when
-    /// the struct declares no field of the name rawr holds. A program that
-    /// names a field the struct's crate keeps private gets rustc's E0616,
-    /// from the shape's visibility; a body of the crate's own run from
-    /// source may name it, as rustc compiled it.
+    /// The public field `member` of the crate struct `definition` that a
+    /// use at `member_span` names: `None` when the struct declares no field
+    /// of the name rawr holds. A program that names a field the struct's
+    /// crate keeps private gets rustc's E0616, from the shape's
+    /// visibility. A body of the crate's own run from source may name it,
+    /// as rustc compiled it, but the value is native and rawr reaches its
+    /// private structure only through rustc's recorded layout, which it
+    /// doesn't read yet: the use is refused where it is, by name (D1197.3,
+    /// D1197.7).
     #[cfg(feature = "rust-import")]
     pub(super) fn imported_field<'d>(
         &self,
@@ -3266,8 +3206,15 @@ impl<'a> Parser<'a> {
         let field = fields.iter().find(|field| field.name() == member);
         let private = field.is_some_and(|field| !field.public())
             || field.is_none() && places.withheld.iter().any(|name| *name == member);
-        if private && !self.models.crate_source() {
+        if private {
             let path = definition.path();
+            if self.models.crate_source() {
+                return Err(Error::native_private_field(
+                    path.as_str(),
+                    member,
+                    member_span,
+                ));
+            }
             let owner = path.as_str().rsplit("::").next().unwrap_or(path.as_str());
             return Err(Error::private_field_read(owner, member, member_span));
         }
@@ -3302,14 +3249,6 @@ impl<'a> Parser<'a> {
     ) -> Result<ParsedExpr, Error> {
         // A program names only what the struct's crate opens to it.
         self.imported_field(&definition, &member, member_span)?;
-        // A field the struct keeps from other crates whose place isn't yet
-        // one the runner projects, which a body run from source in its own
-        // crate reaches through its accessor.
-        #[cfg(not(target_arch = "wasm32"))]
-        let receiver = match self.private_field(receiver, &definition, &member, member_span)? {
-            Ok(accessed) => return Ok(accessed),
-            Err(receiver) => receiver,
-        };
         // `a.b = v` or `a.b.c = v`: the fields after this one up to a plain
         // `=`, each a field of the one before. `a.b += v` and its kin store
         // the operator's value, `a.b = a.b + v` as Rust's `Copy` fields do.

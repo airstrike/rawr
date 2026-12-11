@@ -1989,19 +1989,6 @@ impl Models {
         self.qualified_traits.get(&(self.context, span))
     }
 
-    /// The first name this source imports that starts with `prefix`, as a
-    /// crate struct's literal forwarder, whose name spells its fields
-    /// (`crate_source::literal`).
-    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-    pub(super) fn import_starting(&self, prefix: &str) -> Option<&ImmutableString> {
-        let from = (self.context, ImmutableString::from(prefix));
-        self.imports
-            .range(from..)
-            .take_while(|((context, name), _)| *context == self.context && name.starts_with(prefix))
-            .map(|((_, name), _)| name)
-            .next()
-    }
-
     /// Each crate function this source imports that the crates' index
     /// named and no facade holds (`Import::CrateSource`), in source order.
     pub(super) fn crate_source_imports(&self) -> Vec<&rawr_resolve::item::Binding> {
