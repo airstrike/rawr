@@ -4,7 +4,7 @@ version = "0.5.26"
 rust-version = "1.95.0"
 edition = "2024"
 authors = ["Andy Terra"]
-description = "The field tokens rawr's runtime and a crate's canonical copy share: a native value's field as one place"
+description = "The field tokens of rawr's runtime: a native value's field as one place"
 homepage = "https://github.com/airstrike/rawr"
 repository = "https://github.com/airstrike/rawr"
 license = "MIT OR Apache-2.0"
@@ -12,6 +12,6 @@ readme = "../README.md"
 keywords = ["scripting", "interpreter", "hot-reload"]
 categories = ["development-tools", "no-std"]
 
-# Every canonical copy depends on this crate, beside the crate's own
-# dependencies, and rawr's runtime re-exports it (D1194), so it has none.
+# rawr's runtime re-exports this crate's tokens and families, so it has no
+# dependencies of its own.
 [dependencies]

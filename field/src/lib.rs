@@ -1,13 +1,13 @@
 //! # rawr-field
 //!
 //! A native value's field as one place (D1193): the families a value is
-//! lent under and the typed tokens that name a struct's direct fields.
-//! rawr's runtime re-exports every item as `rawr_runtime::scope`'s, and
-//! each crate's canonical copy depends on this crate, so a token the copy
-//! mints in a struct's own module is the type the runtime's
-//! `scope::field` takes (D1194.1). Only [`field!`] and [`member!`] mint a
-//! token, from the compiler's `offset_of!` and the field's own place
-//! bound outside any unsafe block (D1163.1).
+//! lent under and the tokens that name a struct's direct fields. rawr's
+//! runtime re-exports every item as `rawr_runtime::scope`'s. A field
+//! rawr's own crates can name takes its token from [`field!`] or
+//! [`member!`], from the compiler's `offset_of!` and the field's own place
+//! bound outside any unsafe block (D1163.1). A field they can't name
+//! takes a [`Keyed`] token the runtime mints from rustc's recorded layout
+//! (D1197.4).
 
 #![no_std]
 #![warn(missing_docs)]
@@ -263,10 +263,12 @@ impl<P: Family, F: Family> Member<P, F> {
     }
 }
 
-/// A field token keyed by its families' `TypeId`s, without their types ([`Member::keyed`]): only a
-/// typed token makes one, so it names one direct field of the struct whose
-/// family's `TypeId` is [`Keyed::parent`], of the family whose `TypeId`
-/// is [`Keyed::field`].
+/// A field token keyed by its families' `TypeId`s, without their types:
+/// a typed token makes one ([`Member::keyed`]), and so does rawr's
+/// runtime from rustc's recorded layout of a field rawr's own crates
+/// can't name ([`Keyed::recorded`], D1197.4). Either way it names one
+/// direct field of the struct whose frames are keyed by
+/// [`Keyed::parent`], whose own frames are keyed by [`Keyed::field`].
 #[derive(Clone, Copy, Debug)]
 pub struct Keyed {
     offset: usize,
@@ -320,6 +322,91 @@ impl Keyed {
     pub const fn within(&self) -> usize {
         self.within
     }
+
+    /// The token of a field rustc's layout of its struct records, which
+    /// rawr's runtime alone mints, inside `rawr::scope`, from a record it
+    /// admitted under the running floor's digest (D1197.4). No safe code
+    /// reaches it, so no safe code passes an offset to a constructor:
+    ///
+    /// ```compile_fail,E0133
+    /// use core::any::TypeId;
+    /// let parts = rawr_field::Recorded {
+    ///     offset: 0,
+    ///     name: "Tag.0",
+    ///     parent: TypeId::of::<u64>(),
+    ///     field: TypeId::of::<u32>(),
+    ///     size: 4,
+    ///     align: 4,
+    ///     within: 8,
+    /// };
+    /// let _ = rawr_field::Keyed::recorded(parts);
+    /// ```
+    ///
+    /// Nor does a literal of the token:
+    ///
+    /// ```compile_fail,E0451
+    /// use core::any::TypeId;
+    /// let _ = rawr_field::Keyed {
+    ///     offset: 0,
+    ///     name: "Tag.0",
+    ///     parent: TypeId::of::<u64>(),
+    ///     field: TypeId::of::<u32>(),
+    ///     size: 4,
+    ///     align: 4,
+    ///     within: 8,
+    /// };
+    /// ```
+    ///
+    /// # Safety
+    ///
+    /// Every value a frame keyed by `parts.parent` holds is a struct, of
+    /// size `parts.within`, whose bytes at `parts.offset` hold one direct
+    /// field of `parts.size` bytes, aligned to `parts.align`, and every
+    /// frame keyed by `parts.field` holds a value of that field's type.
+    #[doc(hidden)]
+    #[must_use]
+    pub const unsafe fn recorded(parts: Recorded) -> Self {
+        let Recorded {
+            offset,
+            name,
+            parent,
+            field,
+            size,
+            align,
+            within,
+        } = parts;
+        Self {
+            offset,
+            name,
+            parent,
+            field,
+            size,
+            align,
+            within,
+        }
+    }
+}
+
+/// What [`Keyed::recorded`] mints a token from: a field as a layout record
+/// gives it, with the ids of its struct's family and its own. Only the
+/// runtime's admitted records fill one in.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct Recorded {
+    /// Where the field sits in its struct, in bytes.
+    pub offset: usize,
+    /// The place's name, as `Tag.0`.
+    pub name: &'static str,
+    /// The `TypeId` frames of the struct are keyed by.
+    pub parent: TypeId,
+    /// The `TypeId` frames of the field are keyed by.
+    pub field: TypeId,
+    /// The field's size, in bytes.
+    pub size: usize,
+    /// The field's alignment, in bytes.
+    pub align: usize,
+    /// The struct's size, in bytes.
+    pub within: usize,
 }
 
 impl<P: 'static, F: 'static> Field<P, F> {
