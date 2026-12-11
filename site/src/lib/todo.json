@@ -6757,7 +6757,7 @@
     {"issue":2781,"title":"Lend the fields of a struct with two lifetime parameters that differ","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2782,"title":"Place tests that build a witness fail Miri's Stacked Borrows inside smartstring","state":"open","category":"Health"},
     {"issue":2783,"title":"Make rawr-field one crate between a project's canonical copies and the shared runtime","state":"closed","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2784,"title":"Carry private fields through the facade and runtime definitions to one token-based field path","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2784,"title":"Carry private fields through the crate's API record and runtime definitions to one token-based field path","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2785,"title":"Keep the shared runtime for projects with tracked rustflags such as `-C target-cpu=native`","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2786,"title":"Serve a private field of a struct with no lifetime through its copy's token, and E0616 for program code","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2787,"title":"Lend a lifetime-carrying struct under its copy's family so its fields take the token path","state":"closed","category":"Hot reload of a marked `main` (D555)"},
@@ -8567,7 +8567,7 @@
             {"number":2775,"title":"Bind a generic crate type's private-field accessors at the runner's class instance","state":"closed"},
             {"number":2776,"title":"The first start after a canonical format change fails: tables don't answer the demand","state":"closed"},
             {"number":2783,"title":"Make rawr-field one crate between a project's canonical copies and the shared runtime","state":"closed"},
-            {"number":2784,"title":"Carry private fields through the facade and runtime definitions to one token-based field path","state":"closed"},
+            {"number":2784,"title":"Carry private fields through the crate's API record and runtime definitions to one token-based field path","state":"closed"},
             {"number":2786,"title":"Serve a private field of a struct with no lifetime through its copy's token, and E0616 for program code","state":"closed"},
             {"number":2787,"title":"Lend a lifetime-carrying struct under its copy's family so its fields take the token path","state":"closed"},
             {"number":2788,"title":"Name a private field's token through its defining crate when another crate re-exports the struct","state":"closed"}
