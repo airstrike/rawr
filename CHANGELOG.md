@@ -42,6 +42,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A save that runs a dependency's private code on its native values works in place: a private `Vec` field is reached where native code holds it, with no copy, and the dependency's private methods run from its source. (#2807, #2791; part of #2795)
 - rawr keeps no copy of a dependency's source text: its kept template facts hold positions in the file Cargo resolved, checked by that file's digest. (#2809; part of #2795)
 - Code that a save runs from source reaches a private field of a native struct that carries a lifetime, such as iced_core's `Shell`, through rustc's recorded layout, and builds a private literal such as `Tag(TypeId)` in native storage. Each record is checked against `offset_of!` when the runner starts. (#2808; part of #2764)
+- A save that runs a crate body from source reaches what that body touches: public and private fields of native values at the instance it uses, literals of structs with private fields or of tuple structs, types of modules no other crate names, a method on a private reference field's referent, and private associated functions, as iced's button reads size.width, builds Tag(TypeId) and calls self.bus.push(message) and Receipt::new(). (#2812; part of #2789, #2764)
 
 ## 0.5.26 (2026-12-08)
 

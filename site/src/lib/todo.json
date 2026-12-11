@@ -48,7 +48,8 @@
         {"text":"A native call whose type only later uses fix, such as `MinHeap::new()` at `(u64, usize)`, builds: the runner writes tuple type arguments in full.","issues":[2806]},
         {"text":"A save that runs a dependency's private code on its native values works in place: a private `Vec` field is reached where native code holds it, with no copy, and the dependency's private methods run from its source.","issues":[2807,2791],"refs":[2795]},
         {"text":"rawr keeps no copy of a dependency's source text: its kept template facts hold positions in the file Cargo resolved, checked by that file's digest.","issues":[2809],"refs":[2795]},
-        {"text":"Code that a save runs from source reaches a private field of a native struct that carries a lifetime, such as iced_core's `Shell`, through rustc's recorded layout, and builds a private literal such as `Tag(TypeId)` in native storage. Each record is checked against `offset_of!` when the runner starts.","issues":[2808],"refs":[2764]}
+        {"text":"Code that a save runs from source reaches a private field of a native struct that carries a lifetime, such as iced_core's `Shell`, through rustc's recorded layout, and builds a private literal such as `Tag(TypeId)` in native storage. Each record is checked against `offset_of!` when the runner starts.","issues":[2808],"refs":[2764]},
+        {"text":"A save that runs a crate body from source reaches what that body touches: public and private fields of native values at the instance it uses, literals of structs with private fields or of tuple structs, types of modules no other crate names, a method on a private reference field's referent, and private associated functions, as iced's button reads size.width, builds Tag(TypeId) and calls self.bus.push(message) and Receipt::new().","issues":[2812],"refs":[2789,2764]}
       ]
     },
     "releases": [
@@ -6792,8 +6793,10 @@
     {"issue":2809,"title":"Keep a dependency's template facts as positions in Cargo's source, never its body text","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2810,"title":"Expose private field places over the full shape closure, not only structs native calls take or give","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2811,"title":"Read a template row's text back from its file outside tests","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2812,"title":"Lend a private reference field's referent as the receiver of a method call on a generic struct","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2813,"title":"Layout records for pieces and enum tag encodings","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2812,"title":"Lend a private reference field's referent as the receiver of a method call on a generic struct","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2813,"title":"Layout records for pieces and enum tag encodings","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2814,"title":"A from-source helpers::button whose module a recorded start opened fails Button::new's inference","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2815,"title":"Prepared bindings that still bind nothing on iced","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -8601,7 +8604,8 @@
             {"number":2806,"title":"Generate a generic native call at the instance later uses fix, not at `_`","state":"closed"},
             {"number":2807,"title":"Reach a native value's private `Vec` field in place, never read and stored back","state":"closed"},
             {"number":2808,"title":"Recorded layouts for structs that carry a lifetime, the runner's class instance, and private literals","state":"closed"},
-            {"number":2809,"title":"Keep a dependency's template facts as positions in Cargo's source, never its body text","state":"closed"}
+            {"number":2809,"title":"Keep a dependency's template facts as positions in Cargo's source, never its body text","state":"closed"},
+            {"number":2812,"title":"Lend a private reference field's referent as the receiver of a method call on a generic struct","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8642,8 +8646,9 @@
             {"number":2805,"title":"package::import::resident's type-piece tests fail on `Boxed::new` (E0423)","state":"open"},
             {"number":2810,"title":"Expose private field places over the full shape closure, not only structs native calls take or give","state":"open"},
             {"number":2811,"title":"Read a template row's text back from its file outside tests","state":"open"},
-            {"number":2812,"title":"Lend a private reference field's referent as the receiver of a method call on a generic struct","state":"open"},
-            {"number":2813,"title":"Layout records for pieces and enum tag encodings","state":"open"}
+            {"number":2813,"title":"Layout records for pieces and enum tag encodings","state":"open"},
+            {"number":2814,"title":"A from-source helpers::button whose module a recorded start opened fails Button::new's inference","state":"open"},
+            {"number":2815,"title":"Prepared bindings that still bind nothing on iced","state":"open"}
           ],
           "milestone": "0.6"
         },
