@@ -12,7 +12,7 @@ use rawr_resolve::project::polyglot::{module_items, ModuleItem, Token};
 use rawr_runtime::naming::SELF_TYPE;
 
 /// The name of the receiver parameter that stands for `self`.
-const RECEIVER: &str = "__rawr_self";
+const RECEIVER: &str = "__rawr_receiver";
 
 /// The template functions of the provided methods of `item`, a trait of
 /// `text` whose tokens are `tokens`, that `reached` asks for as the
@@ -219,6 +219,10 @@ pub(super) fn rewritten(
 ) -> String {
     let mut written = String::with_capacity(range.len());
     let mut from = range.start;
+    // `Self` where an expression or a pattern names it, as `Self { .. }`,
+    // `Self(..)` or `Self::new()`, is its type with a turbofish, which
+    // Rust's grammar asks of a path with arguments there: `Bus::<T> { .. }`.
+    let expression_type = turbofished(self_type);
     for (index, (token, at)) in tokens.iter().enumerate() {
         if !range.contains(at) || *at < from {
             continue;
@@ -227,8 +231,13 @@ pub(super) fn rewritten(
             tokens.get(index + 1..index + 3),
             Some([(Token::Punct(b':'), _), (Token::Punct(b':'), _)])
         );
+        let expression = path
+            || tokens.get(index + 1).is_some_and(|(next, next_at)| {
+                range.contains(next_at) && matches!(next, Token::Punct(b'{' | b'('))
+            });
         let replacement = match token {
             Token::Ident("self", _) if !path => RECEIVER,
+            Token::Ident("Self", _) if expression => expression_type.as_str(),
             Token::Ident("Self", _) => self_type,
             _ => continue,
         };
@@ -238,6 +247,18 @@ pub(super) fn rewritten(
     }
     written.push_str(&text[from..range.end]);
     written
+}
+
+/// `ty` as an expression's path names it: its first type arguments after
+/// a turbofish, as `Bus::<T>` of `Bus<T>`, and `ty` itself when it has
+/// none or writes its turbofish already.
+fn turbofished(ty: &str) -> String {
+    match ty.find('<') {
+        Some(open) if !ty[..open].trim_end().ends_with("::") => {
+            format!("{}::{}", ty[..open].trim_end(), &ty[open..])
+        }
+        _ => ty.to_owned(),
+    }
 }
 
 /// The index of the `>` or `)` that closes the `<` or `(` at `open` of
@@ -355,11 +376,11 @@ mod tests {
         assert_eq!(
             templates(text),
             "\npub fn __rawr_provided__Widget__lifted<'b, __RawrSelf: Widget<M, T>, M, T>(\
-             __rawr_self: &'b mut __RawrSelf, node: &'b mut Node) -> Vec<Lifted<'b, M>> where T: Clone \
-             {\nnode.mark(&__rawr_self.label()); let _ = __RawrSelf::size; self::helper(); Vec::new() }\n\
+             __rawr_receiver: &'b mut __RawrSelf, node: &'b mut Node) -> Vec<Lifted<'b, M>> where T: Clone \
+             {\nnode.mark(&__rawr_receiver.label()); let _ = __RawrSelf::size; self::helper(); Vec::new() }\n\
              \npub fn __rawr_provided__Widget__boxed<__RawrSelf: Widget<M, T>, M, T>(\
-             __rawr_self: __RawrSelf) -> Boxed<__RawrSelf> where T: Clone, __RawrSelf: Sized \
-             { Boxed(__rawr_self) }\n"
+             __rawr_receiver: __RawrSelf) -> Boxed<__RawrSelf> where T: Clone, __RawrSelf: Sized \
+             { Boxed(__rawr_receiver) }\n"
         );
     }
 }

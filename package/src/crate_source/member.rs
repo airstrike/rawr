@@ -223,8 +223,8 @@ mod tests {
         let marked = super::Member::of(text, "Marker", "marked").expect("an inherent method");
         assert_eq!(
             marked.function,
-            "pub fn __rawr_member__Marker__marked<T: Clone>(__rawr_self: &Marker, value: T) -> T \
-             where T: Copy { __rawr_self.keep(); Marker::make(value) }"
+            "pub fn __rawr_member__Marker__marked<T: Clone>(__rawr_receiver: &Marker, value: T) -> T \
+             where T: Copy { __rawr_receiver.keep(); Marker::make(value) }"
         );
         assert!(text[marked.bytes].starts_with("pub fn marked"));
         let make = super::Member::of(text, "Marker", "make").expect("an associated function");
@@ -235,8 +235,31 @@ mod tests {
         let capture = super::Member::of(text, "Shell", "capture").expect("a generic owner's");
         assert_eq!(
             capture.function,
-            "pub fn __rawr_member__Shell__capture<'a, U, M: Clone>(__rawr_self: &mut Shell<'a, M>, \
-             value: U) -> &mut Shell<'a, M> where M: Send { __rawr_self.status = 1; __rawr_self }"
+            "pub fn __rawr_member__Shell__capture<'a, U, M: Clone>(__rawr_receiver: &mut Shell<'a, M>, \
+             value: U) -> &mut Shell<'a, M> where M: Send { __rawr_receiver.status = 1; __rawr_receiver }"
+        );
+    }
+
+    /// A generic owner's `Self` that a body's expression names is its type
+    /// with a turbofish, as Rust's grammar asks there, and its type
+    /// elsewhere; a `mut self` receiver is a mutable parameter whose name
+    /// is no closure's capture of `self`, so the body assigns its fields.
+    #[test]
+    fn a_generic_owners_self_in_an_expression_takes_a_turbofish() {
+        let text = "impl<T> Bus<T> {\n\
+                    pub fn new() -> Self { Self { messages: Vec::new() } }\n\
+                    pub fn edge(mut self, edge: char) -> Self { self.edge = edge; let _: Option<Self> = None; self }\n\
+                    }\n";
+        let new = super::Member::of(text, "Bus", "new").expect("an associated function");
+        assert_eq!(
+            new.function,
+            "pub fn __rawr_member__Bus__new<T>() -> Bus<T> { Bus::<T> { messages: Vec::new() } }"
+        );
+        let edge = super::Member::of(text, "Bus", "edge").expect("a method");
+        assert_eq!(
+            edge.function,
+            "pub fn __rawr_member__Bus__edge<T>(mut __rawr_receiver: Bus<T>, edge: char) -> Bus<T> \
+             { __rawr_receiver.edge = edge; let _: Option<Bus<T>> = None; __rawr_receiver }"
         );
     }
 }
