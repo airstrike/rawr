@@ -4004,43 +4004,34 @@ fn a_save_that_first_calls_a_macro_named_as_a_module_takes_effect() {
 }
 
 /// A crate module's generic code runs from the crate's own source, with
-/// no list naming the module: `shade(impl Into<Tint>)` at a
-/// native type and at the program's, `draw` at the
-/// program's `M`, and the generic method `Style::retinted` of a concrete
-/// crate type, the program's own, which runs though the runner's copy
-/// keeps the native one public for other crates' code. Their bodies call the module's private helper, build its
-/// private-field `Style` and bump its private static through the runner's
-/// copy of the crate, which opens them, and the crate's concrete `plain`
-/// bumps the same static natively. The runner holds no instance of the
-/// generic items, and every concrete one of the module, the `[u8; 3]`
-/// conversion the program never names among them. `coats(impl
-/// Into<Paint>)` at a `Tint` runs core's blanket `Into` as the `from` of
-/// `Paint`, which a module apart from `tinted` writes. The output is `cargo
-/// run`'s. A save in the live session that adds a program type through
-/// them and gives `shade` new native inputs, a `Tint` and a `[u8; 3]`,
-/// prints `cargo run`'s output with no new runner build: the session's
-/// runner holds no instance at them, so they run from source (D1120.2).
-/// The runner is prepared with the concrete `untinted` a generic body
-/// names, whose `std::iter::Empty` rawr can't take: its binding binds
-/// nothing, and no program here reaches it (D1120.4).
+/// no list naming the module, but `shade(impl Into<Tint>)` bumps the
+/// module's private static `SHADED`, which native code holds and no other
+/// crate names. A canonical copy of the crate once lent it to the body;
+/// with no copy (D1197.1, D1197.7) the start fails at that use, naming
+/// the static, and runs nothing.
 #[test]
-fn a_crate_modules_generic_code_runs_from_its_source_with_no_instance_built() {
+fn a_crate_modules_generic_code_that_names_its_private_static_fails_at_the_use() {
     let root = lane(Some("tinted_shaded.rs"));
-    let saved = printed_then_saved(&root, "tinted_warm.rs", |root, rawr| {
-        assert_eq!(rawr, cargo_printed(root));
-        let adapters = root.join("target/rawr/runner/rawr-crates/adapters-events/src");
-        let mut bound = String::new();
-        for entry in fs::read_dir(&adapters).unwrap() {
-            bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
-        }
-        for generic in ["shade\"", "draw\"", "Style::retinted"] {
-            let item = format!("item: \"events::tinted::{generic}");
-            assert!(!bound.contains(&item), "{item} is bound:\n{bound}");
-        }
-        assert!(bound.contains("tinted::darken"), "{bound}");
-    });
-    assert_eq!(saved, cargo_printed(&root));
-    assert!(saved.contains("warm 1 #1e0fa2 @9\nshaded 9"), "{saved}");
+    let run = crate::support::rawr_import()
+        .arg("run")
+        .arg(&*root)
+        .env("RAWR_HOME", crate::support::runtime_home())
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("RUSTFLAGS")
+        .env_remove("RAWR_VERBOSE")
+        .env_remove("EVENTS_COUNT")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        !run.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("`SHADED`") && stderr.contains("tinted.rs"),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
 }
 
 /// A save to a running program that first calls a crate's generic helper
