@@ -910,6 +910,37 @@ impl super::Compiler<'_> {
                 return Err(grew);
             }
         }
+        // A prepared binding whose use no crate item at its path accepts,
+        // as a literal of a type the classification left out, binds
+        // nothing: it is refused, and the next check writes it no more
+        // (D1120.4).
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(bindings) = &crate_bindings {
+            let mut refused = std::collections::BTreeMap::<_, Vec<&str>>::new();
+            for used in symbolic.uses.iter().filter(|used| {
+                used.application.is_none()
+                    && !paths.outcomes(used.path.as_str()).any(|outcome| {
+                        contract
+                            .accept(&outcome.identity().to_identity(), &used.selector)
+                            .is_some()
+                    })
+            }) {
+                if let Some((module, item)) = bound_use(bindings, &sources, used.source, used.span)
+                {
+                    refused.entry(module).or_default().push(item);
+                }
+            }
+            let count = refused
+                .iter()
+                .filter(|(module, items)| {
+                    super::crate_source::prepared::refuse(&bindings.file, module, items)
+                })
+                .map(|(_, items)| items.len())
+                .sum::<usize>();
+            if count > 0 {
+                return Err(super::Error::import(Error::PreparedRefused { count }));
+            }
+        }
         // The crate generic uses the last runner doesn't hold (D1120.2).
         #[cfg(not(target_arch = "wasm32"))]
         let mut unheld = Vec::new();
@@ -2103,13 +2134,26 @@ fn dropped_item<'b, 't>(
     sources: &'t [diagnostic::Source],
     dropped: &rawr_lower::Dropped,
 ) -> Option<(&'b [ImmutableString], &'t str)> {
-    let source = dropped.source.index();
+    bound_use(bindings, sources, dropped.source, dropped.span)
+}
+
+/// The prepared module whose binding holds `span` of the source `source`,
+/// with the item that binding binds. `None` when no prepared module's
+/// binding holds it.
+#[cfg(not(target_arch = "wasm32"))]
+fn bound_use<'b, 't>(
+    bindings: &'b super::crate_source::Bindings,
+    sources: &'t [diagnostic::Source],
+    source: rawr_runtime::program::source::Id,
+    span: rawr_runtime::Span,
+) -> Option<(&'b [ImmutableString], &'t str)> {
+    let source = source.index();
     let (_, module) = bindings
         .modules
         .iter()
         .find(|(index, _)| *index == source)?;
     let text = sources.get(source)?.text();
-    let start = dropped.span.start();
+    let start = span.start();
     let at = rawr_runtime::diagnostic::offset(
         text,
         start.line().unwrap_or(1),
