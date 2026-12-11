@@ -180,11 +180,34 @@ pub(crate) struct Touch {
 
 /// Each touch row of a crate's cell of calls, `text`: `+`, the caller,
 /// the kind, the type's definition and place, its arguments and the
-/// member, apart by tabs.
+/// member, apart by tabs. A call of a concrete tuple struct's
+/// constructor is a touch of its literal.
 pub(crate) fn touches(text: &str) -> BTreeSet<Touch> {
     let mut touched = BTreeSet::new();
     for line in text.lines() {
         let fields = line.split('\t').collect::<Vec<_>>();
+        // A concrete tuple struct's literal is only a call of its
+        // constructor in rustc's record, as iced_core's
+        // `Tag(TypeId::of::<T>())`: a touch of the struct's literal. A
+        // generic one's has a touch of its own.
+        if let [caller, callee, "", ..] = fields[..]
+            && let Some((ty, _)) = callee
+                .split_once('@')
+                .map_or(callee, |(path, _)| path)
+                .split_once("::{constructor#")
+        {
+            touched.insert(Touch {
+                caller: caller
+                    .split_once('@')
+                    .map_or(caller, |(path, _)| path)
+                    .to_owned(),
+                kind: "construct".to_owned(),
+                ty: ty.to_owned(),
+                arguments: Vec::new(),
+                member: String::new(),
+            });
+            continue;
+        }
         let [marker, caller, kind, ty, arguments, member] = fields[..] else {
             continue;
         };

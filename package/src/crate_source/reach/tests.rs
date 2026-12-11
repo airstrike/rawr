@@ -1107,12 +1107,14 @@ fn a_cell_of_calls_reads_no_touch_as_a_call() {
 
 /// A crate's cell of calls reads each touch of a type's structure its
 /// generic bodies make (D1157.1), by its caller, kind, type, arguments and
-/// member.
+/// member, and a call of a concrete tuple struct's constructor as a touch
+/// of its literal, as iced_core's `Tag(TypeId::of::<T>())`.
 #[test]
 fn a_cell_of_calls_reads_its_touches() {
     let text = "+\tshapes::grow@src/lib.rs:5:1\tfield\tshapes::Tree@src/lib.rs:1:1\t\tchildren\n\
                 +\tshapes::grow@src/lib.rs:5:1\tconstruct\tshapes::Pair@src/lib.rs:4:1\tu8, crate::Tree\t\n\
-                shapes::grow@src/lib.rs:5:1\tshapes::Pair::{constructor#0}@src/lib.rs:4:1\tu8\t\t\n";
+                shapes::grow@src/lib.rs:5:1\tshapes::Pair::{constructor#0}@src/lib.rs:4:1\tu8\t\t\n\
+                shapes::of@src/lib.rs:9:1\tshapes::Tag::{constructor#0}@src/lib.rs:8:1\t\t\t\n";
     assert_eq!(
         super::fixed::touches(text).into_iter().collect::<Vec<_>>(),
         [
@@ -1129,6 +1131,13 @@ fn a_cell_of_calls_reads_its_touches() {
                 ty: "shapes::Tree".into(),
                 arguments: Vec::new(),
                 member: "children".into(),
+            },
+            super::fixed::Touch {
+                caller: "shapes::of".into(),
+                kind: "construct".into(),
+                ty: "shapes::Tag".into(),
+                arguments: Vec::new(),
+                member: String::new(),
             },
         ]
     );

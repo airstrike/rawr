@@ -857,7 +857,7 @@ pub(crate) fn functions_left_out(
                 })
                 .unwrap_or_default();
             if !item.generic && wanted(name) {
-                bound.structure(&tokens, item, &unnamed, &[], None, &refused);
+                bound.structure(&tokens, item, (name, &unnamed), &[], None, &refused);
             }
             for set in instances
                 .get(&format!("{TOUCH}{name}"))
@@ -870,7 +870,25 @@ pub(crate) fn functions_left_out(
                 else {
                     continue;
                 };
-                bound.structure(&tokens, item, &unnamed, arguments, Some(member), &refused);
+                // The path the build binds the type at, where the set
+                // names one (`prepared::bound_at`).
+                let path = arguments
+                    .iter()
+                    .find(|(key, _)| key == BOUND)
+                    .map_or(name, |(_, path)| path.as_str());
+                let arguments = arguments
+                    .iter()
+                    .filter(|(key, _)| key != BOUND)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                bound.structure(
+                    &tokens,
+                    item,
+                    (path, &unnamed),
+                    &arguments,
+                    Some(member),
+                    &refused,
+                );
             }
         }
         // A generic seed type's derives at each instance the
@@ -1934,7 +1952,7 @@ impl Bound<'_> {
     /// lifetime parameter is any lifetime.
     fn places(
         &mut self,
-        name: &str,
+        (name, path): (&str, &str),
         shape: &Shape,
         field: &Field,
         arguments: &[(String, String)],
@@ -1958,7 +1976,7 @@ impl Bound<'_> {
         let arguments = lifetimes
             .chain(arguments.iter().cloned())
             .collect::<Vec<_>>();
-        let Some(ty) = instance_of(name, &shape.parameters, &arguments) else {
+        let Some(ty) = instance_of(path, &shape.parameters, &arguments) else {
             return;
         };
         for borrow in ["&", "&mut "] {
@@ -1993,12 +2011,13 @@ impl Bound<'_> {
     /// lenders too. With `only`, the one member it names, or a struct's
     /// literal when that is empty. A member in `refused` is bound no more,
     /// nor one whose type `unnamed` finds a name in, nor anything of a
-    /// type with a lifetime or a `#[non_exhaustive]` one.
+    /// type with a lifetime or a `#[non_exhaustive]` one. The type is
+    /// written at `path`, where the build binds it.
     fn structure(
         &mut self,
         tokens: &[(Token<'_>, usize)],
         item: &ModuleItem<'_>,
-        unnamed: &dyn Fn(&str) -> bool,
+        (path, unnamed): (&str, &dyn Fn(&str) -> bool),
         arguments: &[(String, String)],
         only: Option<&str>,
         refused: &[&str],
@@ -2009,22 +2028,31 @@ impl Bound<'_> {
         let Some(shape) = Shape::of(self.text, tokens, item) else {
             return;
         };
-        // A touched private field binds its place: no other crate names
-        // it, and the runner reaches it at the offset rustc recorded
-        // (D1197.3).
+        // A touched field binds its place, public or private, as one path
+        // (D1193.1): its borrows and its store. The runner reaches a
+        // private one at the offset rustc recorded (D1197.3).
         if let (Form::Struct(fields), Some(only)) = (&shape.form, only)
-            && let Some(field) = fields
-                .iter()
-                .find(|field| !field.public && field.name == only)
+            && let Some(field) = fields.iter().find(|field| {
+                field.name == only
+                    && (!field.public
+                        || item.generic && !arguments.iter().any(|(_, ty)| ty == CLASS))
+            })
         {
             if !refused.contains(&only) {
-                self.places(name, &shape, field, arguments, unnamed);
+                self.places((name, path), &shape, field, arguments, unnamed);
             }
             return;
         }
         // A concrete struct's touched public member binds with its every
-        // public member, where the module binds the struct.
-        if only.is_some() && !item.generic {
+        // public member, where the module binds the struct. A literal a
+        // body of its crate writes binds here when the struct has a
+        // private field or is a tuple struct, as iced_core's `Tag(TypeId)`,
+        // which `literal` leaves out (D1197.2–3).
+        let tuple_or_private = matches!(
+            &shape.form,
+            Form::Struct(fields) if fields.iter().any(|field| !field.public || field.name == "0")
+        );
+        if only.is_some() && !item.generic && !(only == Some("") && tuple_or_private) {
             return;
         }
         // A public member's row at the class is no binding yet.
@@ -2042,7 +2070,7 @@ impl Bound<'_> {
         let instance = |written: &str| substituted(written, arguments);
         // The type at its instance, and its path as an expression writes
         // it (`turbofished`).
-        let Some(ty) = instance_of(name, &shape.parameters, arguments) else {
+        let Some(ty) = instance_of(path, &shape.parameters, arguments) else {
             return;
         };
         let path = turbofished(&ty);
@@ -2058,28 +2086,37 @@ impl Bound<'_> {
         };
         match shape.form {
             Form::Struct(fields) => {
-                // A generic struct's literal, at its instance, when every
-                // field is public: a concrete one's is `literal`'s.
+                // A struct's literal a body of its crate writes, at its
+                // instance, private fields and all, which its crate may
+                // write (D1197.2): a concrete one's with every field public
+                // and named is `literal`'s.
                 if only == Some("") {
-                    if fields.iter().all(|field| field.public && usable(&field.ty)) {
+                    if fields.iter().all(|field| usable(&field.ty)) {
                         let parameters = fields
                             .iter()
                             .enumerate()
                             .map(|(at, field)| format!("__a{at}: {}", instance(&field.ty)))
                             .collect::<Vec<_>>();
-                        let values = fields
-                            .iter()
-                            .enumerate()
-                            .map(|(at, field)| format!("{}: __a{at}", field.name))
-                            .collect::<Vec<_>>();
+                        let value = if fields.first().is_some_and(|field| field.name == "0") {
+                            let values = (0..fields.len())
+                                .map(|at| format!("__a{at}"))
+                                .collect::<Vec<_>>();
+                            format!("{path}({})", values.join(", "))
+                        } else {
+                            let values = fields
+                                .iter()
+                                .enumerate()
+                                .map(|(at, field)| format!("{}: __a{at}", field.name))
+                                .collect::<Vec<_>>();
+                            format!("{path} {{ {} }}", values.join(", "))
+                        };
                         self.key = format!("{name}.");
                         let binding = self.structural_name();
                         let opening = self.opening();
                         let _ = writeln!(
                             self.written,
-                            "{opening}fn {binding}({}) -> {ty} {{\n    {path} {{ {} }}\n}}",
+                            "{opening}fn {binding}({}) -> {ty} {{\n    {value}\n}}",
                             parameters.join(", "),
-                            values.join(", "),
                         );
                     }
                     return;
@@ -2793,10 +2830,16 @@ impl Field {
             let public = written
                 .strip_prefix("pub")
                 .filter(|rest| rest.starts_with(char::is_whitespace));
-            match public {
-                Some(rest) => ("pub", rest.trim()),
-                None if written.starts_with("pub(") => ("pub(..)", ""),
-                None => ("", written.trim()),
+            // A restricted field, as `pub(crate) u32`, is private to other
+            // crates and its type follows its visibility's parentheses.
+            let restricted = written
+                .strip_prefix("pub(")
+                .and_then(|rest| rest.split_once(')'))
+                .map(|(_, ty)| ty.trim());
+            match (public, restricted) {
+                (Some(rest), _) => ("pub", rest.trim()),
+                (None, Some(ty)) => ("pub(..)", ty),
+                (None, None) => ("", written.trim()),
             }
         };
         let name = if record {
@@ -3263,8 +3306,32 @@ mod tests {
                         .collect(),
                 );
         }
-        let bound = super::functions(text, &[], &|_| false, &instances);
+        // A type of a private module is named by the path its set binds
+        // it at, as iced_core's `size::Size` by its crate root's
+        // re-export, its public field as its private one.
+        let text = format!("{text}pub struct Size<T> {{ pub width: T }}\npub struct Tag(u64);\n");
+        // A literal its crate writes of a struct with a private field.
+        instances
+            .entry(format!("{}Tag", super::TOUCH))
+            .or_default()
+            .insert(vec![(super::MEMBER.to_owned(), String::new())]);
+        instances
+            .entry(format!("{}Size", super::TOUCH))
+            .or_default()
+            .insert(
+                [
+                    (super::MEMBER, "width"),
+                    ("T", "f32"),
+                    (super::BOUND, "__rawr_source_core::Size"),
+                ]
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .to_vec(),
+            );
+        let bound = super::functions(&text, &[], &|_| false, &instances);
         for expected in [
+            "(__a0: &__rawr_source_core::Size<f32>) {\n    let _field = &__a0.width;\n}",
+            "(__a0: u64) -> Tag {\n    Tag(__a0)\n}",
+            "(__a0: &mut __rawr_source_core::Size<f32>, __a1: f32) {\n    __a0.width = __a1;\n}",
             "(__a0: &MinHeap<(u64, usize)>) {\n    let _field = &__a0.data;\n}",
             "(__a0: &mut MinHeap<(u64, usize)>) {\n    let _field = &mut __a0.data;\n}",
             "(__a0: &mut MinHeap<(u64, usize)>, __a1: Vec<(u64, usize)>) {\n    __a0.data = __a1;\n}",

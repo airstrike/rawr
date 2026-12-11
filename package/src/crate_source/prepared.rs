@@ -168,8 +168,12 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// Format 67 binds a touched private field's read, borrows and store as
 /// one place again, which the runner reaches at the offset rustc recorded
 /// (D1197.3), and 68 a concrete struct's too. Format 69 binds it at the
-/// class too, whose layout the runner's root records (#2808).
-const FORMAT: u32 = 69;
+/// class too, whose layout the runner's root records (#2808). Format 70
+/// names a touched type by the path the build binds it at, and binds a
+/// touched public field of a generic struct as one place too (#2789).
+/// Format 71 binds a literal a crate body writes of a concrete struct
+/// with a private field, as iced_core's `Tag(TypeId)` (#2764).
+const FORMAT: u32 = 71;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -538,8 +542,9 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
             .or_default()
             .insert(touched.name.clone());
         // A concrete type's public members bind with its module; a field
-        // touch of one still binds a private field's place (D1197.3).
-        if touched.arguments.is_empty() && touched.kind != "field" {
+        // touch of one still binds a private field's place, and a literal
+        // of one with a private field binds its literal (D1197.3).
+        if touched.arguments.is_empty() && !matches!(touched.kind.as_str(), "field" | "construct") {
             continue;
         }
         let Some(arguments) = touched
@@ -556,6 +561,23 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
             "field" | "variant" | "match" => touched.member,
             _ => String::new(),
         };
+        // The type by the path the build binds it at, as a derive's set
+        // names it: a type of a private module, as iced_core's
+        // `size::Size`, is named by its crate root's re-export, since the
+        // module's text has no glob of a module no path reaches.
+        let canonical = super::index::scope::Canonical {
+            package: graph.package(touched.package).id.clone(),
+            module: touched.module.clone(),
+            name: touched.name.clone(),
+        };
+        let bound = bound_at(
+            &crates,
+            &roots,
+            &direct,
+            &canonical,
+            super::index::package::Namespace::Type,
+        )
+        .map(|bound| (super::bound::BOUND.to_owned(), bound));
         prepared
             .instances
             .entry(key)
@@ -565,6 +587,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
             .insert(
                 std::iter::once((super::bound::MEMBER.to_owned(), member))
                     .chain(arguments)
+                    .chain(bound)
                     .collect(),
             );
     }
