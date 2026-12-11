@@ -211,10 +211,9 @@ pub fn warm_ahead(directory: &Path) {
 }
 
 /// Compile the shared runtime the project in `directory` links, as its
-/// first `rawr run` would: rawr's crate as a runner names it, on the
-/// compiler and with the environment the project's `cargo build` uses. In a
-/// directory outside any project, that is the compiler rustup picks there.
-/// `Ok(true)` when this call compiled it, `Ok(false)` when it was built.
+/// first `rawr run` would: rawr's crate as a runner names it, with the
+/// environment the project's `cargo build` uses, on the compiler its runner
+/// builds on ([`Toolchain::for_context`]). `Ok(true)` when this call compiled it, `Ok(false)` when it was built.
 pub fn warm(directory: &Path) -> Result<bool, node::Error> {
     let limits = crate::cargo::Limits::standard();
     let provenance = crate::cargo::config::Provenance::discover(
@@ -226,14 +225,23 @@ pub fn warm(directory: &Path) -> Result<bool, node::Error> {
         crate::process::parallelism::Proof::discover()?,
         &limits,
     )?;
-    let toolchain = Compilers::default().query(
-        directory,
-        provenance.environment(),
-        provenance
-            .compiler(directory)
-            .configured()
-            .map(Path::to_path_buf),
-    )?;
+    // A host runner stands on a floor, which builds on rawr's nightly.
+    let toolchain = if crate::runner::floor::applies(crate::cargo::toolchain::HOST) {
+        Compilers::default().query(
+            directory,
+            &on_rawrs_nightly(provenance.environment())?,
+            None,
+        )?
+    } else {
+        Compilers::default().query(
+            directory,
+            provenance.environment(),
+            provenance
+                .compiler(directory)
+                .configured()
+                .map(Path::to_path_buf),
+        )?
+    };
     let manifest = crate::cargo::internal_manifest()?;
     let document = manifest
         .parse::<DocumentMut>()
@@ -748,7 +756,8 @@ impl Series {
     }
 }
 
-/// The project's compiler, as its `cargo build` finds it.
+/// The compiler a project's runner builds on: rawr's nightly on a floor,
+/// else the project's own, as its `cargo build` finds it.
 #[derive(Clone)]
 pub(crate) struct Toolchain {
     /// `rustc -vV`: its release, commit, host target and LLVM.
@@ -766,13 +775,33 @@ impl Toolchain {
     }
 }
 
-/// The compiler the project's `cargo build` selects in `context`. `None`
-/// when the project's compiler was not recorded.
-pub(crate) fn project_toolchain(
+/// The compiler `context`'s runner builds on ([`Toolchain::for_context`]).
+/// `None` when the project's compiler was not recorded.
+pub(crate) fn runner_toolchain(
     compilers: &mut Compilers,
     context: &crate::context::Context,
 ) -> Result<Option<Toolchain>, node::Error> {
     Toolchain::for_context(compilers, context)
+}
+
+/// The variables that name the compiler a Cargo build and rustup's proxies
+/// run, which a runner on a floor sets to rawr's nightly.
+pub(crate) const COMPILER_VARIABLES: [&str; 3] = ["RUSTUP_TOOLCHAIN", "RUSTC", "CARGO_BUILD_RUSTC"];
+
+/// `environment` with rustup's proxies on rawr's nightly, the toolchain
+/// this process imports with and its driver runs as, and no compiler of
+/// the project's own: what a runner on a floor builds with (D1197.6,
+/// amending D608 for the floor). The program's own check and its editor
+/// stay on the project's toolchain.
+pub(crate) fn on_rawrs_nightly(
+    environment: &crate::cargo::config::Environment,
+) -> Result<crate::cargo::config::Environment, node::Error> {
+    let [toolchain, rustc, configured] = COMPILER_VARIABLES;
+    Ok(environment
+        .clone()
+        .removing(rustc)?
+        .removing(configured)?
+        .setting(toolchain, crate::cargo::toolchain::active().name())?)
 }
 
 /// The compiler the project's own Cargo build selects, including rustup's
@@ -849,20 +878,30 @@ impl Toolchain {
         self.sysroot.join("lib/rustlib").join(target).join("lib")
     }
 
+    /// The compiler `context`'s runner builds on: rawr's nightly for a
+    /// runner on a floor (D1197.6), whatever the project names, so the
+    /// layouts rawr's driver records are the running build's; else the
+    /// project's own.
     fn for_context(
         compilers: &mut Compilers,
         context: &crate::context::Context,
     ) -> Result<Option<Self>, node::Error> {
-        context
-            .compiler()
-            .map(|compiler| {
-                compilers.query(
-                    context.project(),
-                    context.environment(),
-                    compiler.configured().map(Path::to_path_buf),
-                )
-            })
-            .transpose()
+        let Some(compiler) = context.compiler() else {
+            return Ok(None);
+        };
+        if crate::runner::floor::applies(context.target()) {
+            let environment = on_rawrs_nightly(context.environment())?;
+            return compilers
+                .query(context.project(), &environment, None)
+                .map(Some);
+        }
+        compilers
+            .query(
+                context.project(),
+                context.environment(),
+                compiler.configured().map(Path::to_path_buf),
+            )
+            .map(Some)
     }
 
     fn ask(
@@ -1273,8 +1312,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
             .join(format!("rawr-runtime-{name}-{}", std::process::id()))
     }
 
+    /// A runner on a floor builds on rawr's nightly, by its exact rustc,
+    /// whatever the project names and wherever the build runs (D1197.6).
     #[test]
-    fn default_compiler_keeps_the_project_toolchain_after_changing_directory() {
+    fn a_runner_on_a_floor_builds_on_rawrs_nightly_whatever_the_project_names() {
         use std::process::Command;
 
         use crate::cargo::config;
@@ -1297,10 +1338,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         .unwrap();
         fs::write(
             runtime.join("rust-toolchain.toml"),
-            format!(
-                "[toolchain]\nchannel='{}'\n",
-                crate::cargo::toolchain::CHANNEL
-            ),
+            "[toolchain]\nchannel='stable'\n",
         )
         .unwrap();
         let captured = config::Environment::capture().unwrap();
@@ -1345,9 +1383,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
             .unwrap()
             .unwrap();
         assert!(toolchain.rustc.is_absolute(), "{:?}", toolchain.rustc);
-        assert_eq!(
+        assert!(
+            toolchain
+                .version
+                .contains(crate::cargo::toolchain::active().rustc_commit()),
+            "{}",
+            toolchain.version
+        );
+        assert_ne!(
             toolchain.version,
-            super::compiler_identity(&mut compilers, &project, &provenance).unwrap()
+            super::compiler_identity(&mut compilers, &project, &provenance).unwrap(),
+            "the project's own build stays on its stable"
         );
         let run = |program: &std::path::Path| {
             let output = Command::new(program)
@@ -1368,7 +1414,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         assert_ne!(
             run(std::path::Path::new("rustc")),
             toolchain.version,
-            "the proxy follows the runtime directory's different toolchain"
+            "the proxy follows the directory's stable, and the runner's rustc stays nightly"
         );
         fs::remove_dir_all(root).unwrap();
     }

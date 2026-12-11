@@ -16,7 +16,7 @@ const MAGIC: &[u8; 8] = b"RAWRRUN3";
 const BUNDLE_MAGIC: &[u8; 8] = b"RAWRBNDL";
 const SCHEMA: u32 = 3;
 const BUNDLE_SCHEMA: u32 = 2;
-const COMMAND_SCHEMA: u32 = 8;
+const COMMAND_SCHEMA: u32 = 9;
 /// The generated runner's package.
 const RUNNER: &str = "rawr-generated-runner";
 
@@ -282,7 +282,7 @@ impl Setup {
             .entries()
             .map(|(key, value)| (OsString::from(key), OsString::from(value)))
             .collect::<Vec<_>>();
-        let toolchain = crate::runner::runtime::project_toolchain(lane.compilers(), context)?;
+        let toolchain = crate::runner::runtime::runner_toolchain(lane.compilers(), context)?;
         // The runner links its resident crates from one floor (D1149).
         let floor = toolchain
             .as_ref()

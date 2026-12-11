@@ -61,7 +61,7 @@ pub(super) struct Floor {
 /// without rpaths, and one delivered out of its bundle, as `?play`'s image
 /// and `run --web` take theirs (`universe::delivery::deliver`), link their crates
 /// statically, as the floor is an rlib too.
-pub(super) fn applies(target: &str) -> bool {
+pub(crate) fn applies(target: &str) -> bool {
     cfg!(unix) && target == crate::cargo::toolchain::HOST && !crate::universe::delivery::delivers()
 }
 
@@ -100,7 +100,8 @@ impl Floor {
     /// Cargo would pass `project`'s units for `target` anyway (D1155.1):
     /// its environment's own, else its config's `target.<triple>`, else
     /// its `build.rustflags`, which a `target` table overrides. They go in
-    /// `CARGO_ENCODED_RUSTFLAGS`, which Cargo reads before any config.
+    /// `CARGO_ENCODED_RUSTFLAGS`, which Cargo reads before any config. The
+    /// build runs the floor's compiler, rawr's nightly.
     pub(super) fn configure(
         &self,
         project: &Path,
@@ -125,6 +126,19 @@ impl Floor {
             OsString::from(ENCODED_RUSTFLAGS),
             OsString::from(flags.join("\u{1f}")),
         ));
+        // The floor builds on rawr's nightly, the compiler its records are
+        // of, through Cargo's own variable over any the project's config
+        // names (D1197.6).
+        let [toolchain, rustc, configured] = crate::runner::runtime::COMPILER_VARIABLES;
+        environment.retain(|(key, _)| {
+            !key.to_str()
+                .is_some_and(|key| [toolchain, rustc, configured].contains(&key))
+        });
+        environment.push((
+            OsString::from(toolchain),
+            OsString::from(crate::cargo::toolchain::active().name()),
+        ));
+        environment.push((OsString::from(rustc), self.rustc.clone().into_os_string()));
     }
 
     /// Copy the floor that the build whose JSON is `messages` linked into
@@ -506,6 +520,38 @@ mod tests {
             encoded(&environment),
             ["--cfg\u{1f}targeted\u{1f}-C\u{1f}prefer-dynamic"]
         );
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// The floor's build runs the floor's compiler, rawr's nightly, over
+    /// any compiler the project's environment names (D1197.6).
+    #[test]
+    fn the_floor_builds_on_rawrs_nightly_over_the_projects_compiler() {
+        let project =
+            std::env::temp_dir().join(format!("rawr-floor-nightly-{}", std::process::id()));
+        let home = project.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let mut environment = [
+            ("RUSTUP_TOOLCHAIN", "stable"),
+            ("RUSTC", "/project/rustc"),
+            ("CARGO_BUILD_RUSTC", "/project/rustc"),
+        ]
+        .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+        .to_vec();
+        floor().configure(&project, &home, "aarch64-apple-darwin", &mut environment);
+        let value = |name: &str| {
+            environment
+                .iter()
+                .filter(|(key, _)| key == name)
+                .map(|(_, value)| value.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            value("RUSTUP_TOOLCHAIN"),
+            [crate::cargo::toolchain::active().name()]
+        );
+        assert_eq!(value("RUSTC"), ["/absent/rustc"]);
+        assert!(value("CARGO_BUILD_RUSTC").is_empty());
         let _ = std::fs::remove_dir_all(&project);
     }
 
