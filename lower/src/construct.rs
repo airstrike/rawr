@@ -1818,6 +1818,7 @@ impl<'a> Parser<'a> {
             fields,
             constructible,
             unsupported,
+            places,
             ..
         } = definition.shape()
         else {
@@ -1836,13 +1837,19 @@ impl<'a> Parser<'a> {
                 construction: name_span,
             });
         }
-        if !constructible {
-            // A body run from source builds a native struct with private
-            // fields only in native storage at rustc's recorded layout,
-            // which rawr doesn't read yet (D1197.3, D1197.7).
+        // A body run from its crate's source writes a literal of a struct
+        // its crate keeps a field of private, as iced_core's `Tag(TypeId)`:
+        // the runner builds it in native storage at rustc's recorded
+        // layout, through the literal of every field (D1197.3).
+        let private = if *constructible || !self.models.crate_source() {
+            None
+        } else {
+            private_constructor(*form, fields, places)
+        };
+        if !constructible && private.is_none() {
             let reason = if self.models.crate_source() {
-                "its private fields are native code's, which rawr reaches only through \
-                 rustc's layout of the struct, which it doesn't read yet (D1197.3)"
+                "its private fields are native code's, and rawr holds no value of the type of \
+                 one, which it needs to build the struct at rustc's layout of it (D1197.3)"
             } else {
                 "this struct has private fields"
             };
@@ -2069,15 +2076,14 @@ impl<'a> Parser<'a> {
             .map(ParsedExpr::rendered_source)
             .collect::<Vec<_>>();
         let construction = span(name_span.start(), end);
-        let selector =
-            definition
-                .imported_constructor()
-                .ok_or_else(|| Error::InvalidHostOperation {
-                    item: path.clone(),
-                    reason: "constructing it with a struct literal is not supported in Rawr yet"
-                        .into(),
-                    operation: construction,
-                })?;
+        let selector = private
+            .as_ref()
+            .or_else(|| definition.imported_constructor())
+            .ok_or_else(|| Error::InvalidHostOperation {
+                item: path.clone(),
+                reason: "constructing it with a struct literal is not supported in Rawr yet".into(),
+                operation: construction,
+            })?;
         let output = Ty::Host {
             proof: HostTyProof::new(definition.clone(), Some(definition.clone()), owner),
             arguments: instance.clone(),
@@ -2144,4 +2150,35 @@ fn unknown_literal_field<'a>(
         pattern: false,
         hint: rawr_resolve::FieldHint::new(field, available, false),
     }
+}
+
+/// The selector of the literal of a struct with `fields`, in `form`, whose
+/// crate keeps one private, which only its crate's body writes and the
+/// runner builds at rustc's recorded layout (D1197.3): every field, in
+/// declaration order. `None` when a field's type is one rawr holds no
+/// value of (`withheld`), or a field has no selector.
+#[cfg(feature = "rust-import")]
+fn private_constructor(
+    form: rawr_runtime::host::type_def::Form,
+    fields: &[rawr_runtime::host::type_def::Field],
+    places: &rawr_runtime::host::type_def::Places,
+) -> Option<rawr_identity::Selector> {
+    if !places.withheld.is_empty() {
+        return None;
+    }
+    let named = fields
+        .iter()
+        .map(|field| match field.imported_identity()? {
+            rawr_identity::Selector::StructField(named) => Some(named.clone()),
+            _ => None,
+        })
+        .collect::<Option<Box<[_]>>>()?;
+    let form = match form {
+        rawr_runtime::host::type_def::Form::Unit => rawr_identity::Form::Unit,
+        rawr_runtime::host::type_def::Form::Tuple => rawr_identity::Form::Tuple {
+            arity: u32::try_from(named.len()).ok()?,
+        },
+        rawr_runtime::host::type_def::Form::Record => rawr_identity::Form::Named { fields: named },
+    };
+    Some(rawr_identity::Selector::StructConstructor(form))
 }

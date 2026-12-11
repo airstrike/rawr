@@ -54,6 +54,12 @@ pub enum Operation {
         /// than its defaults, as iced's `Size<Length>`.
         #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
         instance: Box<[convert::Type]>,
+        /// The literal names a field its crate keeps private: only its
+        /// crate's body writes it, and the runner builds it in native
+        /// storage at rustc's recorded layout (D1197.3), as iced_core's
+        /// `Tag(TypeId)`. `fields` holds every field.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        private: bool,
     },
     StructField {
         parameters: Box<[signature::Parameter]>,
@@ -656,6 +662,24 @@ fn operation_bytes(
                 })
             })
         }
+        (
+            representability::Representability::Struct(plan),
+            constructor @ rawr_identity::Selector::StructConstructor(_),
+        ) if plan.private_constructor(constructor).is_some() => {
+            let fields = plan.private_constructor(constructor).unwrap_or_default();
+            let bytes = parameter_slice_bytes(plan.parameters())
+                .and_then(|bytes| bytes.checked_add(field_slice_bytes(&fields)?))
+                .and_then(|bytes| bytes.checked_add(type_slice_bytes(selected.types())?));
+            bytes.and_then(|bytes| {
+                fields.iter().try_fold(bytes, |bytes, field| {
+                    bytes.checked_add(substitution_bytes(
+                        field.ty(),
+                        plan.parameters(),
+                        selected.types(),
+                    )?)
+                })
+            })
+        }
         (representability::Representability::Struct(plan), selector) => {
             let field = plan.field(selector).ok_or(Error::AdapterPlan {
                 reason: "struct selector is absent from its exact plan",
@@ -772,6 +796,22 @@ fn clone_operation(
                 form: plan.form(),
                 fields: defaulted_fields(clone_fields(plan.fields())?, &at),
                 instance,
+                private: false,
+            })
+        }
+        (
+            representability::Representability::Struct(plan),
+            constructor @ rawr_identity::Selector::StructConstructor(_),
+        ) if plan.private_constructor(constructor).is_some() => {
+            let fields = plan.private_constructor(constructor).unwrap_or_default();
+            let instance = clone_types(selected.types())?;
+            let at = parameters_at(plan.parameters(), &instance);
+            Ok(Operation::StructConstructor {
+                parameters: clone_parameters(plan.parameters())?,
+                form: plan.form(),
+                fields: defaulted_fields(clone_fields(&fields)?, &at),
+                instance,
+                private: true,
             })
         }
         (representability::Representability::Struct(plan), selector) => {

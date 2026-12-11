@@ -45,6 +45,7 @@ impl Representability {
                 matches!(selector, Selector::Declaration)
                     || plan.constructor() == Some(selector)
                     || plan.field(selector).is_some()
+                    || plan.private_constructor(selector).is_some()
             }
             Self::Enum(plan) => {
                 matches!(selector, Selector::Declaration)

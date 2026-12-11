@@ -335,6 +335,23 @@ pub unsafe fn bind_running<P: Family, F: Family>(owner: &str, field: &str) -> Re
     }
 }
 
+/// A literal of the instance `owner` in the running floor's records, with
+/// no field written ([`Literal::new`]): what an adapter of a literal only
+/// its crate writes, as iced_core's `Tag(TypeId)`, builds it in (D1197.3).
+///
+/// # Errors
+///
+/// As [`Literal::new`], and when the process has no records or they were
+/// refused.
+pub fn running_literal(owner: &str) -> Result<Literal<'static>, Error> {
+    let owner = Key::new(owner);
+    match Layouts::running() {
+        Ok(Some(layouts)) => Literal::new(layouts, &owner),
+        Ok(None) => Err(Error::Unrecorded(owner)),
+        Err(refused) => Err(Error::Refused(refused.to_string().into())),
+    }
+}
+
 /// Cross-check the record of `owner` in the running floor's records
 /// against `offset`, the `offset_of!` of its field `field` in this build
 /// ([`Layouts::check`]). A runner's root calls it, through its floor's

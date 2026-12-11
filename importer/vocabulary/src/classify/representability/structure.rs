@@ -439,6 +439,37 @@ impl Plan {
             .and_then(Declared::placed)
     }
 
+    /// Each field of the struct's literal `selector` names, in declaration
+    /// order, where its crate keeps a field private: a literal only its
+    /// crate's body writes, which the runner builds in native storage at
+    /// rustc's recorded layout, as iced_core's `Tag(TypeId)` (D1197.3). `None`
+    /// for the public constructor, another form, or a field whose type rawr
+    /// holds no value of.
+    #[must_use]
+    pub fn private_constructor(&self, selector: &rawr_identity::Selector) -> Option<Box<[Field]>> {
+        let rawr_identity::Selector::StructConstructor(form) = selector else {
+            return None;
+        };
+        if self.constructor.as_ref() == Some(selector) || self.shape.iter().all(Declared::public) {
+            return None;
+        }
+        let fields = self
+            .shape
+            .iter()
+            .map(Declared::placed)
+            .collect::<Option<Box<[_]>>>()?;
+        let declared = crate::surface::identity::form(
+            self.form,
+            self.shape
+                .iter()
+                .map(|declared| rawr_identity::Field::new(declared.index, declared.name.clone()))
+                .collect::<Vec<_>>()
+                .into_iter(),
+        )
+        .ok()?;
+        (declared == *form).then_some(fields)
+    }
+
     /// Forget the held type of each field of the shape whose type `keep`
     /// refuses, as no import names it; the field stays in the shape.
     pub fn retain_shape_types(&mut self, mut keep: impl FnMut(&super::convert::Type) -> bool) {
@@ -838,6 +869,46 @@ mod tests {
         assert!(plan.field(&selector(2, "secret")).is_none());
         assert!(plan.field(&selector(1, "secret")).is_none());
         assert!(plan.private_field(&selector(0, "count")).is_none());
+    }
+
+    /// The literal of a tuple struct its crate keeps a field of private,
+    /// as iced_core's `Tag(TypeId)`, is its every field, at the selector of
+    /// its whole form; another arity names none (D1197.3).
+    #[test]
+    fn a_private_literal_names_every_field() {
+        let plan = Plan::new(
+            None,
+            Box::default(),
+            model::FieldForm::Tuple,
+            Box::default(),
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+        )
+        .with_shape(vec![Declared::new(
+            "0".into(),
+            0,
+            restricted(),
+            Some(Type::Builtin(Builtin::U64)),
+            "u64".into(),
+            span(0),
+        )]);
+        let literal = |arity| {
+            rawr_identity::Selector::StructConstructor(rawr_identity::Form::Tuple { arity })
+        };
+        let fields = plan
+            .private_constructor(&literal(1))
+            .expect("the literal of the whole form");
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].selector(), &selector(0, "0"));
+        assert!(plan.private_constructor(&literal(2)).is_none());
+        assert!(plan.private_constructor(&selector(0, "0")).is_none());
     }
 
     /// A field's family is read from its written type: a reference's
