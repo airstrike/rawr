@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        558,
+        559,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -12673,9 +12673,16 @@ impl RecordedField {
     /// The runner root's binding of the field's families, one entry of its
     /// floor's `bind_layouts!`.
     fn binding(&self) -> String {
+        // A family the runner declares is its runner module's, which the
+        // root reaches through its glob of the base crate.
+        let parent = if self.parent.starts_with("RawrFamily") {
+            format!("crate::__rawr_runner::{}", self.parent)
+        } else {
+            self.parent.clone()
+        };
         format!(
-            "{:?}, {:?} => {}, {};",
-            self.key, self.name, self.parent, self.place
+            "{:?}, {:?} => {parent}, {};",
+            self.key, self.name, self.place
         )
     }
 }
