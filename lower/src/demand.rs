@@ -980,6 +980,7 @@ mod tests {
         let used = |types: &[Type], at: usize| rawr_resolve::imported_use::ImportedUse {
             source: rawr_runtime::program::source::Id::from_index(at),
             path: "iced::widget::text".into(),
+            definition: None,
             selector: Selector::Function {
                 item: Definition::authenticated([1; 32]),
             },

@@ -334,6 +334,7 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
     let own = uses.len();
     uses.extend(instances.ahead.iter().cloned());
     one_spelling(&mut uses);
+    defined(&mut uses, &models.host);
     let mut prepared = uses[own..].to_vec();
     prepared.sort_unstable();
     prepared.dedup();
@@ -348,6 +349,28 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
         programs,
         dropped: dropped.into_boxed_slice(),
     })
+}
+
+/// Each use of a type's declaration or structure with the definition of
+/// the type its path names, which the runner's coverage finds the type's
+/// row by, whichever re-export reached it: iced_widget's
+/// `core::mouse::Interaction` is iced_core's `mouse::Interaction` (#2810).
+#[cfg(feature = "rust-import")]
+pub(super) fn defined(uses: &mut [ImportedUse], host: &rawr_runtime::host::Registry) {
+    for used in uses {
+        if matches!(
+            used.selector,
+            rawr_identity::Selector::Declaration
+                | rawr_identity::Selector::StructConstructor(_)
+                | rawr_identity::Selector::StructField(_)
+                | rawr_identity::Selector::EnumVariant { .. }
+        ) {
+            used.definition = host
+                .type_(&used.path)
+                .and_then(|ty| ty.identity().imported())
+                .map(|identity| Box::new(*identity.as_bytes()));
+        }
+    }
 }
 
 /// Each use of an item its selector names, spelled by the least of the
@@ -2620,7 +2643,7 @@ pub enum Need {
     /// names the program's declaration.
     Type(ImmutableString),
     /// A use at type arguments the verdict runs from source.
-    Use(ImportedUse),
+    Use(Box<ImportedUse>),
     /// A crate function no facade holds, by its path.
     Path(ImmutableString),
 }
@@ -2883,7 +2906,7 @@ impl<'s> Deciding<'s> {
                     added = true;
                 }
                 None => {
-                    self.needs.insert(Need::Use(using.clone()));
+                    self.needs.insert(Need::Use(Box::new(using.clone())));
                 }
             }
         }

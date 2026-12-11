@@ -173,6 +173,7 @@ impl<'a> Parser<'a> {
         context.uses.push(ImportedUse {
             source: context.source,
             path,
+            definition: None,
             selector,
             types: Box::default(),
             open: false,
@@ -911,6 +912,7 @@ impl<'a> Parser<'a> {
         context.uses.push(ImportedUse {
             source: context.source,
             path,
+            definition: None,
             selector,
             types,
             open,
@@ -1009,6 +1011,7 @@ impl<'a> Parser<'a> {
             context.uses.push(ImportedUse {
                 source: context.source,
                 path,
+                definition: None,
                 selector,
                 types: types.clone(),
                 open: false,

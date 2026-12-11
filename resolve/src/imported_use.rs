@@ -10,6 +10,11 @@ use rawr_runtime::{ImmutableString, Span};
 pub struct ImportedUse {
     pub source: rawr_runtime::program::source::Id,
     pub path: ImmutableString,
+    /// The definition of the type a use of its declaration or structure
+    /// names, which the runner's coverage finds its row by, whatever path
+    /// reached the type (#2810). `None` for a use of an item.
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    pub definition: Option<Box<[u8; 32]>>,
     pub selector: rawr_identity::Selector,
     pub types: Box<[rawr_import_vocabulary::classify::representability::convert::Type]>,
     /// One of `types` is left to rustc to infer with no input of the item

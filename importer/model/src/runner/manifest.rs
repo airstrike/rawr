@@ -629,6 +629,7 @@ mod tests {
         };
         let used = |types: &'static [Type]| Use {
             path: "widgets::boxed",
+            definition: None,
             selector: &selector,
             endpoint: None,
             types,

@@ -1433,6 +1433,7 @@ fn use_member(
     uses.push(ImportedUse {
         source,
         path,
+        definition: None,
         selector,
         types,
         open: false,

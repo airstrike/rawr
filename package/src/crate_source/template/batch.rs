@@ -188,7 +188,7 @@ pub(crate) fn walk(
                         else {
                             continue;
                         };
-                        Need::Use(using)
+                        Need::Use(Box::new(using))
                     }
                 };
                 if runs(&need) {
@@ -293,6 +293,7 @@ fn used(path: &str, typed: &Typed, registry: &rawr_runtime::host::Registry) -> O
     Some(ImportedUse {
         source: typed.source,
         path: ImmutableString::from(path),
+        definition: None,
         selector,
         types: typed.types.clone(),
         open: false,

@@ -1128,6 +1128,7 @@ fn main() {
         let selector = echo();
         let used = coverage::Use {
             path: "native::echo",
+            definition: None,
             selector: &selector,
             endpoint: None,
             types: &[Type::Builtin(Builtin::I64)],

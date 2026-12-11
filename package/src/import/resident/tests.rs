@@ -1880,6 +1880,7 @@ fn holding_at_i32(
     let types = [Type::Builtin(Builtin::I32)];
     let held = manifest::coverage::Use {
         path,
+        definition: None,
         selector,
         endpoint: None,
         types: &types,
@@ -3035,6 +3036,7 @@ fn a_mut_member_run_from_source_on_a_lent_crate_field_compiles() {
     // code names the field does.
     let lent = rawr_import_model::runner::manifest::coverage::Use {
         path: "__rawr_source_deep::cells::Holder",
+        definition: None,
         selector: &field,
         endpoint: None,
         types: &[],

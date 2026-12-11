@@ -15,6 +15,7 @@ fn called(path: &str, types: &[Type]) -> ImportedUse {
     ImportedUse {
         source: rawr_runtime::program::source::Id::ROOT,
         path: path.into(),
+        definition: None,
         selector: Selector::Function {
             item: Definition::authenticated([0; 32]),
         },

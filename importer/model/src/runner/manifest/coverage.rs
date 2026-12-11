@@ -14,7 +14,7 @@ use crate::surface::adapter;
 use rawr_import_vocabulary::classify::representability::convert;
 use rawr_import_vocabulary::surface::identity;
 
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 /// Borrowed compiler facts for one use, without diagnostic source locations.
 /// A selector that names its item is the use's identity: the path, which
@@ -26,6 +26,12 @@ const VERSION: u32 = 5;
 pub struct Use<'a, P = &'a str> {
     /// Canonical imported path, including the imported root.
     pub path: P,
+    /// The definition of the type a use of its structure or declaration
+    /// names, by which a row is found, whatever path reached the type: a
+    /// re-export's, as iced_widget's `core::mouse::Interaction`, finds the
+    /// row iced_core's own path holds (#2810). `None` for a use that names
+    /// an item, or a type with no definition, which its path tells apart.
+    pub definition: Option<&'a [u8; 32]>,
     /// Exact selected operation or structural member.
     pub selector: &'a rawr_identity::Selector,
     /// Exact support-only operation site, when this is an endpoint.
@@ -166,8 +172,21 @@ where
 impl<P: Serialize> Serialize for Use<'_, P> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct as _;
-        let mut fields = serializer.serialize_struct("Use", 7)?;
-        fields.serialize_field("path", &unnamed(self.selector).then_some(&self.path))?;
+        let mut fields = serializer.serialize_struct("Use", 8)?;
+        let unnamed = unnamed(self.selector);
+        let definition = self.definition.filter(|_| unnamed).map(|definition| {
+            definition
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        });
+        fields.serialize_field(
+            "path",
+            &unnamed
+                .then_some(&self.path)
+                .filter(|_| definition.is_none()),
+        )?;
+        fields.serialize_field("definition", &definition)?;
         fields.serialize_field("selector", self.selector)?;
         fields.serialize_field("endpoint", &self.endpoint)?;
         fields.serialize_field("types", &Classed(self.types))?;
@@ -662,9 +681,11 @@ impl Projection<'_> {
 
 impl Selected<'_> {
     fn write(&self, output: &mut impl Write) -> Result<(), crate::surface::Error> {
+        let definition = self.plan.definition();
         let facts = Facts {
             used: Use {
                 path: Path::Native(self.plan),
+                definition: definition.as_ref().map(|definition| definition.as_bytes()),
                 selector: self.identity.selector(),
                 endpoint: None,
                 types: self.identity.types(),
@@ -868,6 +889,7 @@ pub(super) fn holds(carrier: &super::Carrier, selector: &rawr_identity::Selector
     let facts = Facts {
         used: Use {
             path: "",
+            definition: None,
             selector,
             endpoint: None,
             types: &[],
@@ -1045,6 +1067,7 @@ fn endpoint_facts(
     let facts = Facts {
         used: Use {
             path: Path::Endpoint(endpoint),
+            definition: None,
             selector: &rawr_identity::Selector::Unavailable,
             endpoint: Some(endpoint.site().selector()),
             types: &[],
@@ -1277,6 +1300,7 @@ mod tests {
         let carrier = projected_carrier(request);
         let used = Use {
             path: "fixture::item_0",
+            definition: None,
             selector: &rawr_identity::Selector::Declaration,
             endpoint: None,
             types: &[],
@@ -1355,6 +1379,7 @@ mod tests {
         let carrier = projected_carrier(original);
         let used = Use {
             path: "fixture::item_2",
+            definition: None,
             selector: consumer.identity().selector(),
             endpoint: None,
             types: &[],
@@ -1460,6 +1485,7 @@ mod tests {
         let types = [convert::Type::Builtin(convert::Builtin::I64)];
         let used = Use {
             path: "fixture::family_2",
+            definition: None,
             selector: selected.identity().selector(),
             endpoint: None,
             types: &types,
@@ -1544,6 +1570,45 @@ mod tests {
         }
     }
 
+    /// A use of a type's declaration or structure finds its row by the
+    /// type's definition, whichever re-export reached the type: iced_widget's
+    /// `core::mouse::Interaction` is the row iced_core's path holds, and
+    /// another type at that path is not (#2810).
+    #[test]
+    fn a_structural_use_finds_its_row_by_the_types_definition() {
+        let selector = rawr_identity::Selector::Declaration;
+        let held = Use {
+            path: "iced_core::mouse::Interaction",
+            definition: Some(&[9; 32]),
+            selector: &selector,
+            endpoint: None,
+            types: &[],
+            constants: &[],
+            slots: &[],
+            impls: &[],
+        };
+        let facts = Facts {
+            used: held,
+            functions: Sequence(std::iter::empty::<Function<'_>>()),
+            mappers: Sequence(std::iter::empty::<Mapper<'_>>()),
+        };
+        let carrier = encoded_carrier(&facts);
+        let reexported = Use {
+            path: "iced_widget::core::mouse::Interaction",
+            ..held
+        };
+        assert!(carrier
+            .cover(reexported, std::iter::empty(), std::iter::empty())
+            .is_some());
+        let other = Use {
+            definition: Some(&[8; 32]),
+            ..held
+        };
+        assert!(carrier
+            .cover(other, std::iter::empty(), std::iter::empty())
+            .is_none());
+    }
+
     #[test]
     fn native_inventory_static_operands_and_mappers_are_exact_and_carrier_bound() {
         let selector = rawr_identity::Selector::Function {
@@ -1567,6 +1632,7 @@ mod tests {
         }];
         let used = Use {
             path: "fixture::call",
+            definition: None,
             selector: &selector,
             endpoint: None,
             types: &types,
@@ -1645,6 +1711,7 @@ mod tests {
         let facts = Facts {
             used: Use {
                 path: "fixture::Type",
+                definition: None,
                 selector: &selector,
                 endpoint: None,
                 types: &[],

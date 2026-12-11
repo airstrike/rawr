@@ -86,6 +86,7 @@ pub fn with_uses<A: rawr_runtime::host::ImportAllocation>(
     rawr_resolve::steps::next("lower › native impls");
     let programs = Programs::of(program);
     let impls = native_impls(program, &models, &programs)?.into_boxed_slice();
+    let host = models.host.clone();
     let lowered = lower_with_context(
         engine,
         program,
@@ -107,6 +108,7 @@ pub fn with_uses<A: rawr_runtime::host::ImportAllocation>(
         return Err(rawr_resolve::ImportedFailure::Surface(error));
     }
     let lowered = lowered.map_err(rawr_resolve::ImportedFailure::Lowering)?;
+    super::imported::defined(&mut uses, &host);
     uses.sort_unstable();
     uses.dedup();
     Ok((

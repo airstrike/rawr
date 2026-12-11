@@ -257,6 +257,7 @@ pub(crate) fn facts<'u>(
 ) -> coverage::Use<'u> {
     coverage::Use {
         path,
+        definition: used.definition.as_deref(),
         selector: &used.selector,
         endpoint: None,
         types: &used.types,
