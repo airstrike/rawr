@@ -20,6 +20,8 @@ const RANGE_INCLUSIVE_DOMAIN: &[u8] = b"rawr.identity.range-inclusive/v1";
 const BOX_DOMAIN: &[u8] = b"rawr.identity.box/v1";
 const RC_DOMAIN: &[u8] = b"rawr.identity.rc/v1";
 const ARC_DOMAIN: &[u8] = b"rawr.identity.arc/v1";
+const WEAK_DOMAIN: &[u8] = b"rawr.identity.weak/v1";
+const SYNC_WEAK_DOMAIN: &[u8] = b"rawr.identity.sync-weak/v1";
 const KEYED_DOMAIN: &[u8] = b"rawr.identity.keyed/v1";
 const JOIN_HANDLE_DOMAIN: &[u8] = b"rawr.identity.join-handle/v1";
 const CONTEXT_DOMAIN: &[u8] = b"rawr.identity.task-context/v1";
@@ -49,6 +51,8 @@ struct Projected {
     boxed: [u8; 32],
     /// `Rc`'s, then `Arc`'s.
     counted: [[u8; 32]; 2],
+    /// `rc::Weak`'s, then `sync::Weak`'s.
+    weak: [[u8; 32]; 2],
     join_handle: [u8; 32],
     context: [u8; 32],
     waker: [u8; 32],
@@ -93,6 +97,7 @@ impl Projected {
             range_inclusive: digest(RANGE_INCLUSIVE_DOMAIN),
             boxed: digest(BOX_DOMAIN),
             counted: [digest(RC_DOMAIN), digest(ARC_DOMAIN)],
+            weak: [digest(WEAK_DOMAIN), digest(SYNC_WEAK_DOMAIN)],
             join_handle: digest(JOIN_HANDLE_DOMAIN),
             context: digest(CONTEXT_DOMAIN),
             waker: digest(WAKER_DOMAIN),
@@ -281,6 +286,27 @@ pub fn counter(bytes: &[u8; 32]) -> Option<bool> {
         .map(|arc| arc == 1)
 }
 
+/// Rust's `rc::Weak<T>` (`arc` false) or `sync::Weak<T>` of a `T` an
+/// `Rc` or `Arc` of which crosses ([`counted`]): rawr's `Weak`, which
+/// native code is given as one downgraded from the crate's own pointer
+/// rawr's stands for (#2810). It lives in `alloc`, which no crate's
+/// facade declares.
+#[must_use]
+pub fn weak(arc: bool) -> Definition {
+    Definition::authenticated(PROJECTED.weak[usize::from(arc)])
+}
+
+/// Whether these bytes name `sync::Weak` (`Some(true)`) or `rc::Weak`
+/// (`Some(false)`), as [`weak`] names them.
+#[must_use]
+pub fn weak_counter(bytes: &[u8; 32]) -> Option<bool> {
+    PROJECTED
+        .weak
+        .iter()
+        .position(|weak| weak == bytes)
+        .map(|arc| arc == 1)
+}
+
 /// Rust's `std::thread::JoinHandle<T>` a crate's function gives, of a
 /// `T` that crosses by value, which crosses as rawr's thread handle:
 /// its `join` waits for the crate's thread and gives its `T` as rawr's
@@ -429,6 +455,7 @@ pub fn is_projected(bytes: &[u8; 32]) -> bool {
         || bytes == range_inclusive().as_bytes()
         || bytes == boxed().as_bytes()
         || counter(bytes).is_some()
+        || weak_counter(bytes).is_some()
         || keyed_kind(bytes).is_some()
         || bytes == join_handle().as_bytes()
         || bytes == context().as_bytes()

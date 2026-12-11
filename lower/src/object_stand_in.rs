@@ -420,6 +420,7 @@ fn mentions(ty: &rawr_runtime::host::type_ref::Type, name: &str) -> bool {
         | Shape::Range(element)
         | Shape::Boxed(element)
         | Shape::Counted(_, element)
+        | Shape::Weak(_, element)
         | Shape::JoinHandle(element)
         | Shape::Cell(_, element)
         | Shape::RangeInclusive(element)

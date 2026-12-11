@@ -16,6 +16,13 @@
 //! linked to that pointer ([`Link`]). Its count is then
 //! rawr's handles and the native pointers outside rawr, as Rust's is, and
 //! two pointers to one native allocation are `ptr_eq`.
+//!
+//! An `Rc` or `Arc` of a value rawr holds as its own, as iced_core's
+//! `Receipt(Rc<())>`, stands for the crate's pointer at a home of its own
+//! once one crosses while rawr shares it (#2810): the crate's pointer sits
+//! in the runner's slot whose handle the allocation keeps beside its
+//! value, so every crossing after is that one pointer, and a `Weak` native
+//! code downgrades from it counts rawr's pointers.
 
 use crate::Dynamic;
 
@@ -31,7 +38,16 @@ pub type Link = fn(&Dynamic) -> Option<(usize, usize)>;
 /// and the crate's own pointer it stands for, once one crosses.
 pub struct Allocation {
     pub(crate) value: Dynamic,
-    native: std::sync::OnceLock<Link>,
+    native: std::sync::Mutex<Option<Native>>,
+}
+
+/// The crate's own pointer an allocation stands for: what reads it, and,
+/// for a value rawr holds as its own, the handle of the slot it sits in.
+/// A crate value's pointer is read through the value's own handle.
+#[derive(Clone)]
+struct Native {
+    link: Link,
+    home: Option<Dynamic>,
 }
 
 /// An `Rc` or `Arc`.
@@ -47,8 +63,30 @@ impl Counted {
     fn new(value: Dynamic) -> Self {
         Self(crate::Shared::new(Allocation {
             value: crate::std_value::cell::made(value, false),
-            native: std::sync::OnceLock::new(),
+            native: std::sync::Mutex::new(None),
         }))
+    }
+
+    /// The crate's own pointer this stands for, once one crossed.
+    fn linked(&self) -> Option<Native> {
+        self.0
+            .native
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Stand for the crate's own pointer `native`, unless this already
+    /// stands for one.
+    fn set_native(&self, native: Native) {
+        let mut linked = self
+            .0
+            .native
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if linked.is_none() {
+            *linked = Some(native);
+        }
     }
 
     pub fn get(&self) -> Dynamic {
@@ -58,8 +96,11 @@ impl Counted {
     /// The strong count and address of the crate's own pointer this
     /// stands for, while its value is in the pointer.
     fn native(&self) -> Option<(usize, usize)> {
-        let link = self.0.native.get()?;
-        link(&self.get())
+        let Native { link, home } = self.linked()?;
+        match home {
+            Some(home) => link(&home),
+            None => link(&self.get()),
+        }
     }
 
     /// rawr's handles, and the crate's pointers but the one rawr's
@@ -91,8 +132,20 @@ impl Counted {
     }
 
     /// The cell that holds the value, the place `get_mut` and `make_mut`
-    /// lend.
+    /// lend. A value rawr holds as its own is changed there alone, so a
+    /// crate's pointer at a home of its own, which only this allocation
+    /// holds when it is lent, is let go: the next crossing makes one of
+    /// the changed value.
     pub fn cell(&self) -> Dynamic {
+        let mut linked = self
+            .0
+            .native
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if linked.as_ref().is_some_and(|native| native.home.is_some()) {
+            *linked = None;
+        }
+        drop(linked);
         self.0.value.clone()
     }
 
@@ -156,7 +209,19 @@ pub fn new(value: Dynamic) -> Dynamic {
 /// the crate's own pointer `link` reads.
 pub(crate) fn native(value: Dynamic, link: Link) -> Dynamic {
     let counted = Counted::new(value);
-    let _ = counted.0.native.set(link);
+    counted.set_native(Native { link, home: None });
+    Dynamic::from(counted)
+}
+
+/// A new `Rc` or `Arc` of `value`, a value rawr holds as its own, standing
+/// for the crate's own pointer in the runner's slot `home`, which `link`
+/// reads.
+pub(crate) fn native_at(value: Dynamic, home: Dynamic, link: Link) -> Dynamic {
+    let counted = Counted::new(value);
+    counted.set_native(Native {
+        link,
+        home: Some(home),
+    });
     Dynamic::from(counted)
 }
 
@@ -170,11 +235,29 @@ pub(crate) fn pointee(value: &Dynamic) -> Option<(Dynamic, usize, bool)> {
     })
 }
 
+/// The handle of the runner's slot the crate's own pointer the `Rc` or
+/// `Arc` `value` stands for sits in, when its value is one rawr holds as
+/// its own and one crossed.
+pub(crate) fn home(value: &Dynamic) -> Option<Dynamic> {
+    with_counted(value, |pointer| pointer.linked()?.home).flatten()
+}
+
 /// Link the `Rc` or `Arc` `value` to the crate's own pointer `link` reads,
 /// once.
 pub(crate) fn link(value: &Dynamic, link: Link) {
     with_counted(value, |pointer| {
-        let _ = pointer.0.native.set(link);
+        pointer.set_native(Native { link, home: None });
+    });
+}
+
+/// Link the `Rc` or `Arc` `value` to the crate's own pointer in the
+/// runner's slot `home`, which `link` reads, once.
+pub(crate) fn link_at(value: &Dynamic, home: Dynamic, link: Link) {
+    with_counted(value, |pointer| {
+        pointer.set_native(Native {
+            link,
+            home: Some(home),
+        });
     });
 }
 

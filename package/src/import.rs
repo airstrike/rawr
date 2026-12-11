@@ -6414,6 +6414,14 @@ impl Types {
                 {
                     return Ok(host::type_ref::Type::counted(arc, element));
                 }
+                // alloc's `Weak<T>`: rawr's (#2810).
+                if let Some(arc) =
+                    rawr_import_vocabulary::surface::identity::weak_counter(definition.as_bytes())
+                    && converted.len() == 1
+                    && let Some(element) = converted.pop()
+                {
+                    return Ok(host::type_ref::Type::weak(arc, element));
+                }
                 host::type_ref::Type::imported_boxed(
                     imported_identity(*definition),
                     converted.into_boxed_slice(),

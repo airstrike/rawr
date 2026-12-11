@@ -739,6 +739,12 @@ impl<'a> Parser<'a> {
             Ty::Counted(counter, inner) => {
                 intrinsic::Type::counted(counter.name(), self.proven_type(&inner, operation, span)?)
             }
+            // A `Weak` a crate takes or gives (#2810): rawr's, whose
+            // allocation may be gone, so its value is not checked.
+            Ty::Weak(..) => intrinsic::Type::builtin(
+                "Weak",
+                TypeId::of::<rawr_runtime::std_value::counted::Weak>(),
+            ),
             // A `RefCell`, as a canvas Program's State, the host keeps and
             // hands back as it is.
             Ty::Cell(kind, _) => intrinsic::Type::builtin(
@@ -917,7 +923,7 @@ impl<'a> Parser<'a> {
             ),
             // `3` of `Buf<3>`, among a type's arguments.
             Ty::Const(value) => intrinsic::Type::Constant(value),
-            Ty::Param(..) | Ty::Projection(..) | Ty::Weak(..) | Ty::Dyn(..) => {
+            Ty::Param(..) | Ty::Projection(..) | Ty::Dyn(..) => {
                 return Err(unpassable(ty.name(&self.models), operation, span));
             }
         })

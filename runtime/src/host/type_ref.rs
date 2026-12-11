@@ -166,6 +166,10 @@ pub enum Shape {
     /// Rust's `Arc<T>` (true) or `Rc<T>` of a crate's `T`: rawr's counted
     /// pointer, standing for the crate's own pointer at runtime (#775).
     Counted(bool, Box<Type>),
+    /// Rust's `sync::Weak<T>` (true) or `rc::Weak<T>`: rawr's `Weak`,
+    /// given native code as one downgraded from the crate's own pointer
+    /// rawr's stands for (#2810).
+    Weak(bool, Box<Type>),
     /// Rust's `std::thread::JoinHandle<T>` a crate gives: rawr's thread
     /// handle, whose `join` gives the crate thread's `T` as rawr's (#1266).
     JoinHandle(Box<Type>),
@@ -308,6 +312,7 @@ impl Type {
             | Shape::Iter(element)
             | Shape::Boxed(element)
             | Shape::Counted(_, element)
+            | Shape::Weak(_, element)
             | Shape::JoinHandle(element)
             | Shape::Cell(_, element)
             | Shape::Range(element)
@@ -373,6 +378,7 @@ impl Type {
             Shape::Iter(element) => Shape::Iter(Box::new(element.try_clone()?)),
             Shape::Boxed(element) => Shape::Boxed(Box::new(element.try_clone()?)),
             Shape::Counted(arc, element) => Shape::Counted(*arc, Box::new(element.try_clone()?)),
+            Shape::Weak(arc, element) => Shape::Weak(*arc, Box::new(element.try_clone()?)),
             Shape::JoinHandle(element) => Shape::JoinHandle(Box::new(element.try_clone()?)),
             Shape::Cell(kind, element) => Shape::Cell(kind, Box::new(element.try_clone()?)),
             Shape::Keyed(kind, members) => Shape::Keyed(
@@ -511,6 +517,13 @@ impl Type {
     #[must_use]
     pub fn counted(arc: bool, element: Self) -> Self {
         Self(Shape::Counted(arc, Box::new(element)))
+    }
+
+    /// Construct Rust's `sync::Weak<element>` (`arc`) or
+    /// `rc::Weak<element>`: rawr's `Weak` (#2810).
+    #[must_use]
+    pub fn weak(arc: bool, element: Self) -> Self {
+        Self(Shape::Weak(arc, Box::new(element)))
     }
 
     /// Construct Rust's `std::thread::JoinHandle<element>` a crate gives:
@@ -735,6 +748,10 @@ impl Type {
                 *arc,
                 element.resolve(root, declared, parameters, item)?,
             )),
+            Shape::Weak(arc, element) => Ok(Self::weak(
+                *arc,
+                element.resolve(root, declared, parameters, item)?,
+            )),
             Shape::JoinHandle(element) => Ok(Self::join_handle(
                 element.resolve(root, declared, parameters, item)?,
             )),
@@ -875,6 +892,7 @@ impl Type {
             | Shape::Iter(element)
             | Shape::Boxed(element)
             | Shape::Counted(_, element)
+            | Shape::Weak(_, element)
             | Shape::JoinHandle(element)
             | Shape::Cell(_, element)
             | Shape::Range(element)
@@ -1010,6 +1028,7 @@ impl Type {
             | Shape::Range(element)
             | Shape::Boxed(element)
             | Shape::Counted(_, element)
+            | Shape::Weak(_, element)
             | Shape::JoinHandle(element)
             | Shape::Cell(_, element)
             | Shape::RangeInclusive(element) => element.mentions_parameter(name),
@@ -1064,6 +1083,7 @@ impl Type {
             | Shape::Iter(element)
             | Shape::Boxed(element)
             | Shape::Counted(_, element)
+            | Shape::Weak(_, element)
             | Shape::JoinHandle(element)
             | Shape::Cell(_, element)
             | Shape::Range(element)
@@ -1180,6 +1200,10 @@ impl crate::digest::Write for Type {
             }
             Shape::Counted(arc, element) => {
                 writer.tag(if *arc { 0x2319 } else { 0x2318 });
+                element.write(writer)?;
+            }
+            Shape::Weak(arc, element) => {
+                writer.tag(if *arc { 0x2375 } else { 0x2374 });
                 element.write(writer)?;
             }
             Shape::JoinHandle(element) => {

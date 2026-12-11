@@ -137,6 +137,13 @@ fn semantic_type(
         let element = arguments.into_vec().remove(0);
         return Ok(Some(host::type_ref::Type::counted(arc, element)));
     }
+    // Rust's `Weak<T>`: rawr's (#2810).
+    if let Some(arc) = rawr_import_vocabulary::surface::identity::weak_counter(identity)
+        && arguments.len() == 1
+    {
+        let element = arguments.into_vec().remove(0);
+        return Ok(Some(host::type_ref::Type::weak(arc, element)));
+    }
     if identity == rawr_import_vocabulary::surface::identity::duration().as_bytes()
         && arguments.is_empty()
     {

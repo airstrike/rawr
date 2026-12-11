@@ -838,7 +838,8 @@ fn same_input_type(
             left_kind == right_kind
                 && same_input_type(left, right, left_parameters, right_parameters, mappings)?
         }
-        (Shape::Counted(left_arc, left), Shape::Counted(right_arc, right)) => {
+        (Shape::Counted(left_arc, left), Shape::Counted(right_arc, right))
+        | (Shape::Weak(left_arc, left), Shape::Weak(right_arc, right)) => {
             left_arc == right_arc
                 && same_input_type(left, right, left_parameters, right_parameters, mappings)?
         }

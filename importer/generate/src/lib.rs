@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        563,
+        564,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -1180,6 +1180,14 @@ pub trait Pointer: Clone + std::ops::Deref<Target = <Self as Pointer>::Value> + 
     fn new(value: Self::Value) -> Self;
     fn strong(&self) -> usize;
     fn address(&self) -> usize;
+    /// The value, when this is the only pointer to it, strong or weak, as
+    /// `Rc::get_mut` finds it; else the pointer.
+    fn into_unique(self) -> Result<Self::Value, Self>;
+    /// Its `Weak`.
+    type Weak;
+    fn downgrade(&self) -> Self::Weak;
+    /// A `Weak` of no value, as `Weak::new` gives.
+    fn dangling() -> Self::Weak;
 }
 
 impl<T: 'static> Pointer for std::rc::Rc<T> {
@@ -1193,6 +1201,19 @@ impl<T: 'static> Pointer for std::rc::Rc<T> {
     fn address(&self) -> usize {
         Self::as_ptr(self).cast::<()>() as usize
     }
+    fn into_unique(self) -> Result<T, Self> {
+        if Self::weak_count(&self) != 0 {
+            return Err(self);
+        }
+        Self::try_unwrap(self)
+    }
+    type Weak = std::rc::Weak<T>;
+    fn downgrade(&self) -> std::rc::Weak<T> {
+        Self::downgrade(self)
+    }
+    fn dangling() -> std::rc::Weak<T> {
+        std::rc::Weak::new()
+    }
 }
 
 impl<T: 'static> Pointer for std::sync::Arc<T> {
@@ -1205,6 +1226,19 @@ impl<T: 'static> Pointer for std::sync::Arc<T> {
     }
     fn address(&self) -> usize {
         Self::as_ptr(self).cast::<()>() as usize
+    }
+    fn into_unique(self) -> Result<T, Self> {
+        if Self::weak_count(&self) != 0 {
+            return Err(self);
+        }
+        Self::try_unwrap(self)
+    }
+    type Weak = std::sync::Weak<T>;
+    fn downgrade(&self) -> std::sync::Weak<T> {
+        Self::downgrade(self)
+    }
+    fn dangling() -> std::sync::Weak<T> {
+        std::sync::Weak::new()
     }
 }
 
@@ -1268,6 +1302,191 @@ pub fn take_pointer<P: Pointer>(arena: &mut Arena, value: Dynamic) -> Result<(P,
     // of those left.
     let balance = Balance::of(&pointer, strong.saturating_sub(2));
     Ok((pointer, balance))
+}
+
+/// The handle of the slot the crate's own pointer `P` a rawr `Rc` or `Arc`
+/// of a value rawr holds as its own stands for sits in (#2810), with
+/// rawr's strong count of it and whether `value` is rawr's only pointer.
+/// `None` for the slot when rawr's is the only pointer and none crossed:
+/// its value then moves into the crate's pointer, which no other pointer
+/// shares. Else the pointer is made of `make`'s value the first time it
+/// crosses and linked, so each crossing after is that one pointer.
+#[allow(dead_code)]
+fn shared_home<P: Pointer>(
+    arena: &mut Arena,
+    value: &Dynamic,
+    make: impl FnOnce(Dynamic) -> Result<P::Value, Error>,
+) -> Result<(Result<NativeHandle, P::Value>, usize, bool), Error> {
+    let (pointee, strong, only) = __rawr_runtime::crossing::pointee(value).ok_or(Error::TypeMismatch)?;
+    if let Some(home) = __rawr_runtime::crossing::pointer_home(value) {
+        let handle = home.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch)?;
+        return Ok((Ok(handle), strong, only));
+    }
+    let made = make(pointee)?;
+    if only {
+        return Ok((Err(made), strong, only));
+    }
+    let handle = arena.occupy(Some(Box::new(made)), None, std::any::type_name::<P::Value>())?;
+    let _ = arena.point::<P>(handle.clone())?;
+    __rawr_runtime::crossing::link_at(value, Dynamic::from(handle.clone()), pointer_count_at::<P>);
+    Ok((Ok(handle), strong, only))
+}
+
+/// [`pointer_count`] of the crate's own pointer in the slot `home`, the
+/// handle a rawr `Rc` or `Arc` of a value rawr holds as its own keeps.
+#[allow(dead_code)]
+pub fn pointer_count_at<P: Pointer>(home: &Dynamic) -> Option<(usize, usize)> {
+    pointer_count::<P>(home)
+}
+
+/// The crate's own pointer a rawr `Rc` or `Arc` of a value rawr holds as
+/// its own gives native code by value (#2810), as [`take_pointer`] gives a
+/// crate value's: rawr's last pointer moves its value into one, and
+/// another one gives the pointer it stands for, made of `make`'s value at
+/// its first crossing.
+#[allow(dead_code)]
+pub fn take_shared<P: Pointer>(
+    arena: &mut Arena,
+    value: Dynamic,
+    make: impl FnOnce(Dynamic) -> Result<P::Value, Error>,
+) -> Result<(P, Balance<P>), Error> {
+    let (home, strong, only) = shared_home::<P>(arena, &value, make)?;
+    let handle = match home {
+        Ok(handle) => handle,
+        Err(made) => return Ok((P::new(made), Balance(Vec::new()))),
+    };
+    let pointer = arena.point::<P>(handle.clone())?;
+    if only {
+        drop(arena.unhome(&handle)?);
+        return Ok((pointer, Balance(Vec::new())));
+    }
+    let balance = Balance::of(&pointer, strong.saturating_sub(2));
+    Ok((pointer, balance))
+}
+
+/// The crate's own pointer a rawr `Rc` or `Arc` of a value rawr holds as
+/// its own stands for, lent to a call that takes `&Rc<T>` or `&Arc<T>`
+/// (#2810), as [`lend_pointer`] lends a crate value's. A pointer no other
+/// shares is made and kept by the rawr pointer all the same, so that a
+/// `Weak` the call downgrades from it is of the pointer rawr's stands for.
+#[allow(dead_code)]
+pub fn lend_shared<P: Pointer>(
+    arena: &mut Arena,
+    value: &Dynamic,
+    make: impl FnOnce(Dynamic) -> Result<P::Value, Error>,
+) -> Result<PointerLent<P>, Error> {
+    let handle = linked_home::<P>(arena, value, make)?;
+    lend_home::<P>(arena, value, handle)
+}
+
+/// The slot of the crate's own pointer the rawr `Rc` or `Arc` `value` of a
+/// value rawr holds as its own stands for, made of `make`'s value and
+/// linked now if none crossed, even where rawr's is the only pointer.
+#[allow(dead_code)]
+fn linked_home<P: Pointer>(
+    arena: &mut Arena,
+    value: &Dynamic,
+    make: impl FnOnce(Dynamic) -> Result<P::Value, Error>,
+) -> Result<NativeHandle, Error> {
+    let (home, _, _) = shared_home::<P>(arena, value, make)?;
+    match home {
+        Ok(handle) => Ok(handle),
+        Err(made) => {
+            let handle = arena.occupy(Some(Box::new(made)), None, std::any::type_name::<P::Value>())?;
+            let _ = arena.point::<P>(handle.clone())?;
+            __rawr_runtime::crossing::link_at(value, Dynamic::from(handle.clone()), pointer_count_at::<P>);
+            Ok(handle)
+        }
+    }
+}
+
+/// The crate's `Weak` of rawr's `Weak` `value` of a value rawr holds as its
+/// own (#2810): one downgraded from the crate's own pointer rawr's `Rc` or
+/// `Arc` stands for, made of `make`'s value at its first crossing, while
+/// that is alive, and a `Weak` of none once it is gone.
+#[allow(dead_code)]
+pub fn take_weak_shared<P: Pointer>(
+    arena: &mut Arena,
+    value: Dynamic,
+    make: impl FnOnce(Dynamic) -> Result<P::Value, Error>,
+) -> Result<P::Weak, Error> {
+    let Some(strong) = __rawr_runtime::crossing::upgraded(&value).ok_or(Error::TypeMismatch)? else {
+        return Ok(P::dangling());
+    };
+    let handle = linked_home::<P>(arena, &strong, make)?;
+    let pointer = arena.point::<P>(handle)?;
+    Ok(P::downgrade(&pointer))
+}
+
+/// The crate's `Weak` of rawr's `Weak` `value` of a crate value (#2810):
+/// one downgraded from the crate's own pointer rawr's `Rc` or `Arc` stands
+/// for (#775), made at its first crossing, and a `Weak` of none once the
+/// value is gone.
+#[allow(dead_code)]
+pub fn take_weak_pointer<P: Pointer>(arena: &mut Arena, value: Dynamic) -> Result<P::Weak, Error> {
+    let Some(strong) = __rawr_runtime::crossing::upgraded(&value).ok_or(Error::TypeMismatch)? else {
+        return Ok(P::dangling());
+    };
+    let (pointee, _, _) = __rawr_runtime::crossing::pointee(&strong).ok_or(Error::TypeMismatch)?;
+    let handle = pointee.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch)?;
+    let pointer = arena.point::<P>(handle)?;
+    __rawr_runtime::crossing::link(&strong, pointer_count::<P>);
+    Ok(P::downgrade(&pointer))
+}
+
+/// A rawr `Rc` or `Arc` of `give`'s value, standing for the crate's own
+/// `pointer` to a value rawr holds as its own (#2810): the value moves out
+/// when no other pointer shares it, strong or weak, and otherwise rawr's
+/// pointer reads a copy and stands for `pointer`, which its slot keeps.
+#[allow(dead_code)]
+pub fn give_shared<P: Pointer>(
+    arena: &mut Arena,
+    pointer: P,
+    give: impl FnOnce(P::Value) -> Result<Dynamic, Error>,
+) -> Result<Dynamic, Error>
+where
+    P::Value: Clone,
+{
+    let pointer = match pointer.into_unique() {
+        Ok(value) => return give(value).map(__rawr_runtime::crossing::shared),
+        Err(pointer) => pointer,
+    };
+    let copy = give(Clone::clone(&*pointer))?;
+    let handle = arena.occupy(None, Some(Box::new(Pointed(pointer))), std::any::type_name::<P::Value>())?;
+    Ok(__rawr_runtime::crossing::counted_at(copy, Dynamic::from(handle), pointer_count_at::<P>))
+}
+
+/// [`take_shared`] where no adapter's arena is at hand, as a value inside
+/// another a crate takes: rawr's last pointer needs none, and another one
+/// reaches this thread's arena.
+#[allow(dead_code)]
+pub fn take_shared_here<P: Pointer>(
+    value: Dynamic,
+    make: impl FnOnce(Dynamic) -> Result<P::Value, Error>,
+) -> Result<P, Error> {
+    let (pointee, _, only) = __rawr_runtime::crossing::pointee(&value).ok_or(Error::TypeMismatch)?;
+    if only && __rawr_runtime::crossing::pointer_home(&value).is_none() {
+        return make(pointee).map(P::new);
+    }
+    arena_access(|arena| take_shared::<P>(arena, value, make).map(|(pointer, _)| pointer))
+        .unwrap_or(Err(Error::NoArena))
+}
+
+/// [`give_shared`] where no adapter's arena is at hand, as a value native
+/// code gives a script function.
+#[allow(dead_code)]
+pub fn give_shared_here<P: Pointer>(
+    pointer: P,
+    give: impl FnOnce(P::Value) -> Result<Dynamic, Error>,
+) -> Result<Dynamic, Error>
+where
+    P::Value: Clone,
+{
+    let pointer = match pointer.into_unique() {
+        Ok(value) => return give(value).map(__rawr_runtime::crossing::shared),
+        Err(pointer) => pointer,
+    };
+    arena_access(|arena| give_shared::<P>(arena, pointer, give)).unwrap_or(Err(Error::NoArena))
 }
 
 /// Copies of a crate's own pointer, one for each rawr pointer but one that
@@ -1338,6 +1557,28 @@ pub fn lend_pointer<P: Pointer>(arena: &mut Arena, value: &Dynamic) -> Result<Po
     }
     let pointer = arena.point::<P>(handle.clone())?;
     __rawr_runtime::crossing::link(value, pointer_count::<P>);
+    let balance = Balance::of(&pointer, strong.saturating_sub(1));
+    drop(pointer);
+    let homed = arena.unhome(&handle)?;
+    let lent = std::rc::Rc::new(LentHome { homed, balance: Box::new(balance) });
+    LENT_HOMES.with_borrow_mut(|homes| homes.push((key, lent.clone())));
+    Ok(PointerLent { lent: Some(lent), handle, pointer: std::marker::PhantomData })
+}
+
+/// [`lend_pointer`] of the crate's own pointer in the slot `handle`, which
+/// the rawr `Rc` or `Arc` `value` of a value rawr holds as its own is
+/// linked to (#2810).
+#[allow(dead_code)]
+fn lend_home<P: Pointer>(arena: &mut Arena, value: &Dynamic, handle: NativeHandle) -> Result<PointerLent<P>, Error> {
+    let (_, strong, _) = __rawr_runtime::crossing::pointee(value).ok_or(Error::TypeMismatch)?;
+    let key = (handle.epoch, handle.slot, handle.generation);
+    let shared = LENT_HOMES.with_borrow(|homes| {
+        homes.iter().find(|(held, _)| *held == key).map(|(_, lent)| lent.clone())
+    });
+    if let Some(lent) = shared {
+        return Ok(PointerLent { lent: Some(lent), handle, pointer: std::marker::PhantomData });
+    }
+    let pointer = arena.point::<P>(handle.clone())?;
     let balance = Balance::of(&pointer, strong.saturating_sub(1));
     drop(pointer);
     let homed = arena.unhome(&handle)?;
@@ -11664,7 +11905,7 @@ fn lendable(ty: &convert::Type) -> bool {
         && !is_facade_value(ty)
         && boxed_element(ty).is_none()
         && std_generic(ty).is_none()
-        && counted_element(ty).is_none()
+        && !std_pointer(ty)
         && keyed_element(ty).is_none()
         && joined_element(ty).is_none()
         && std_value(ty).is_none()
@@ -14213,7 +14454,7 @@ fn lent_inputs(plan: &Plan) -> Result<Vec<(usize, bool, String)>, request::Error
             && matches!(ty, convert::Type::Nominal { .. })
             && !carries_lifetime(&ty)
             && !is_value(&ty)
-            && counted_element(&ty).is_none()
+            && !std_pointer(&ty)
             && let Some(rust) = concrete_type(&ty)
         {
             lent.push((index, false, format!("reach_some::<{rust}>")));
@@ -14244,7 +14485,7 @@ fn lent_inputs(plan: &Plan) -> Result<Vec<(usize, bool, String)>, request::Error
         if !matches!(ty, convert::Type::Nominal { .. })
             || carries_lifetime(&ty)
             || is_value(&ty)
-            || counted_element(&ty).is_some()
+            || std_pointer(&ty)
         {
             continue;
         }
@@ -17250,7 +17491,7 @@ fn render_opening(
             && !is_duration(&ty)
             && boxed_element(&ty).is_none()
             && std_generic(&ty).is_none()
-            && counted_element(&ty).is_none()
+            && !std_pointer(&ty)
             && keyed_element(&ty).is_none()
             && joined_element(&ty).is_none()
             && !is_facade_value(&ty)
@@ -23509,9 +23750,20 @@ fn render_take_input(
     {
         let rust =
             concrete_type(&lent).ok_or_else(|| request::drift("a lent counted pointer's type"))?;
+        // A pointer to a value rawr holds as its own lends the pointer it
+        // stands for, made at its first crossing (#2810).
+        let lend = match counted_element(&lent) {
+            Some((_, element)) if element.crosses_by_value() => {
+                format!(
+                    "lend_shared::<{rust}>(arguments.arena, &value, {})",
+                    shared_make(element, 0)?
+                )
+            }
+            _ => format!("lend_pointer::<{rust}>(arguments.arena, &value)"),
+        };
         return writeln!(
             output,
-            "    let argument_{local}_lent = {{ let value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); lend_pointer::<{rust}>(arguments.arena, &value)? }};\n    let argument_{local}: &{rust} = argument_{local}_lent.get().ok_or(Error::TypeMismatch)?;"
+            "    let argument_{local}_lent = {{ let value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); {lend}? }};\n    let argument_{local}: &{rust} = argument_{local}_lent.get().ok_or(Error::TypeMismatch)?;"
         )
         .map_err(request::unwritable);
     }
@@ -23748,7 +24000,7 @@ fn render_take_input(
             | convert::Type::Tuple(_)
     ) || range_inclusive_element(ty).is_some()
         || boxed_element(ty).is_some()
-        || counted_element(ty).is_some()
+        || std_pointer(ty)
         || keyed_element(ty).is_some()
     {
         deep = substituted(ty, signature, substitutions)?;
@@ -24588,7 +24840,7 @@ fn render_callable_closure(
             || is_duration(ty)
             || boxed_element(ty).is_some()
             || std_generic(ty).is_some()
-            || counted_element(ty).is_some()
+            || std_pointer(ty)
             || keyed_element(ty).is_some()
             || joined_element(ty).is_some()
     };
@@ -25142,7 +25394,7 @@ fn render_take(
                 && !is_duration(item)
                 && boxed_element(item).is_none()
                 && std_generic(item).is_none()
-                && counted_element(item).is_none()
+                && !std_pointer(item)
                 && keyed_element(item).is_none()
                 && joined_element(item).is_none();
             let converted = if native || holds_native(item) {
@@ -25198,6 +25450,32 @@ fn render_take(
         // instance gives.
         // An `Rc` or `Arc` the call takes by value, with copies of the
         // crate's pointer for rawr's others held while it runs (`Balance`).
+        // A `Weak`, as iced_core's `Tracking(Weak<()>)` literal takes:
+        // one downgraded from the pointer rawr's stands for (#2810).
+        ty if weak_element(ty).is_some() => {
+            let mut converted = String::new();
+            render_from_dynamic(ty, "value", 0, &mut converted)?;
+            return writeln!(
+                output,
+                "    let argument_{local} = {{ let value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); {converted} }}?;"
+            )
+            .map_err(request::unwritable);
+        }
+        // One of a value rawr holds as its own, as iced_core's
+        // `Receipt(Rc<()>)` literal takes: the pointer rawr's stands for,
+        // made of its value at its first crossing (#2810).
+        ty if let Some((pointer, element)) = counted_element(ty)
+            && element.crosses_by_value() =>
+        {
+            let made = shared_make(element, 0)?;
+            let element = concrete_type(element)
+                .ok_or_else(|| request::drift("a counted pointer's element type"))?;
+            return writeln!(
+                output,
+                "    let (argument_{local}, _argument_{local}_balance) = {{ let value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); take_shared::<{pointer}<{element}>>(arguments.arena, value, {made})? }};"
+            )
+            .map_err(request::unwritable);
+        }
         ty if let Some((pointer, element)) = counted_element(ty) => {
             let element = concrete_type(element)
                 .ok_or_else(|| request::drift("a counted pointer's element type"))?;
@@ -25406,7 +25684,7 @@ fn render_give(
         ty if boxed_element(ty).is_some()
             || poll_element(ty).is_some()
             || std_generic(ty).is_some()
-            || counted_element(ty).is_some()
+            || std_pointer(ty)
             || keyed_element(ty).is_some()
             || joined_element(ty).is_some()
             || matches!(range_inclusive_element(ty), Some(convert::Type::Nominal { .. }))
@@ -25696,15 +25974,39 @@ fn render_from_dynamic(
         // Rawr's `Rc` or `Arc` of a value Rust holds as its own, as the
         // `Arc<String>` an async block gives `Task::perform`: Rust's
         // pointer to that value, which crosses by value.
+        // Rawr's `Weak`, as the crate's downgraded from the pointer rawr's
+        // `Rc` or `Arc` stands for, made at its first crossing; one whose
+        // value is gone is a `Weak` of none (#2810).
+        ty if let Some((pointer, _, element)) = weak_element(ty) => {
+            let strong = format!(
+                "{pointer}<{}>",
+                concrete_type(element)
+                    .ok_or_else(|| request::drift("a weak pointer's element type"))?
+            );
+            if shared_by_value(element) {
+                let made = shared_make(element, depth)?;
+                write!(
+                    output,
+                    "take_weak_shared::<{strong}>(arguments.arena, {value}, {made})"
+                )
+            } else {
+                write!(
+                    output,
+                    "take_weak_pointer::<{strong}>(arguments.arena, {value})"
+                )
+            }
+        }
+        // Its own pointer is made the first time a pointer rawr shares
+        // crosses, and is the one each crossing after gives (#2810).
         ty if let Some((pointer, element)) = counted_element(ty)
             && element.crosses_by_value() =>
         {
-            let pointee = format!("pointee_{depth}");
-            let mut converted = String::new();
-            render_from_dynamic(element, &pointee, depth + 1, &mut converted)?;
+            let made = shared_make(element, depth)?;
+            let element = concrete_type(element)
+                .ok_or_else(|| request::drift("a counted pointer's element type"))?;
             write!(
                 output,
-                "__rawr_runtime::crossing::pointee(&{value}).ok_or(Error::TypeMismatch).and_then(|({pointee}, _, _)| {converted}).map({pointer}::new)"
+                "take_shared_here::<{pointer}<{element}>>({value}, {made})"
             )
         }
         // Rawr's `Rc` or `Arc` of a crate value, as the crate's own pointer
@@ -26123,16 +26425,34 @@ fn render_to_dynamic(
         // `Arc<String>` a `Task::perform` gives its message: rawr's
         // pointer to that value, which moves out when the pointer is the
         // only one.
+        // A crate's `Weak` rawr holds no form of yet: the operation fails
+        // where it runs, naming it (#2810).
+        ty if weak_element(ty).is_some() => write!(
+            output,
+            "{{ let _ = {value}; Err::<Dynamic, Error>(Error::Value({:?}.to_owned())) }}",
+            "rawr can't hold a crate's `Weak` yet: it holds one it downgraded itself (#2810)"
+        ),
+        // One that others share is rawr's pointer to a copy, standing for
+        // the crate's, which its slot keeps (#2810).
         ty if let Some((pointer, element)) = counted_element(ty)
             && element.crosses_by_value() =>
         {
             let pointee = format!("pointee_{depth}");
             let mut converted = String::new();
             render_to_dynamic(element, &pointee, depth + 1, &mut converted)?;
-            write!(
-                output,
-                "{{ let {pointee} = {pointer}::unwrap_or_clone({value}); {converted} }}.map(__rawr_runtime::crossing::shared)"
-            )
+            let element = concrete_type(element)
+                .ok_or_else(|| request::drift("a counted pointer's element type"))?;
+            if SCRIPT_INPUTS.get() {
+                write!(
+                    output,
+                    "give_shared_here::<{pointer}<{element}>>({value}, |{pointee}| {converted})"
+                )
+            } else {
+                write!(
+                    output,
+                    "give_shared::<{pointer}<{element}>>(arguments.arena, {value}, |{pointee}| {converted})"
+                )
+            }
         }
         // The crate's own `Rc` or `Arc`, as rawr's pointer whose value is in
         // it: nothing is copied (#775).
@@ -26478,7 +26798,7 @@ fn holds_native(ty: &convert::Type) -> bool {
         ty if let Some(element) = boxed_element(ty) => holds_native(element),
         ty if let Some(element) = poll_element(ty) => holds_native(element),
         ty if let Some((_, element)) = std_generic(ty) => holds_native(element),
-        ty if counted_element(ty).is_some() => true,
+        ty if std_pointer(ty) => true,
         // What a crate's thread gives crosses by value (#1266).
         ty if joined_element(ty).is_some() => false,
         ty if let Some((_, members)) = keyed_element(ty) => members.iter().any(holds_native),
@@ -26696,6 +27016,21 @@ fn std_generic(ty: &convert::Type) -> Option<(String, &convert::Type)> {
     }
 }
 
+/// Whether a pointer's element `element` is a value rawr holds as its own
+/// rather than a crate value's handle, as `()` of iced_core's `Rc<()>`.
+fn shared_by_value(element: &convert::Type) -> bool {
+    element.crosses_by_value()
+}
+
+/// The closure that makes the value of Rust's `Rc<T>` or `Arc<T>` of a
+/// `T` rawr holds as its own, `element`, from rawr's (#2810), at `depth`.
+fn shared_make(element: &convert::Type, depth: usize) -> Result<String, request::Error> {
+    let pointee = format!("pointee_{depth}");
+    let mut converted = String::new();
+    render_from_dynamic(element, &pointee, depth + 1, &mut converted)?;
+    Ok(format!("|{pointee}: Dynamic| {converted}"))
+}
+
 /// Rust's `Rc<T>` or `Arc<T>` of a crate's `T` (#775), when `ty` is one:
 /// its Rust path and `T`. It crosses as rawr's pointer, whose value is a
 /// handle on `T`'s slot, which the crate's own pointer is the home of.
@@ -26713,6 +27048,37 @@ fn counted_element(ty: &convert::Type) -> Option<(&'static str, &convert::Type)>
         }
         _ => None,
     }
+}
+
+/// Rust's `rc::Weak<T>` or `sync::Weak<T>` (#2810), when `ty` is one: the
+/// Rust path of its strong pointer, its own path and `T`. Native code is
+/// given one downgraded from the crate's own pointer rawr's `Rc` or `Arc`
+/// stands for.
+fn weak_element(ty: &convert::Type) -> Option<(&'static str, &'static str, &convert::Type)> {
+    match ty {
+        convert::Type::Nominal {
+            definition,
+            arguments,
+        } => {
+            let arc =
+                rawr_import_vocabulary::surface::identity::weak_counter(definition.as_bytes())?;
+            let [element] = arguments.as_ref() else {
+                return None;
+            };
+            Some(if arc {
+                ("std::sync::Arc", "std::sync::Weak", element)
+            } else {
+                ("std::rc::Rc", "std::rc::Weak", element)
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Whether `ty` is std's `Rc`, `Arc` or a `Weak` of one, which crosses as
+/// rawr's pointer and never as a crate value's handle.
+fn std_pointer(ty: &convert::Type) -> bool {
+    counted_element(ty).is_some() || weak_element(ty).is_some()
 }
 
 /// std's keyed collection (#777), when `ty` is one: its name and its key
@@ -31900,6 +32266,9 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
         ty if let Some((pointer, element)) = counted_element(ty) => {
             format!("{pointer}<{}>", concrete_type(element)?)
         }
+        ty if let Some((_, weak, element)) = weak_element(ty) => {
+            format!("{weak}<{}>", concrete_type(element)?)
+        }
         ty if let Some((kind, members)) = keyed_element(ty) => format!(
             "std::collections::{kind}<{}>",
             members
@@ -34625,7 +34994,8 @@ mod tests {
     /// An `Arc<String>` an async block gives native code, as editor's
     /// `load_file` does, is Rust's `Arc` of the string rawr's `Arc` points
     /// to, never a crate value's pointer it would look for in the arena.
-    /// The one native code gives back is rawr's `Arc` of the string.
+    /// The one native code gives back is rawr's `Arc` of the string,
+    /// standing for the crate's while others share it (#2810).
     #[test]
     fn a_counted_string_crosses_as_rusts_pointer_to_it() {
         let counted = Type::Nominal {
@@ -34636,19 +35006,40 @@ mod tests {
         super::render_from_dynamic(&counted, "value", 0, &mut rendered)
             .expect("an `Arc<String>` renders");
         assert!(
-            rendered.starts_with("__rawr_runtime::crossing::pointee(&value)")
-                && rendered.ends_with(".map(std::sync::Arc::new)")
-                && !rendered.contains("take_pointer"),
+            rendered.starts_with(
+                "take_shared_here::<std::sync::Arc<String>>(value, |pointee_0: Dynamic|"
+            ) && !rendered.contains("take_pointer"),
             "{rendered}"
         );
         let mut given = String::new();
         super::render_to_dynamic(&counted, "value", 0, &mut given)
             .expect("an `Arc<String>` renders");
         assert!(
-            given.starts_with("{ let pointee_0 = std::sync::Arc::unwrap_or_clone(value);")
-                && given.ends_with(".map(__rawr_runtime::crossing::shared)")
-                && !given.contains("give_pointer"),
+            given.starts_with(
+                "give_shared::<std::sync::Arc<String>>(arguments.arena, value, |pointee_0|"
+            ) && !given.contains("give_pointer"),
             "{given}"
+        );
+    }
+
+    /// An `Rc<()>` field, as iced_core's `Receipt(Rc<())>`, is taken as the
+    /// pointer rawr's stands for, made of its value at its first crossing,
+    /// and lent the same way, so a `Weak` downgraded from it is of that one
+    /// pointer (#2810).
+    #[test]
+    fn a_counted_unit_is_taken_as_the_pointer_rawrs_stands_for() {
+        let counted = Type::Nominal {
+            definition: rawr_import_vocabulary::surface::identity::counted(false),
+            arguments: Box::new([Type::Unit]),
+        };
+        let mut taken = Vec::new();
+        super::render_take(0, 0, &counted, &mut taken).expect("an `Rc<()>` renders");
+        let taken = String::from_utf8(taken).expect("rendered text");
+        assert!(
+            taken.contains(
+                "take_shared::<std::rc::Rc<()>>(arguments.arena, value, |pointee_0: Dynamic|"
+            ),
+            "{taken}"
         );
     }
 

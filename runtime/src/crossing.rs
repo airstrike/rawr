@@ -853,6 +853,35 @@ pub fn link(pointer: &Dynamic, link: Link) {
     crate::std_value::counted::link(pointer, link);
 }
 
+/// A rawr `Rc` or `Arc` of `value`, a value rawr holds as its own, standing
+/// for the crate's own pointer in the runner's slot `home`, which `link`
+/// reads (#2810): the pointer a crate gives that others share.
+pub fn counted_at(value: Dynamic, home: Dynamic, link: Link) -> Dynamic {
+    crate::std_value::counted::native_at(value, home, link)
+}
+
+/// The handle of the runner's slot the crate's own pointer the rawr `Rc`
+/// or `Arc` `pointer` stands for sits in, when its value is one rawr holds
+/// as its own and one crossed (#2810).
+#[must_use]
+pub fn pointer_home(pointer: &Dynamic) -> Option<Dynamic> {
+    crate::std_value::counted::home(pointer)
+}
+
+/// The rawr `Rc` or `Arc` the rawr `Weak` `weak` upgrades to, `Some(None)`
+/// once its value is gone, and `None` when `weak` is no `Weak` (#2810).
+#[must_use]
+pub fn upgraded(weak: &Dynamic) -> Option<Option<Dynamic>> {
+    crate::std_value::counted::with_weak(weak, |pointer| pointer.upgrade().map(Dynamic::from))
+}
+
+/// Link the rawr `Rc` or `Arc` `pointer`, of a value rawr holds as its
+/// own, to the crate's own pointer in the runner's slot `home`, which
+/// `link` reads, where it crossed while rawr shares it (#2810).
+pub fn link_at(pointer: &Dynamic, home: Dynamic, link: Link) {
+    crate::std_value::counted::link_at(pointer, home, link);
+}
+
 /// A crate value a program lends a `self: Pin<&mut Self>` method, as
 /// `Future::poll`, pinned where it is. The runner's arena holds each value
 /// in a box of its own, and a lease lends it in that box, so it stays put

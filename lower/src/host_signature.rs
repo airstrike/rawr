@@ -2695,6 +2695,18 @@ impl<'a> Parser<'a> {
             ),
             // A crate's `Rc<T>` or `Arc<T>`: rawr's, which stands for the
             // crate's own pointer at runtime (#775).
+            // A crate's `Weak<T>`: rawr's (#2810).
+            Shape::Weak(arc, element) => Ty::Weak(
+                if *arc { Counter::Arc } else { Counter::Rc },
+                Box::new(self.instantiate_host_type(
+                    element,
+                    parameters,
+                    operation,
+                    span,
+                    owner,
+                    originating,
+                )?),
+            ),
             Shape::Counted(arc, element) => Ty::Counted(
                 if *arc { Counter::Arc } else { Counter::Rc },
                 Box::new(self.instantiate_host_type(

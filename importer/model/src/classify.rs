@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 367;
+const CLASSIFIER_VERSION: u32 = 369;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -14068,8 +14068,11 @@ impl<'graph> Context<'graph> {
                     }
                     // An `Rc<T>` or `Arc<T>` of a crate's type: rawr's
                     // counted pointer, whose value is the crate's own
-                    // pointer, so passing it copies nothing (#775). Of any
-                    // other `T` rawr's pointer holds the value itself.
+                    // pointer, so passing it copies nothing (#775). Of a
+                    // `T` rawr holds as its own, as iced_core's
+                    // `Receipt(Rc<())>`, rawr's pointer holds the value
+                    // and stands for the crate's pointer once one crosses
+                    // while rawr shares it (#2810).
                     Some(Std::Counted { arc }) => {
                         let unrun = || {
                             representability::reject::Kind::StdNotRun(if arc {
@@ -14093,7 +14096,36 @@ impl<'graph> Context<'graph> {
                                     arguments: Box::new([element]),
                                 }
                             }
+                            element if shared_by_value(element) => Type::Nominal {
+                                definition: rawr_import_vocabulary::surface::identity::counted(arc),
+                                arguments: Box::new([element.clone()]),
+                            },
                             _ => return Err(unrun().into()),
+                        }
+                    }
+                    // A `Weak<T>` of a `T` an `Rc` or `Arc` of which
+                    // crosses: rawr's `Weak`, whose crate pointer is the
+                    // one rawr's `Rc` stands for (#2810).
+                    Some(Std::Weak { arc }) => {
+                        let unrun = || {
+                            representability::reject::Kind::StdNotRun(if arc {
+                                std_binding::Unrun::Arc
+                            } else {
+                                std_binding::Unrun::Rc
+                            })
+                        };
+                        let element = self
+                            .convert(std_binding::type_argument(arguments, 0).ok_or_else(unrun)?)?;
+                        let crate_type = matches!(&element, Type::Nominal { definition, .. }
+                        if !rawr_import_vocabulary::surface::identity::is_projected(
+                            definition.as_bytes(),
+                        ));
+                        if !crate_type && !shared_by_value(&element) {
+                            return Err(unrun().into());
+                        }
+                        Type::Nominal {
+                            definition: rawr_import_vocabulary::surface::identity::weak(arc),
+                            arguments: Box::new([element]),
                         }
                     }
                     // A map or set whose keys are rawr's strings, numbers,
@@ -20191,6 +20223,28 @@ pub(crate) fn result_elements<'a>(
         std_binding::argument_of(definition, arguments, Std::Result, 0)?,
         std_binding::argument_of(definition, arguments, Std::Result, 1)?,
     ))
+}
+
+/// Whether rawr holds `ty` as its own value and can copy it, as the value
+/// of an `Rc<T>` or `Arc<T>` rawr's pointer reads while the crate's is
+/// shared needs (#2810): `()`, a number, a `String`, and a std type that
+/// is `Clone`, alone or in a tuple, `Option`, `Result` or `Vec`. Not
+/// `io::Error`, which a crate's `Arc<io::Error>` holds.
+fn shared_by_value(ty: &representability::convert::Type) -> bool {
+    use representability::convert::Type;
+    if !ty.crosses_by_value() {
+        return false;
+    }
+    match ty {
+        Type::Option(element) | Type::Sequence { element, .. } => shared_by_value(element),
+        Type::Result(ok, err) => shared_by_value(ok) && shared_by_value(err),
+        Type::Tuple(members) => members.iter().all(shared_by_value),
+        Type::Nominal { definition, .. } => {
+            !rawr_import_vocabulary::surface::identity::std_path(definition.as_bytes()).is_some()
+                || rawr_import_vocabulary::surface::identity::std_clone(definition.as_bytes())
+        }
+        _ => true,
+    }
 }
 
 /// `T` of alloc's `Vec<T>`, with its allocator or without.

@@ -365,6 +365,14 @@ pub(super) fn imported_surface_type(
                 inference, models, inner, operation, imported,
             )?]),
         },
+        // A `Weak<T>`, rawr's, given native code as one downgraded from the
+        // crate's own pointer rawr's stands for (#2810).
+        Ty::Weak(counter, inner) => Type::Nominal {
+            definition: rawr_import_vocabulary::surface::identity::weak(*counter == Counter::Arc),
+            arguments: Box::new([imported_surface_type(
+                inference, models, inner, operation, imported,
+            )?]),
+        },
         Ty::Time(Time::Duration) => Type::Nominal {
             definition: rawr_import_vocabulary::surface::identity::duration(),
             arguments: Box::default(),
@@ -1251,6 +1259,10 @@ pub(super) fn instance_surface_type(
             definition: rawr_import_vocabulary::surface::identity::counted(
                 *counter == Counter::Arc,
             ),
+            arguments: Box::new([instance_surface_type(inference, models, inner)?]),
+        },
+        Ty::Weak(counter, inner) => Type::Nominal {
+            definition: rawr_import_vocabulary::surface::identity::weak(*counter == Counter::Arc),
             arguments: Box::new([instance_surface_type(inference, models, inner)?]),
         },
         Ty::Keyed(kind, members) => Type::Nominal {

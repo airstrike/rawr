@@ -35,6 +35,9 @@ pub enum Std {
     /// counted pointer, whose value is the crate's own pointer (#775).
     /// Of any other `T` it is [`Unrun::Rc`] or [`Unrun::Arc`].
     Counted { arc: bool },
+    /// alloc's `rc::Weak<T>` (`arc` false) or `sync::Weak<T>` of a `T` an
+    /// `Rc` or `Arc` of which crosses: rawr's `Weak` (#2810).
+    Weak { arc: bool },
     /// std's `HashMap`, `HashSet`, `BTreeMap` or `BTreeSet`, by its name:
     /// rawr's collection of that kind, whose keys are rawr's strings,
     /// numbers, chars or bools (#777). Of other keys it is not run yet.
@@ -78,9 +81,8 @@ pub enum Std {
     Clone, Copy, Debug, serde::Deserialize, Eq, Ord, PartialEq, PartialOrd, serde::Serialize,
 )]
 pub enum Unrun {
-    /// `std::rc::Rc` of other than a crate's type, as `Rc<str>` or
-    /// `Rc<i64>`: rawr's counted pointer holds that value itself, which no
-    /// crate's pointer can share without a copy.
+    /// `std::rc::Rc` of a type that is neither a crate's nor one rawr
+    /// holds as its own, as `Rc<str>`.
     Rc,
     /// `std::sync::Arc`, as `Rc` is.
     Arc,
@@ -131,7 +133,7 @@ impl Unrun {
 }
 
 /// Each std definition rawr represents, by its definition path.
-pub(crate) const BINDING: [(&[&str], Std); 36] = [
+pub(crate) const BINDING: [(&[&str], Std); 38] = [
     (&["alloc", "borrow", "Cow"], Std::Cow),
     (&["alloc", "boxed", "Box"], Std::Box),
     (
@@ -143,8 +145,10 @@ pub(crate) const BINDING: [(&[&str], Std); 36] = [
         Std::Keyed("BTreeSet", Unrun::BTreeSet),
     ),
     (&["alloc", "rc", "Rc"], Std::Counted { arc: false }),
+    (&["alloc", "rc", "Weak"], Std::Weak { arc: false }),
     (&["alloc", "string", "String"], Std::String),
     (&["alloc", "sync", "Arc"], Std::Counted { arc: true }),
+    (&["alloc", "sync", "Weak"], Std::Weak { arc: true }),
     (&["alloc", "vec", "Vec"], Std::Vec),
     (
         &["core", "any", "TypeId"],
