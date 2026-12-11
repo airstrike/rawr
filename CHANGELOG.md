@@ -46,6 +46,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A private tuple field of a crate struct, or a `Vec` of one, is now part of its shape, as iced_core's `Bus::messages: Vec<(T, Receipt)>`, so a body run from its crate's source uses it as a native place where rawr withheld it. (#2816; part of #2810)
 - A body run from its crate's source reads a private `&str` field, and a private field of a struct that borrows, as `Widget<'_, M>::label`, from the value a scope frame's region holds. (#2817; part of #2810)
 - A save whose crate code builds a private literal holding an Rc, as iced_core's Receipt(Rc::new(())), no longer stops there: std's Rc, Arc and Weak cross for any value rawr holds by value, and a shared pointer stays one native allocation across every crossing. (#2820; part of #2810)
+- A save that adds a button in a row to an iced view now reloads in place: rows for a crate type are found by the type's identity whichever re-export reached it, a versioned crate's paths are read from the crate's own root, and TypeId::of::<T>() in a crate's generic function reads T's own id. (#2823; part of #2810, #2766)
 
 ## 0.5.26 (2026-12-08)
 
