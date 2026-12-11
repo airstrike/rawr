@@ -1,6 +1,6 @@
 {
   "repo": "airstrike/rawr",
-  "updated": "2026-12-10",
+  "updated": "2026-12-11",
   "version": "0.5.26",
   "examples": {
     "running": 55,
@@ -41,7 +41,8 @@
         {"text":"Code that a save runs from source can read and set a private field of a generic crate struct at the program's own types, as iced's `Shell::capture_event` does.","issues":[2775],"refs":[2774]},
         {"text":"A program whose build holds a crate's canonical copy links rawr's shared runtime, and a field token the copy mints reaches the runtime's scope frames. A project whose own rustflags or profile would split the two builds rawr's runtime in the project instead.","issues":[2783],"refs":[2777]},
         {"text":"A program that names an imported struct's private field gets rustc's E0616. A crate's own code that a save runs from source reads, sets and borrows a private field of a struct without lifetimes through one place path, instead of per-field functions.","issues":[2786],"refs":[2777]},
-        {"text":"Code that a save runs from source reaches the private fields of a native struct that holds a borrow, such as iced_core's `Shell`, in place, including a reborrow through a `&mut` field as in `self.bus.push(m)`.","issues":[2787,2788],"refs":[2764]}
+        {"text":"Code that a save runs from source reaches the private fields of a native struct that holds a borrow, such as iced_core's `Shell`, in place, including a reborrow through a `&mut` field as in `self.bus.push(m)`.","issues":[2787,2788],"refs":[2764]},
+        {"text":"rawr no longer copies a dependency's source. Each crate builds from the source Cargo resolved, unchanged, and nothing is stored under rawr's home for it. A save that reaches a native value's private field now fails at that use with an error naming the field, while rustc's layout records are unbuilt.","issues":[2801],"refs":[2796]}
       ]
     },
     "releases": [
@@ -6767,12 +6768,18 @@
     {"issue":2791,"title":"Run from source a crate type's private method that a save's crate source calls","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2792,"title":"A private field read through its copy forwarder must prove `Copy`","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2793,"title":"A `dyn Stream` coercion's candidates must match the object's `Item`","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2794,"title":"An installed rawr's iced program builds rawr's runtime in the project instead of sharing it","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2794,"title":"An installed rawr's iced program builds rawr's runtime in the project instead of sharing it","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2795,"title":"Pass the min-heap example: a dependency's unused private code runs interpreted on its native values","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2796,"title":"Record rustc's layout of each exposed instance and mint field tokens from it in the runtime (D1197.3-4)","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2797,"title":"Build the floor on rawr's nightly so recorded layouts are the running build's (D1197.6)","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2798,"title":"Run a private body the interpreter can't run when no nameable native caller holds it","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2799,"title":"A private type observed by both native and interpreted code can carry two TypeIds","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2799,"title":"A private type observed by both native and interpreted code can carry two TypeIds","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2800,"title":"rawr's home keeps every superseded runtime build and env build directory","state":"open","category":"Health"},
+    {"issue":2801,"title":"Remove the canonical copy of dependency sources and its plumbing (D1197.7)","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2802,"title":"Name a module's private static as native code's in the error a from-source body gets, not E0425","state":"open","category":"Divergences from rustc"},
+    {"issue":2803,"title":"Real TypeIds from code the runner writes for each type a public path names (D1197.5)","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2804,"title":"Reach a crate module no other crate can name from a program module, without a copy","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2805,"title":"package::import::resident's type-piece tests fail on `Boxed::new` (E0423)","state":"open","category":"Health"}
   ],
   "groups": [
     {
@@ -8570,7 +8577,9 @@
             {"number":2784,"title":"Carry private fields through the crate's API record and runtime definitions to one token-based field path","state":"closed"},
             {"number":2786,"title":"Serve a private field of a struct with no lifetime through its copy's token, and E0616 for program code","state":"closed"},
             {"number":2787,"title":"Lend a lifetime-carrying struct under its copy's family so its fields take the token path","state":"closed"},
-            {"number":2788,"title":"Name a private field's token through its defining crate when another crate re-exports the struct","state":"closed"}
+            {"number":2788,"title":"Name a private field's token through its defining crate when another crate re-exports the struct","state":"closed"},
+            {"number":2794,"title":"An installed rawr's iced program builds rawr's runtime in the project instead of sharing it","state":"closed"},
+            {"number":2801,"title":"Remove the canonical copy of dependency sources and its plumbing (D1197.7)","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -8604,12 +8613,15 @@
             {"number":2791,"title":"Run from source a crate type's private method that a save's crate source calls","state":"open"},
             {"number":2792,"title":"A private field read through its copy forwarder must prove `Copy`","state":"open"},
             {"number":2793,"title":"A `dyn Stream` coercion's candidates must match the object's `Item`","state":"open"},
-            {"number":2794,"title":"An installed rawr's iced program builds rawr's runtime in the project instead of sharing it","state":"open"},
             {"number":2795,"title":"Pass the min-heap example: a dependency's unused private code runs interpreted on its native values","state":"open"},
             {"number":2796,"title":"Record rustc's layout of each exposed instance and mint field tokens from it in the runtime (D1197.3-4)","state":"open"},
             {"number":2797,"title":"Build the floor on rawr's nightly so recorded layouts are the running build's (D1197.6)","state":"open"},
             {"number":2798,"title":"Run a private body the interpreter can't run when no nameable native caller holds it","state":"open"},
-            {"number":2799,"title":"A private type observed by both native and interpreted code can carry two TypeIds","state":"open"}
+            {"number":2799,"title":"A private type observed by both native and interpreted code can carry two TypeIds","state":"open"},
+            {"number":2800,"title":"rawr's home keeps every superseded runtime build and env build directory","state":"open"},
+            {"number":2803,"title":"Real TypeIds from code the runner writes for each type a public path names (D1197.5)","state":"open"},
+            {"number":2804,"title":"Reach a crate module no other crate can name from a program module, without a copy","state":"open"},
+            {"number":2805,"title":"package::import::resident's type-piece tests fail on `Boxed::new` (E0423)","state":"open"}
           ],
           "milestone": "0.6"
         },
@@ -10368,7 +10380,8 @@
             {"number":2746,"title":"A type mismatch names the internal opaque type `__rawr_opaque_*`","state":"open"},
             {"number":2747,"title":"A failure in crate source a save appended prints no expected and found types","state":"closed"},
             {"number":2763,"title":"Underline the whole field place in a lowering refusal's label","state":"open"},
-            {"number":2766,"title":"Downcast in a program's generic function by the type it is called at","state":"open"}
+            {"number":2766,"title":"Downcast in a program's generic function by the type it is called at","state":"open"},
+            {"number":2802,"title":"Name a module's private static as native code's in the error a from-source body gets, not E0425","state":"open"}
           ],
           "milestone": "0.5"
         }

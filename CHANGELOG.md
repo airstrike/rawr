@@ -35,6 +35,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A program whose build holds a crate's canonical copy links rawr's shared runtime, and a field token the copy mints reaches the runtime's scope frames. A project whose own rustflags or profile would split the two builds rawr's runtime in the project instead. (#2783; part of #2777)
 - A program that names an imported struct's private field gets rustc's E0616. A crate's own code that a save runs from source reads, sets and borrows a private field of a struct without lifetimes through one place path, instead of per-field functions. (#2786; part of #2777)
 - Code that a save runs from source reaches the private fields of a native struct that holds a borrow, such as iced_core's `Shell`, in place, including a reborrow through a `&mut` field as in `self.bus.push(m)`. (#2787, #2788; part of #2764)
+- rawr no longer copies a dependency's source. Each crate builds from the source Cargo resolved, unchanged, and nothing is stored under rawr's home for it. A save that reaches a native value's private field now fails at that use with an error naming the field, while rustc's layout records are unbuilt. (#2801; part of #2796)
 
 ## 0.5.26 (2026-12-08)
 
