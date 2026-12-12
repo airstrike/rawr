@@ -518,6 +518,34 @@ impl Inventory {
         )
     }
 
+    /// The rows of the item `used` names, whatever the instance: those
+    /// whose facts start as `used`'s do, with its path, its definition and
+    /// its selector. The index sorts them together, so they are found by a
+    /// search, never by reading the inventory's other rows. `None` when
+    /// `used`'s facts can't be written.
+    fn item(&self, used: Use<'_>) -> Option<&[Row]> {
+        let facts = Facts {
+            used: Use {
+                types: &[],
+                constants: &[],
+                slots: &[],
+                impls: &[],
+                ..used
+            },
+            functions: Sequence(std::iter::empty::<Function<'_>>()),
+            mappers: Sequence(std::iter::empty::<Mapper<'_>>()),
+        };
+        let encoded = serde_json::to_vec(&facts).ok()?;
+        let end = encoded
+            .windows(ENDPOINT.len())
+            .position(|window| window == ENDPOINT)?;
+        let prefix = &encoded[..end];
+        let index = self.index.as_deref().unwrap_or_default();
+        let at = |row: &Row| &self.bytes[row.facts.clone()];
+        let rows = &index[index.partition_point(|row| at(row) < prefix)..];
+        Some(&rows[..rows.partition_point(|row| at(row).starts_with(prefix))])
+    }
+
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -855,9 +883,11 @@ where
         functions: Sequence(functions),
         mappers: Sequence(mappers),
     };
+    // A row at a stand-in is one of the item's own rows: it names the item
+    // as the use does, and differs only in its types.
+    let rows = carrier.coverage.item(used)?;
     let wanted = serde_json::to_value(&facts).ok()?;
-    let index = carrier.coverage.index.as_deref()?;
-    index.iter().find_map(|row| {
+    rows.iter().find_map(|row| {
         let bytes = carrier.coverage.bytes.get(row.facts.clone())?;
         if !matches!(row.binding, Bound::Adapter(_))
             || !bytes
@@ -880,38 +910,17 @@ pub(super) fn holds(carrier: &super::Carrier, selector: &rawr_identity::Selector
     if unnamed(selector) {
         return None;
     }
-    let Some(index) = carrier.coverage.index.as_deref() else {
-        return Some(false);
-    };
-    // Every row of the item starts with these bytes, as `cover` writes a
-    // use's facts: the path, which a named selector leaves out, then the
-    // selector.
-    let facts = Facts {
-        used: Use {
-            path: "",
-            definition: None,
-            selector,
-            endpoint: None,
-            types: &[],
-            constants: &[],
-            slots: &[],
-            impls: &[],
-        },
-        functions: Sequence(std::iter::empty::<Function<'_>>()),
-        mappers: Sequence(std::iter::empty::<Mapper<'_>>()),
-    };
-    let encoded = serde_json::to_vec(&facts).ok()?;
-    let end = encoded
-        .windows(ENDPOINT.len())
-        .position(|window| window == ENDPOINT)?;
-    let prefix = &encoded[..end];
-    let at = |row: &Row| &carrier.coverage.bytes[row.facts.clone()];
-    let first = index.partition_point(|row| at(row) < prefix);
-    Some(
-        index
-            .get(first)
-            .is_some_and(|row| at(row).starts_with(prefix)),
-    )
+    let rows = carrier.coverage.item(Use {
+        path: "",
+        definition: None,
+        selector,
+        endpoint: None,
+        types: &[],
+        constants: &[],
+        slots: &[],
+        impls: &[],
+    })?;
+    Some(!rows.is_empty())
 }
 
 /// What follows a use's selector in its facts.

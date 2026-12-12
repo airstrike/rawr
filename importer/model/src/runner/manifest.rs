@@ -655,6 +655,86 @@ mod tests {
         assert_eq!(carrier.holds(&other), Some(false));
     }
 
+    /// A carrier that holds many items at `Widget`'s stand-in gives a use
+    /// the stand-in of its own item alone: by its selector where that names
+    /// the item, whatever path reached it, and by its path where it doesn't.
+    #[test]
+    fn a_use_stands_in_only_where_its_own_item_is_held() {
+        use super::coverage::Use;
+        use rawr_identity::{Definition, Selector};
+        use rawr_import_vocabulary::classify::representability::{convert::Type, object};
+        let nominal = |byte| Type::Nominal {
+            definition: Definition::authenticated([byte; 32]),
+            arguments: Box::default(),
+        };
+        let stand_in = Type::Object(Box::new(object::Object::new(
+            rawr_identity::object::Pointer::StandIn,
+            Definition::authenticated([9; 32]),
+            Box::default(),
+            Vec::new(),
+        )));
+        let function = |byte| Selector::Function {
+            item: Definition::authenticated([byte; 32]),
+        };
+        fn used<'u>(path: &'u str, selector: &'u Selector, types: &'u [Type]) -> Use<'u> {
+            Use {
+                path,
+                definition: None,
+                selector,
+                endpoint: None,
+                types,
+                constants: &[],
+                slots: &[],
+                impls: &[],
+            }
+        }
+        // Each item, and the position the carrier holds it at the stand-in
+        // at, if any.
+        let items = [
+            ("widgets::boxed", function(41), Some(0)),
+            ("widgets::paired", function(40), Some(1)),
+            ("widgets::plain", function(42), None),
+            ("widgets::Framed", Selector::Declaration, Some(0)),
+            ("widgets::Frame", Selector::Declaration, Some(1)),
+        ];
+        let held = items.each_ref().map(|(_, _, position)| {
+            let mut types = [nominal(1), nominal(1)];
+            if let Some(position) = *position {
+                types[position] = stand_in.clone();
+            }
+            types
+        });
+        let entries = [1, 2, 3, 4, 5].map(|byte| ([byte; 32], [0; 32], 0));
+        let covered = items
+            .iter()
+            .zip(&held)
+            .enumerate()
+            .map(|(at, ((path, selector, _), types))| (at, used(path, selector, types)))
+            .collect::<Vec<_>>();
+        let bytes = super::carrier_fixture_covering(&entries, &covered);
+        let carrier = Carrier::transform(&bytes).expect("the fixture's carrier reads");
+        for (path, selector, position) in &items {
+            for given in 0..2 {
+                let mut types = [nominal(1), nominal(1)];
+                types[given] = nominal(2);
+                let stands_in = |path| {
+                    carrier.stands_in(
+                        used(path, selector, &types),
+                        std::iter::empty(),
+                        std::iter::empty(),
+                    )
+                };
+                let expected = (*position == Some(given)).then(|| Box::from([given]));
+                assert_eq!(stands_in(path), expected, "{path} at {given}");
+                let elsewhere = match selector {
+                    Selector::Declaration => None,
+                    _ => expected,
+                };
+                assert_eq!(stands_in("facade::other"), elsewhere, "{path} at {given}");
+            }
+        }
+    }
+
     #[test]
     fn generated_carrier_authenticates_only_exact_rows_and_rejects_duplicate_or_tamper() {
         let bytes = carrier_fixture(&[([5; 32], [7; 32], 2)]);
