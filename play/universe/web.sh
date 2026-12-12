@@ -32,7 +32,7 @@ awk '/^\[patch\./ { skip = 1; next } skip && /^$/ { skip = 0 } !skip' \
 sh "$copy/examples.sh"
 # The universe's toolchain is the extraction nightly, as in the image's
 # universe stage (play/Dockerfile).
-export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-07-11}" \
+export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-11-26}" \
   RUSTFLAGS='--cfg getrandom_backend="wasm_js"' \
   CARGO_PROFILE_DEV_OPT_LEVEL=s \
   CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false \

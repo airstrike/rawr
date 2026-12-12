@@ -21,7 +21,6 @@ use rustc_middle::hir::nested_filter;
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt, TypeVisitableExt as _};
 use rustc_span::def_id::{DefId, LocalDefId, CRATE_DEF_ID};
 
-use crate::compat::GenericArgsRef;
 use crate::record;
 
 /// The island's support module at the crate root, and the function each
@@ -192,8 +191,8 @@ struct Walk<'tcx, 'a> {
     trampolines: &'a HashMap<LocalDefId, String>,
     impls: &'a [Implementation<'tcx>],
     /// Each body to read, at the arguments its generics take.
-    queue: Vec<(LocalDefId, GenericArgsRef<'tcx>)>,
-    visited: HashSet<(LocalDefId, GenericArgsRef<'tcx>)>,
+    queue: Vec<(LocalDefId, ty::GenericArgs<'tcx>)>,
+    visited: HashSet<(LocalDefId, ty::GenericArgs<'tcx>)>,
     found: Vec<record::Instance>,
 }
 
@@ -231,7 +230,7 @@ impl<'tcx> Walk<'tcx, '_> {
     }
 
     /// A call or reference of `def_id` at concrete `args`.
-    fn reach(&mut self, def_id: DefId, args: GenericArgsRef<'tcx>) {
+    fn reach(&mut self, def_id: DefId, args: ty::GenericArgs<'tcx>) {
         // A path type check left without its arguments, as a trait's
         // function named as a value, names no instance.
         if args.has_param() || args.len() != self.tcx.generics_of(def_id).count() {
@@ -294,7 +293,7 @@ impl<'tcx> Walk<'tcx, '_> {
         }
     }
 
-    fn record(&mut self, function: LocalDefId, args: GenericArgsRef<'tcx>) {
+    fn record(&mut self, function: LocalDefId, args: ty::GenericArgs<'tcx>) {
         let tcx = self.tcx;
         let generics = tcx.generics_of(function);
         let types = (0..args.len())
@@ -330,7 +329,7 @@ fn generics_args<'tcx>(
     tcx: TyCtxt<'tcx>,
     def_id: DefId,
     bound: &[Option<Ty<'tcx>>],
-) -> Option<GenericArgsRef<'tcx>> {
+) -> Option<ty::GenericArgs<'tcx>> {
     let mut open = false;
     let args = ty::GenericArgs::for_item(tcx, def_id, |param, _| match param.kind {
         ty::GenericParamDefKind::Lifetime => tcx.lifetimes.re_erased.into(),
@@ -354,8 +353,8 @@ fn generics_args<'tcx>(
 struct Calls<'tcx> {
     tcx: TyCtxt<'tcx>,
     results: &'tcx ty::TypeckResults<'tcx>,
-    args: GenericArgsRef<'tcx>,
-    calls: Vec<(DefId, GenericArgsRef<'tcx>)>,
+    args: ty::GenericArgs<'tcx>,
+    calls: Vec<(DefId, ty::GenericArgs<'tcx>)>,
     types: Vec<Ty<'tcx>>,
 }
 

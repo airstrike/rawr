@@ -301,9 +301,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                             methods.insert(self.budget.owned(item.name().as_str())?);
                         }
                     }
-                    for (clause, _) in
-                        crate::compat::explicit_super_clauses(self.tcx, trait_id).skip_binder()
-                    {
+                    for (clause, _) in self.tcx.explicit_super_clauses_of(trait_id).skip_binder() {
                         if let ty::ClauseKind::Trait(bound) = clause.kind().skip_binder() {
                             pending.push(bound.def_id());
                         }
@@ -417,8 +415,8 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
 
     pub(super) fn obligation_key(&self, obligation: TraitObligation<'tcx>) -> String {
         let polarity: u8 = match obligation.polarity {
-            crate::compat::ClausePolarity::Positive => 0,
-            crate::compat::ClausePolarity::Negative => 1,
+            ty::ClausePolarity::Positive => 0,
+            ty::ClausePolarity::Negative => 1,
         };
         self.stable(&(
             (
@@ -555,21 +553,6 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 let polarity = match header.polarity {
                     ty::ImplPolarity::Positive => Polarity::Positive,
                     ty::ImplPolarity::Negative => Polarity::Negative,
-                    #[cfg(not(rawr_rustc_no_reservation_impls))]
-                    ty::ImplPolarity::Reservation => {
-                        self.breadcrumb(
-                            "complete",
-                            "implementation",
-                            "implementation-body",
-                            impl_id,
-                            Namespace::Type,
-                            "implementation",
-                        )?;
-                        self.emissions.push(Emission::Base {
-                            implementation: None,
-                        });
-                        return Ok(());
-                    }
                 };
                 (
                     safety(header.safety),
@@ -1037,12 +1020,12 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             if generics.parent.is_some() {
                 continue;
             }
-            for (clause, _) in crate::compat::own_clauses(tcx, implementation) {
+            for (clause, _) in tcx.clauses_of(implementation).clauses {
                 self.edge(1)?;
                 let ty::ClauseKind::Trait(predicate) = clause.kind().skip_binder() else {
                     continue;
                 };
-                if predicate.polarity != crate::compat::ClausePolarity::Positive {
+                if predicate.polarity != ty::ClausePolarity::Positive {
                     continue;
                 }
                 // Where the where-clause names the blanket's self type: as
@@ -1159,7 +1142,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         &mut self,
         implementation: Reached,
         base: Reached,
-        arguments: crate::compat::GenericArgsRef<'tcx>,
+        arguments: ty::GenericArgs<'tcx>,
         adt: DefId,
         obligation: AssociatedObligation<'tcx>,
     ) -> Result<(), String> {
@@ -1334,7 +1317,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
     fn applied_associated_types(
         &mut self,
         implementation: DefId,
-        arguments: crate::compat::GenericArgsRef<'tcx>,
+        arguments: ty::GenericArgs<'tcx>,
         context: DefId,
         id: &Id,
     ) -> Result<Vec<Id>, String> {
@@ -1548,7 +1531,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
     /// What a public walk names at one child.
     fn child_export(
         &mut self,
-        child: &crate::compat::ModChild,
+        child: &rustc_middle::middle::resolve::ModChild,
     ) -> Result<engine::ChildExport, String> {
         let tcx = self.tcx;
         // A re-exported variant, as `pub use Alignment::Center;`, names its
@@ -1592,7 +1575,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                             || child.reexport_chain.is_empty()
                             || !matches!(
                                 child.reexport_chain.last(),
-                                Some(crate::compat::Reexport::Single(_))
+                                Some(rustc_middle::middle::resolve::Reexport::Single(_))
                             ))
                     {
                         Some("anonymous import lacks exact trait single-import evidence".to_owned())

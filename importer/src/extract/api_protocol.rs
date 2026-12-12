@@ -3,7 +3,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::*;
 
-const COMMIT: &str = "375b1431b7d89d1c2e2bc168c011848ae12b7d14";
+const COMMIT: &str = "6c709eb428d472a3c3d93681c1ba37d44a1c27cf";
 const ARGUMENTS: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 #[test]

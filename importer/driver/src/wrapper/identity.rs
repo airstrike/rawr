@@ -17,8 +17,6 @@ use rustc_middle::mir::{self, visit::Visitor as _};
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt, TypeVisitableExt as _};
 use rustc_span::def_id::DefId;
 
-use crate::compat::GenericArgsRef;
-
 /// The instances a crate's walks read so far.
 pub(super) struct Sites<'tcx> {
     tcx: TyCtxt<'tcx>,
@@ -36,7 +34,7 @@ impl<'tcx> Sites<'tcx> {
     /// Each type whose identity the call of `callee` at `args` observes,
     /// when `args` are concrete: none when a parameter of the caller's
     /// remains, which a caller's own record fixes.
-    pub(super) fn observed(&mut self, callee: DefId, args: GenericArgsRef<'tcx>) -> Vec<Ty<'tcx>> {
+    pub(super) fn observed(&mut self, callee: DefId, args: ty::GenericArgs<'tcx>) -> Vec<Ty<'tcx>> {
         let mut found = Vec::new();
         if args.has_non_region_param() || args.has_infer() || args.has_escaping_bound_vars() {
             return found;
@@ -54,8 +52,8 @@ impl<'tcx> Sites<'tcx> {
     fn call(
         &mut self,
         def_id: DefId,
-        args: GenericArgsRef<'tcx>,
-        queue: &mut Vec<(DefId, GenericArgsRef<'tcx>)>,
+        args: ty::GenericArgs<'tcx>,
+        queue: &mut Vec<(DefId, ty::GenericArgs<'tcx>)>,
         found: &mut Vec<Ty<'tcx>>,
     ) {
         let tcx = self.tcx;
@@ -123,7 +121,7 @@ fn standard(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
 fn identity_of<'tcx>(
     tcx: TyCtxt<'tcx>,
     def_id: DefId,
-    args: GenericArgsRef<'tcx>,
+    args: ty::GenericArgs<'tcx>,
 ) -> Option<Ty<'tcx>> {
     let intrinsic =
         crate::compat::intrinsic(tcx, def_id).is_some_and(|name| name.as_str() == "type_id");
@@ -174,7 +172,7 @@ fn any_item(tcx: TyCtxt<'_>, def_id: Option<DefId>, name: &str) -> bool {
 struct Reader<'q, 'tcx, 'b> {
     tcx: TyCtxt<'tcx>,
     body: &'b mir::Body<'tcx>,
-    queue: &'q mut Vec<(DefId, GenericArgsRef<'tcx>)>,
+    queue: &'q mut Vec<(DefId, ty::GenericArgs<'tcx>)>,
     found: &'q mut Vec<Ty<'tcx>>,
 }
 
@@ -183,8 +181,7 @@ impl<'tcx> mir::visit::Visitor<'tcx> for Reader<'_, 'tcx, '_> {
         if let mir::TerminatorKind::Call { func, .. } = &terminator.kind
             && let ty::FnDef(def_id, args) = *crate::compat::kind(func.ty(self.body, self.tcx))
         {
-            self.queue
-                .push((def_id, crate::compat::function_arguments(args)));
+            self.queue.push((def_id, args.skip_binder()));
         }
         self.super_terminator(terminator, location);
     }

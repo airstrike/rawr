@@ -58,7 +58,7 @@ fn real_pinned_cargo_seals_final_form_resolution_without_mutating_import() {
     );
     assert_eq!(resolution.target(), HOST);
     assert_eq!(resolution.profile(), "dev");
-    assert_eq!(resolution.toolchain().channel(), "nightly-2026-07-11");
+    assert_eq!(resolution.toolchain().channel(), "nightly-2026-11-26");
     assert_eq!(
         resolution.toolchain().rustdoc_commit(),
         resolution.toolchain().rustc_commit()

@@ -20,8 +20,8 @@ use rustc_middle::ty::{self, Ty, TyCtxt};
 use rustc_span::def_id::{DefId, LocalDefId};
 use rustc_span::{FileName, Span, Symbol};
 
-use crate::compat::{GenericArgsRef, LocalModId};
 use crate::uses;
+use rustc_span::def_id::LocalModId;
 
 /// How every file the shadow crate generates in place of a marked one
 /// starts (`island::shadow`).
@@ -401,7 +401,7 @@ impl<'tcx> Walk<'tcx> {
     /// The layouts the function `def_id` reads at its type arguments
     /// `args`, when it is one of std's that reads a type's layout, as
     /// `mem::size_of` and `mem::transmute` do.
-    fn layouts(&mut self, def_id: DefId, args: GenericArgsRef<'tcx>) {
+    fn layouts(&mut self, def_id: DefId, args: ty::GenericArgs<'tcx>) {
         let tcx = self.tcx;
         if !matches!(
             tcx.crate_name(def_id.krate).as_str(),
@@ -451,19 +451,13 @@ impl<'tcx> Walk<'tcx> {
     /// Each native `use module::*;` of a marked module, nested in a tree
     /// or not.
     fn glob(&mut self, item: &'tcx rustc_hir::Item<'tcx>) {
-        #[cfg(not(rawr_rustc_use_tree))]
-        if let ItemKind::Use(path, UseKind::Glob) = item.kind {
-            self.globbed(item, path.res);
-        }
-        #[cfg(rawr_rustc_use_tree)]
         if let ItemKind::Use(tree) = item.kind {
             self.glob_tree(item, tree);
         }
     }
 
-    /// The globs in `tree`, which a newer compiler keeps whole instead of
+    /// The globs in `tree`, which the compiler keeps whole instead of
     /// lowering each leaf to its own item.
-    #[cfg(rawr_rustc_use_tree)]
     fn glob_tree(&mut self, item: &'tcx rustc_hir::Item<'tcx>, tree: rustc_hir::UseTree<'tcx>) {
         match tree.kind {
             UseKind::Glob => self.globbed(item, tree.prefix.res),
@@ -517,15 +511,6 @@ impl<'tcx> Visitor<'tcx> for Walk<'tcx> {
         intravisit::walk_path(self, path);
     }
 
-    #[cfg(not(rawr_rustc_use_tree))]
-    fn visit_use(&mut self, path: &'tcx rustc_hir::UsePath<'tcx>, id: HirId) {
-        for res in path.res.present_items() {
-            self.resolved(res);
-        }
-        intravisit::walk_use(self, path, id);
-    }
-
-    #[cfg(rawr_rustc_use_tree)]
     fn visit_use(&mut self, tree: &'tcx rustc_hir::UseTree<'tcx>, id: HirId, _: LocalDefId) {
         for res in tree.prefix.res.present_items() {
             self.resolved(res);

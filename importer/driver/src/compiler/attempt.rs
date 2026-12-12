@@ -15,8 +15,10 @@ const FILE: &str = concat!(
     env!("RAWR_RUSTC_COMMIT"),
     "/compiler/rustc_metadata/src/locator.rs"
 );
-const LINE: u32 = crate::compat::LOCATOR_LINES.0;
-const QUERY_LINE: u32 = crate::compat::LOCATOR_LINES.1;
+// The lines of `locator.rs`'s "reading metadata from" and "lib candidate"
+// events.
+const LINE: u32 = 598;
+const QUERY_LINE: u32 = 447;
 const QUERY_PREFIX: &str = "lib candidate: ";
 const PREFIX: &str = "rlib reading metadata from: ";
 
@@ -340,7 +342,7 @@ mod tests {
         }
         let mut callback = Callback(false);
         let exit = rustc_driver::catch_with_exit_code(|| {
-            crate::compat::compiler_entrypoint(
+            rustc_driver::compiler_entrypoint(
                 &[
                     "rustc".to_owned(),
                     "--crate-name=attempt_fixture".to_owned(),

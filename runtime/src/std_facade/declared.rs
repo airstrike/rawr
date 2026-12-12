@@ -738,7 +738,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("ffi::OsString"),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Reference {
             mutable: false,
@@ -751,6 +751,18 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Builtin(Builtin::String),
+        }],
+        output: Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("path::PathBuf"),
+        },
+    },
+    Step::Item {
+        path: "path::PathBuf::new",
+        kind: Kind::AssociatedFunction,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("ffi::OsString"),
         }],
         output: Ty::Reference {
             mutable: false,
@@ -786,7 +798,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Boxed(&Ty::Registered("ffi::OsString")),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Registered("path::PathBuf"),
     },
@@ -846,7 +858,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("ffi::OsString"),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Reference {
             mutable: false,
@@ -859,6 +871,18 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Builtin(Builtin::String),
+        }],
+        output: Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("ffi::OsString"),
+        },
+    },
+    Step::Item {
+        path: "ffi::OsString::new",
+        kind: Kind::AssociatedFunction,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("ffi::OsString"),
         }],
         output: Ty::Reference {
             mutable: false,
@@ -894,7 +918,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Boxed(&Ty::Registered("ffi::OsString")),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Registered("ffi::OsString"),
     },
@@ -946,6 +970,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "path::PathBuf::push",
         kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Unit,
+    },
+    Step::Item {
+        path: "path::PathBuf::push",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Unit,
+    },
+    Step::Item {
+        path: "path::PathBuf::push",
+        kind: Kind::Method(Mode::Mutable),
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -957,7 +996,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Mutable),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Unit,
     },
@@ -966,7 +1005,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Mutable),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Unit,
     },
@@ -991,9 +1030,15 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "path::PathBuf::set_extension",
         kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Builtin(Builtin::Bool),
+    },
+    Step::Item {
+        path: "path::PathBuf::set_extension",
+        kind: Kind::Method(Mode::Mutable),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("ffi::OsString"),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Builtin(Builtin::Bool),
     },
@@ -1003,6 +1048,15 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Builtin(Builtin::String),
+        }],
+        output: Ty::Builtin(Builtin::Bool),
+    },
+    Step::Item {
+        path: "path::PathBuf::set_extension",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("ffi::OsString"),
         }],
         output: Ty::Builtin(Builtin::Bool),
     },
@@ -1036,9 +1090,15 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "path::PathBuf::set_file_name",
         kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Unit,
+    },
+    Step::Item {
+        path: "path::PathBuf::set_file_name",
+        kind: Kind::Method(Mode::Mutable),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("ffi::OsString"),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Unit,
     },
@@ -1048,6 +1108,15 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Builtin(Builtin::String),
+        }],
+        output: Ty::Unit,
+    },
+    Step::Item {
+        path: "path::PathBuf::set_file_name",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("ffi::OsString"),
         }],
         output: Ty::Unit,
     },
@@ -1087,9 +1156,15 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "path::PathBuf::with_extension",
         kind: Kind::Method(Mode::Shared),
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Registered("path::PathBuf"),
+    },
+    Step::Item {
+        path: "path::PathBuf::with_extension",
+        kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("ffi::OsString"),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Registered("path::PathBuf"),
     },
@@ -1099,6 +1174,15 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Builtin(Builtin::String),
+        }],
+        output: Ty::Registered("path::PathBuf"),
+    },
+    Step::Item {
+        path: "path::PathBuf::with_extension",
+        kind: Kind::Method(Mode::Shared),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("ffi::OsString"),
         }],
         output: Ty::Registered("path::PathBuf"),
     },
@@ -1132,9 +1216,15 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "path::PathBuf::with_file_name",
         kind: Kind::Method(Mode::Shared),
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Registered("path::PathBuf"),
+    },
+    Step::Item {
+        path: "path::PathBuf::with_file_name",
+        kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("ffi::OsString"),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Registered("path::PathBuf"),
     },
@@ -1144,6 +1234,15 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Builtin(Builtin::String),
+        }],
+        output: Ty::Registered("path::PathBuf"),
+    },
+    Step::Item {
+        path: "path::PathBuf::with_file_name",
+        kind: Kind::Method(Mode::Shared),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("ffi::OsString"),
         }],
         output: Ty::Registered("path::PathBuf"),
     },
@@ -1177,6 +1276,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "path::PathBuf::starts_with",
         kind: Kind::Method(Mode::Shared),
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Builtin(Builtin::Bool),
+    },
+    Step::Item {
+        path: "path::PathBuf::starts_with",
+        kind: Kind::Method(Mode::Shared),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Builtin(Builtin::Bool),
+    },
+    Step::Item {
+        path: "path::PathBuf::starts_with",
+        kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -1188,7 +1302,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Builtin(Builtin::Bool),
     },
@@ -1197,7 +1311,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Builtin(Builtin::Bool),
     },
@@ -1222,6 +1336,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "path::PathBuf::ends_with",
         kind: Kind::Method(Mode::Shared),
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Builtin(Builtin::Bool),
+    },
+    Step::Item {
+        path: "path::PathBuf::ends_with",
+        kind: Kind::Method(Mode::Shared),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Builtin(Builtin::Bool),
+    },
+    Step::Item {
+        path: "path::PathBuf::ends_with",
+        kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -1233,7 +1362,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Builtin(Builtin::Bool),
     },
@@ -1242,7 +1371,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Builtin(Builtin::Bool),
     },
@@ -1294,6 +1423,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "path::PathBuf::join",
         kind: Kind::Method(Mode::Shared),
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Registered("path::PathBuf"),
+    },
+    Step::Item {
+        path: "path::PathBuf::join",
+        kind: Kind::Method(Mode::Shared),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Registered("path::PathBuf"),
+    },
+    Step::Item {
+        path: "path::PathBuf::join",
+        kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -1305,7 +1449,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Registered("path::PathBuf"),
     },
@@ -1314,7 +1458,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Registered("path::PathBuf"),
     },
@@ -2158,9 +2302,18 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "env::var",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(
+            &Ty::Builtin(Builtin::String),
+            &Ty::Registered("env::VarError"),
+        ),
+    },
+    Step::Item {
+        path: "env::var",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("ffi::OsString"),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Result(
             &Ty::Builtin(Builtin::String),
@@ -2173,6 +2326,18 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Builtin(Builtin::String),
+        }],
+        output: Ty::Result(
+            &Ty::Builtin(Builtin::String),
+            &Ty::Registered("env::VarError"),
+        ),
+    },
+    Step::Item {
+        path: "env::var",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("ffi::OsString"),
         }],
         output: Ty::Result(
             &Ty::Builtin(Builtin::String),
@@ -2221,9 +2386,15 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "env::var_os",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Option(&Ty::Registered("ffi::OsString")),
+    },
+    Step::Item {
+        path: "env::var_os",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("ffi::OsString"),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Option(&Ty::Registered("ffi::OsString")),
     },
@@ -2233,6 +2404,15 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Builtin(Builtin::String),
+        }],
+        output: Ty::Option(&Ty::Registered("ffi::OsString")),
+    },
+    Step::Item {
+        path: "env::var_os",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("ffi::OsString"),
         }],
         output: Ty::Option(&Ty::Registered("ffi::OsString")),
     },
@@ -2290,6 +2470,27 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::read",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(
+            &Ty::Vec(&Ty::Builtin(Builtin::U8)),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::read",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(
+            &Ty::Vec(&Ty::Builtin(Builtin::U8)),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::read",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -2304,7 +2505,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(
             &Ty::Vec(&Ty::Builtin(Builtin::U8)),
@@ -2316,7 +2517,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Result(
             &Ty::Vec(&Ty::Builtin(Builtin::U8)),
@@ -2353,6 +2554,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::read_to_string",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Builtin(Builtin::String), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::read_to_string",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(&Ty::Builtin(Builtin::String), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::read_to_string",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -2364,7 +2580,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(&Ty::Builtin(Builtin::String), &Ty::Registered("io::Error")),
     },
@@ -2373,7 +2589,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Result(&Ty::Builtin(Builtin::String), &Ty::Registered("io::Error")),
     },
@@ -2398,6 +2614,171 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::write",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Slice(&Ty::Builtin(Builtin::U8)),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Builtin(Builtin::String)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Vec(&Ty::Builtin(Builtin::U8)),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Slice(&Ty::Builtin(Builtin::U8)),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Builtin(Builtin::String),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Vec(&Ty::Builtin(Builtin::U8)),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
         inputs: &[
             Ty::Reference {
                 mutable: false,
@@ -2433,21 +2814,6 @@ pub(super) static STEPS: &[Step] = &[
                 mutable: false,
                 target: &Ty::Registered("ffi::OsString"),
             },
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Vec(&Ty::Builtin(Builtin::U8)),
-            },
-        ],
-        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::write",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("ffi::OsString"),
-            },
             Ty::Builtin(Builtin::String),
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -2461,6 +2827,114 @@ pub(super) static STEPS: &[Step] = &[
                 target: &Ty::Registered("ffi::OsString"),
             },
             Ty::Vec(&Ty::Builtin(Builtin::U8)),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Slice(&Ty::Builtin(Builtin::U8)),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Builtin(Builtin::String),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Vec(&Ty::Builtin(Builtin::U8)),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -2502,21 +2976,6 @@ pub(super) static STEPS: &[Step] = &[
                 mutable: false,
                 target: &Ty::Registered("path::PathBuf"),
             },
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Vec(&Ty::Builtin(Builtin::U8)),
-            },
-        ],
-        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::write",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
-            },
             Ty::Builtin(Builtin::String),
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -2536,69 +2995,18 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::write",
         kind: Kind::Function,
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
-            },
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Slice(&Ty::Builtin(Builtin::U8)),
-            },
-        ],
+        inputs: &[Ty::Registered("path::PathBuf"), Ty::Builtin(Builtin::Never)],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
     Step::Item {
         path: "fs::write",
         kind: Kind::Function,
         inputs: &[
+            Ty::Registered("path::PathBuf"),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Builtin(Builtin::String),
+                target: &Ty::Builtin(Builtin::Never),
             },
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
-            },
-        ],
-        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::write",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
-            },
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Vec(&Ty::Builtin(Builtin::U8)),
-            },
-        ],
-        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::write",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
-            },
-            Ty::Builtin(Builtin::String),
-        ],
-        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::write",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
-            },
-            Ty::Vec(&Ty::Builtin(Builtin::U8)),
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -2622,18 +3030,6 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Builtin(Builtin::String),
-            },
-        ],
-        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::write",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Registered("path::PathBuf"),
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Vec(&Ty::Builtin(Builtin::U8)),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -2659,6 +3055,24 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::write",
         kind: Kind::Function,
+        inputs: &[Ty::Registered("ffi::OsString"), Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Registered("ffi::OsString"),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
         inputs: &[
             Ty::Registered("ffi::OsString"),
             Ty::Reference {
@@ -2676,18 +3090,6 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Builtin(Builtin::String),
-            },
-        ],
-        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::write",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Registered("ffi::OsString"),
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Vec(&Ty::Builtin(Builtin::U8)),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -2713,6 +3115,24 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::write",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::String), Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::String),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::write",
+        kind: Kind::Function,
         inputs: &[
             Ty::Builtin(Builtin::String),
             Ty::Reference {
@@ -2730,18 +3150,6 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Builtin(Builtin::String),
-            },
-        ],
-        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::write",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Builtin(Builtin::String),
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Vec(&Ty::Builtin(Builtin::U8)),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -2764,9 +3172,33 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::exists",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Builtin(Builtin::Bool), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::exists",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(&Ty::Builtin(Builtin::Bool), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::exists",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
+        }],
+        output: Ty::Result(&Ty::Builtin(Builtin::Bool), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::exists",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(&Ty::Builtin(Builtin::Bool), &Ty::Registered("io::Error")),
     },
@@ -2782,15 +3214,6 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::exists",
         kind: Kind::Function,
-        inputs: &[Ty::Reference {
-            mutable: false,
-            target: &Ty::Builtin(Builtin::String),
-        }],
-        output: Ty::Result(&Ty::Builtin(Builtin::Bool), &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::exists",
-        kind: Kind::Function,
         inputs: &[Ty::Registered("path::PathBuf")],
         output: Ty::Result(&Ty::Builtin(Builtin::Bool), &Ty::Registered("io::Error")),
     },
@@ -2809,9 +3232,42 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::metadata",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(
+            &Ty::Registered("fs::Metadata"),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::metadata",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(
+            &Ty::Registered("fs::Metadata"),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::metadata",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
+        }],
+        output: Ty::Result(
+            &Ty::Registered("fs::Metadata"),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::metadata",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(
             &Ty::Registered("fs::Metadata"),
@@ -2833,18 +3289,6 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::metadata",
         kind: Kind::Function,
-        inputs: &[Ty::Reference {
-            mutable: false,
-            target: &Ty::Builtin(Builtin::String),
-        }],
-        output: Ty::Result(
-            &Ty::Registered("fs::Metadata"),
-            &Ty::Registered("io::Error"),
-        ),
-    },
-    Step::Item {
-        path: "fs::metadata",
-        kind: Kind::Function,
         inputs: &[Ty::Registered("path::PathBuf")],
         output: Ty::Result(
             &Ty::Registered("fs::Metadata"),
@@ -2872,9 +3316,42 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::symlink_metadata",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(
+            &Ty::Registered("fs::Metadata"),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::symlink_metadata",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(
+            &Ty::Registered("fs::Metadata"),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::symlink_metadata",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
+        }],
+        output: Ty::Result(
+            &Ty::Registered("fs::Metadata"),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::symlink_metadata",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(
             &Ty::Registered("fs::Metadata"),
@@ -2896,18 +3373,6 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::symlink_metadata",
         kind: Kind::Function,
-        inputs: &[Ty::Reference {
-            mutable: false,
-            target: &Ty::Builtin(Builtin::String),
-        }],
-        output: Ty::Result(
-            &Ty::Registered("fs::Metadata"),
-            &Ty::Registered("io::Error"),
-        ),
-    },
-    Step::Item {
-        path: "fs::symlink_metadata",
-        kind: Kind::Function,
         inputs: &[Ty::Registered("path::PathBuf")],
         output: Ty::Result(
             &Ty::Registered("fs::Metadata"),
@@ -2935,9 +3400,51 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::read_dir",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(
+            &Ty::Iter(&Ty::Result(
+                &Ty::Registered("fs::DirEntry"),
+                &Ty::Registered("io::Error"),
+            )),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::read_dir",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(
+            &Ty::Iter(&Ty::Result(
+                &Ty::Registered("fs::DirEntry"),
+                &Ty::Registered("io::Error"),
+            )),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::read_dir",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
+        }],
+        output: Ty::Result(
+            &Ty::Iter(&Ty::Result(
+                &Ty::Registered("fs::DirEntry"),
+                &Ty::Registered("io::Error"),
+            )),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::read_dir",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(
             &Ty::Iter(&Ty::Result(
@@ -2965,21 +3472,6 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::read_dir",
         kind: Kind::Function,
-        inputs: &[Ty::Reference {
-            mutable: false,
-            target: &Ty::Builtin(Builtin::String),
-        }],
-        output: Ty::Result(
-            &Ty::Iter(&Ty::Result(
-                &Ty::Registered("fs::DirEntry"),
-                &Ty::Registered("io::Error"),
-            )),
-            &Ty::Registered("io::Error"),
-        ),
-    },
-    Step::Item {
-        path: "fs::read_dir",
-        kind: Kind::Function,
         inputs: &[Ty::Registered("path::PathBuf")],
         output: Ty::Result(
             &Ty::Iter(&Ty::Result(
@@ -3016,9 +3508,42 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::canonicalize",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(
+            &Ty::Registered("path::PathBuf"),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::canonicalize",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(
+            &Ty::Registered("path::PathBuf"),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::canonicalize",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
+        }],
+        output: Ty::Result(
+            &Ty::Registered("path::PathBuf"),
+            &Ty::Registered("io::Error"),
+        ),
+    },
+    Step::Item {
+        path: "fs::canonicalize",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(
             &Ty::Registered("path::PathBuf"),
@@ -3040,18 +3565,6 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::canonicalize",
         kind: Kind::Function,
-        inputs: &[Ty::Reference {
-            mutable: false,
-            target: &Ty::Builtin(Builtin::String),
-        }],
-        output: Ty::Result(
-            &Ty::Registered("path::PathBuf"),
-            &Ty::Registered("io::Error"),
-        ),
-    },
-    Step::Item {
-        path: "fs::canonicalize",
-        kind: Kind::Function,
         inputs: &[Ty::Registered("path::PathBuf")],
         output: Ty::Result(
             &Ty::Registered("path::PathBuf"),
@@ -3079,6 +3592,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::create_dir",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::create_dir",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::create_dir",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -3090,7 +3618,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3099,7 +3627,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3124,6 +3652,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::create_dir_all",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::create_dir_all",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::create_dir_all",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -3135,7 +3678,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3144,7 +3687,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3169,6 +3712,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::remove_file",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::remove_file",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::remove_file",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -3180,7 +3738,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3189,7 +3747,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3214,6 +3772,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::remove_dir",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::remove_dir",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::remove_dir",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -3225,7 +3798,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3234,7 +3807,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3259,6 +3832,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::remove_dir_all",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::remove_dir_all",
+        kind: Kind::Function,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::remove_dir_all",
+        kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -3270,7 +3858,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3279,7 +3867,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3304,10 +3892,109 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::rename",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
         inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Registered("ffi::OsString"),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Registered("path::PathBuf")],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Registered("ffi::OsString")],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Builtin(Builtin::String)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
             },
             Ty::Reference {
                 mutable: false,
@@ -3322,11 +4009,104 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("ffi::OsString"),
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
             },
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Registered("path::PathBuf"),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Registered("path::PathBuf"),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Registered("ffi::OsString"),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Builtin(Builtin::String),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -3342,6 +4122,21 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -3388,12 +4183,9 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
+                target: &Ty::Builtin(Builtin::String),
             },
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("ffi::OsString"),
-            },
+            Ty::Builtin(Builtin::Never),
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3401,65 +4193,14 @@ pub(super) static STEPS: &[Step] = &[
         path: "fs::rename",
         kind: Kind::Function,
         inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
-            },
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
-            },
-        ],
-        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::rename",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
-            },
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Builtin(Builtin::String),
             },
-        ],
-        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::rename",
-        kind: Kind::Function,
-        inputs: &[
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
+                target: &Ty::Builtin(Builtin::Never),
             },
-            Ty::Registered("path::PathBuf"),
-        ],
-        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::rename",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
-            },
-            Ty::Registered("ffi::OsString"),
-        ],
-        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::rename",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
-            },
-            Ty::Builtin(Builtin::String),
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3488,7 +4229,7 @@ pub(super) static STEPS: &[Step] = &[
             },
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
+                target: &Ty::Builtin(Builtin::String),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -3503,7 +4244,7 @@ pub(super) static STEPS: &[Step] = &[
             },
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Builtin(Builtin::String),
+                target: &Ty::Registered("path::PathBuf"),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -3541,6 +4282,132 @@ pub(super) static STEPS: &[Step] = &[
                 target: &Ty::Builtin(Builtin::String),
             },
             Ty::Builtin(Builtin::String),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Registered("path::PathBuf"),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Registered("ffi::OsString"),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Builtin(Builtin::String),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[Ty::Registered("path::PathBuf"), Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Registered("path::PathBuf"),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3563,7 +4430,7 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Registered("path::PathBuf"),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
+                target: &Ty::Builtin(Builtin::String),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -3575,7 +4442,7 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Registered("path::PathBuf"),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Builtin(Builtin::String),
+                target: &Ty::Registered("path::PathBuf"),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -3604,6 +4471,24 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[
             Ty::Registered("path::PathBuf"),
             Ty::Builtin(Builtin::String),
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[Ty::Registered("ffi::OsString"), Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Registered("ffi::OsString"),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
     },
@@ -3626,7 +4511,7 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Registered("ffi::OsString"),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
+                target: &Ty::Builtin(Builtin::String),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -3638,7 +4523,7 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Registered("ffi::OsString"),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Builtin(Builtin::String),
+                target: &Ty::Registered("path::PathBuf"),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -3673,6 +4558,24 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::rename",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::String), Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::String),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::rename",
+        kind: Kind::Function,
         inputs: &[
             Ty::Builtin(Builtin::String),
             Ty::Reference {
@@ -3689,7 +4592,7 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Builtin(Builtin::String),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
+                target: &Ty::Builtin(Builtin::String),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -3701,7 +4604,7 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Builtin(Builtin::String),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Builtin(Builtin::String),
+                target: &Ty::Registered("path::PathBuf"),
             },
         ],
         output: Ty::Result(&Ty::Unit, &Ty::Registered("io::Error")),
@@ -3733,10 +4636,109 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::copy",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
         inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Registered("ffi::OsString"),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Registered("path::PathBuf")],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Registered("ffi::OsString")],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Builtin(Builtin::String)],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
             },
             Ty::Reference {
                 mutable: false,
@@ -3751,11 +4753,104 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("ffi::OsString"),
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
             },
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Registered("path::PathBuf"),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Registered("path::PathBuf"),
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Registered("ffi::OsString"),
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Builtin(Builtin::String),
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
             },
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
@@ -3771,6 +4866,21 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
             },
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
@@ -3817,12 +4927,9 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
+                target: &Ty::Builtin(Builtin::String),
             },
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("ffi::OsString"),
-            },
+            Ty::Builtin(Builtin::Never),
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
     },
@@ -3830,65 +4937,14 @@ pub(super) static STEPS: &[Step] = &[
         path: "fs::copy",
         kind: Kind::Function,
         inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
-            },
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
-            },
-        ],
-        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::copy",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
-            },
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Builtin(Builtin::String),
             },
-        ],
-        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::copy",
-        kind: Kind::Function,
-        inputs: &[
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
+                target: &Ty::Builtin(Builtin::Never),
             },
-            Ty::Registered("path::PathBuf"),
-        ],
-        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::copy",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
-            },
-            Ty::Registered("ffi::OsString"),
-        ],
-        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
-    },
-    Step::Item {
-        path: "fs::copy",
-        kind: Kind::Function,
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
-            },
-            Ty::Builtin(Builtin::String),
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
     },
@@ -3917,7 +4973,7 @@ pub(super) static STEPS: &[Step] = &[
             },
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
+                target: &Ty::Builtin(Builtin::String),
             },
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
@@ -3932,7 +4988,7 @@ pub(super) static STEPS: &[Step] = &[
             },
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Builtin(Builtin::String),
+                target: &Ty::Registered("path::PathBuf"),
             },
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
@@ -3970,6 +5026,132 @@ pub(super) static STEPS: &[Step] = &[
                 target: &Ty::Builtin(Builtin::String),
             },
             Ty::Builtin(Builtin::String),
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Registered("path::PathBuf"),
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Registered("ffi::OsString"),
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+            Ty::Builtin(Builtin::String),
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[Ty::Registered("path::PathBuf"), Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Registered("path::PathBuf"),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
     },
@@ -3992,7 +5174,7 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Registered("path::PathBuf"),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
+                target: &Ty::Builtin(Builtin::String),
             },
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
@@ -4004,7 +5186,7 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Registered("path::PathBuf"),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Builtin(Builtin::String),
+                target: &Ty::Registered("path::PathBuf"),
             },
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
@@ -4033,6 +5215,24 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[
             Ty::Registered("path::PathBuf"),
             Ty::Builtin(Builtin::String),
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[Ty::Registered("ffi::OsString"), Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Registered("ffi::OsString"),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
     },
@@ -4055,7 +5255,7 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Registered("ffi::OsString"),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
+                target: &Ty::Builtin(Builtin::String),
             },
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
@@ -4067,7 +5267,7 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Registered("ffi::OsString"),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Builtin(Builtin::String),
+                target: &Ty::Registered("path::PathBuf"),
             },
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
@@ -4102,6 +5302,24 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::copy",
         kind: Kind::Function,
+        inputs: &[Ty::Builtin(Builtin::String), Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
+        inputs: &[
+            Ty::Builtin(Builtin::String),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::copy",
+        kind: Kind::Function,
         inputs: &[
             Ty::Builtin(Builtin::String),
             Ty::Reference {
@@ -4118,7 +5336,7 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Builtin(Builtin::String),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
+                target: &Ty::Builtin(Builtin::String),
             },
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
@@ -4130,7 +5348,7 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Builtin(Builtin::String),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Builtin(Builtin::String),
+                target: &Ty::Registered("path::PathBuf"),
             },
         ],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
@@ -4158,6 +5376,21 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Function,
         inputs: &[Ty::Builtin(Builtin::String), Ty::Builtin(Builtin::String)],
         output: Ty::Result(&Ty::Builtin(Builtin::U64), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::File::open",
+        kind: Kind::AssociatedFunction,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::File::open",
+        kind: Kind::AssociatedFunction,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
     },
     Step::Item {
         path: "fs::File::open",
@@ -4173,7 +5406,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
     },
@@ -4182,7 +5415,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
     },
@@ -4207,6 +5440,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::File::create",
         kind: Kind::AssociatedFunction,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::File::create",
+        kind: Kind::AssociatedFunction,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::File::create",
+        kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -4218,7 +5466,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
     },
@@ -4227,7 +5475,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
     },
@@ -4252,6 +5500,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::File::create_new",
         kind: Kind::AssociatedFunction,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::File::create_new",
+        kind: Kind::AssociatedFunction,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::File::create_new",
+        kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -4263,7 +5526,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
     },
@@ -4272,7 +5535,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
     },
@@ -4297,6 +5560,21 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "fs::OpenOptions::open",
         kind: Kind::Method(Mode::Shared),
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::OpenOptions::open",
+        kind: Kind::Method(Mode::Shared),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
+    },
+    Step::Item {
+        path: "fs::OpenOptions::open",
+        kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -4308,7 +5586,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
     },
@@ -4317,7 +5595,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Shared),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Result(&Ty::Registered("fs::File"), &Ty::Registered("io::Error")),
     },
@@ -4666,9 +5944,15 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "process::Command::new",
         kind: Kind::AssociatedFunction,
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Registered("process::Command"),
+    },
+    Step::Item {
+        path: "process::Command::new",
+        kind: Kind::AssociatedFunction,
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("ffi::OsString"),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Registered("process::Command"),
     },
@@ -4678,6 +5962,15 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Builtin(Builtin::String),
+        }],
+        output: Ty::Registered("process::Command"),
+    },
+    Step::Item {
+        path: "process::Command::new",
+        kind: Kind::AssociatedFunction,
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("ffi::OsString"),
         }],
         output: Ty::Registered("process::Command"),
     },
@@ -4711,9 +6004,18 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "process::Command::arg",
         kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::arg",
+        kind: Kind::Method(Mode::Mutable),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("ffi::OsString"),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Reference {
             mutable: true,
@@ -4726,6 +6028,18 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Builtin(Builtin::String),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::arg",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("ffi::OsString"),
         }],
         output: Ty::Reference {
             mutable: true,
@@ -4766,6 +6080,234 @@ pub(super) static STEPS: &[Step] = &[
         path: "process::Command::arg",
         kind: Kind::Method(Mode::Mutable),
         inputs: &[Ty::Registered("path::PathBuf")],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Vec(&Ty::Builtin(Builtin::Never))],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Option(&Ty::Builtin(Builtin::Never))],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Slice(&Ty::Builtin(Builtin::Never)),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Option(&Ty::Builtin(Builtin::Never)),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Vec(&Ty::Builtin(Builtin::Never)),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Vec(&Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        })],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Option(&Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        })],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Slice(&Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            }),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Option(&Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            }),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Vec(&Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            }),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Slice(&Ty::Builtin(Builtin::String)),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Option(&Ty::Builtin(Builtin::String)),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Vec(&Ty::Builtin(Builtin::String)),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Vec(&Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::String),
+        })],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Option(&Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::String),
+        })],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Slice(&Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            }),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Option(&Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            }),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::args",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Vec(&Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            }),
+        }],
         output: Ty::Reference {
             mutable: true,
             target: &Ty::Registered("process::Command"),
@@ -4881,111 +6423,6 @@ pub(super) static STEPS: &[Step] = &[
             target: &Ty::Vec(&Ty::Reference {
                 mutable: false,
                 target: &Ty::Registered("ffi::OsString"),
-            }),
-        }],
-        output: Ty::Reference {
-            mutable: true,
-            target: &Ty::Registered("process::Command"),
-        },
-    },
-    Step::Item {
-        path: "process::Command::args",
-        kind: Kind::Method(Mode::Mutable),
-        inputs: &[Ty::Reference {
-            mutable: false,
-            target: &Ty::Slice(&Ty::Builtin(Builtin::String)),
-        }],
-        output: Ty::Reference {
-            mutable: true,
-            target: &Ty::Registered("process::Command"),
-        },
-    },
-    Step::Item {
-        path: "process::Command::args",
-        kind: Kind::Method(Mode::Mutable),
-        inputs: &[Ty::Reference {
-            mutable: false,
-            target: &Ty::Option(&Ty::Builtin(Builtin::String)),
-        }],
-        output: Ty::Reference {
-            mutable: true,
-            target: &Ty::Registered("process::Command"),
-        },
-    },
-    Step::Item {
-        path: "process::Command::args",
-        kind: Kind::Method(Mode::Mutable),
-        inputs: &[Ty::Reference {
-            mutable: false,
-            target: &Ty::Vec(&Ty::Builtin(Builtin::String)),
-        }],
-        output: Ty::Reference {
-            mutable: true,
-            target: &Ty::Registered("process::Command"),
-        },
-    },
-    Step::Item {
-        path: "process::Command::args",
-        kind: Kind::Method(Mode::Mutable),
-        inputs: &[Ty::Vec(&Ty::Reference {
-            mutable: false,
-            target: &Ty::Builtin(Builtin::String),
-        })],
-        output: Ty::Reference {
-            mutable: true,
-            target: &Ty::Registered("process::Command"),
-        },
-    },
-    Step::Item {
-        path: "process::Command::args",
-        kind: Kind::Method(Mode::Mutable),
-        inputs: &[Ty::Option(&Ty::Reference {
-            mutable: false,
-            target: &Ty::Builtin(Builtin::String),
-        })],
-        output: Ty::Reference {
-            mutable: true,
-            target: &Ty::Registered("process::Command"),
-        },
-    },
-    Step::Item {
-        path: "process::Command::args",
-        kind: Kind::Method(Mode::Mutable),
-        inputs: &[Ty::Reference {
-            mutable: false,
-            target: &Ty::Slice(&Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
-            }),
-        }],
-        output: Ty::Reference {
-            mutable: true,
-            target: &Ty::Registered("process::Command"),
-        },
-    },
-    Step::Item {
-        path: "process::Command::args",
-        kind: Kind::Method(Mode::Mutable),
-        inputs: &[Ty::Reference {
-            mutable: false,
-            target: &Ty::Option(&Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
-            }),
-        }],
-        output: Ty::Reference {
-            mutable: true,
-            target: &Ty::Registered("process::Command"),
-        },
-    },
-    Step::Item {
-        path: "process::Command::args",
-        kind: Kind::Method(Mode::Mutable),
-        inputs: &[Ty::Reference {
-            mutable: false,
-            target: &Ty::Vec(&Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
             }),
         }],
         output: Ty::Reference {
@@ -5155,6 +6592,381 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "process::Command::env",
         kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Builtin(Builtin::Never)],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Builtin(Builtin::Never),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Registered("ffi::OsString")],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Builtin(Builtin::String)],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Builtin(Builtin::Never), Ty::Registered("path::PathBuf")],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Registered("ffi::OsString"),
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Builtin(Builtin::String),
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+            Ty::Registered("path::PathBuf"),
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("path::PathBuf"),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Registered("ffi::OsString"),
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Builtin(Builtin::String),
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::String),
+            },
+            Ty::Registered("path::PathBuf"),
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+            Ty::Builtin(Builtin::Never),
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
         inputs: &[
             Ty::Reference {
                 mutable: false,
@@ -5162,7 +6974,7 @@ pub(super) static STEPS: &[Step] = &[
             },
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("ffi::OsString"),
+                target: &Ty::Builtin(Builtin::Never),
             },
         ],
         output: Ty::Reference {
@@ -5181,6 +6993,24 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
+            },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
             },
         ],
         output: Ty::Reference {
@@ -5257,12 +7087,9 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Builtin(Builtin::String),
+                target: &Ty::Registered("path::PathBuf"),
             },
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("ffi::OsString"),
-            },
+            Ty::Builtin(Builtin::Never),
         ],
         output: Ty::Reference {
             mutable: true,
@@ -5273,32 +7100,14 @@ pub(super) static STEPS: &[Step] = &[
         path: "process::Command::env",
         kind: Kind::Method(Mode::Mutable),
         inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
-            },
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
-            },
-        ],
-        output: Ty::Reference {
-            mutable: true,
-            target: &Ty::Registered("process::Command"),
-        },
-    },
-    Step::Item {
-        path: "process::Command::env",
-        kind: Kind::Method(Mode::Mutable),
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
-            },
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Registered("path::PathBuf"),
             },
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Builtin(Builtin::Never),
+            },
         ],
         output: Ty::Reference {
             mutable: true,
@@ -5311,39 +7120,12 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Builtin(Builtin::String),
+                target: &Ty::Registered("path::PathBuf"),
             },
-            Ty::Registered("ffi::OsString"),
-        ],
-        output: Ty::Reference {
-            mutable: true,
-            target: &Ty::Registered("process::Command"),
-        },
-    },
-    Step::Item {
-        path: "process::Command::env",
-        kind: Kind::Method(Mode::Mutable),
-        inputs: &[
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Builtin(Builtin::String),
             },
-            Ty::Builtin(Builtin::String),
-        ],
-        output: Ty::Reference {
-            mutable: true,
-            target: &Ty::Registered("process::Command"),
-        },
-    },
-    Step::Item {
-        path: "process::Command::env",
-        kind: Kind::Method(Mode::Mutable),
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
-            },
-            Ty::Registered("path::PathBuf"),
         ],
         output: Ty::Reference {
             mutable: true,
@@ -5361,24 +7143,6 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Registered("ffi::OsString"),
-            },
-        ],
-        output: Ty::Reference {
-            mutable: true,
-            target: &Ty::Registered("process::Command"),
-        },
-    },
-    Step::Item {
-        path: "process::Command::env",
-        kind: Kind::Method(Mode::Mutable),
-        inputs: &[
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Registered("path::PathBuf"),
-            },
-            Ty::Reference {
-                mutable: false,
-                target: &Ty::Builtin(Builtin::String),
             },
         ],
         output: Ty::Reference {
@@ -5452,11 +7216,20 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "process::Command::env",
         kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Registered("ffi::OsString"), Ty::Builtin(Builtin::Never)],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
         inputs: &[
             Ty::Registered("ffi::OsString"),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("ffi::OsString"),
+                target: &Ty::Builtin(Builtin::Never),
             },
         ],
         output: Ty::Reference {
@@ -5472,6 +7245,21 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Registered("ffi::OsString"),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
             },
         ],
         output: Ty::Reference {
@@ -5533,11 +7321,20 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "process::Command::env",
         kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Builtin(Builtin::String), Ty::Builtin(Builtin::Never)],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
         inputs: &[
             Ty::Builtin(Builtin::String),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("ffi::OsString"),
+                target: &Ty::Builtin(Builtin::Never),
             },
         ],
         output: Ty::Reference {
@@ -5553,6 +7350,21 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Builtin(Builtin::String),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
             },
         ],
         output: Ty::Reference {
@@ -5611,11 +7423,20 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "process::Command::env",
         kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Registered("path::PathBuf"), Ty::Builtin(Builtin::Never)],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
         inputs: &[
             Ty::Registered("path::PathBuf"),
             Ty::Reference {
                 mutable: false,
-                target: &Ty::Registered("ffi::OsString"),
+                target: &Ty::Builtin(Builtin::Never),
             },
         ],
         output: Ty::Reference {
@@ -5631,6 +7452,21 @@ pub(super) static STEPS: &[Step] = &[
             Ty::Reference {
                 mutable: false,
                 target: &Ty::Builtin(Builtin::String),
+            },
+        ],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[
+            Ty::Registered("path::PathBuf"),
+            Ty::Reference {
+                mutable: false,
+                target: &Ty::Registered("ffi::OsString"),
             },
         ],
         output: Ty::Reference {
@@ -5692,9 +7528,18 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "process::Command::env_remove",
         kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env_remove",
+        kind: Kind::Method(Mode::Mutable),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("ffi::OsString"),
+            target: &Ty::Builtin(Builtin::Never),
         }],
         output: Ty::Reference {
             mutable: true,
@@ -5707,6 +7552,18 @@ pub(super) static STEPS: &[Step] = &[
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Builtin(Builtin::String),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::env_remove",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Registered("ffi::OsString"),
         }],
         output: Ty::Reference {
             mutable: true,
@@ -5764,6 +7621,27 @@ pub(super) static STEPS: &[Step] = &[
     Step::Item {
         path: "process::Command::current_dir",
         kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Builtin(Builtin::Never)],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::current_dir",
+        kind: Kind::Method(Mode::Mutable),
+        inputs: &[Ty::Reference {
+            mutable: false,
+            target: &Ty::Builtin(Builtin::Never),
+        }],
+        output: Ty::Reference {
+            mutable: true,
+            target: &Ty::Registered("process::Command"),
+        },
+    },
+    Step::Item {
+        path: "process::Command::current_dir",
+        kind: Kind::Method(Mode::Mutable),
         inputs: &[Ty::Reference {
             mutable: false,
             target: &Ty::Registered("ffi::OsString"),
@@ -5778,7 +7656,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Mutable),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Registered("path::PathBuf"),
+            target: &Ty::Builtin(Builtin::String),
         }],
         output: Ty::Reference {
             mutable: true,
@@ -5790,7 +7668,7 @@ pub(super) static STEPS: &[Step] = &[
         kind: Kind::Method(Mode::Mutable),
         inputs: &[Ty::Reference {
             mutable: false,
-            target: &Ty::Builtin(Builtin::String),
+            target: &Ty::Registered("path::PathBuf"),
         }],
         output: Ty::Reference {
             mutable: true,
@@ -7820,6 +9698,10 @@ pub(super) static STEPS: &[Step] = &[
         std: "std::any::Any",
     },
     Step::StdAlias {
+        path: "any::TryAsDynCompatible",
+        std: "std::any::TryAsDynCompatible",
+    },
+    Step::StdAlias {
         path: "any::try_as_dyn",
         std: "std::any::try_as_dyn",
     },
@@ -8040,6 +9922,10 @@ pub(super) static STEPS: &[Step] = &[
         std: "std::env::SplitPaths",
     },
     Step::StdAlias {
+        path: "env::SplitPathsRef",
+        std: "std::env::SplitPathsRef",
+    },
+    Step::StdAlias {
         path: "env::Vars",
         std: "std::env::Vars",
     },
@@ -8078,6 +9964,10 @@ pub(super) static STEPS: &[Step] = &[
     Step::StdAlias {
         path: "env::split_paths",
         std: "std::env::split_paths",
+    },
+    Step::StdAlias {
+        path: "env::split_paths_ref",
+        std: "std::env::split_paths_ref",
     },
     Step::StdAlias {
         path: "env::temp_dir",
@@ -8208,6 +10098,10 @@ pub(super) static STEPS: &[Step] = &[
         std: "std::fmt::LowerHex",
     },
     Step::StdAlias {
+        path: "fmt::NumBuffer",
+        std: "std::fmt::NumBuffer",
+    },
+    Step::StdAlias {
         path: "fmt::Octal",
         std: "std::fmt::Octal",
     },
@@ -8260,6 +10154,14 @@ pub(super) static STEPS: &[Step] = &[
         std: "std::fs::FileTimes",
     },
     Step::StdAlias {
+        path: "fs::HomeDirs",
+        std: "std::fs::HomeDirs",
+    },
+    Step::StdAlias {
+        path: "fs::MediaDirs",
+        std: "std::fs::MediaDirs",
+    },
+    Step::StdAlias {
         path: "fs::Permissions",
         std: "std::fs::Permissions",
     },
@@ -8278,6 +10180,10 @@ pub(super) static STEPS: &[Step] = &[
     Step::StdAlias {
         path: "fs::read_link",
         std: "std::fs::read_link",
+    },
+    Step::StdAlias {
+        path: "fs::rename_noreplace",
+        std: "std::fs::rename_noreplace",
     },
     Step::StdAlias {
         path: "fs::set_permissions",
@@ -8350,10 +10256,6 @@ pub(super) static STEPS: &[Step] = &[
     Step::StdAlias {
         path: "io::Empty",
         std: "std::io::Empty",
-    },
-    Step::StdAlias {
-        path: "io::FromEndianBytes",
-        std: "std::io::FromEndianBytes",
     },
     Step::StdAlias {
         path: "io::IntoInnerError",
@@ -8472,6 +10374,14 @@ pub(super) static STEPS: &[Step] = &[
         std: "std::io::try_set_output_capture",
     },
     Step::StdAlias {
+        path: "num::Complex",
+        std: "std::num::Complex",
+    },
+    Step::StdAlias {
+        path: "num::FloatErrorKind",
+        std: "std::num::FloatErrorKind",
+    },
+    Step::StdAlias {
         path: "num::FpCategory",
         std: "std::num::FpCategory",
     },
@@ -8552,6 +10462,10 @@ pub(super) static STEPS: &[Step] = &[
         std: "std::num::ZeroablePrimitive",
     },
     Step::StdAlias {
+        path: "num::f16b",
+        std: "std::num::f16b",
+    },
+    Step::StdAlias {
         path: "panic::AssertUnwindSafe",
         std: "std::panic::AssertUnwindSafe",
     },
@@ -8576,8 +10490,8 @@ pub(super) static STEPS: &[Step] = &[
         std: "std::panic::UnwindSafe",
     },
     Step::StdAlias {
-        path: "panic::abort_unwind",
-        std: "std::panic::abort_unwind",
+        path: "panic::abort_on_unwind",
+        std: "std::panic::abort_on_unwind",
     },
     Step::StdAlias {
         path: "panic::always_abort",
@@ -8724,8 +10638,12 @@ pub(super) static STEPS: &[Step] = &[
         std: "std::process::Termination",
     },
     Step::StdAlias {
-        path: "process::abort_immediate",
-        std: "std::process::abort_immediate",
+        path: "process::crash",
+        std: "std::process::crash",
+    },
+    Step::StdAlias {
+        path: "process::resumable_breakpoint",
+        std: "std::process::resumable_breakpoint",
     },
     Step::StdAlias {
         path: "sync::Arc",

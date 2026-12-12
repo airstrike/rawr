@@ -79,11 +79,11 @@ RUN --mount=type=cache,id=rawr-play-build-registry,target=/usr/local/cargo/regis
 # then gives the extraction and the runner one API.
 FROM rust:1.99.0-slim-bookworm AS universe
 ARG CARGO_BUILD_JOBS=2
-ENV RUSTUP_TOOLCHAIN=nightly-2026-07-11
+ENV RUSTUP_TOOLCHAIN=nightly-2026-11-26
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git libssl-dev pkg-config \
     && rm -rf /var/lib/apt/lists/* \
-    && rustup toolchain install nightly-2026-07-11 --profile minimal --component rustc-dev,rust-src --no-self-update
+    && rustup toolchain install nightly-2026-11-26 --profile minimal --component rustc-dev,rust-src --no-self-update
 WORKDIR /src
 COPY . .
 # rawr-import and its driver only build the universe; the image ships
@@ -123,7 +123,7 @@ RUN --mount=type=cache,id=rawr-play-universe-registry,target=/usr/local/cargo/re
 FROM rust:1.99.0-slim-bookworm AS scripts
 ARG PLAY_VERSION=dev
 ARG CARGO_BUILD_JOBS=2
-ENV RUSTUP_TOOLCHAIN=nightly-2026-07-11 \
+ENV RUSTUP_TOOLCHAIN=nightly-2026-11-26 \
     RAWR_HOME=/var/lib/rawr \
     PLAY_APPROVED=/approved \
     PLAY_SCRIPTS=/var/lib/rawr-play/scripts \
@@ -132,7 +132,7 @@ ENV RUSTUP_TOOLCHAIN=nightly-2026-07-11 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libssl3 \
     && rm -rf /var/lib/apt/lists/* \
-    && rustup toolchain install nightly-2026-07-11 --profile minimal --component rustc-dev,rust-src --no-self-update
+    && rustup toolchain install nightly-2026-11-26 --profile minimal --component rustc-dev,rust-src --no-self-update
 COPY --from=build /out/ /usr/local/bin/
 COPY --from=universe /out/tools/ /usr/local/bin/
 COPY --from=universe /out/universe/ /universe/

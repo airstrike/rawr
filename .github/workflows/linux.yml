@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 120
     env:
       CARGO_INCREMENTAL: 0
-      TOOLCHAIN: nightly-2026-07-11
+      TOOLCHAIN: nightly-2026-11-26
     steps:
       - uses: actions/checkout@v5
 

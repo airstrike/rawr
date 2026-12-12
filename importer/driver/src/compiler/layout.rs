@@ -34,7 +34,7 @@ pub(super) fn of(tcx: TyCtxt<'_>, def_id: DefId) -> Option<Pointers> {
     if ty.has_non_region_param() {
         return None;
     }
-    let typing_env = crate::compat::post_analysis(tcx, def_id);
+    let typing_env = ty::TypingEnv::post_analysis_no_rigid_aliases(tcx, def_id);
     let cx = LayoutCx::new(tcx, typing_env);
     let layout = cx.layout_of(ty).ok()?;
     if layout.is_unsized() {

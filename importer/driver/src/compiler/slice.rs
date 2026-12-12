@@ -39,11 +39,11 @@ impl Builder<'_, '_, '_, '_> {
             // The bound's traits `&I: Other`, besides the sysroot's, whose
             // impls for slices Rawr's std gives.
             let mut bounds = Vec::new();
-            for (clause, _) in crate::compat::own_clauses(tcx, impl_id) {
+            for (clause, _) in tcx.clauses_of(impl_id).clauses {
                 let ty::ClauseKind::Trait(predicate) = clause.kind().skip_binder() else {
                     continue;
                 };
-                if predicate.polarity == crate::compat::ClausePolarity::Positive
+                if predicate.polarity == ty::ClausePolarity::Positive
                     && matches!(predicate.self_ty().kind(),
                         ty::Ref(_, target, ty::Mutability::Not)
                             if matches!(target.kind(), ty::Param(parameter) if parameter == this))

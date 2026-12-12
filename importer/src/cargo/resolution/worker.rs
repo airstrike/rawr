@@ -588,7 +588,7 @@ pub fn full_owner_dag(worker: &str) {
     let harness = crate::bridge::fixture_runner_harness(&root.join("project"))
         .expect("the full-DAG runner harness materializes");
     let lock = Command::new("cargo")
-        .arg("+nightly-2026-07-11")
+        .arg("+nightly-2026-11-26")
         .arg("generate-lockfile")
         .arg("--offline")
         .arg("--manifest-path")

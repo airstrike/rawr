@@ -9,12 +9,10 @@ compile_error!(concat!(
     " (`importer/src/cargo/toolchain/window.rs`)"
 ));
 
-#[cfg(rawr_rustc_attr_ir)]
-extern crate rustc_attr_ir;
-
 extern crate rustc_abi;
 extern crate rustc_ast;
 extern crate rustc_ast_pretty;
+extern crate rustc_attr_ir;
 extern crate rustc_const_eval;
 extern crate rustc_data_structures;
 extern crate rustc_driver;
@@ -435,7 +433,7 @@ fn std_catalog(arguments: &[String]) -> Result<ExitCode, String> {
                 result: None,
             };
             let exit = rustc_driver::catch_with_exit_code(|| {
-                crate::compat::compiler_entrypoint(&compiler_arguments, &mut callbacks);
+                rustc_driver::compiler_entrypoint(&compiler_arguments, &mut callbacks);
             });
             match callbacks.result {
                 Some(Err(error)) => Err(error),
@@ -479,7 +477,7 @@ fn std_table(arguments: &[String]) -> Result<ExitCode, String> {
     ];
     let mut callbacks = compiler::std_table::StdTable { out, result: None };
     let exit = rustc_driver::catch_with_exit_code(|| {
-        crate::compat::compiler_entrypoint(&compiler_arguments, &mut callbacks);
+        rustc_driver::compiler_entrypoint(&compiler_arguments, &mut callbacks);
     });
     let _ = fs::remove_dir_all(&scratch);
     match callbacks.result {
@@ -543,7 +541,7 @@ fn expand(arguments: &[String]) -> Result<ExitCode, String> {
         result: None,
     };
     let exit = rustc_driver::catch_with_exit_code(|| {
-        crate::compat::compiler_entrypoint(&compiler_arguments, &mut callbacks);
+        rustc_driver::compiler_entrypoint(&compiler_arguments, &mut callbacks);
     });
     match callbacks.result {
         Some(Err(error)) => Err(error),
@@ -578,7 +576,7 @@ fn hidden_artifacts(
         found: Vec::new(),
     };
     let _ = rustc_driver::catch_with_exit_code(|| {
-        crate::compat::compiler_entrypoint(&arguments, &mut callbacks);
+        rustc_driver::compiler_entrypoint(&arguments, &mut callbacks);
     });
     Ok(callbacks.found)
 }

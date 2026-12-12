@@ -230,7 +230,7 @@ fn prepare_runner_harness(project: &std::path::Path) {
     let manifest = rawr_import::bridge::fixture_runner_harness(project)
         .expect("the runner DAG harness fixture materializes");
     let status = Command::new("cargo")
-        .arg("+nightly-2026-07-11")
+        .arg("+nightly-2026-11-26")
         .arg("generate-lockfile")
         .arg("--offline")
         .arg("--manifest-path")

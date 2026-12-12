@@ -6,7 +6,7 @@
 #   RAWR_CLIPPY_TOOLCHAIN  toolchain for Clippy (default: the pinned nightly)
 #   RAWR_FMT_TOOLCHAIN     toolchain for rustfmt (default: stable)
 
-clippy_toolchain=${RAWR_CLIPPY_TOOLCHAIN:-nightly-2026-07-11}
+clippy_toolchain=${RAWR_CLIPPY_TOOLCHAIN:-nightly-2026-11-26}
 fmt_toolchain=${RAWR_FMT_TOOLCHAIN:-stable}
 
 # Advisories cargo audit may report without failing. Each needs a reason and

@@ -73,11 +73,11 @@ pub fn std_table() -> Option<PathBuf> {
 
 /// The pinned nightly: what a project that names no toolchain reads crate
 /// APIs with, and what prebuilt drivers and the embedded std table are for.
-pub const CHANNEL: &str = "nightly-2026-07-11";
-const RUST_RELEASE: &str = "1.99.0-nightly";
-const RUST_COMMIT: &str = "375b1431b7d89d1c2e2bc168c011848ae12b7d14";
-const CARGO_RELEASE: &str = "1.99.0-nightly";
-const CARGO_COMMIT: &str = "59800466c5c41c444d264b1010b4d57e85a7117f";
+pub const CHANNEL: &str = "nightly-2026-11-26";
+const RUST_RELEASE: &str = "1.102.0-nightly";
+const RUST_COMMIT: &str = "6c709eb428d472a3c3d93681c1ba37d44a1c27cf";
+const CARGO_RELEASE: &str = "1.102.0-nightly";
+const CARGO_COMMIT: &str = "ae8f06eb41b8c4a534d0f280f1b9d287f45ead73";
 /// The host triple of the toolchain that built the importer, from its
 /// `rustc -vV`. Rawr builds imports for this triple with the pinned nightly.
 pub const HOST: &str = include_str!(concat!(env!("OUT_DIR"), "/toolchain-host"));

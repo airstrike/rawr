@@ -144,7 +144,7 @@ fn measured(compiler: &[String]) -> Option<PathBuf> {
 fn measure(compiler: &[String], out: PathBuf) -> Result<ExitCode, String> {
     let mut callbacks = Measuring { out, result: None };
     let exit = rustc_driver::catch_with_exit_code(|| {
-        crate::compat::compiler_entrypoint(compiler, &mut callbacks);
+        rustc_driver::compiler_entrypoint(compiler, &mut callbacks);
     });
     match callbacks.result {
         Some(Err(error)) => Err(error),
@@ -195,7 +195,7 @@ fn pass(compiler: &[String]) -> Result<ExitCode, String> {
 /// beside its artifact.
 fn check(compiler: &[String], mut checked: Checked) -> Result<ExitCode, String> {
     let exit = rustc_driver::catch_with_exit_code(|| {
-        crate::compat::compiler_entrypoint(compiler, &mut checked);
+        rustc_driver::compiler_entrypoint(compiler, &mut checked);
     });
     match checked.result {
         Some(Err(error)) => Err(error),

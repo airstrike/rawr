@@ -8,12 +8,12 @@ use std::io::{self, Cursor, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::compat::Reexport as RustReexport;
 use rustc_driver::{Callbacks, Compilation};
 use rustc_hir as hir;
 use rustc_hir::def::{CtorKind, DefKind, Namespace as RustNamespace, Res};
 use rustc_hir::definitions::DefPathData;
 use rustc_infer::infer::TyCtxtInferExt;
+use rustc_middle::middle::resolve::Reexport as RustReexport;
 use rustc_middle::mir;
 use rustc_middle::ty::{self, Ty, TyCtxt, TypeVisitableExt};
 use rustc_span::def_id::{CrateNum, DefId};
@@ -293,8 +293,8 @@ struct Builder<'tcx, 'invocation, 'budget, 'diagnostic> {
 struct TraitObligation<'tcx> {
     trait_id: DefId,
     self_ty: Ty<'tcx>,
-    arguments: crate::compat::GenericArgsRef<'tcx>,
-    polarity: crate::compat::ClausePolarity,
+    arguments: ty::GenericArgs<'tcx>,
+    polarity: ty::ClausePolarity,
     associated: Option<DefId>,
     param_env: ty::ParamEnv<'tcx>,
     relevance: DefId,
@@ -304,8 +304,8 @@ struct TraitObligation<'tcx> {
 struct TraitObligationKey<'tcx> {
     trait_id: DefId,
     self_ty: Ty<'tcx>,
-    arguments: crate::compat::GenericArgsRef<'tcx>,
-    polarity: crate::compat::ClausePolarity,
+    arguments: ty::GenericArgs<'tcx>,
+    polarity: ty::ClausePolarity,
     associated: Option<DefId>,
     param_env: ty::ParamEnv<'tcx>,
 }
@@ -356,7 +356,7 @@ enum AssociatedDemandKind {
 struct AssociatedObligation<'tcx> {
     kind: AssociatedDemandKind,
     trait_item: Option<DefId>,
-    arguments: Option<crate::compat::GenericArgsRef<'tcx>>,
+    arguments: Option<ty::GenericArgs<'tcx>>,
     param_env: ty::ParamEnv<'tcx>,
 }
 
@@ -601,14 +601,6 @@ enum Shape {
     Const {
         ty: Type,
         value: Explicit<Constant>,
-    },
-    #[cfg_attr(
-        rawr_rustc_no_type_const,
-        allow(dead_code, reason = "a newer compiler has no `type const`")
-    )]
-    TypeConst {
-        ty: Type,
-        rhs: Explicit<Constant>,
     },
     Static {
         ty: Type,
@@ -1021,7 +1013,7 @@ pub(super) fn run(
         result: None,
     };
     let exit = rustc_driver::catch_with_exit_code(|| {
-        crate::compat::compiler_entrypoint(&arguments, &mut callbacks);
+        rustc_driver::compiler_entrypoint(&arguments, &mut callbacks);
     });
     match callbacks.result {
         Some(Ok(mut budget)) if exit == ExitCode::SUCCESS => {
@@ -2221,8 +2213,8 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         &mut self,
         owner: DefId,
         trait_id: DefId,
-        arguments: crate::compat::GenericArgsRef<'tcx>,
-        polarity: crate::compat::ClausePolarity,
+        arguments: ty::GenericArgs<'tcx>,
+        polarity: ty::ClausePolarity,
         associated: Option<DefId>,
     ) -> Result<(), String> {
         let self_ty = arguments
@@ -2364,7 +2356,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         // classifier can read the callable one (D551.6), and those for a
         // concrete `S`, as Freya's `From<(u8, u8, u8)> for Fill`, so it can
         // read which argument shapes give `T`.
-        if obligation.polarity == crate::compat::ClausePolarity::Positive
+        if obligation.polarity == ty::ClausePolarity::Positive
             && obligation.associated.is_none()
             && Some(obligation.trait_id) == self.tcx.get_diagnostic_item(rustc_span::sym::Into)
             && let Some(target) = obligation
@@ -2393,7 +2385,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         // each with its associated type, so the classifier can read what
         // the projection is there (T318).
         if let Some(trait_item) = obligation.associated {
-            if obligation.polarity != crate::compat::ClausePolarity::Positive
+            if obligation.polarity != ty::ClausePolarity::Positive
                 || obligation.trait_id.krate == rustc_span::def_id::LOCAL_CRATE
                 || self.is_sysroot_crate(obligation.trait_id.krate)?
                 || self.tcx.def_kind(trait_item) != DefKind::AssocTy
@@ -2597,7 +2589,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             }
             return Ok(());
         }
-        if obligation.polarity != crate::compat::ClausePolarity::Positive
+        if obligation.polarity != ty::ClausePolarity::Positive
             || obligation.trait_id.krate == rustc_span::def_id::LOCAL_CRATE
             || self.is_sysroot_crate(obligation.trait_id.krate)?
         {
@@ -2659,7 +2651,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         obligation: TraitObligation<'tcx>,
         parameter: ty::ParamTy,
     ) -> Result<(), String> {
-        if obligation.polarity != crate::compat::ClausePolarity::Positive
+        if obligation.polarity != ty::ClausePolarity::Positive
             || obligation.associated.is_some()
             || obligation.arguments.len() != 1
             || self.parameter_owner_def_id(
@@ -2716,7 +2708,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                         || reference.self_ty() != scalar_ty
                         || self.tcx.impl_polarity(impl_id) != ty::ImplPolarity::Positive
                         || self.tcx.generics_of(impl_id).count() != 0
-                        || !crate::compat::own_clauses(self.tcx, impl_id).is_empty()
+                        || !self.tcx.clauses_of(impl_id).clauses.is_empty()
                     {
                         continue;
                     }
@@ -3515,7 +3507,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             .iter()
             .map(ty::GenericArg::from)
             .collect::<Vec<_>>();
-        for (clause, _) in crate::compat::own_clauses(self.tcx, function) {
+        for (clause, _) in self.tcx.clauses_of(function).clauses {
             match clause.kind().skip_binder() {
                 ty::ClauseKind::Trait(predicate) => {
                     arguments.extend(predicate.trait_ref.args.iter());
@@ -3760,7 +3752,8 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             DefKind::Trait => {
                 iterator == Some(def_id)
                     || iterator.is_some_and(|iterator| {
-                        crate::compat::explicit_super_clauses(self.tcx, def_id)
+                        self.tcx
+                            .explicit_super_clauses_of(def_id)
                             .skip_binder()
                             .iter()
                             .any(|(clause, _)| {
@@ -4028,14 +4021,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 signature: self.signature(def_id)?,
                 generics: self.generics(def_id)?,
             },
-            #[cfg(not(rawr_rustc_no_type_const))]
-            DefKind::Const {
-                is_type_const: true,
-            }
-            | DefKind::AssocConst {
-                is_type_const: true,
-            } => self.type_constant_shape(def_id)?,
-            crate::compat::value_const!(Const) => Shape::Const {
+            DefKind::Const => Shape::Const {
                 ty: self.type_of(
                     self.tcx
                         .type_of(def_id)
@@ -4048,7 +4034,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                     value: self.constant(def_id)?,
                 },
             },
-            crate::compat::value_const!(AssocConst) => Shape::Const {
+            DefKind::AssocConst => Shape::Const {
                 ty: self.type_of(
                     self.tcx
                         .type_of(def_id)
@@ -4118,50 +4104,6 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         Ok(shape)
     }
 
-    #[cfg(not(rawr_rustc_no_type_const))]
-    fn type_constant_shape(&mut self, def_id: DefId) -> Result<Shape, String> {
-        if !self.tcx.is_type_const(def_id) {
-            return Err("type-constant kind disagrees with compiler metadata".to_owned());
-        }
-        let has_value = match self.tcx.def_kind(def_id) {
-            DefKind::Const {
-                is_type_const: true,
-            } => true,
-            DefKind::AssocConst {
-                is_type_const: true,
-            } => {
-                let item = self.tcx.associated_item(def_id);
-                let has_value = self.tcx.defaultness(def_id).has_value();
-                if !has_value && !matches!(item.container, ty::AssocContainer::Trait) {
-                    return Err("implementation-owned type constant has no compiler RHS".to_owned());
-                }
-                has_value
-            }
-            _ => return Err("type-constant shape has a non-type-constant DefKind".to_owned()),
-        };
-        let ty = self
-            .tcx
-            .type_of(def_id)
-            .instantiate_identity()
-            .skip_norm_wip();
-        let rhs = if has_value {
-            Explicit::Present {
-                value: self.ty_constant(
-                    crate::compat::const_of_item(self.tcx, def_id)?
-                        .instantiate_identity()
-                        .skip_norm_wip(),
-                    def_id,
-                )?,
-            }
-        } else {
-            Explicit::Absent
-        };
-        Ok(Shape::TypeConst {
-            ty: self.type_of(ty, def_id, 0)?,
-            rhs,
-        })
-    }
-
     fn trait_shape(&mut self, def_id: DefId) -> Result<Shape, String> {
         let trait_definition = self.tcx.trait_def(def_id);
         let owner = self.id(def_id, Namespace::Type)?;
@@ -4191,7 +4133,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 provided.push(self.id(associated_id, associated_namespace)?);
             }
         }
-        let predicates = crate::compat::explicit_super_clauses(tcx, def_id).skip_binder();
+        let predicates = tcx.explicit_super_clauses_of(def_id).skip_binder();
         self.edge(predicates.len())?;
         let supertraits =
             self.predicates_from_clauses(def_id, predicates.iter().map(|(clause, _)| *clause))?;
@@ -4223,7 +4165,9 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         let mut seen = vec![def_id];
         let mut pending = vec![def_id];
         while let Some(each) = pending.pop() {
-            for (clause, _) in crate::compat::explicit_super_clauses(self.tcx, each)
+            for (clause, _) in self
+                .tcx
+                .explicit_super_clauses_of(each)
                 .skip_binder()
                 .iter()
             {
@@ -4609,13 +4553,6 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             ty::Uint(kind) => self.primitive(kind.name_str())?,
             ty::Float(kind) => self.primitive(kind.name_str())?,
             ty::Str => self.primitive("str")?,
-            #[cfg_attr(
-                not(rawr_rustc_generic_args_value),
-                allow(
-                    clippy::explicit_auto_deref,
-                    reason = "a newer compiler's arguments are a value"
-                )
-            )]
             ty::Adt(definition, arguments) => {
                 let def_id = definition.did();
                 self.ensure(def_id, Namespace::Type)?;
@@ -4817,7 +4754,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                         owner,
                         self.tcx.parent(associated),
                         alias.args,
-                        crate::compat::ClausePolarity::Positive,
+                        ty::ClausePolarity::Positive,
                         Some(associated),
                     )?;
                     self.ensure(self.tcx.parent(associated), Namespace::Type)?;
@@ -4867,7 +4804,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
 
     fn arguments(
         &mut self,
-        arguments: crate::compat::GenericArgsRef<'tcx>,
+        arguments: ty::GenericArgs<'tcx>,
         owner: DefId,
         depth: usize,
     ) -> Result<Vec<Argument>, String> {
@@ -4885,7 +4822,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
 
     fn arguments_with_opaque(
         &mut self,
-        arguments: crate::compat::GenericArgsRef<'tcx>,
+        arguments: ty::GenericArgs<'tcx>,
         owner: DefId,
         depth: usize,
         opaque: Option<DefId>,
@@ -4933,7 +4870,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             .type_of(def_id)
             .instantiate_identity()
             .skip_norm_wip();
-        let typing = crate::compat::post_analysis(self.tcx, def_id);
+        let typing = ty::TypingEnv::post_analysis_no_rigid_aliases(self.tcx, def_id);
         let evaluated = self.tcx.const_eval_poly(def_id).ok();
         Ok(
             match evaluated.and_then(|value| value.try_to_bits_for_ty(self.tcx, typing, ty)) {
@@ -4982,14 +4919,11 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                             owner,
                             self.tcx.parent(definition),
                             alias.args,
-                            crate::compat::ClausePolarity::Positive,
+                            ty::ClausePolarity::Positive,
                             Some(definition),
                         )?;
                         definition
                     }
-                    #[cfg(not(rawr_rustc_inherent_const_kinds))]
-                    ty::AliasConstKind::Inherent { def_id } => def_id,
-                    #[cfg(rawr_rustc_inherent_const_kinds)]
                     ty::AliasConstKind::InherentSelf { def_id }
                     | ty::AliasConstKind::InherentImpl { def_id } => def_id,
                     ty::AliasConstKind::Free { def_id } => def_id,
@@ -5019,11 +4953,11 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         &mut self,
         value: ty::Const<'tcx>,
         definition: DefId,
-        arguments: crate::compat::GenericArgsRef<'tcx>,
+        arguments: ty::GenericArgs<'tcx>,
         constant_ty: Ty<'tcx>,
         owner: DefId,
     ) -> Result<Constant, String> {
-        if !crate::compat::is_anonymous_constant(self.tcx.def_kind(definition)) {
+        if self.tcx.def_kind(definition) != DefKind::AnonConst {
             return Err("anonymous constant kind disagrees with compiler definition".to_owned());
         }
         // An anonymous constant Rawr cannot represent rejects only the items
@@ -5036,7 +4970,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         {
             return self.unknown_constant("anonymous-constant:generic");
         }
-        let typing_env = crate::compat::post_analysis(self.tcx, owner);
+        let typing_env = ty::TypingEnv::post_analysis_no_rigid_aliases(self.tcx, owner);
         let unevaluated = mir::Const::Unevaluated(
             mir::UnevaluatedConst::new(definition, arguments),
             constant_ty,
@@ -5083,7 +5017,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
 
     fn generics(&mut self, def_id: DefId) -> Result<Generics, String> {
         let generics = self.tcx.generics_of(def_id);
-        let clauses = crate::compat::own_clauses(self.tcx, def_id);
+        let clauses = self.tcx.clauses_of(def_id).clauses;
         self.edge(clauses.len())?;
         let mut parameter_bounds = HashMap::<DefId, Vec<Bound>>::new();
         let mut own_type_parameters = HashMap::<u32, DefId>::new();
@@ -5113,7 +5047,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             }
             if let ty::ClauseKind::Trait(trait_predicate) = kind
                 && trait_predicate.def_id() == sized
-                && trait_predicate.polarity == crate::compat::ClausePolarity::Positive
+                && trait_predicate.polarity == ty::ClausePolarity::Positive
                 && let ty::Param(parameter) = trait_predicate.self_ty().kind()
                 && let Some(parameter_id) = own_type_parameters.get(&parameter.index)
             {
@@ -5365,8 +5299,8 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                             0,
                         )?,
                         polarity: match predicate.polarity {
-                            crate::compat::ClausePolarity::Positive => Polarity::Positive,
-                            crate::compat::ClausePolarity::Negative => Polarity::Negative,
+                            ty::ClausePolarity::Positive => Polarity::Positive,
+                            ty::ClausePolarity::Negative => Polarity::Negative,
                         },
                         binders,
                     },
@@ -5391,7 +5325,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                     owner,
                     self.tcx.parent(associated),
                     predicate.projection_term.args,
-                    crate::compat::ClausePolarity::Positive,
+                    ty::ClausePolarity::Positive,
                     Some(associated),
                 )?;
                 self.ensure(self.tcx.parent(associated), Namespace::Type)?;
@@ -5432,7 +5366,6 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 compiler_kind: self.budget.owned("unstable-feature-clause")?,
             },
             // Only a `ParamEnv` stores this, never an item's own clauses.
-            #[cfg(rawr_rustc_compressed_trait_clauses)]
             ty::ClauseKind::CompressedTrait(..) => Predicate::Unknown {
                 compiler_kind: self.budget.owned("compressed-trait-clause")?,
             },
@@ -5774,8 +5707,8 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         })
     }
 
-    /// A newer compiler scopes a visibility by its module (`ModId`), an
-    /// older one by `DefId`; both name the module's `DefId`.
+    /// A visibility's scope is a module's `ModId` or its `DefId`, and both
+    /// name the module's `DefId`.
     fn visibility<Scope: Into<DefId>>(
         &mut self,
         visibility: ty::Visibility<Scope>,
@@ -6370,12 +6303,9 @@ fn selected_surface_work(kind: DefKind, associated_default: bool) -> SelectedSur
         | DefKind::OpaqueTy
         | DefKind::GlobalAsm
         | DefKind::Field => SelectedSurfaceWork::Noop,
-        #[cfg(not(rawr_rustc_anon_inline_const))]
-        DefKind::InlineConst => SelectedSurfaceWork::Noop,
         DefKind::Impl { .. } | DefKind::Closure | DefKind::SyntheticCoroutineBody => {
             SelectedSurfaceWork::Reject
         }
-        #[cfg(rawr_rustc_test_binder_constraints)]
         DefKind::TestBinderConstraints => SelectedSurfaceWork::Reject,
     }
 }
@@ -6408,12 +6338,9 @@ fn implementation_work(kind: DefKind) -> ImplementationWork {
         | DefKind::OpaqueTy
         | DefKind::GlobalAsm
         | DefKind::Field => ImplementationWork::Noop,
-        #[cfg(not(rawr_rustc_anon_inline_const))]
-        DefKind::InlineConst => ImplementationWork::Noop,
         DefKind::Impl { .. } | DefKind::Closure | DefKind::SyntheticCoroutineBody => {
             ImplementationWork::Reject
         }
-        #[cfg(rawr_rustc_test_binder_constraints)]
         DefKind::TestBinderConstraints => ImplementationWork::Reject,
     }
 }
@@ -6444,15 +6371,12 @@ fn definition_namespace(kind: DefKind) -> Namespace {
         | DefKind::AnonConst
         | DefKind::Closure
         | DefKind::SyntheticCoroutineBody => Namespace::Value,
-        #[cfg(not(rawr_rustc_anon_inline_const))]
-        DefKind::InlineConst => Namespace::Value,
         DefKind::Macro(..) => Namespace::Macro,
         DefKind::LifetimeParam
         | DefKind::ExternCrate
         | DefKind::Use
         | DefKind::ForeignMod
         | DefKind::GlobalAsm => Namespace::Type,
-        #[cfg(rawr_rustc_test_binder_constraints)]
         DefKind::TestBinderConstraints => Namespace::Type,
     }
 }
@@ -6488,7 +6412,6 @@ fn primitive_name(ty: Ty<'_>) -> Option<&'static str> {
 
 fn def_kind_text(kind: DefKind) -> &'static str {
     match kind {
-        #[cfg(rawr_rustc_test_binder_constraints)]
         DefKind::TestBinderConstraints => "test-binder-constraints",
         DefKind::Mod => "module",
         DefKind::Struct => "struct",
@@ -6514,8 +6437,6 @@ fn def_kind_text(kind: DefKind) -> &'static str {
         DefKind::Use => "use",
         DefKind::ForeignMod => "foreign-module",
         DefKind::AnonConst => "anonymous-constant",
-        #[cfg(not(rawr_rustc_anon_inline_const))]
-        DefKind::InlineConst => "inline-constant",
         DefKind::OpaqueTy => "opaque-type",
         DefKind::GlobalAsm => "global-assembly",
         DefKind::Impl { .. } => "implementation",
@@ -6556,7 +6477,6 @@ fn ty_kind_text(kind: &ty::TyKind<'_>) -> &'static str {
         ty::Placeholder(_) => "placeholder",
         ty::Infer(_) => "inference",
         ty::Error(_) => "error",
-        #[cfg(rawr_rustc_view_types)]
         ty::View(..) => "view",
     }
 }

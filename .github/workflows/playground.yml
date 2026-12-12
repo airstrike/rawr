@@ -79,7 +79,7 @@ jobs:
       # the universe with its driver on the extraction nightly, as the bot
       # image's universe stage does (play/Dockerfile).
       - name: Install the extraction nightly
-        run: rustup toolchain install nightly-2026-07-11 --profile minimal --component rustc-dev,rust-src --target wasm32-unknown-unknown --no-self-update
+        run: rustup toolchain install nightly-2026-11-26 --profile minimal --component rustc-dev,rust-src --target wasm32-unknown-unknown --no-self-update
 
       - name: Build rawr-import and its driver
         env:
@@ -87,7 +87,7 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           cargo build --release --locked -p rawr-import-cli --bin rawr-import
-          cargo +nightly-2026-07-11 build --release --locked -p rawr-import-driver --features rustc-driver
+          cargo +nightly-2026-11-26 build --release --locked -p rawr-import-driver --features rustc-driver
 
       - name: Build rawr-web
         env:

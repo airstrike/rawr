@@ -155,7 +155,7 @@ test("cargo after a prefix command runs the wrapper", () => {
 });
 
 test("a command that names no nightly runs on the pinned one", () => {
-  const pinned = "nightly-2026-07-11";
+  const pinned = "nightly-2026-11-26";
   assert.equal(toolchainFor("stable-aarch64-apple-darwin (default)\n", pinned), pinned);
   assert.equal(toolchainFor("nightly-2026-09-01-aarch64-apple-darwin (default)\n", pinned), pinned);
   assert.equal(toolchainFor("beta-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)\n", pinned), pinned);

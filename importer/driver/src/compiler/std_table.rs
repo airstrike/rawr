@@ -63,7 +63,7 @@ impl Callbacks for StdTable {
 /// `s` for a stable item (or one with no attribute), else `u` and its
 /// feature, issue and reason: `u allocator_api 32838 -`.
 fn stability(tcx: TyCtxt<'_>, def_id: DefId) -> Option<String> {
-    use crate::compat::{StabilityLevel, UnstableReason};
+    use rustc_attr_ir::{StabilityLevel, UnstableReason};
     let stability = tcx.lookup_stability(def_id)?;
     match stability.level {
         StabilityLevel::Stable { .. } => None,
@@ -680,7 +680,7 @@ impl<'tcx> Table<'tcx> {
     fn arguments(
         &self,
         def_id: DefId,
-        args: crate::compat::GenericArgsRef<'tcx>,
+        args: ty::GenericArgs<'tcx>,
         skip_self: bool,
     ) -> Vec<String> {
         let generics = self.tcx.generics_of(def_id);
@@ -750,13 +750,6 @@ impl<'tcx> Table<'tcx> {
                 ty.to_string()
             }
             ty::Never => "!".to_owned(),
-            #[cfg_attr(
-                not(rawr_rustc_generic_args_value),
-                allow(
-                    clippy::explicit_auto_deref,
-                    reason = "a newer compiler's arguments are a value"
-                )
-            )]
             ty::Adt(definition, args) => format!(
                 "{}{}",
                 self.name_of(definition.did()),
@@ -854,7 +847,7 @@ impl<'tcx> Table<'tcx> {
             match clause.kind().skip_binder() {
                 ty::ClauseKind::Trait(predicate)
                     if predicate.self_ty() == subject
-                        && predicate.polarity == crate::compat::ClausePolarity::Positive =>
+                        && predicate.polarity == ty::ClausePolarity::Positive =>
                 {
                     let def_id = predicate.def_id();
                     if Some(def_id) == sized {
@@ -952,7 +945,8 @@ impl<'tcx> Table<'tcx> {
     fn trait_signatures(&mut self, def_id: DefId, canonical: &str) {
         let tcx = self.tcx;
         let self_ty = tcx.types.self_param;
-        let supers = crate::compat::explicit_super_clauses(tcx, def_id)
+        let supers = tcx
+            .explicit_super_clauses_of(def_id)
             .skip_binder()
             .iter()
             .map(|(clause, _)| *clause)
@@ -1029,7 +1023,9 @@ impl<'tcx> Table<'tcx> {
             .instantiate_identity()
             .skip_norm_wip()
             .skip_binder();
-        let clauses = crate::compat::own_clauses(tcx, def_id)
+        let clauses = tcx
+            .clauses_of(def_id)
+            .clauses
             .iter()
             .map(|(clause, _)| *clause)
             .collect::<Vec<_>>();
@@ -1390,7 +1386,9 @@ impl<'tcx> Table<'tcx> {
         let own = Header {
             arguments: identity,
             parameters: own_parameters(tcx, implementation),
-            clauses: crate::compat::own_clauses(tcx, implementation)
+            clauses: tcx
+                .clauses_of(implementation)
+                .clauses
                 .iter()
                 .map(|(clause, _)| *clause)
                 .collect(),
@@ -1451,7 +1449,8 @@ impl<'tcx> Table<'tcx> {
                             if predicate.def_id() == through)
                     })
                     .chain(
-                        crate::compat::own_clauses(tcx, inner)
+                        tcx.clauses_of(inner)
+                            .clauses
                             .iter()
                             .map(|(clause, _)| *clause),
                     )
@@ -1624,7 +1623,7 @@ impl<'tcx> Table<'tcx> {
 /// its own parameters stand at, the type and const parameters the line has
 /// (`T U const:N`), and its where-clauses at those arguments.
 struct Header<'tcx> {
-    arguments: crate::compat::GenericArgsRef<'tcx>,
+    arguments: ty::GenericArgs<'tcx>,
     parameters: Vec<String>,
     clauses: Vec<ty::Clause<'tcx>>,
 }

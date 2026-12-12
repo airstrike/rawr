@@ -98,9 +98,9 @@ it, and says how to install it when it is missing.
 rawr-import reads crate APIs with a nightly and its `rustc-dev` and
 `rust-src` components: the nightly the project names, as rustup picks it
 (`cargo +nightly`, `RUSTUP_TOOLCHAIN`, an override or `rust-toolchain.toml`),
-or the pinned `nightly-2026-07-11` when it names none or names a stable or
+or the pinned `nightly-2026-11-26` when it names none or names a stable or
 beta release. Any nightly from
-`nightly-2026-07-11` through `nightly-2026-12-12` works. The first program
+`nightly-2026-11-26` through `nightly-2026-12-12` works. The first program
 that needs one installs it through [rustup](https://rustup.rs), once per
 machine. The installed `rawr-import-driver` is the pinned nightly's; for
 another nightly, rawr-import builds a driver once and keeps it in rawr's
@@ -255,7 +255,7 @@ git config core.hooksPath .githooks
 Before a commit, `pre-commit` runs `cargo audit` and refuses a new `mod.rs`
 or a new Markdown file at the root. When Rust files are staged, it also runs
 `cargo +stable fmt --all --check` and
-`cargo +nightly-2026-07-11 clippy --workspace --all-targets -- -D warnings`.
+`cargo +nightly-2026-11-26 clippy --workspace --all-targets -- -D warnings`.
 `pre-push` runs the same checks on everything being pushed. `commit-msg`
 and `pre-merge-commit` refuse messages that mention Claude. Run
 `cargo +stable fmt --all` before committing.

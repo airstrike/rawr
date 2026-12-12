@@ -29,7 +29,7 @@ permissions:
   contents: write
 
 env:
-  TOOLCHAIN: nightly-2026-07-11
+  TOOLCHAIN: nightly-2026-11-26
   CARGO_INCREMENTAL: 0
   # The workspace's release profile is fat LTO with one codegen unit, which
   # needs more memory than a hosted runner has for rawr-import. Thin LTO is

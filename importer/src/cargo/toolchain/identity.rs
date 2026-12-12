@@ -236,11 +236,11 @@ mod tests {
     use super::Identity;
     use std::path::Path;
 
-    const NEWEST: &str = "rustc 1.101.0-nightly (3e92e1a2d 2026-11-01)\nbinary: rustc\n\
-        commit-hash: 3e92e1a2d20b991ef23a6c6064c34d57ee8c98d3\ncommit-date: 2026-11-01\n\
-        host: aarch64-apple-darwin\nrelease: 1.101.0-nightly\nLLVM version: 23.1.5\n";
-    const CARGO: &str = "cargo 1.101.0-nightly (0123456 2026-10-30)\nrelease: 1.101.0-nightly\n\
-        commit-hash: 0123456789abcdef0123456789abcdef01234567\ncommit-date: 2026-10-30\n";
+    const NEWEST: &str = "rustc 1.102.0-nightly (3e92e1a2d 2026-12-01)\nbinary: rustc\n\
+        commit-hash: 3e92e1a2d20b991ef23a6c6064c34d57ee8c98d3\ncommit-date: 2026-12-01\n\
+        host: aarch64-apple-darwin\nrelease: 1.102.0-nightly\nLLVM version: 23.1.5\n";
+    const CARGO: &str = "cargo 1.102.0-nightly (0123456 2026-11-29)\nrelease: 1.102.0-nightly\n\
+        commit-hash: 0123456789abcdef0123456789abcdef01234567\ncommit-date: 2026-11-29\n";
 
     fn identity(rustc: &str) -> Identity {
         Identity::parse("nightly", Path::new("/toolchains/nightly"), rustc, CARGO).unwrap()
@@ -253,7 +253,7 @@ mod tests {
             identity.rustc_commit(),
             "3e92e1a2d20b991ef23a6c6064c34d57ee8c98d3"
         );
-        assert_eq!(identity.commit_date(), "2026-11-01");
+        assert_eq!(identity.commit_date(), "2026-12-01");
         assert_eq!(
             identity.cargo_commit(),
             "0123456789abcdef0123456789abcdef01234567"
@@ -271,8 +271,8 @@ mod tests {
     #[test]
     fn a_stable_toolchain_is_refused_as_not_nightly() {
         let stable = NEWEST
-            .replace("1.101.0-nightly", "1.95.0")
-            .replace("2026-11-01", "2026-05-11");
+            .replace("1.102.0-nightly", "1.95.0")
+            .replace("2026-12-01", "2026-05-11");
         let error = identity(&stable)
             .supported(&Source::Environment)
             .unwrap_err()
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_nightly_outside_the_window_names_the_range() {
-        let old = NEWEST.replace("2026-11-01", "2026-05-01");
+        let old = NEWEST.replace("2026-12-01", "2026-05-01");
         let error = identity(&old)
             .supported(&Source::Environment)
             .unwrap_err()

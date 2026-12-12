@@ -25,8 +25,8 @@ rawr env local</code></pre></div>
 
 <h3 id="toolchain">Which nightly</h3>
 <p>rawr reads dependency APIs with a nightly compiler. The extractor needs <code>rustc-dev</code> and <code>rust-src</code>. The installer and <code>rawr cache warm</code> prepare those components.</p>
-<p>A project-selected nightly takes precedence over rawr&rsquo;s pinned nightly. Selection follows the project&rsquo;s rustup environment, directory override and toolchain file. A stable or beta project uses <code>nightly-2026-07-11</code> for extraction.</p>
-<p>The supported extraction range is <code>nightly-2026-07-11</code> through <code>nightly-2026-12-12</code>. A selected nightly outside that range stops the run with an error naming the range.</p>
+<p>A project-selected nightly takes precedence over rawr&rsquo;s pinned nightly. Selection follows the project&rsquo;s rustup environment, directory override and toolchain file. A stable or beta project uses <code>nightly-2026-11-26</code> for extraction.</p>
+<p>The supported extraction range is <code>nightly-2026-11-26</code> through <code>nightly-2026-12-12</code>. A selected nightly outside that range stops the run with an error naming the range.</p>
 <p>The extraction driver must match its compiler. rawr builds a driver when a matching one is absent. The resulting driver and standard-library metadata are shared by runs using that compiler.</p>
 <p>The runner builds with the project&rsquo;s own toolchain. Extraction uses a separate nightly check build. That build runs build scripts and procedural macros. Other dependencies supply metadata for extraction.</p>
 <p>Shared build directories serialize competing builds. A waiting run reports the lock it needs. A running program can continue while a native build is in progress.</p>

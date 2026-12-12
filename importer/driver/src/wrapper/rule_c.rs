@@ -34,8 +34,6 @@ use rustc_middle::mir::{self, visit::Visitor as _};
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt};
 use rustc_span::def_id::DefId;
 
-use crate::compat::GenericArgsRef;
-
 /// The variable that names the measurement's file.
 pub(super) const OUT: &str = "RAWR_RULE_C";
 
@@ -221,13 +219,13 @@ fn type_name(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
 }
 
 /// Each function `body` calls or names, at its arguments there.
-fn callees<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> Vec<(DefId, GenericArgsRef<'tcx>)> {
+fn callees<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> Vec<(DefId, ty::GenericArgs<'tcx>)> {
     let mut found = Vec::new();
     for block in body.basic_blocks.iter() {
         if let mir::TerminatorKind::Call { func, .. } = &crate::compat::terminator(block).kind
             && let ty::FnDef(def_id, args) = *crate::compat::kind(func.ty(body, tcx))
         {
-            found.push((def_id, crate::compat::function_arguments(args)));
+            found.push((def_id, args.skip_binder()));
         }
     }
     found
@@ -263,7 +261,7 @@ impl<'tcx> Closure<'tcx> {
     /// only such a read gives the const another value at the class. A
     /// trivial const, as `100`, is kept as its value in place of a body:
     /// it has that value at every type.
-    fn constant(tcx: TyCtxt<'tcx>, def_id: DefId, args: GenericArgsRef<'tcx>) -> Option<String> {
+    fn constant(tcx: TyCtxt<'tcx>, def_id: DefId, args: ty::GenericArgs<'tcx>) -> Option<String> {
         if tcx.trivial_const(def_id).is_some() {
             return None;
         }
@@ -325,7 +323,7 @@ impl<'tcx> Closure<'tcx> {
     }
 
     /// A call of `def_id` at `args`, concrete.
-    fn call(&mut self, def_id: DefId, args: GenericArgsRef<'tcx>, inputs: &[Ty<'tcx>]) {
+    fn call(&mut self, def_id: DefId, args: ty::GenericArgs<'tcx>, inputs: &[Ty<'tcx>]) {
         let tcx = self.tcx;
         if !holds_program_type(args) {
             // Native code's, whatever the program's types are.
@@ -405,11 +403,7 @@ impl<'tcx> mir::visit::Visitor<'tcx> for Reader<'_, 'tcx, '_> {
                         .iter()
                         .map(|argument| argument.node.ty(self.body, tcx))
                         .collect::<Vec<_>>();
-                    self.closure.call(
-                        def_id,
-                        crate::compat::function_arguments(call_args),
-                        &inputs,
-                    );
+                    self.closure.call(def_id, call_args.skip_binder(), &inputs);
                 }
             }
             mir::TerminatorKind::Drop { place, .. } => {
@@ -476,9 +470,7 @@ impl<'tcx> mir::visit::Visitor<'tcx> for Reader<'_, 'tcx, '_> {
                         tcx.def_path_str_with_args(unevaluated.def, unevaluated.args)
                     });
                 }
-                kind if matches!(kind, DefKind::Const { .. } | DefKind::AssocConst { .. })
-                    || crate::compat::is_anonymous_constant(kind) =>
-                {
+                DefKind::Const | DefKind::AssocConst | DefKind::AnonConst => {
                     if let Some(read) = Closure::constant(tcx, unevaluated.def, unevaluated.args) {
                         flag(&mut self.closure.flags.constant, || {
                             format!(

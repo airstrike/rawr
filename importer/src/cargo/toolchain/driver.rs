@@ -344,7 +344,7 @@ mod tests {
     #[test]
     fn a_driver_is_keyed_by_its_toolchain_and_sources() {
         let pinned = key(Identity::pinned()).unwrap();
-        assert!(pinned.starts_with("375b1431b7d89d1c-"), "{pinned}");
+        assert!(pinned.starts_with("6c709eb428d472a3-"), "{pinned}");
         assert!(pinned.ends_with(&super::sources().unwrap()), "{pinned}");
         assert_eq!(pinned.len(), 33);
     }
