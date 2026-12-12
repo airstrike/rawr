@@ -2273,7 +2273,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         // instantiation and therefore must not fan out to every currently
         // loaded implementation. Concrete constructors containing
         // parameters (for example `Wrapper<T>` or `&T`) remain eligible.
-        match obligation.self_ty.kind() {
+        match crate::compat::kind(obligation.self_ty) {
             // A bound that fixes an associated type only asks what the
             // trait's implementations give it.
             ty::Param(_) if obligation.associated.is_some() => {
@@ -3901,7 +3901,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 .type_of(implementation)
                 .instantiate_identity()
                 .skip_norm_wip();
-            while let ty::Ref(_, referent, _) = self_type.kind() {
+            while let ty::Ref(_, referent, _) = crate::compat::kind(self_type) {
                 self_type = *referent;
             }
             match self_type.kind() {
@@ -4602,7 +4602,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
 
     fn type_of(&mut self, ty: Ty<'tcx>, owner: DefId, depth: usize) -> Result<Type, String> {
         check_type_depth(depth)?;
-        Ok(match ty.kind() {
+        Ok(match crate::compat::kind(ty) {
             ty::Bool => self.primitive("bool")?,
             ty::Char => self.primitive("char")?,
             ty::Int(kind) => self.primitive(kind.name_str())?,
@@ -4933,7 +4933,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             .type_of(def_id)
             .instantiate_identity()
             .skip_norm_wip();
-        let typing = ty::TypingEnv::post_analysis(self.tcx, def_id);
+        let typing = crate::compat::post_analysis(self.tcx, def_id);
         let evaluated = self.tcx.const_eval_poly(def_id).ok();
         Ok(
             match evaluated.and_then(|value| value.try_to_bits_for_ty(self.tcx, typing, ty)) {
@@ -5036,7 +5036,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         {
             return self.unknown_constant("anonymous-constant:generic");
         }
-        let typing_env = ty::TypingEnv::post_analysis(self.tcx, owner);
+        let typing_env = crate::compat::post_analysis(self.tcx, owner);
         let unevaluated = mir::Const::Unevaluated(
             mir::UnevaluatedConst::new(definition, arguments),
             constant_ty,
@@ -5430,6 +5430,11 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             },
             ty::ClauseKind::UnstableFeature(..) => Predicate::Unknown {
                 compiler_kind: self.budget.owned("unstable-feature-clause")?,
+            },
+            // Only a `ParamEnv` stores this, never an item's own clauses.
+            #[cfg(rawr_rustc_compressed_trait_clauses)]
+            ty::ClauseKind::CompressedTrait(..) => Predicate::Unknown {
+                compiler_kind: self.budget.owned("compressed-trait-clause")?,
             },
         })
     }
@@ -6551,6 +6556,8 @@ fn ty_kind_text(kind: &ty::TyKind<'_>) -> &'static str {
         ty::Placeholder(_) => "placeholder",
         ty::Infer(_) => "inference",
         ty::Error(_) => "error",
+        #[cfg(rawr_rustc_view_types)]
+        ty::View(..) => "view",
     }
 }
 

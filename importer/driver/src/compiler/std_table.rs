@@ -745,7 +745,7 @@ impl<'tcx> Table<'tcx> {
                 format!("<{}>", items.join(", "))
             }
         };
-        match ty.kind() {
+        match crate::compat::kind(ty) {
             ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) | ty::Str => {
                 ty.to_string()
             }
@@ -1106,7 +1106,7 @@ impl<'tcx> Table<'tcx> {
         let mut inputs = Vec::new();
         for (index, input) in signature.inputs().iter().enumerate() {
             if method && index == 0 {
-                inputs.push(match input.kind() {
+                inputs.push(match crate::compat::kind(*input) {
                     _ if is_self(*input) => "self".to_owned(),
                     ty::Ref(region, target, mutability) if is_self(*target) => format!(
                         "&{}{}self",
@@ -1479,7 +1479,7 @@ impl<'tcx> Table<'tcx> {
                     if stability(tcx, predicate.def_id()).is_some()
                         && tcx.is_doc_hidden(predicate.def_id()) =>
                 {
-                    match predicate.self_ty().kind() {
+                    match crate::compat::kind(predicate.self_ty()) {
                         ty::Param(parameter) => Some((*parameter, predicate.def_id())),
                         _ => None,
                     }
@@ -1594,7 +1594,7 @@ impl<'tcx> Table<'tcx> {
             let Some(ty) = argument.as_type() else {
                 return true;
             };
-            match ty.kind() {
+            match crate::compat::kind(ty) {
                 // `Global`, unstable, is the allocator a type's default
                 // names, which its path leaves out: `Vec<T>`.
                 ty::Adt(definition, _) => {
@@ -1624,7 +1624,7 @@ impl<'tcx> Table<'tcx> {
 /// its own parameters stand at, the type and const parameters the line has
 /// (`T U const:N`), and its where-clauses at those arguments.
 struct Header<'tcx> {
-    arguments: ty::GenericArgsRef<'tcx>,
+    arguments: crate::compat::GenericArgsRef<'tcx>,
     parameters: Vec<String>,
     clauses: Vec<ty::Clause<'tcx>>,
 }
@@ -1648,7 +1648,7 @@ fn own_parameters(tcx: TyCtxt<'_>, implementation: DefId) -> Vec<String> {
 /// `[]`, `[;]`, `()`, `fn`, `dyn`, `*`, `!`, or `_` for a type parameter
 /// (a blanket impl).
 fn simplified<'tcx>(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> Option<String> {
-    Some(match ty.kind() {
+    Some(match crate::compat::kind(ty) {
         ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) | ty::Str => ty.to_string(),
         ty::Adt(definition, _) => definition_path(tcx, definition.did()),
         ty::Foreign(def_id) => definition_path(tcx, *def_id),

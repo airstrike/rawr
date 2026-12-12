@@ -105,7 +105,7 @@ impl Scope {
         self_ty: Ty<'tcx>,
     ) -> Vec<Reached> {
         let mut relevant = Vec::new();
-        tcx.for_each_relevant_impl(trait_id, self_ty, |implementation| {
+        crate::compat::for_each_relevant_impl(tcx, trait_id, self_ty, |implementation| {
             relevant.extend(self.reached(implementation));
         });
         relevant

@@ -39,6 +39,8 @@ use rustc_middle::hir::nested_filter;
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::def_id::DefId;
 
+use crate::compat::GenericArgsRef;
+
 /// The variable a unit of the crate at `manifest` tracks in its env
 /// dep-info, when [`record::CALLS`] names the crate.
 pub(super) fn named(manifest: &std::path::Path) -> Option<String> {
@@ -157,8 +159,10 @@ impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
             // A path's type is the function item at its arguments, as a
             // `for` loop's `Iterator::next`, a lang item, has no others.
             rustc_hir::ExprKind::Path(_) => match self.results.node_type_opt(expr.hir_id) {
-                Some(ty) => match *ty.kind() {
-                    ty::FnDef(def_id, args) => Some((def_id, args, None)),
+                Some(ty) => match *crate::compat::kind(ty) {
+                    ty::FnDef(def_id, args) => {
+                        Some((def_id, crate::compat::function_arguments(args), None))
+                    }
                     _ => None,
                 },
                 None => None,
@@ -227,9 +231,9 @@ impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
 impl<'tcx> Calls<'tcx, '_> {
     /// The `identity` touch of each struct or enum whose `TypeId` the call
     /// of `callee` at `args` observes, when `args` are concrete.
-    fn identities(&mut self, callee: DefId, args: ty::GenericArgsRef<'tcx>) {
+    fn identities(&mut self, callee: DefId, args: GenericArgsRef<'tcx>) {
         for observed in self.sites.observed(callee, args) {
-            if let ty::Adt(adt, args) = observed.kind() {
+            if let ty::Adt(adt, args) = *crate::compat::kind(observed) {
                 self.touch("identity", adt.did(), args, "");
             }
         }
@@ -238,7 +242,7 @@ impl<'tcx> Calls<'tcx, '_> {
     /// The touch row of `kind` of the struct or enum `adt` at `args`, at
     /// its `member`. A std type's structure is rawr's own, so it is never
     /// recorded.
-    fn touch(&mut self, kind: &str, adt: DefId, args: ty::GenericArgsRef<'tcx>, member: &str) {
+    fn touch(&mut self, kind: &str, adt: DefId, args: GenericArgsRef<'tcx>, member: &str) {
         if matches!(
             self.tcx.crate_name(adt.krate).as_str(),
             "core" | "alloc" | "std"
@@ -262,7 +266,7 @@ impl<'tcx> Calls<'tcx, '_> {
     /// The touch of `ty`, a struct or enum through any references, by its
     /// definition and arguments.
     fn touch_type(&mut self, kind: &str, ty: ty::Ty<'tcx>, member: &str) {
-        if let ty::Adt(adt, args) = ty.peel_refs().kind() {
+        if let ty::Adt(adt, args) = *crate::compat::kind(ty.peel_refs()) {
             self.touch(kind, adt.did(), args, member);
         }
     }

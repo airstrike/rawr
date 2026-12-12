@@ -128,9 +128,7 @@ fn fixed<'tcx>(tcx: TyCtxt<'tcx>, family: Ty<'tcx>) -> Option<Ty<'tcx>> {
 /// is the bound of `bind`'s first parameter. None when it doesn't
 /// normalize to a type with no parameters.
 fn at_static<'tcx>(tcx: TyCtxt<'tcx>, bind: DefId, family: Ty<'tcx>) -> Option<Ty<'tcx>> {
-    let bound = tcx
-        .predicates_of(bind)
-        .predicates
+    let bound = crate::compat::own_clauses(tcx, bind)
         .iter()
         .find_map(|(clause, _)| {
             clause
@@ -190,7 +188,7 @@ fn record<'tcx>(tcx: TyCtxt<'tcx>, key: &str, ty: Ty<'tcx>) -> Option<String> {
         "type\t{key}\t{key}\t{}\t{}\t{}\t{drops}",
         rustc_const_eval::util::type_name(tcx, ty),
         layout.size.bytes(),
-        layout.align.abi.bytes()
+        crate::compat::alignment(layout.align).bytes()
     )
     .ok()?;
     for (index, field) in definition.non_enum_variant().fields.iter().enumerate() {
@@ -201,7 +199,7 @@ fn record<'tcx>(tcx: TyCtxt<'tcx>, key: &str, ty: Ty<'tcx>) -> Option<String> {
             field.name,
             layout.fields.offset(index).bytes(),
             own.size.bytes(),
-            own.align.abi.bytes(),
+            crate::compat::alignment(own.align).bytes(),
             u8::from(own.ty.needs_drop(tcx, typing_env)),
             rustc_const_eval::util::type_name(tcx, own.ty)
         )

@@ -35,6 +35,105 @@ pub(crate) type GenericArgsRef<'tcx> = rustc_middle::ty::GenericArgsRef<'tcx>;
 #[cfg(rawr_rustc_generic_args_value)]
 pub(crate) type GenericArgsRef<'tcx> = rustc_middle::ty::GenericArgs<'tcx>;
 
+/// The generic arguments of a function definition's type. A newer compiler
+/// puts them behind a binder, which binds nothing yet.
+#[cfg(not(rawr_rustc_fn_def_binder))]
+pub(crate) fn function_arguments(arguments: GenericArgsRef<'_>) -> GenericArgsRef<'_> {
+    arguments
+}
+#[cfg(rawr_rustc_fn_def_binder)]
+pub(crate) fn function_arguments<'tcx>(
+    arguments: ty::Binder<'tcx, GenericArgsRef<'tcx>>,
+) -> GenericArgsRef<'tcx> {
+    arguments.skip_binder()
+}
+
+/// A layout's alignment, which an older compiler wraps in `AbiAlign`.
+#[cfg(not(rawr_rustc_no_abi_align))]
+pub(crate) fn alignment(align: rustc_abi::AbiAlign) -> rustc_abi::Align {
+    align.abi
+}
+#[cfg(rawr_rustc_no_abi_align)]
+pub(crate) fn alignment(align: rustc_abi::Align) -> rustc_abi::Align {
+    align
+}
+
+/// The name of the Rust intrinsic `def_id` is. None for a function that is
+/// no intrinsic, and on a newer compiler for a backend's intrinsic.
+pub(crate) fn intrinsic(tcx: TyCtxt<'_>, def_id: DefId) -> Option<rustc_span::Symbol> {
+    let intrinsic = tcx.intrinsic(def_id)?;
+    #[cfg(not(rawr_rustc_backend_intrinsics))]
+    {
+        Some(intrinsic.name)
+    }
+    #[cfg(rawr_rustc_backend_intrinsics)]
+    {
+        match intrinsic.name {
+            ty::Intrinsic::Rustc(name) => Some(name),
+            ty::Intrinsic::Backend { .. } => None,
+        }
+    }
+}
+
+/// A typing environment after analysis, revealing every opaque type, for
+/// `def_id`'s where-clauses. A newer compiler names it for the rigid aliases
+/// it leaves unnormalized.
+pub(crate) fn post_analysis(tcx: TyCtxt<'_>, def_id: DefId) -> ty::TypingEnv<'_> {
+    #[cfg(not(rawr_rustc_post_analysis_split))]
+    {
+        ty::TypingEnv::post_analysis(tcx, def_id)
+    }
+    #[cfg(rawr_rustc_post_analysis_split)]
+    {
+        ty::TypingEnv::post_analysis_no_rigid_aliases(tcx, def_id)
+    }
+}
+
+/// A type's kind, by reference, as an older compiler's `kind` returns it. A
+/// newer one returns it by value.
+pub(crate) fn kind<'tcx>(ty: ty::Ty<'tcx>) -> &'tcx ty::TyKind<'tcx> {
+    #[cfg(not(rawr_rustc_kind_value))]
+    {
+        ty.kind()
+    }
+    #[cfg(rawr_rustc_kind_value)]
+    {
+        ty.kind_ref()
+    }
+}
+
+/// A basic block's terminator, which a newer compiler reads as a field.
+pub(crate) fn terminator<'a, 'tcx>(
+    block: &'a rustc_middle::mir::BasicBlockData<'tcx>,
+) -> &'a rustc_middle::mir::Terminator<'tcx> {
+    #[cfg(not(rawr_rustc_terminator_field))]
+    {
+        block.terminator()
+    }
+    #[cfg(rawr_rustc_terminator_field)]
+    {
+        &block.terminator
+    }
+}
+
+/// Calls `f` with each implementation of `trait_id` whose self type may
+/// unify with `self_ty`, by their simplified types.
+pub(crate) fn for_each_relevant_impl<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    trait_id: DefId,
+    self_ty: ty::Ty<'tcx>,
+    f: impl FnMut(DefId),
+) {
+    #[cfg(not(rawr_rustc_impl_rejection))]
+    {
+        tcx.for_each_relevant_impl(trait_id, self_ty, f);
+    }
+    #[cfg(rawr_rustc_impl_rejection)]
+    {
+        tcx.for_each_impl_reject_via_simplified_self_ty(trait_id, self_ty, f);
+    }
+}
+
 /// The lines of `rustc_metadata/src/locator.rs`'s "reading metadata from"
 /// and "lib candidate" events, which the driver observes.
 #[cfg(not(rawr_rustc_locator_search_paths))]

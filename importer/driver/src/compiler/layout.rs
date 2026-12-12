@@ -34,7 +34,7 @@ pub(super) fn of(tcx: TyCtxt<'_>, def_id: DefId) -> Option<Pointers> {
     if ty.has_non_region_param() {
         return None;
     }
-    let typing_env = ty::TypingEnv::post_analysis(tcx, def_id);
+    let typing_env = crate::compat::post_analysis(tcx, def_id);
     let cx = LayoutCx::new(tcx, typing_env);
     let layout = cx.layout_of(ty).ok()?;
     if layout.is_unsized() {
@@ -56,7 +56,7 @@ pub(super) fn of(tcx: TyCtxt<'_>, def_id: DefId) -> Option<Pointers> {
 pub(super) fn unsized_tail(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
     let mut ty = tcx.type_of(def_id).instantiate_identity().skip_norm_wip();
     for _ in 0..DEEPEST {
-        match ty.kind() {
+        match *crate::compat::kind(ty) {
             ty::Slice(_) | ty::Str | ty::Dynamic(..) => return true,
             ty::Adt(definition, arguments) if definition.is_struct() => {
                 let Some(field) = definition.non_enum_variant().tail_opt() else {
@@ -83,7 +83,7 @@ fn walk<'tcx>(
     if depth > DEEPEST {
         return None;
     }
-    match layout.ty.kind() {
+    match crate::compat::kind(layout.ty) {
         ty::Ref(_, pointee, _) | ty::RawPtr(pointee, _) => {
             if !may_be_static(*pointee) {
                 return Some(());
@@ -160,7 +160,7 @@ fn fields<'tcx>(
 /// type: not one to text, numbers or other pointers, whose statics aren't
 /// native places.
 fn may_be_static(pointee: Ty<'_>) -> bool {
-    match pointee.kind() {
+    match crate::compat::kind(pointee) {
         ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) | ty::Str | ty::Never => {
             false
         }

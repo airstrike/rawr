@@ -13,18 +13,20 @@ pub(crate) const OLDEST: &str = "2026-07-10";
 /// nightly-window workflow (`.github/workflows/nightly-window.yml`) opens a
 /// pull request moving it, and `RANGE`, when a newer nightly builds the
 /// driver and reads std with it.
-pub(crate) const NEWEST: &str = "2026-11-01";
+pub(crate) const NEWEST: &str = "2026-12-11";
 
 /// The nightlies those dates are, for messages.
-pub(crate) const RANGE: &str = "nightly-2026-07-11 through nightly-2026-11-02";
+pub(crate) const RANGE: &str = "nightly-2026-07-11 through nightly-2026-12-12";
 
 /// Each compiler API change inside the window: its cfg and the `commit-date`
 /// of the merge that made it. A nightly whose commit is from that day but
 /// precedes the merge is the one ambiguity; none of the window's edges is.
 #[cfg_attr(not(test), allow(dead_code, reason = "the build script reads it"))]
-pub(crate) const CHANGES: [(&str, &str); 16] = [
+pub(crate) const CHANGES: [(&str, &str); 25] = [
     // `DefKind::InlineConst` merged into `DefKind::AnonConst` (#159113).
     ("rawr_rustc_anon_inline_const", "2026-07-11"),
+    // `TyKind::FnDef`'s generic arguments went behind a binder (#158632).
+    ("rawr_rustc_fn_def_binder", "2026-07-13"),
     // `LocalModDefId` became `LocalModId` (#159197).
     ("rawr_rustc_mod_id", "2026-07-15"),
     // `predicates_of` and `explicit_super_predicates_of` became
@@ -63,6 +65,27 @@ pub(crate) const CHANGES: [(&str, &str); 16] = [
     ("rawr_rustc_arg_pos", "2026-10-14"),
     // `GenericArgsRef` became the `Copy` list `GenericArgs` (#165234).
     ("rawr_rustc_generic_args_value", "2026-10-31"),
+    // A layout's alignment is an `Align`, with no `AbiAlign` around it
+    // (#165354).
+    ("rawr_rustc_no_abi_align", "2026-11-03"),
+    // `TyKind::View` was added (#165565).
+    ("rawr_rustc_view_types", "2026-11-13"),
+    // An intrinsic's name is an `Intrinsic`, a Rust one's or a backend's
+    // (#164544).
+    ("rawr_rustc_backend_intrinsics", "2026-11-18"),
+    // `ClauseKind::CompressedTrait` was added (#165460).
+    ("rawr_rustc_compressed_trait_clauses", "2026-11-19"),
+    // `TypingEnv::post_analysis` became `post_analysis_no_rigid_aliases`
+    // (#166088).
+    ("rawr_rustc_post_analysis_split", "2026-11-24"),
+    // `BasicBlockData::terminator()` was removed for its field (#166631).
+    ("rawr_rustc_terminator_field", "2026-11-27"),
+    // `Ty::kind` returns the kind by value, and `kind_ref` by reference
+    // (#165845).
+    ("rawr_rustc_kind_value", "2026-12-09"),
+    // `for_each_relevant_impl` became
+    // `for_each_impl_reject_via_simplified_self_ty` (#165795).
+    ("rawr_rustc_impl_rejection", "2026-12-10"),
 ];
 
 /// Whether a nightly with this `commit-date` is inside the window. Dates

@@ -297,7 +297,7 @@ impl<'tcx> Walk<'tcx> {
             let ty::GenericArgKind::Type(inner) = part.kind() else {
                 continue;
             };
-            match inner.kind() {
+            match crate::compat::kind(inner) {
                 ty::Adt(adt, _) if self.marked(adt.did()) => self.adt(adt.did()),
                 ty::Dynamic(predicates, ..) => {
                     if let Some(principal) = predicates.principal_def_id() {

@@ -34,6 +34,8 @@ use rustc_middle::mir::{self, visit::Visitor as _};
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt};
 use rustc_span::def_id::DefId;
 
+use crate::compat::GenericArgsRef;
+
 /// The variable that names the measurement's file.
 pub(super) const OUT: &str = "RAWR_RULE_C";
 
@@ -219,16 +221,13 @@ fn type_name(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
 }
 
 /// Each function `body` calls or names, at its arguments there.
-fn callees<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    body: &mir::Body<'tcx>,
-) -> Vec<(DefId, ty::GenericArgsRef<'tcx>)> {
+fn callees<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> Vec<(DefId, GenericArgsRef<'tcx>)> {
     let mut found = Vec::new();
     for block in body.basic_blocks.iter() {
-        if let mir::TerminatorKind::Call { func, .. } = &block.terminator().kind
-            && let ty::FnDef(def_id, args) = *func.ty(body, tcx).kind()
+        if let mir::TerminatorKind::Call { func, .. } = &crate::compat::terminator(block).kind
+            && let ty::FnDef(def_id, args) = *crate::compat::kind(func.ty(body, tcx))
         {
-            found.push((def_id, args));
+            found.push((def_id, crate::compat::function_arguments(args)));
         }
     }
     found
@@ -264,11 +263,7 @@ impl<'tcx> Closure<'tcx> {
     /// only such a read gives the const another value at the class. A
     /// trivial const, as `100`, is kept as its value in place of a body:
     /// it has that value at every type.
-    fn constant(
-        tcx: TyCtxt<'tcx>,
-        def_id: DefId,
-        args: ty::GenericArgsRef<'tcx>,
-    ) -> Option<String> {
+    fn constant(tcx: TyCtxt<'tcx>, def_id: DefId, args: GenericArgsRef<'tcx>) -> Option<String> {
         if tcx.trivial_const(def_id).is_some() {
             return None;
         }
@@ -330,32 +325,28 @@ impl<'tcx> Closure<'tcx> {
     }
 
     /// A call of `def_id` at `args`, concrete.
-    fn call(&mut self, def_id: DefId, args: ty::GenericArgsRef<'tcx>, inputs: &[Ty<'tcx>]) {
+    fn call(&mut self, def_id: DefId, args: GenericArgsRef<'tcx>, inputs: &[Ty<'tcx>]) {
         let tcx = self.tcx;
         if !holds_program_type(args) {
             // Native code's, whatever the program's types are.
             return;
         }
-        if tcx
-            .intrinsic(def_id)
-            .is_some_and(|intrinsic| intrinsic.name.as_str() == "type_id")
-        {
+        if crate::compat::intrinsic(tcx, def_id).is_some_and(|name| name.as_str() == "type_id") {
             flag(&mut self.flags.identity, || {
                 tcx.def_path_str_with_args(def_id, args)
             });
             return;
         }
         // A best-effort diagnostic, not an identity (D1125.6).
-        let named = tcx
-            .intrinsic(def_id)
-            .is_some_and(|intrinsic| intrinsic.name.as_str() == "type_name")
+        let named = crate::compat::intrinsic(tcx, def_id)
+            .is_some_and(|name| name.as_str() == "type_name")
             || type_name(tcx, def_id);
         if named {
             return;
         }
-        if let Some(intrinsic) = tcx.intrinsic(def_id)
+        if let Some(intrinsic) = crate::compat::intrinsic(tcx, def_id)
             && matches!(
-                intrinsic.name.as_str(),
+                intrinsic.as_str(),
                 "size_of" | "align_of" | "size_of_val" | "align_of_val" | "needs_drop"
             )
         {
@@ -408,12 +399,17 @@ impl<'tcx> mir::visit::Visitor<'tcx> for Reader<'_, 'tcx, '_> {
         let tcx = self.closure.tcx;
         match &terminator.kind {
             mir::TerminatorKind::Call { func, args, .. } => {
-                if let ty::FnDef(def_id, call_args) = *func.ty(self.body, tcx).kind() {
+                if let ty::FnDef(def_id, call_args) = *crate::compat::kind(func.ty(self.body, tcx))
+                {
                     let inputs = args
                         .iter()
                         .map(|argument| argument.node.ty(self.body, tcx))
                         .collect::<Vec<_>>();
-                    self.closure.call(def_id, call_args, &inputs);
+                    self.closure.call(
+                        def_id,
+                        crate::compat::function_arguments(call_args),
+                        &inputs,
+                    );
                 }
             }
             mir::TerminatorKind::Drop { place, .. } => {
@@ -480,10 +476,9 @@ impl<'tcx> mir::visit::Visitor<'tcx> for Reader<'_, 'tcx, '_> {
                         tcx.def_path_str_with_args(unevaluated.def, unevaluated.args)
                     });
                 }
-                DefKind::Const { .. }
-                | DefKind::AssocConst { .. }
-                | DefKind::InlineConst
-                | DefKind::AnonConst => {
+                kind if matches!(kind, DefKind::Const { .. } | DefKind::AssocConst { .. })
+                    || crate::compat::is_anonymous_constant(kind) =>
+                {
                     if let Some(read) = Closure::constant(tcx, unevaluated.def, unevaluated.args) {
                         flag(&mut self.closure.flags.constant, || {
                             format!(
