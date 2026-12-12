@@ -1,18 +1,19 @@
-//! The files a `rawr-import-driver` is built from.
+//! The files that `rawr-import-driver` is built from.
 //!
-//! `rawr-host-sources` carries them for an installed binary, which has no
-//! checkout to read them from, and the library digests them when it starts
-//! (`toolchain/driver.rs`), from the carried files or from its checkout,
-//! which keys the drivers it builds. Both read this one list, so a driver
-//! built from the carried files is the one its key names.
+//! An installed rawr-import has no checkout. Copies of these files are
+//! embedded in it when `rawr-host-sources` is built. At startup the files are
+//! digested from the embedded copies or from the checkout, and the digest is
+//! part of each built driver's key in `toolchain/driver.rs`. The embedding and
+//! the digest both use this list. A driver built from the embedded copies is
+//! therefore stored under the key that the digest gives.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The files the driver compiles, relative to the importer's directory: its
-/// package's build script and sources, and the library's files it shares.
-/// The root lockfile, which pins its dependencies, comes with them.
+/// The driver's build script, its sources and the library files included in
+/// it. Each path is relative to the importer's directory. The root lockfile
+/// is in `LOCK`.
 pub const SOURCES: [&str; 12] = [
     "driver/build.rs",
     "driver/src",
@@ -28,11 +29,12 @@ pub const SOURCES: [&str; 12] = [
     "src/cargo/toolchain/window.rs",
 ];
 
-/// The root lockfile, relative to the importer's directory.
+/// The path of the root lockfile relative to the importer's directory.
 pub const LOCK: &str = "../Cargo.lock";
 
-/// Each driver file under the importer at `importer`, named as the carried
-/// package holds it, in name order, with the root lockfile.
+/// Returns each driver file under `importer` with its path in the embedded
+/// copy. The root lockfile is included, and the entries are sorted by that
+/// path.
 pub fn entries(importer: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let mut files = Vec::new();
     for source in SOURCES {
@@ -57,7 +59,8 @@ pub fn entries(importer: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     Ok(entries)
 }
 
-/// `path` below `root`, as UTF-8.
+/// Returns `path` relative to `root` as UTF-8. Fails when `path` is not below
+/// `root` or is not valid UTF-8.
 pub fn relative(root: &Path, path: &Path) -> io::Result<String> {
     path.strip_prefix(root)
         .ok()
@@ -75,7 +78,8 @@ pub fn relative(root: &Path, path: &Path) -> io::Result<String> {
         })
 }
 
-/// Every file below `directory` into `files`, leaving out hidden ones.
+/// Adds every file below `directory` to `files`. Hidden files and directories
+/// are skipped.
 pub fn collect(directory: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
@@ -97,7 +101,7 @@ mod tests {
     use std::collections::BTreeSet;
     use std::path::{Component, Path, PathBuf};
 
-    /// `path` with its `.` and `..` components folded, as the compiler reads it.
+    /// Returns `path` with its `.` and `..` components removed.
     fn normal(path: &Path) -> PathBuf {
         let mut folded = PathBuf::new();
         for component in path.components() {
@@ -112,9 +116,9 @@ mod tests {
         folded
     }
 
-    /// Every file a driver source names through `#[path = "…"]` is one the
-    /// carried package holds, so a driver built for another nightly from the
-    /// carried files compiles as it does from the checkout.
+    /// Every file that a `#[path = "…"]` attribute in the driver's sources
+    /// refers to must be in the embedded copy. Otherwise the driver for
+    /// another nightly can't be built from that copy.
     #[test]
     fn every_file_a_driver_source_names_by_path_is_carried() {
         let importer = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -148,7 +152,7 @@ mod tests {
         }
         assert!(
             missing.is_empty(),
-            "not carried for other nightlies: {missing:?}"
+            "missing from the embedded copy: {missing:?}"
         );
     }
 }
