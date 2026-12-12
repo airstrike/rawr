@@ -4,6 +4,10 @@
 //! nominal lowering of a program rawr-resolve resolved. Packages, imports
 //! and the compile pipeline live in the crate above it.
 
+// The proof that a native function's closure is `Send` goes through the
+// models' tables more than 128 levels deep, and since nightly-2026-11-26 a
+// proof past the limit warns (rust-lang/rust#159228).
+#![recursion_limit = "256"]
 //
 // Clippy lints.
 //

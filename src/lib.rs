@@ -62,6 +62,11 @@
 //! Project documentation lives in the
 //! [Rawr repository](https://github.com/airstrike/rawr).
 
+// The proofs that a native closure is `Send` and `Sync` and that a future is
+// a `Variant` go through the runtime's types more than 128 levels deep, and
+// since nightly-2026-11-26 a proof past the limit warns
+// (rust-lang/rust#159228).
+#![recursion_limit = "256"]
 //
 // Clippy lints.
 //

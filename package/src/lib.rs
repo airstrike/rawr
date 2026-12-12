@@ -4,6 +4,10 @@
 //! resolution, imports and their accounting, the compile pipeline and the
 //! compile API, which checks a script as Rust before an engine runs it.
 
+// The proof that a script is `Send` goes through the runtime's program types
+// more than 128 levels deep, and since nightly-2026-11-26 a proof past the
+// limit warns (rust-lang/rust#159228).
+#![recursion_limit = "256"]
 //
 // Clippy lints.
 //
