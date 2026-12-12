@@ -5,7 +5,6 @@ rust-version = "1.95.0"
 edition = "2024"
 authors = ["Andy Terra"]
 description = "rawr's packages, package resolution, imports, compile pipeline and compile API"
-homepage = "https://github.com/airstrike/rawr"
 repository = "https://github.com/airstrike/rawr"
 license = "MIT OR Apache-2.0"
 readme = "../README.md"

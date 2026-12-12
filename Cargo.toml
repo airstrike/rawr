@@ -64,7 +64,6 @@ edition = "2024"
 autobenches = false
 authors = ["Andy Terra"]
 description = "A Rust interpreter for your dev builds"
-homepage = "https://github.com/airstrike/rawr"
 repository = "https://github.com/airstrike/rawr"
 readme = "README.md"
 license = "MIT OR Apache-2.0"

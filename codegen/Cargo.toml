@@ -8,7 +8,6 @@ authors = ["Andy Terra"]
 description = "Procedural macros for the Rawr scripting language"
 keywords = ["scripting", "scripting-language", "plugin", "macros"]
 categories = ["development-tools::procedural-macro-helpers"]
-homepage = "https://github.com/airstrike/rawr"
 repository = "https://github.com/airstrike/rawr"
 license = "MIT OR Apache-2.0"
 

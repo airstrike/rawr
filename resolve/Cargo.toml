@@ -5,7 +5,6 @@ rust-version = "1.95.0"
 edition = "2024"
 authors = ["Andy Terra"]
 description = "rawr's name resolution and checking of one program, and the compile error"
-homepage = "https://github.com/airstrike/rawr"
 repository = "https://github.com/airstrike/rawr"
 license = "MIT OR Apache-2.0"
 readme = "../README.md"
