@@ -54,6 +54,8 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A generic crate member whose signature would hold a range of something other than a number or a char at an instance, as rangemap's IntoIter<K, V>::next at the runner's class, is refused when the instance is admitted, so the runner builds without it rather than failing in the generator. (#2778)
 - A new run whose demand grew reuses the probe plan its build kept, and extracts only the crates whose tables lack a unit, instead of building the nightly harness. (#2755)
 - A method a crate type lacks, named by a trait in scope with no type parameters that no crate implements for the type, is E0599 at once and demands nothing. (#2832; part of #2760)
+- A `let` keeps what a program function's borrowed call gave for the rest of its block, as `let mut ui = simulator(counter.view())` does in Rust, and a future such a call gives is freed where Rust frees it. (#2818)
+- More programs that use crates run as Cargo runs them: an import binds a function beside a macro of the same path, a suffixed integer such as `0xffffff_u32` passes through a macro, `type_name` of a crate type known only by an alias gives rustc's name, and a native method's result handed back beside copies keeps its type. (#2833; part of #2714)
 
 ## 0.5.26 (2026-12-08)
 
