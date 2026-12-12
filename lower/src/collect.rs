@@ -603,6 +603,7 @@ impl<'a> Parser<'a> {
             output,
             span,
             stand_ins,
+            coerced,
             ..
         } = operation;
         let span = *span;
@@ -688,7 +689,7 @@ impl<'a> Parser<'a> {
         // open binds the native impls' members before its own use, which
         // the open parameter keeps from crossing.
         if self.demand.is_some() {
-            self.bind_exact_instances(item, requirements, span);
+            self.bind_exact_instances(item, (requirements, coerced), span);
         }
         let mut types = self.imported_entries(ordered.len())?;
         // A parameter the crate declares that the check leaves open and
@@ -928,7 +929,7 @@ impl<'a> Parser<'a> {
             span,
         });
         if self.demand.is_none() {
-            self.bind_exact_instances(item, requirements, span);
+            self.bind_exact_instances(item, (requirements, coerced), span);
             if !self.models.crate_source() {
                 for ty in operands
                     .iter()

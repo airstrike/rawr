@@ -138,6 +138,7 @@ impl<'a> Parser<'a> {
                     output,
                     span,
                     stand_ins,
+                    ..
                 } = *operation;
                 // Only a crate's item fills a parameter with a stand-in.
                 #[cfg(not(feature = "rust-import"))]

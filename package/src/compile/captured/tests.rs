@@ -283,15 +283,27 @@ struct Boxed;
 /// the trait fixes it, and whose `visit(&self, visitor: &mut dyn Visit)`
 /// takes an object.
 fn shapes_facade() -> host::facade::Definition {
-    shapes_loaded(false)
+    shapes_loaded(Shapes::Named)
+}
+
+/// What a `shapes` facade holds beside what `shapes_facade` says.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Shapes {
+    /// Nothing.
+    Named,
+    /// The type `Hexagon`, as a growth that loads more of the crate
+    /// installs it.
+    Grown,
+    /// The trait's stand-in object, which a program's value crosses
+    /// `boxed` as, as a widget crosses iced's `Widget::_boxed`.
+    Objects,
 }
 
 #[derive(Clone)]
 struct Hexagon;
 
-/// The `shapes` crate's facade, with its type `Hexagon` too when `more`, as
-/// a growth that loads more of the crate installs it.
-fn shapes_loaded(more: bool) -> host::facade::Definition {
+/// The `shapes` crate's facade, with what `held` says too.
+fn shapes_loaded(held: Shapes) -> host::facade::Definition {
     use rawr_import_vocabulary::classify::representability::signature::{
         argument_impl_name, object_input_name,
     };
@@ -301,7 +313,7 @@ fn shapes_loaded(more: bool) -> host::facade::Definition {
         host::facade::Builder::new("shapes", host::facade::Abi::new(1).unwrap()).unwrap();
     let mut allocation = host::TestImportAllocation::default();
     builder.type_::<Square>("Square", &[], &[]).unwrap();
-    if more {
+    if held == Shapes::Grown {
         builder.type_::<Hexagon>("Hexagon", &[], &[]).unwrap();
     }
     builder
@@ -327,7 +339,7 @@ fn shapes_loaded(more: bool) -> host::facade::Definition {
             Box::from(["M".into()]),
             Box::from([None]),
             None,
-            None,
+            (held == Shapes::Objects).then(Box::default),
             Box::from(["Size".into()]),
             Box::default(),
         )
@@ -375,6 +387,15 @@ fn shapes_loaded(more: bool) -> host::facade::Definition {
         if let Some(own) = own {
             signature.type_parameter(own, &[]).unwrap();
             signature.parameter(host::type_ref::Type::parameter(own).unwrap());
+            if held == Shapes::Objects {
+                let message = host::signature::Pattern::Parameter("M".into());
+                signature
+                    .relation(
+                        host::signature::Relation::new(own, Box::from([message]), Box::default())
+                            .of_trait(Some(identity)),
+                    )
+                    .unwrap();
+            }
         }
         signature.output(
             host::type_ref::Type::applied("Boxed", [host::type_ref::Type::parameter("M").unwrap()])
@@ -564,6 +585,47 @@ fn shapes_loaded(more: bool) -> host::facade::Definition {
                 }),
         )
         .unwrap();
+    // `fn held<M>() -> Box<dyn Shape<M>>`, whose object native code made,
+    // and `size` of the trait's object, which its vtable dispatches.
+    if held == Shapes::Objects {
+        let object = |pointer| {
+            host::type_ref::Type::object(
+                pointer,
+                identity,
+                Box::from([host::type_ref::Type::parameter("M").unwrap()]),
+                Box::default(),
+                Box::default(),
+            )
+        };
+        let mut made = host::signature::Builder::new();
+        made.type_parameter("M", &[]).unwrap();
+        made.output(object(rawr_identity::object::Pointer::Boxed));
+        let mut size = host::signature::Builder::new();
+        size.type_parameter("M", &[]).unwrap();
+        size.parameter(object(rawr_identity::object::Pointer::Shared));
+        size.output(host::type_ref::Type::builtin(
+            host::type_ref::Builtin::primitive("u32").unwrap(),
+        ));
+        builder
+            .item(
+                host::item::Definition::function("held", made.finish())
+                    .unwrap()
+                    .imported(Selector::Function {
+                        item: Definition::authenticated([0x6e; 32]),
+                    }),
+            )
+            .unwrap()
+            .module("Shape::__rawr_dyn")
+            .unwrap()
+            .item(
+                host::item::Definition::function("Shape::__rawr_dyn::size", size.finish())
+                    .unwrap()
+                    .imported(Selector::Function {
+                        item: Definition::authenticated([0x6f; 32]),
+                    }),
+            )
+            .unwrap();
+    }
     builder
         .finish_imported(Box::default(), &mut allocation)
         .unwrap()
@@ -855,7 +917,10 @@ fn a_growth_that_installs_an_unrelated_facade_keeps_each_trait_cell() {
 /// (D1167.2, #2698).
 #[test]
 fn a_growth_that_loads_more_of_a_crate_a_trait_cell_read_keeps_it() {
-    let (reused, _) = grown(|| vec![shapes_facade()], || vec![shapes_loaded(true)]);
+    let (reused, _) = grown(
+        || vec![shapes_facade()],
+        || vec![shapes_loaded(Shapes::Grown)],
+    );
     assert!(reused, "loading more of shapes keeps the cell");
 }
 
@@ -974,6 +1039,86 @@ pub fn main() { let _: shapes::Boxed<u32> = shapes::Shape::boxed(shapes::disc())
             unbound.describe(engine.host_registry())
         );
     }
+}
+
+/// A save that boxes a program's own value as the trait's stand-in object
+/// is admitted by a build that holds no member of the trait's native impls
+/// (#2698), as a save whose `column!` first boxes a `Container` run from
+/// iced's source is by a build without `Checkbox::new`. The stand-in's own
+/// member is all it binds, where it bound every native impl's members once
+/// the value had become the object. The native build's plan of the same
+/// program still prepares every native impl's members.
+#[test]
+fn a_programs_value_boxed_as_the_stand_in_needs_no_native_impls_member() {
+    let engine = engine_of(vec![shapes_loaded(Shapes::Objects)]);
+    let output = saved(&engine, CELL_SOURCE, None);
+    let uses = &output.imported.uses;
+    assert!(
+        uses.iter().any(|used| {
+            used.path.as_str() == "shapes::Shape::__rawr_self::boxed"
+                && used.types.iter().any(|ty| matches!(ty, Type::Object(_)))
+        }),
+        "Circle crosses as the trait's object: {uses:?}"
+    );
+    let other =
+        |path: &str| path.starts_with("shapes::Square") || path.starts_with("shapes::Boxed");
+    assert!(
+        !uses.iter().any(|used| other(&used.path)),
+        "no native impl's member is bound: {uses:?}"
+    );
+    let carrier = holding(&output, other);
+    if let super::Coverage::Uncovered(unbound) = output.cover(&carrier) {
+        panic!(
+            "the save is admitted: {}",
+            unbound.describe(engine.host_registry())
+        );
+    }
+    let planned = cell_uses(&engine);
+    for member in [
+        "shapes::Square::boxed",
+        "shapes::Disc::size",
+        "shapes::Disc::visit",
+    ] {
+        assert!(
+            planned.iter().any(|(path, _)| path == member),
+            "the plan prepares {member}: {planned:?}"
+        );
+    }
+}
+
+/// A save that calls a trait's method on an object native code made is
+/// refused by a build that lacks the method's adapter for the object, or
+/// the item that makes the object, whose own compiled code holds the native
+/// impl its vtable names. So no such object reaches a build without its
+/// impl, and a build that holds both admits the save.
+#[test]
+fn a_call_on_an_object_native_code_made_needs_its_maker_and_its_method() {
+    let engine = engine_of(vec![shapes_loaded(Shapes::Objects)]);
+    let source = r"
+#[derive(Clone)] enum Message { Tick }
+pub fn main() {
+    let shape: Box<dyn shapes::Shape<Message>> = shapes::held();
+    let _ = shape.size();
+}
+";
+    let admitted = |unheld: Option<[u8; 32]>| {
+        let mut output = saved(&engine, source, None);
+        let unheld = unheld.map(|item| Selector::Function {
+            item: Definition::authenticated(item),
+        });
+        let uses = output.imported.uses.clone();
+        output.imported.uses = uses
+            .iter()
+            .filter(|used| Some(&used.selector) != unheld.as_ref())
+            .cloned()
+            .collect();
+        let carrier = holding(&output, |_| false);
+        output.imported.uses = uses;
+        matches!(output.cover(&carrier), super::Coverage::Matched(_))
+    };
+    assert!(admitted(None), "a build that holds both admits the save");
+    assert!(!admitted(Some([0x6e; 32])), "`held` makes the object");
+    assert!(!admitted(Some([0x6f; 32])), "`size` dispatches on it");
 }
 
 /// A program whose opaque `made` boxes the crate's `Disc`, which its reveal

@@ -340,6 +340,7 @@ impl Parser<'_> {
                 requirements,
                 operands,
                 stand_ins,
+                coerced,
                 ..
             } = &mut **operation;
             if let Some((_, required, _)) = requirements
@@ -358,6 +359,9 @@ impl Parser<'_> {
                     }
                 };
             }
+            let mut named = std::mem::take(coerced).into_vec();
+            named.push(parameter.clone());
+            *coerced = named.into_boxed_slice();
             if owned {
                 let mut named = std::mem::take(stand_ins).into_vec();
                 named.push(parameter);

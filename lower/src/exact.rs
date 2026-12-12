@@ -42,11 +42,16 @@ const BOUND_DEPTH: usize = 4;
 impl Parser<'_> {
     /// Binds each member of every native impl of the trait whose method
     /// over `Self` is `item`, at the trait arguments the call gives in
-    /// `requirements`, when each is settled.
+    /// `requirements`, when each is settled. `coerced` names each parameter
+    /// whose argument is a program's value the call coerces to an object
+    /// (`IntrinsicOperation::coerced`).
     pub(super) fn bind_exact_instances(
         &mut self,
         item: &rawr_runtime::host::item::Definition,
-        requirements: &[(ImmutableString, Ty, rawr_runtime::capability::Set)],
+        (requirements, coerced): (
+            &[(ImmutableString, Ty, rawr_runtime::capability::Set)],
+            &[ImmutableString],
+        ),
         span: Span,
     ) {
         let path = item.path();
@@ -130,7 +135,7 @@ impl Parser<'_> {
             // `column!` boxes, binds what the first bound: once is enough.
             // The arguments are compared as types, never by name: two
             // modules' `Message`s are two types.
-            let proof = self.proof(requirements);
+            let proof = self.proof(requirements, coerced);
             // A native `Self`'s impl is compiled whole into the adapter of
             // the call itself, as `_boxed::<Text>` builds `Text`'s vtable:
             // each slot a dispatch calls there is native code calling
@@ -154,6 +159,7 @@ impl Parser<'_> {
     fn proof(
         &mut self,
         requirements: &[(ImmutableString, Ty, rawr_runtime::capability::Set)],
+        coerced: &[ImmutableString],
     ) -> Proof {
         use rawr_import_vocabulary::classify::representability::signature::argument_impl_name;
         if self.models.collecting == Collecting::Inventory {
@@ -165,8 +171,12 @@ impl Parser<'_> {
         };
         match self.inference.resolve(receiver) {
             Ty::Script(..) => Proof::Program,
-            // An object's `Self` is whatever made it, which any impl may
-            // be.
+            // A program's value the call coerces is the trait's object by
+            // now (`finish_stand_ins`), as `column!`'s `_boxed` of a widget
+            // run from its crate's source is.
+            Ty::Dyn(..) if coerced.iter().any(|name| **name == *own) => Proof::Program,
+            // Any other object's `Self` is whatever made it, which any
+            // impl may be.
             Ty::Dyn(..) => Proof::Unproven,
             receiver if settled(&receiver) => Proof::Native,
             _ => Proof::Unproven,
@@ -1549,9 +1559,9 @@ pub(super) enum Proof {
     /// `Self` is a program's own type, which crosses at the trait's
     /// stand-in: its value dispatches through the stand-in's members.
     Program,
-    /// Nothing narrower is proven, as for an object or an open `Self`, or
-    /// the reading binds the inventory (`Collecting::Inventory`): every
-    /// impl that fits.
+    /// Nothing narrower is proven, as for an object that didn't come from a
+    /// program's value or an open `Self`, or the reading binds the
+    /// inventory (`Collecting::Inventory`): every impl that fits.
     Unproven,
 }
 

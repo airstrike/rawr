@@ -2342,6 +2342,11 @@ pub(super) struct IntrinsicOperation {
     /// The type parameters the call fills with the trait's stand-in, a
     /// program's value of any type (#2698).
     pub(super) stand_ins: Box<[ImmutableString]>,
+    /// The type parameters whose argument is a program's value the call
+    /// coerces to the trait's object: each of `stand_ins`, and each a
+    /// shared borrow fills with the object itself.
+    #[cfg(feature = "rust-import")]
+    pub(super) coerced: Box<[ImmutableString]>,
 }
 
 #[cfg(feature = "rust-import")]

@@ -81,6 +81,8 @@ impl<'a> Parser<'a> {
                 output,
                 span: call,
                 stand_ins: Box::default(),
+                #[cfg(feature = "rust-import")]
+                coerced: Box::default(),
             }),
         }))
     }
