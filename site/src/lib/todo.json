@@ -6827,7 +6827,10 @@
     {"issue":2830,"title":"The imported-call proof refuses generic owners and folds NotApplicable, Ambiguous and Unknown into one rejection","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2831,"title":"Drop the prepared set's dead identity# instances and module opening left from the removed TypeId exports","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2832,"title":"A trait in scope with no type parameters that no crate implements for the type gives nothing","state":"closed","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2833,"title":"Crate calls that the crossing sweep of 2026-12-11 found refused, miscompiled or misprinted","state":"closed","category":"Health"}
+    {"issue":2833,"title":"Crate calls that the crossing sweep of 2026-12-11 found refused, miscompiled or misprinted","state":"closed","category":"Health"},
+    {"issue":2834,"title":"A generated impl of a crate trait that takes a lifetime leaves the lifetime out, so the runner doesn't compile (E0726)","state":"open","category":"Importer"},
+    {"issue":2835,"title":"An inherent associated function whose input holds a `NonNull<c_void>` is reported missing (E0599)","state":"open","category":"Divergences from rustc"},
+    {"issue":2836,"title":"Five lib tests fail on main: one in rawr-import-model and four in rawr-package","state":"open","category":"Health"}
   ],
   "groups": [
     {
@@ -8691,7 +8694,10 @@
             {"number":2828,"title":"A glob in scope blocks the method lookup's E0599 proof: the registry lists no module's traits","state":"open"},
             {"number":2829,"title":"The method lookup reads no crate type's Deref target","state":"open"},
             {"number":2830,"title":"The imported-call proof refuses generic owners and folds NotApplicable, Ambiguous and Unknown into one rejection","state":"open"},
-            {"number":2831,"title":"Drop the prepared set's dead identity# instances and module opening left from the removed TypeId exports","state":"open"}
+            {"number":2831,"title":"Drop the prepared set's dead identity# instances and module opening left from the removed TypeId exports","state":"open"},
+            {"number":2834,"title":"A generated impl of a crate trait that takes a lifetime leaves the lifetime out, so the runner doesn't compile (E0726)","state":"open"},
+            {"number":2835,"title":"An inherent associated function whose input holds a `NonNull<c_void>` is reported missing (E0599)","state":"open"},
+            {"number":2836,"title":"Five lib tests fail on main: one in rawr-import-model and four in rawr-package","state":"open"}
           ],
           "milestone": "0.6"
         },
