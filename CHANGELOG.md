@@ -59,6 +59,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - The first save that uses a widget, such as iced's `container(..)` or a `button(..)` with a message, swaps in under 2 s with its state kept, also when the project never held that edit before. A value of the program's boxed as a crate trait's object no longer looks up every type that implements the trait, and a save decides how each crate call runs once. (#2837; part of #2698)
 - rawr-import reads crate APIs with any nightly from nightly-2026-07-11 through nightly-2026-12-12, so a project on a nightly from the last six weeks imports again instead of being refused. (#1785)
 - rawr builds its crate reader for a project's own nightly again: the files it carries for that build now include one the reader has named by path since 2026-12-08, and a test keeps that list complete. (#2839)
+- rawr is built on nightly-2026-11-26, named in a tracked `rust-toolchain.toml`, and rawr-import reads crate APIs with any nightly from nightly-2026-11-26 through nightly-2026-12-12. An older nightly is refused by name. (#2840)
 
 ## 0.5.26 (2026-12-08)
 

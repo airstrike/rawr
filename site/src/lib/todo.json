@@ -65,7 +65,8 @@
         {"text":"More programs that use crates run as Cargo runs them: an import binds a function beside a macro of the same path, a suffixed integer such as `0xffffff_u32` passes through a macro, `type_name` of a crate type known only by an alias gives rustc's name, and a native method's result handed back beside copies keeps its type.","issues":[2833],"refs":[2714]},
         {"text":"The first save that uses a widget, such as iced's `container(..)` or a `button(..)` with a message, swaps in under 2 s with its state kept, also when the project never held that edit before. A value of the program's boxed as a crate trait's object no longer looks up every type that implements the trait, and a save decides how each crate call runs once.","issues":[2837],"refs":[2698]},
         {"text":"rawr-import reads crate APIs with any nightly from nightly-2026-07-11 through nightly-2026-12-12, so a project on a nightly from the last six weeks imports again instead of being refused.","issues":[1785]},
-        {"text":"rawr builds its crate reader for a project's own nightly again: the files it carries for that build now include one the reader has named by path since 2026-12-08, and a test keeps that list complete.","issues":[2839]}
+        {"text":"rawr builds its crate reader for a project's own nightly again: the files it carries for that build now include one the reader has named by path since 2026-12-08, and a test keeps that list complete.","issues":[2839]},
+        {"text":"rawr is built on nightly-2026-11-26, named in a tracked `rust-toolchain.toml`, and rawr-import reads crate APIs with any nightly from nightly-2026-11-26 through nightly-2026-12-12. An older nightly is refused by name.","issues":[2840]}
       ]
     },
     "releases": [
@@ -6837,7 +6838,10 @@
     {"issue":2836,"title":"Five lib tests fail on main: one in rawr-import-model and four in rawr-package","state":"open","category":"Health"},
     {"issue":2837,"title":"A save that first uses a crate widget, never seen before by the project, swaps in under 2 s","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2838,"title":"A call on a crate trait object of unknown origin binds every native impl's members, about 1 s the first time in a run","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2839,"title":"A driver built for a project's nightly lacked a file the driver names by path","state":"closed","category":"Platforms"}
+    {"issue":2839,"title":"A driver built for a project's nightly lacked a file the driver names by path","state":"closed","category":"Platforms"},
+    {"issue":2840,"title":"Pin rawr to nightly-2026-11-26 through a tracked rust-toolchain.toml","state":"closed","category":"Platforms"},
+    {"issue":2841,"title":"Drop TypeConst from the extraction protocol, now that the compiler has no `type const`","state":"open","category":"Importer"},
+    {"issue":2842,"title":"Remove or use `Interface::revealed_reached`, which only tests call","state":"open","category":"Health"}
   ],
   "groups": [
     {
@@ -8609,7 +8613,7 @@
           "id": "check-after-install-0-5",
           "name": "Check after an install",
           "start": 80,
-          "size": 1,
+          "size": 0.9,
           "state": "done",
           "note": "A check right after a rawr install takes 16 s on inboard. It binds no harness, resolves nothing, builds no nightly and copies nothing (#1690, #1695, #1696). It took about 7 min before. Left: an install that changes the driver still binds a harness and copies inboard's own bundle (#1701).",
           "issues": [
@@ -8706,7 +8710,9 @@
             {"number":2834,"title":"A generated impl of a crate trait that takes a lifetime leaves the lifetime out, so the runner doesn't compile (E0726)","state":"open"},
             {"number":2835,"title":"An inherent associated function whose input holds a `NonNull<c_void>` is reported missing (E0599)","state":"open"},
             {"number":2836,"title":"Five lib tests fail on main: one in rawr-import-model and four in rawr-package","state":"open"},
-            {"number":2838,"title":"A call on a crate trait object of unknown origin binds every native impl's members, about 1 s the first time in a run","state":"open"}
+            {"number":2838,"title":"A call on a crate trait object of unknown origin binds every native impl's members, about 1 s the first time in a run","state":"open"},
+            {"number":2841,"title":"Drop TypeConst from the extraction protocol, now that the compiler has no `type const`","state":"open"},
+            {"number":2842,"title":"Remove or use `Interface::revealed_reached`, which only tests call","state":"open"}
           ],
           "milestone": "0.6"
         },
