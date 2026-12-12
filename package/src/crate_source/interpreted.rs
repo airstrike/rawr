@@ -9,12 +9,13 @@
 //! use at type arguments, so a program with no crate generics starts as
 //! it would without it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use rawr_identity::Selector;
 use rawr_import_vocabulary::classify::representability::convert::Type;
+use rawr_import_vocabulary::surface::instance::ScriptImpl;
 
 use super::fetch::{Configuration, Fetched};
 use super::index::package::Namespace;
@@ -309,6 +310,48 @@ pub(crate) struct Boundary<'a> {
     /// join at its start, by its path, which its reveal joins again
     /// (`Sourcing::carried`).
     carried: Vec<ImmutableString>,
+    /// What the verdict gave each use a round asked about.
+    decisions: std::cell::RefCell<BTreeMap<Asked, Rc<Decision>>>,
+    /// Where the program would declare each crate item a round named by its
+    /// path (`Sourcing::declared`).
+    declarations: std::cell::RefCell<BTreeMap<ImmutableString, Option<rawr_lower::Declared>>>,
+}
+
+/// What a verdict turns on beside the frozen build (D1186.1): the use, but
+/// for where a body writes it, and the program impls that cross with its
+/// types. Each round of a reveal asks again about the uses of every body it
+/// reads, so a use an earlier round decided keeps its answer.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Asked {
+    using: ImportedUse,
+    impls: Box<[ScriptImpl]>,
+}
+
+impl Asked {
+    fn new(using: &ImportedUse, impls: Box<[ScriptImpl]>) -> Self {
+        let mut using = ImportedUse {
+            source: rawr_runtime::program::source::Id::ROOT,
+            span: Span::NONE,
+            ..using.clone()
+        };
+        for function in &mut using.functions {
+            function.span = Span::NONE;
+        }
+        for mapper in &mut using.mappers {
+            mapper.span = Span::NONE;
+        }
+        Self { using, impls }
+    }
+}
+
+/// What a verdict means for the reveal that asked it.
+#[derive(Default)]
+struct Decision {
+    /// Where the program declares the use's item when it runs from source.
+    source: Option<rawr_lower::Declared>,
+    /// Each crate type the use gives where the build holds it at a trait's
+    /// stand-in.
+    stand_ins: Vec<ImmutableString>,
 }
 
 /// A piece a runner's successful compile joined (D1186.3, D1187.3), which
@@ -377,6 +420,10 @@ impl<'a> Boundary<'a> {
         coverage: verdict::Coverage<'a>,
         registry: &'a rawr_runtime::host::Registry,
     ) -> Self {
+        debug_assert!(
+            !matches!(coverage, verdict::Coverage::Prepared(_)),
+            "a prepared set holds each use with its place, which `Asked` leaves out"
+        );
         Self {
             pieces: None,
             program,
@@ -388,6 +435,58 @@ impl<'a> Boundary<'a> {
             building: std::cell::RefCell::default(),
             joined: std::cell::RefCell::default(),
             carried: Vec::new(),
+            decisions: std::cell::RefCell::default(),
+            declarations: std::cell::RefCell::default(),
+        }
+    }
+
+    /// What the verdict gives `using`, `impls` being the program's impls of
+    /// crate traits and `program` the program the use's source is in.
+    fn decision(
+        &self,
+        using: &ImportedUse,
+        impls: &[rawr_lower::NativeImpl],
+        program: &str,
+    ) -> Rc<Decision> {
+        let asked = Asked::new(
+            using,
+            crate::import::crossing_impls(&using.types, impls, program),
+        );
+        if let Some(decided) = self.decisions.borrow().get(&asked) {
+            return Rc::clone(decided);
+        }
+        let decision = Rc::new(self.decide(&asked));
+        self.decisions
+            .borrow_mut()
+            .insert(asked, Rc::clone(&decision));
+        decision
+    }
+
+    fn decide(&self, asked: &Asked) -> Decision {
+        let Asked { using, impls } = asked;
+        let crossing = |_: &ImportedUse| impls.clone();
+        let resident = |using: &ImportedUse| resident(using, self.registry);
+        let build = verdict::Build::new(self.coverage, &crossing, &resident);
+        let path = item_path(using);
+        let mut item = None;
+        let verdict = verdict::of(using, &build, || {
+            item = self
+                .configuration
+                .get_or_init(|| self.program.configuration((self.store)()))
+                .as_ref()
+                .and_then(|configuration| configuration.item(&path, namespace(&using.selector)));
+            item.as_ref().is_some_and(|item| item.from_source)
+        });
+        match verdict {
+            verdict::Verdict::Source(_) => Decision {
+                source: item.and_then(|item| self.declaration(&item, &path)),
+                ..Decision::default()
+            },
+            verdict::Verdict::StandIn(positions) => Decision {
+                stand_ins: stood_in(using, &positions, self.registry),
+                ..Decision::default()
+            },
+            verdict::Verdict::Native | verdict::Verdict::Refused => Decision::default(),
         }
     }
 
@@ -676,25 +775,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         impls: &[rawr_lower::NativeImpl],
         program: &str,
     ) -> Option<rawr_lower::Declared> {
-        let crossing =
-            |using: &ImportedUse| crate::import::crossing_impls(&using.types, impls, program);
-        let resident = |using: &ImportedUse| resident(using, self.registry);
-        let build = verdict::Build::new(self.coverage, &crossing, &resident);
-        let path = item_path(using);
-        let mut item = None;
-        let verdict = verdict::of(using, &build, || {
-            item = self
-                .configuration
-                .get_or_init(|| self.program.configuration((self.store)()))
-                .as_ref()
-                .and_then(|configuration| configuration.item(&path, namespace(&using.selector)));
-            item.as_ref().is_some_and(|item| item.from_source)
-        });
-        let item = item?;
-        if !matches!(verdict, verdict::Verdict::Source(_)) {
-            return None;
-        }
-        self.declaration(&item, &path)
+        self.decision(using, impls, program).source.clone()
     }
 
     fn stand_ins(
@@ -703,24 +784,22 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         impls: &[rawr_lower::NativeImpl],
         program: &str,
     ) -> Vec<ImmutableString> {
-        let crossing =
-            |using: &ImportedUse| crate::import::crossing_impls(&using.types, impls, program);
-        let resident = |using: &ImportedUse| resident(using, self.registry);
-        let build = verdict::Build::new(self.coverage, &crossing, &resident);
-        // A stand-in's verdict never turns on the use's source form.
-        let verdict::Verdict::StandIn(positions) = verdict::of(using, &build, || false) else {
-            return Vec::new();
-        };
-        stood_in(using, &positions, self.registry)
+        self.decision(using, impls, program).stand_ins.clone()
     }
 
     fn declared(&self, path: &str) -> Option<rawr_lower::Declared> {
-        let path = path.split("::").map(String::from).collect::<Vec<_>>();
-        let item = self.source_item(&path, Namespace::Value)?;
-        if self.held_member(&item, &path) {
-            return None;
+        if let Some(known) = self.declarations.borrow().get(path) {
+            return known.clone();
         }
-        self.declaration(&item, &path)
+        let segments = path.split("::").map(String::from).collect::<Vec<_>>();
+        let declared = self
+            .source_item(&segments, Namespace::Value)
+            .filter(|item| !self.held_member(item, &segments))
+            .and_then(|item| self.declaration(&item, &segments));
+        self.declarations
+            .borrow_mut()
+            .insert(path.into(), declared.clone());
+        declared
     }
 
     fn result_types(&self, path: &str) -> Vec<ImmutableString> {

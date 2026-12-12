@@ -403,6 +403,79 @@ fn a_runner_built_from_the_checks_plan_reaches_its_verdicts() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A reveal's rounds ask one boundary about the same uses again, and each
+/// answer is the one a new boundary gives: where another round read the use
+/// from another place, and where the program's `From<Mood> for Tint` joined
+/// between the rounds, which runs `shade` at `Mood` from source though the
+/// build holds it.
+#[test]
+fn a_boundary_asked_again_answers_as_a_new_one_does() {
+    use rawr_lower::Sourcing as _;
+    let (root, program) = crossing_program("asked-again", "tinted_shaded.rs");
+    let mood = mood();
+    let shade = called("events::tinted::shade", std::slice::from_ref(&mood));
+    let uses = [
+        shade.clone(),
+        ImportedUse {
+            source: rawr_runtime::program::source::Id::from_index(1),
+            ..shade.clone()
+        },
+        called("events::tinted::shade", &[Type::Builtin(Builtin::U8)]),
+        called("events::tinted::plain", &[]),
+        called("std::mem::take", &[Type::Unit]),
+    ];
+    // The build holds `shade` at `Mood` alone.
+    let carrier = rawr_import_model::runner::manifest::Carrier::transform(
+        &rawr_import_model::runner::manifest::carrier_fixture_covering(
+            &[([1; 32], [0; 32], 0)],
+            &[(0, verdict::facts(&shade, &shade.path, &[]))],
+        ),
+    )
+    .expect("the fixture carrier reads");
+    let from_mood = rawr_lower::NativeImpl {
+        owner: "crossing::Mood".into(),
+        program: "".into(),
+        script: from_mood(&mood),
+    };
+    let engine = rawr_runtime::Engine::new();
+    let store = || None;
+    let boundary = || {
+        super::Boundary::new(
+            &program,
+            &store,
+            Coverage::Carrier(&carrier),
+            engine.host_registry(),
+        )
+    };
+    let kept = boundary();
+    let joined = std::slice::from_ref(&from_mood);
+    let rounds: [&[rawr_lower::NativeImpl]; 4] = [&[], &[], joined, joined];
+    for impls in rounds {
+        for using in &uses {
+            let fresh = boundary();
+            let source = kept.source(using, impls, "");
+            assert_eq!(source, fresh.source(using, impls, ""), "{using:?}");
+            assert_eq!(
+                kept.stand_ins(using, impls, ""),
+                fresh.stand_ins(using, impls, ""),
+                "{using:?}"
+            );
+            if using.types.contains(&mood) {
+                assert_eq!(source.is_some(), !impls.is_empty(), "{using:?}");
+            }
+        }
+        for path in [
+            "events::tinted::shade",
+            "events::tinted::Style::retinted",
+            "events::tinted::missing",
+            "std::mem::take",
+        ] {
+            assert_eq!(kept.declared(path), boundary().declared(path), "{path}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A member of an inherent impl of a type its crate's root re-exports from
 /// a private module, as iced_core's `pub use size::Size;` (#2698): the
 /// build holds `Size::align` where it holds `Size`, at the root, so a
