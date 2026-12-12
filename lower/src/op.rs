@@ -1112,7 +1112,7 @@ impl PreludeOp {
                 let trait_name = args[2].clone_cast::<ImmutableString>();
                 let value = args[0].take();
                 let value = rawr_runtime::std_value::counted::value(&value).unwrap_or(value);
-                return rawr_runtime::island::object(value, &owner, &trait_name).or_else(&panic);
+                return rawr_runtime::island::object(value, &owner, &trait_name).or_else(panic);
             }
             #[cfg(feature = "rust-import")]
             Self::NativeCoerce => {
@@ -1136,8 +1136,7 @@ impl PreludeOp {
                 let value = args[0].take();
                 let value = rawr_runtime::std_value::counted::value(&value).unwrap_or(value);
                 if rawr_runtime::island::declares_object(&owner) {
-                    return rawr_runtime::island::object(value, &owner, &trait_name)
-                        .or_else(&panic);
+                    return rawr_runtime::island::object(value, &owner, &trait_name).or_else(panic);
                 }
                 return Ok(Dynamic::from(rawr_runtime::object::Program::coerced(
                     value,

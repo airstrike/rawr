@@ -519,7 +519,6 @@ impl EvalAltResult {
     /// if the current position is [`Position::NONE`].
     #[cold]
     #[inline(never)]
-    #[must_use]
     pub(crate) fn fill_position(mut self: Box<Self>, new_position: Position) -> Box<Self> {
         if self.position().is_none() {
             self.set_position(new_position);

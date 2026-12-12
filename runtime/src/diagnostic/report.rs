@@ -266,7 +266,6 @@ impl Report {
     }
 
     /// Return supplementary canonical notes.
-    #[must_use]
     pub fn notes(&self) -> impl ExactSizeIterator<Item = &str> {
         self.notes.iter().map(AsRef::as_ref)
     }

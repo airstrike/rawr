@@ -189,9 +189,9 @@ pub(super) fn state<A: Admission>(
         }
         // ByteClassElements scans the byte domain for each class. EOI is
         // visited last and is never an accelerator needle.
-        for byte in 0..=255usize {
+        for (byte, &byte_class) in dense.classes.iter().enumerate() {
             session.items(1)?;
-            if usize::from(dense.classes[byte]) != class {
+            if usize::from(byte_class) != class {
                 continue;
             }
             session.items(1)?;

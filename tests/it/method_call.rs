@@ -96,8 +96,8 @@ fn test_method_call_walk_visits_args() {
     // `my_array.contains(&value)`: `value` is an argument of the method call.
     let vars = walk_vars(&engine, "fn check(my_array: Vec<i64>, value: i64) -> bool { my_array.contains(&value) }");
 
-    assert!(vars.contains(&"my_array".to_string()), "walk should visit the receiver `my_array`");
-    assert!(vars.contains(&"value".to_string()), "walk should visit the argument `value`");
+    assert!(vars.iter().any(|var| var == "my_array"), "walk should visit the receiver `my_array`");
+    assert!(vars.iter().any(|var| var == "value"), "walk should visit the argument `value`");
 }
 
 #[test]
@@ -137,8 +137,8 @@ fn test_method_call_walk_visits_nested_expr_in_arg() {
         ",
     );
 
-    assert!(vars.contains(&"obj".to_string()), "walk should visit the receiver `obj`");
-    assert!(vars.contains(&"n".to_string()), "walk should visit `n` nested inside the arg expression");
+    assert!(vars.iter().any(|var| var == "obj"), "walk should visit the receiver `obj`");
+    assert!(vars.iter().any(|var| var == "n"), "walk should visit `n` nested inside the arg expression");
 }
 
 #[test]

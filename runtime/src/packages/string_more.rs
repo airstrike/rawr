@@ -793,10 +793,7 @@ mod string_functions {
                 return Dynamic::UNIT;
             };
 
-            string
-                .chars()
-                .nth(index)
-                .map_or_else(|| Dynamic::UNIT, Into::into)
+            string.chars().nth(index).map_or(Dynamic::UNIT, Into::into)
         } else {
             // Count from end if negative
             let Ok(abs_index) = usize::try_from(index.unsigned_abs()) else {
@@ -807,7 +804,7 @@ mod string_functions {
                 .chars()
                 .rev()
                 .nth(abs_index - 1)
-                .map_or_else(|| Dynamic::UNIT, Into::into)
+                .map_or(Dynamic::UNIT, Into::into)
         }
     }
     /// Set the `index` position in the string to a new `character`.

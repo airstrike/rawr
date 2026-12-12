@@ -13099,7 +13099,6 @@ main();
 /// rustc's E0499, an immutable `w` its E0596 naming `w`, and a type with
 /// `Deref` alone its E0596. The output and the reports are rustc's for
 /// the same programs.
-
 #[test]
 fn a_mut_deref_of_a_program_type_goes_through_deref_mut() {
     let head = r#"

@@ -22,7 +22,6 @@ const WINDOW: &str = "rawr-gui";
 
 /// Open the window on the run of the program at `path`, or the current
 /// directory's.
-#[must_use]
 pub fn open(path: Option<&PathBuf>, pid: Option<u32>) -> ExitCode {
     match run(path, pid) {
         Ok(code) => code,

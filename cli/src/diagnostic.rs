@@ -266,7 +266,7 @@ pub fn from_rustc(message: &Value, manifest: Option<&Path>) -> Option<Value> {
         .find(|span| span["suggested_replacement"].is_string())
         .map(|span| {
             json!({
-                "file": span["file_name"].as_str().map(&absolute),
+                "file": span["file_name"].as_str().map(absolute),
                 "line": span["line_start"],
                 "column": span["column_start"],
                 "end_line": span["line_end"],
@@ -276,7 +276,7 @@ pub fn from_rustc(message: &Value, manifest: Option<&Path>) -> Option<Value> {
         });
     let mut shaped = json!({
         "source": "rustc",
-        "file": primary.and_then(|span| span["file_name"].as_str()).map(&absolute),
+        "file": primary.and_then(|span| span["file_name"].as_str()).map(absolute),
         "line": primary.map(|span| span["line_start"].clone()),
         "column": primary.map(|span| span["column_start"].clone()),
         "end_line": primary.map(|span| span["line_end"].clone()),

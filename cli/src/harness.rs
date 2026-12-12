@@ -19,7 +19,6 @@ pub use harness::Options;
 /// when a test failed. For a Cargo crate, `cargo check` builds its tests
 /// beside them, and its errors follow the report: rustc stays the
 /// authority.
-#[must_use]
 pub fn run(loaded: base::Loaded, options: &Options) -> ExitCode {
     let cargo = crate::cargo::begin_tests(&loaded.graph);
     let code = run_tests(loaded, options);

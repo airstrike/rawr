@@ -903,14 +903,16 @@ impl Registry {
 
     /// Whether a facade holds the module at `path`.
     fn has_module(&self, path: &path::Path) -> bool {
-        if self.modules.binary_search(path).is_ok() {
-            return true;
+        self.modules.binary_search(path).is_ok() || {
+            #[cfg(feature = "rust-import")]
+            {
+                self.held(path).is_some_and(|held| held.module(path))
+            }
+            #[cfg(not(feature = "rust-import"))]
+            {
+                false
+            }
         }
-        #[cfg(feature = "rust-import")]
-        if let Some(held) = self.held(path) {
-            return held.module(path);
-        }
-        false
     }
 
     /// The type at exactly `path`.

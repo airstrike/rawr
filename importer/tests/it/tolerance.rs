@@ -51,17 +51,15 @@ fn unrepresentable_anonymous_constants_reject_only_their_own_paths() {
 
     // A `char` constant is one the extractor cannot represent. A `bool` or
     // integer one is evaluated, so `lanes` and `switch` import (D464.6).
-    for name in ["glyph"] {
-        match definition(&graph, name).kind() {
-            model::Kind::Rejected {
-                reason: ledger::Reason::UnknownCompilerShape { compiler_kind, .. },
-                ..
-            } => assert!(
-                compiler_kind.starts_with("anonymous-constant"),
-                "{name}: {compiler_kind}"
-            ),
-            other => panic!("{name} is rejected as an unknown compiler shape: {other:?}"),
-        }
+    match definition(&graph, "glyph").kind() {
+        model::Kind::Rejected {
+            reason: ledger::Reason::UnknownCompilerShape { compiler_kind, .. },
+            ..
+        } => assert!(
+            compiler_kind.starts_with("anonymous-constant"),
+            "glyph: {compiler_kind}"
+        ),
+        other => panic!("glyph is rejected as an unknown compiler shape: {other:?}"),
     }
     for name in ["plain", "Lanes", "Switch", "Glyph", "lanes", "switch"] {
         assert!(

@@ -6,6 +6,10 @@
 //! them. `rawr` knows extensions only as data.
 
 #![deny(unsafe_code)]
+// The proof that the debugger's registration closure is `Send` goes through
+// the runtime's types more than 128 levels deep, and since
+// nightly-2026-11-26 a proof past the limit warns (rust-lang/rust#159228).
+#![recursion_limit = "256"]
 // Commands return the public diagnostic Report, which carries the structured
 // diagnostics they print. Boxing it would change this crate's public API.
 #![allow(clippy::result_large_err)]
@@ -36,7 +40,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 /// Run `rawr` with `arguments`, the executable name excluded.
-#[must_use]
 pub fn main(arguments: Vec<OsString>) -> ExitCode {
     // The process `rawr run` starts for a program on the base language.
     if let Some(code) = supervise::child() {
@@ -759,7 +762,6 @@ fn served(
 /// `arguments` and restarts when a save changes the program
 /// ([`supervise`]), and hosts its session on the listener a shell
 /// `handed` it.
-#[must_use]
 pub fn on_base(
     loaded: base::Loaded,
     check: bool,
@@ -781,7 +783,6 @@ pub fn on_base(
 
 /// Run a loaded program once in this process: the process
 /// [`supervise::run`] starts.
-#[must_use]
 pub fn run_once(loaded: base::Loaded) -> ExitCode {
     let panic = loaded.graph.entry_package().panic();
     match base::run(loaded) {

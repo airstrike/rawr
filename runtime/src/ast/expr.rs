@@ -319,7 +319,7 @@ impl fmt::Debug for Expr {
                 if let Some(n) = x.2.index {
                     write!(f, " #{n}")?;
                 }
-                if let Some(n) = i.map_or_else(|| x.0, |n| NonZeroUsize::new(n.get() as usize)) {
+                if let Some(n) = i.map_or(x.0, |n| NonZeroUsize::new(n.get() as usize)) {
                     write!(f, " #{n}")?;
                 }
                 f.write_str(")")

@@ -282,7 +282,7 @@ fn test_match_walk_visits_default_case_body() {
         true
     });
 
-    assert!(vars.contains(&"extra".to_string()), "walk should visit `extra` in the catch-all arm's body");
+    assert!(vars.iter().any(|var| var == "extra"), "walk should visit `extra` in the catch-all arm's body");
 }
 
 #[test]
@@ -337,5 +337,5 @@ fn test_match_walk_default_only() {
         true
     });
 
-    assert!(vars.contains(&"y".to_string()), "walk should visit `y` inside the catch-all arm's body");
+    assert!(vars.iter().any(|var| var == "y"), "walk should visit `y` inside the catch-all arm's body");
 }

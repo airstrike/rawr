@@ -13,7 +13,6 @@ use crate::events::session;
 
 /// Run the shell on the program at `path`, or the current directory's: on
 /// its run whose pid is `pid`, or its newest.
-#[must_use]
 pub fn run(path: Option<PathBuf>, pid: Option<u32>) -> ExitCode {
     let path = match path.map_or_else(std::env::current_dir, Ok) {
         Ok(path) => std::fs::canonicalize(&path).unwrap_or(path),

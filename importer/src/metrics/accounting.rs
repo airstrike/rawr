@@ -247,15 +247,10 @@ impl Evidence {
 
     /// Check structure without discarding diagnostic evidence containing a fault.
     pub fn valid(&self) -> bool {
-        if self
-            .scalars
+        self.scalars
             .iter()
             .zip(SCALARS)
-            .any(|(row, scalar)| row.scalar != scalar || row.observed.is_some_and(|r| !r.valid()))
-        {
-            return false;
-        }
-        true
+            .all(|(row, scalar)| row.scalar == scalar && row.observed.is_none_or(|r| r.valid()))
     }
 
     #[cfg(any(test, feature = "test-fixtures"))]

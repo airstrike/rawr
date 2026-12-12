@@ -1333,7 +1333,7 @@ impl<'a> Parser<'a> {
                 let mut matched = constructors.iter().filter(|constructor| {
                     specialize_coverage_pattern(&candidate[0], constructor).is_some()
                 });
-                let mut covers = |constructor: &Constructor| {
+                let covers = |constructor: &Constructor| {
                     let specialized_rows = specialize_coverage_rows(rows, constructor);
                     let specialized_candidate =
                         specialize_coverage_candidate(candidate, constructor);
@@ -1346,7 +1346,7 @@ impl<'a> Parser<'a> {
                 };
                 // A pattern that matches none of the column's values isn't
                 // one rawr reads, so it is never covered.
-                matched.next().is_some_and(&mut covers) && matched.all(covers)
+                matched.next().is_some_and(covers) && matched.all(covers)
             }
             Pattern::Constructor { key, .. } => {
                 let Some(constructor) =

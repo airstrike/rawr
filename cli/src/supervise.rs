@@ -121,7 +121,6 @@ pub fn interactive() -> bool {
 }
 
 /// The exit status a command gives for a program's `status`.
-#[must_use]
 pub fn exit_code(status: ExitStatus) -> ExitCode {
     if let Some(code) = status.code() {
         return ExitCode::from(u8::try_from(code & 0xff).unwrap_or(1));
@@ -140,7 +139,6 @@ pub fn exit_code(status: ExitStatus) -> ExitCode {
 /// on each save that compiles, and run it again after it fails when
 /// [`interactive`]. `cargo`'s errors are printed when the program first
 /// ends.
-#[must_use]
 pub fn run(
     loaded: base::Loaded,
     arguments: &[OsString],

@@ -25,7 +25,6 @@ Usage:\n  rawr-import [run] [path] [-- args]   Run a program, with its arguments
 Options:\n  -h, --help       Show this help\n  -V, --version    Show the version\n  --color <when>   Coloring: auto, always or never, as cargo's `--color`";
 
 /// Run `rawr-import` with `arguments`, the executable name excluded.
-#[must_use]
 pub fn main(arguments: Vec<OsString>) -> ExitCode {
     if arguments
         .first()

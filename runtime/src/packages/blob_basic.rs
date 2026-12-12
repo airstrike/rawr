@@ -398,7 +398,7 @@ pub mod blob_functions {
             return 0;
         }
 
-        blob.pop().map_or_else(|| 0, |v| v as INT)
+        blob.pop().map_or(0, |v| v as INT)
     }
     /// Remove the first byte from the BLOB and return it.
     ///
