@@ -56,6 +56,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A method a crate type lacks, named by a trait in scope with no type parameters that no crate implements for the type, is E0599 at once and demands nothing. (#2832; part of #2760)
 - A `let` keeps what a program function's borrowed call gave for the rest of its block, as `let mut ui = simulator(counter.view())` does in Rust, and a future such a call gives is freed where Rust frees it. (#2818)
 - More programs that use crates run as Cargo runs them: an import binds a function beside a macro of the same path, a suffixed integer such as `0xffffff_u32` passes through a macro, `type_name` of a crate type known only by an alias gives rustc's name, and a native method's result handed back beside copies keeps its type. (#2833; part of #2714)
+- The first save that uses a widget, such as iced's `container(..)` or a `button(..)` with a message, swaps in under 2 s with its state kept, also when the project never held that edit before. A value of the program's boxed as a crate trait's object no longer looks up every type that implements the trait, and a save decides how each crate call runs once. (#2837; part of #2698)
 
 ## 0.5.26 (2026-12-08)
 

@@ -55,7 +55,8 @@
       {"text":"A new run whose demand grew reuses the probe plan its build kept, and extracts only the crates whose tables lack a unit, instead of building the nightly harness.","issues":[2755]},
       {"text":"A method a crate type lacks, named by a trait in scope with no type parameters that no crate implements for the type, is E0599 at once and demands nothing.","issues":[2832],"refs":[2760]},
       {"text":"A `let` keeps what a program function's borrowed call gave for the rest of its block, as `let mut ui = simulator(counter.view())` does in Rust, and a future such a call gives is freed where Rust frees it.","issues":[2818]},
-      {"text":"More programs that use crates run as Cargo runs them: an import binds a function beside a macro of the same path, a suffixed integer such as `0xffffff_u32` passes through a macro, `type_name` of a crate type known only by an alias gives rustc's name, and a native method's result handed back beside copies keeps its type.","issues":[2833],"refs":[2714]}
+      {"text":"More programs that use crates run as Cargo runs them: an import binds a function beside a macro of the same path, a suffixed integer such as `0xffffff_u32` passes through a macro, `type_name` of a crate type known only by an alias gives rustc's name, and a native method's result handed back beside copies keeps its type.","issues":[2833],"refs":[2714]},
+      {"text":"The first save that uses a widget, such as iced's `container(..)` or a `button(..)` with a message, swaps in under 2 s with its state kept, also when the project never held that edit before. A value of the program's boxed as a crate trait's object no longer looks up every type that implements the trait, and a save decides how each crate call runs once.","issues":[2837],"refs":[2698]}
     ]
   },
   "releases": [
