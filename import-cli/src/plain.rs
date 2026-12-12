@@ -932,6 +932,13 @@ fn prepare_round(
     // The last round's paths, while this round's program names none they
     // don't cover.
     let mut carrying = carried_paths(std::mem::take(carried), resolve, &seed, &crate_demand);
+    // With no round before and no last runner, the paths the last start of
+    // this same program resolved beyond its own, so this one reads the API
+    // that one did and its keys find what that one kept.
+    if resolve == Resolve::Last && last.is_none() && carrying.is_empty() {
+        let own = crate::runner_demand::own(&crate_demand, &seed);
+        carrying = crate::resolved_beyond::load(&rawr, &own);
+    }
     // Proof-backed applications of imported calls whose candidate depends
     // on the call's receiver and lexical scope (D650), proved from the
     // dependencies' intrinsic facts, acquired once.
@@ -1618,6 +1625,11 @@ fn prepare_round(
         }
         None => request,
     };
+    crate::resolved_beyond::keep(
+        &rawr,
+        &crate::runner_demand::own(&crate_demand, &seed),
+        &resolved,
+    );
     let native = crate::owner::resident::native_inputs(&project, request.watch());
     let inputs = rawr_package::reload::source::Inputs::from_graph(&source).with_native(&native);
     Ok(Round::Prepared(Box::new(

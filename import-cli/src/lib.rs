@@ -22,6 +22,7 @@ pub mod project;
 mod release;
 pub mod report;
 pub mod request;
+mod resolved_beyond;
 mod runner_demand;
 mod web;
 
