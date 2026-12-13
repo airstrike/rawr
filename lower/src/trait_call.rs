@@ -909,10 +909,19 @@ impl<'a> Parser<'a> {
             return Ok(value);
         }
         let mut explicit = explicit.unwrap_or_default();
-        let arity = usize::from(matches!(
-            trait_name,
-            "From" | "Into" | "TryFrom" | "TryInto"
-        ));
+        // The trait's type parameters as std declares them: `From<T>`'s
+        // one, and `PartialOrd<Rhs = Self>`'s, which
+        // `<Level as PartialOrd<LevelFilter>>::le` gives.
+        let arity = rawr_resolve::std_trait::anywhere(trait_name)
+            .and_then(rawr_runtime::std_table::item)
+            .map_or(0, |definition| {
+                definition
+                    .generics()
+                    .filter(|parameter| {
+                        parameter.kind == rawr_runtime::std_table::ParameterKind::Type
+                    })
+                    .count()
+            });
         if !explicit.is_empty() && explicit.len() != arity {
             return Err(Error::InvalidTypeArguments {
                 ty: trait_name.into(),

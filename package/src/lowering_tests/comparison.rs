@@ -189,3 +189,32 @@ main();
         "true false true true\ntrue\n1\n[1, 2, 3]\n"
     );
 }
+
+/// `<T as PartialOrd<Rhs>>::le(..)` and `<T as PartialEq<Rhs>>::ne(..)`
+/// name std's traits with their `Rhs` parameter, which std declares with
+/// `Self` as its default: a type compared with another, as log's `Level`
+/// with its `LevelFilter`, calls the provided members through them.
+#[test]
+fn a_qualified_comparison_names_the_traits_rhs() {
+    let source = r#"
+use std::cmp::Ordering;
+struct Meters(f32);
+impl PartialEq<f32> for Meters {
+    fn eq(&self, other: &f32) -> bool { self.0 == *other }
+}
+impl PartialOrd<f32> for Meters {
+    fn partial_cmp(&self, other: &f32) -> Option<Ordering> { self.0.partial_cmp(other) }
+}
+fn main() {
+    let m = Meters(2.0);
+    println!(
+        "{} {} {}",
+        <Meters as PartialOrd<f32>>::le(&m, &3.0),
+        <Meters as PartialEq<f32>>::ne(&m, &2.0),
+        <Meters as PartialOrd<f32>>::gt(&m, &1.0)
+    );
+}
+main();
+"#;
+    assert_eq!(printed(source), "true false true\n");
+}
