@@ -407,6 +407,7 @@ pub(super) fn bare(outcome: &OutcomeRecord) -> OutcomeRecord {
         variant: outcome.variant.clone(),
         member: outcome.member,
         trait_of: outcome.trait_of,
+        std_trait: outcome.std_trait.clone(),
         outputs: outcome.outputs.clone(),
     }
 }

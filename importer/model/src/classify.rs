@@ -92,6 +92,10 @@ pub struct OutcomeRecord {
     /// trait's: iced's `Catalog::default` of `impl Catalog for Theme`.
     /// A path call through a bound keeps only the bound trait's (#2698).
     trait_of: Option<rawr_identity::Definition>,
+    /// That trait's path when std declares it, as `core::default::Default`
+    /// beside iced's `Catalog::default`: a call that names std's trait
+    /// picks its member by it.
+    std_trait: Option<Box<str>>,
     /// A trait's methods' opaque outputs, with how a value behind a box of
     /// the runner's implements their traits (#2013).
     outputs: Option<Box<representability::signature::Outputs>>,
@@ -350,6 +354,8 @@ struct StoredOutcome {
     member: Option<rawr_identity::Definition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trait_of: Option<rawr_identity::Definition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    std_trait: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     outputs: Option<Box<representability::signature::Outputs>>,
 }
@@ -4301,6 +4307,12 @@ impl<'contract> Outcome<'contract> {
         self.record.trait_of
     }
 
+    /// The std path of [`trait_of`](Self::trait_of), when std declares it.
+    #[must_use]
+    pub fn std_trait(&self) -> Option<&'contract str> {
+        self.record.std_trait.as_deref()
+    }
+
     /// A trait's methods' opaque outputs (`signature::Outputs`), when it
     /// is a trait some of whose methods give one.
     #[must_use]
@@ -5169,7 +5181,7 @@ impl Serialize for Laid<'_, OutcomeRecord> {
         S: Serializer,
     {
         let record = self.records;
-        let mut state = serializer.serialize_struct("Outcome", 12)?;
+        let mut state = serializer.serialize_struct("Outcome", 13)?;
         state.serialize_field("export", &record.export)?;
         state.serialize_field("identity", &record.identity)?;
         state.serialize_field("name", &record.name)?;
@@ -5216,6 +5228,10 @@ impl Serialize for Laid<'_, OutcomeRecord> {
         match &record.trait_of {
             Some(trait_of) => state.serialize_field("trait_of", trait_of)?,
             None => state.skip_field("trait_of")?,
+        }
+        match &record.std_trait {
+            Some(std_trait) => state.serialize_field("std_trait", std_trait)?,
+            None => state.skip_field("std_trait")?,
         }
         match &record.outputs {
             Some(outputs) => state.serialize_field("outputs", outputs)?,
@@ -6007,6 +6023,7 @@ impl StoredOutcome {
             variant: self.variant,
             member: self.member,
             trait_of: self.trait_of,
+            std_trait: self.std_trait,
             outputs: self.outputs,
         })
     }
@@ -7004,6 +7021,7 @@ impl<'graph> Context<'graph> {
                     variant: None,
                     member: None,
                     trait_of: None,
+                    std_trait: None,
                     outputs: None,
                 })
             }
@@ -7030,6 +7048,7 @@ impl<'graph> Context<'graph> {
                     variant: None,
                     member: None,
                     trait_of: None,
+                    std_trait: None,
                     outputs: None,
                 })
             }
@@ -7150,6 +7169,7 @@ impl<'graph> Context<'graph> {
                     variant,
                     member: None,
                     trait_of: None,
+                    std_trait: None,
                     outputs: self.trait_outputs(definition)?.map(Box::new),
                 })
             }
@@ -7515,6 +7535,10 @@ impl<'graph> Context<'graph> {
                         model::Trait::Trait { id, .. } => Some(self.graph.surface_definition(id)),
                         _ => None,
                     },
+                    std_trait: match implementation.trait_ref() {
+                        model::Trait::Trait { id, .. } => self.std_trait_path(id),
+                        _ => None,
+                    },
                     outputs: None,
                 });
             }
@@ -7859,6 +7883,7 @@ impl<'graph> Context<'graph> {
                         variant: None,
                         member: None,
                         trait_of: None,
+                        std_trait: None,
                         outputs: None,
                     });
                 }
@@ -8055,6 +8080,7 @@ impl<'graph> Context<'graph> {
                 variant: None,
                 member: None,
                 trait_of: None,
+                std_trait: None,
                 outputs: None,
             });
         }
@@ -8234,6 +8260,7 @@ impl<'graph> Context<'graph> {
                 variant: None,
                 member: None,
                 trait_of: None,
+                std_trait: None,
                 outputs: None,
             });
         }
@@ -8496,6 +8523,7 @@ impl<'graph> Context<'graph> {
             variant: None,
             member: None,
             trait_of: None,
+            std_trait: None,
             outputs: None,
         }))
     }

@@ -144,6 +144,11 @@ pub struct Definition {
     /// definition identity, the one its `ImplHeader` names it by: iced's
     /// `Catalog::default` of `impl Catalog for Theme`.
     trait_of: Option<[u8; 32]>,
+    /// That trait's path when std declares it, as `core::default::Default`
+    /// beside iced's `Catalog::default`: a call that names std's trait
+    /// picks its member by it.
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    std_trait: Option<ImmutableString>,
     /// The signature's parameters a method's receiver gives, in its type's
     /// argument order, by the impl's names for them, which may not be the
     /// type's: `impl<T> Trait for Wrapper<T>` calls `T` what `struct
@@ -220,10 +225,12 @@ impl Definition {
             .imported
             .as_ref()
             .map_or(Some(0), ImportedSelector::retained_bytes)?;
+        let std_trait = self.std_trait.as_ref().map_or(0, |path| path.len());
         std::mem::size_of::<Self>()
             .checked_add(path)?
             .checked_add(signature)?
-            .checked_add(selector)
+            .checked_add(selector)?
+            .checked_add(std_trait)
     }
 
     #[cfg(feature = "rust-import")]
@@ -260,6 +267,7 @@ impl Definition {
             application: self.application,
             member: self.member,
             trait_of: self.trait_of,
+            std_trait: self.std_trait.clone(),
             receiver_parameters: self.receiver_parameters.clone(),
             rules: self.rules.clone(),
         })
@@ -289,6 +297,7 @@ impl Definition {
             application: None,
             member: None,
             trait_of: None,
+            std_trait: None,
             receiver_parameters: Box::default(),
             rules: Some(crate::Shared::new(MacroRules {
                 source: source.into(),
@@ -328,6 +337,7 @@ impl Definition {
             application: None,
             member: None,
             trait_of: None,
+            std_trait: None,
             receiver_parameters: Box::default(),
             rules: None,
         })
@@ -357,6 +367,7 @@ impl Definition {
             application: None,
             member: None,
             trait_of: None,
+            std_trait: None,
             receiver_parameters: Box::default(),
             rules: None,
         })
@@ -384,6 +395,7 @@ impl Definition {
             application: None,
             member: None,
             trait_of: None,
+            std_trait: None,
             receiver_parameters: Box::default(),
             rules: None,
         })
@@ -411,6 +423,7 @@ impl Definition {
             application: None,
             member: None,
             trait_of: None,
+            std_trait: None,
             receiver_parameters: Box::default(),
             rules: None,
         })
@@ -441,6 +454,7 @@ impl Definition {
             application: None,
             member: None,
             trait_of: None,
+            std_trait: None,
             receiver_parameters: Box::default(),
             rules: None,
         })
@@ -468,6 +482,7 @@ impl Definition {
             application: None,
             member: None,
             trait_of: None,
+            std_trait: None,
             receiver_parameters: Box::default(),
             rules: None,
         })
@@ -496,6 +511,7 @@ impl Definition {
             application: None,
             member: None,
             trait_of: None,
+            std_trait: None,
             receiver_parameters: Box::default(),
             rules: None,
         })
@@ -524,6 +540,7 @@ impl Definition {
             application: None,
             member: None,
             trait_of: None,
+            std_trait: None,
             receiver_parameters: Box::default(),
             rules: None,
         })
@@ -612,6 +629,14 @@ impl Definition {
         self
     }
 
+    /// This imported trait impl member's trait as std's `path`, as
+    /// `core::default::Default`.
+    #[cfg(feature = "rust-import")]
+    pub fn implementing_std(mut self, path: Option<ImmutableString>) -> Self {
+        self.std_trait = path;
+        self
+    }
+
     /// This imported method with `names`, its signature's parameters its
     /// receiver's type arguments give, in their order.
     #[cfg(feature = "rust-import")]
@@ -640,6 +665,13 @@ impl Definition {
     #[cfg(feature = "rust-import")]
     pub const fn trait_of(&self) -> Option<&[u8; 32]> {
         self.trait_of.as_ref()
+    }
+
+    /// The std path of the trait whose impl this imported item is a member
+    /// of, when std declares it.
+    #[cfg(feature = "rust-import")]
+    pub fn std_trait(&self) -> Option<&str> {
+        self.std_trait.as_deref()
     }
 
     /// The proof-backed application this item stands for, when it is one.
@@ -872,6 +904,7 @@ impl Definition {
             application: self.application,
             member: self.member,
             trait_of: self.trait_of,
+            std_trait: self.std_trait.clone(),
             receiver_parameters: self.receiver_parameters.clone(),
             rules: self.rules.clone(),
         })

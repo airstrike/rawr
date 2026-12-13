@@ -19,7 +19,7 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-pub const SCHEMA: u32 = 106;
+pub const SCHEMA: u32 = 107;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -1020,6 +1020,10 @@ struct ItemBody {
     /// impl's (`classify::Outcome::trait_of`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trait_of: Option<rawr_identity::Definition>,
+    /// That trait's path when std declares it
+    /// (`classify::Outcome::std_trait`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    std_trait: Option<Box<str>>,
 }
 
 /// Which of the opaque types that items at `path` give `identity` is, in
@@ -2567,6 +2571,7 @@ fn runner_fixture(foreign: bool) -> Box<[u8]> {
             values: None,
             member: None,
             trait_of: None,
+            std_trait: None,
         }),
     };
     let plan = Plan {
@@ -3848,6 +3853,10 @@ impl Item {
     pub fn trait_of(&self) -> Option<rawr_identity::Definition> {
         self.body.trait_of
     }
+    /// Return the std path of the item's trait, when std declares it.
+    pub fn std_trait(&self) -> Option<&str> {
+        self.body.std_trait.as_deref()
+    }
     /// The item apart from its path: equal for this item at each of its
     /// paths, so whatever is made of one body serves them all.
     #[must_use]
@@ -4452,6 +4461,7 @@ fn written_item(
             values,
             member: outcome.member(),
             trait_of: outcome.trait_of(),
+            std_trait: outcome.std_trait().map(Box::from),
         }),
     }))
 }

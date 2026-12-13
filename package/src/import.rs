@@ -4862,7 +4862,8 @@ fn build<'contract>(
             host::item::Definition::function(path, signature)?
                 .imported(associated.identity().selector().try_clone()?)
                 .lending_static(lent)
-                .implementing(associated.trait_of().map(|trait_of| *trait_of.as_bytes())),
+                .implementing(associated.trait_of().map(|trait_of| *trait_of.as_bytes()))
+                .implementing_std(associated.std_trait().map(ImmutableString::from)),
         )?;
     }
     // A trait's method over its `Self`, which a program's own type that
@@ -5289,7 +5290,12 @@ fn imported_item(
     };
     let member = outcome.member().map(|member| *member.as_bytes());
     let trait_of = outcome.trait_of().map(|trait_of| *trait_of.as_bytes());
-    Ok(item.map(|item| item.instancing(member).implementing(trait_of)))
+    let std_trait = outcome.std_trait().map(ImmutableString::from);
+    Ok(item.map(|item| {
+        item.instancing(member)
+            .implementing(trait_of)
+            .implementing_std(std_trait)
+    }))
 }
 
 /// The inputs of `signature`, by bit, whose borrows the output keeps for

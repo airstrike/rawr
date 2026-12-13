@@ -1408,6 +1408,7 @@ pub(crate) fn item_definition(
         )
         .instancing(item.member().map(|member| *member.as_bytes()))
         .implementing(item.trait_of().map(|trait_of| *trait_of.as_bytes()))
+        .implementing_std(item.std_trait().map(ImmutableString::from))
         .guarded(guard)
         .opening(form.scope())
         .lending(
