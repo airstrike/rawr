@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 378;
+const CLASSIFIER_VERSION: u32 = 379;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -10265,7 +10265,10 @@ impl<'graph> Context<'graph> {
             let held = match &converted {
                 None if !public => match self.placed_tuple(&substituted)? {
                     Some(held) => Some(held),
-                    None => self.pointer_field(&substituted)?,
+                    None => match self.pointer_field(&substituted)? {
+                        Some(held) => Some(held),
+                        None => self.counted_callable_field(&substituted),
+                    },
                 },
                 held => held.clone(),
             };
@@ -13730,6 +13733,38 @@ impl<'graph> Context<'graph> {
         }))
     }
 
+    /// The type of a private field that is an `Arc<dyn Fn(A..) -> B + Send
+    /// + Sync>`, or an `Rc` of one, as iced_core's `shell::Waker` keeps its
+    /// `wake`: rawr's counted pointer of core's callable, which the runner
+    /// writes in native storage at the offset rustc recorded from the
+    /// program's callable as the callable stand-in (D1197.3, D1131.2). A
+    /// place only: no API item takes or gives one this way. `None` for any
+    /// other type.
+    fn counted_callable_field(&self, ty: &model::Type) -> Option<representability::convert::Type> {
+        let model::Type::Definition { id, arguments } = ty else {
+            return None;
+        };
+        let Some(Std::Counted { arc }) = self
+            .graph
+            .definition_index(id)
+            .and_then(|index| self.graph.definition_at(index))
+            .and_then(std_binding::of)
+        else {
+            return None;
+        };
+        let Some(model::Type::TraitObject {
+            bounds,
+            lifetime: model::Lifetime::Static,
+        }) = std_binding::type_argument(arguments, 0)
+        else {
+            return None;
+        };
+        Some(representability::convert::Type::Nominal {
+            definition: rawr_import_vocabulary::surface::identity::counted(arc),
+            arguments: Box::new([self.callable_object(bounds, true)?]),
+        })
+    }
+
     /// The type of a private field that is a tuple of types a field holds,
     /// or a `Vec` of one, as iced_core's `Bus::messages: Vec<(T,
     /// Receipt)>`: a place the runner reaches member by member at the
@@ -14112,23 +14147,6 @@ impl<'graph> Context<'graph> {
                             std_binding::Unrun::Other,
                         )
                         .into())
-                    }
-                    // An `Arc<dyn Fn(A..) -> B + Send + Sync>`, or an
-                    // `Rc` of one, as iced_core's `shell::Waker` keeps its
-                    // `wake`: rawr's counted pointer of core's callable, of
-                    // which the runner's callable stand-in is the value
-                    // (D1197.3, D1131.2).
-                    Some(Std::Counted { arc })
-                        if let Some(model::Type::TraitObject {
-                            bounds,
-                            lifetime: model::Lifetime::Static,
-                        }) = std_binding::type_argument(arguments, 0)
-                            && let Some(callable) = self.callable_object(bounds, true) =>
-                    {
-                        Type::Nominal {
-                            definition: rawr_import_vocabulary::surface::identity::counted(arc),
-                            arguments: Box::new([callable]),
-                        }
                     }
                     // An `Rc<dyn Trait>` or `Arc<dyn Trait>` of a crate's
                     // trait, as a `Box<dyn Trait>` is (#1304).
