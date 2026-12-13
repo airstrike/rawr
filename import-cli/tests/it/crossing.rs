@@ -4056,7 +4056,6 @@ fn a_crate_modules_generic_code_that_names_its_private_static_fails_at_the_use()
 /// count with the crate's one static, so the numbers are cargo's, one
 /// sequence.
 #[test]
-#[ignore = "#2798: a crate static is copied"]
 fn a_crate_body_run_from_source_counts_with_the_crates_one_static() {
     let root = lane(Some("numbered_before.rs"));
     let saved = printed_then_saved(&root, "numbered.rs", |root, rawr| {
