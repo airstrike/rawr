@@ -371,7 +371,148 @@ impl Walk<'_> {
             }
         }
         found.extend(self.called_inherent());
+        found.extend(self.called_trait_members());
         found
+    }
+
+    /// Each member of a concrete trait impl that a recorded call of its
+    /// trait's member names at the impl's own types (D1157.2, D1158.2), of
+    /// a package the walk reads: the call's first argument is the impl's
+    /// self type, and the next its trait's arguments, each read from the
+    /// caller's crate root. Such a member is a native instance closed
+    /// under resident types, as log's `lvl <= STATIC_MAX_LEVEL` in
+    /// iced_widget's `scrollable` calls `<Level as
+    /// PartialOrd<LevelFilter>>::le`, whose impl writes only `partial_cmp`.
+    /// A member the impl doesn't write is held only where its binding can
+    /// call it through one the impl does
+    /// ([`crate::crate_source::bound::PROVIDED`]).
+    fn called_trait_members(&self) -> Vec<Instanced> {
+        let mut found = Vec::new();
+        let Some(typed) = self.typed.as_ref() else {
+            return found;
+        };
+        for (callee, calls) in typed {
+            // A trait's member is a path through the trait, never through
+            // an impl (`{impl#N}`) or a function's own items.
+            if callee.contains('{') {
+                continue;
+            }
+            let Some((trait_path, member)) = callee.rsplit_once("::") else {
+                continue;
+            };
+            let Some(trait_name) = trait_path.rsplit("::").next() else {
+                continue;
+            };
+            let std_trait = ["core", "alloc", "std"]
+                .iter()
+                .any(|krate| trait_path.starts_with(&format!("{krate}::")));
+            for (caller, arguments) in calls {
+                let root = self.crates.root_of(*caller);
+                let mut fixed = arguments
+                    .iter()
+                    .filter(|argument| !argument.starts_with('\''))
+                    .map(|argument| self.recorded(root, argument));
+                let Some(Some(self_type)) = fixed.next() else {
+                    continue;
+                };
+                let Some(rest) = fixed.collect::<Option<Vec<_>>>() else {
+                    continue;
+                };
+                let Type::Item(item, own) = &self_type else {
+                    continue;
+                };
+                let item = *item;
+                if !own.is_empty() || !self.reads(item.module.package) {
+                    continue;
+                }
+                for header in self.crates.headers(item.module.package).iter() {
+                    if header.self_type != Some(item) || header.blanket {
+                        continue;
+                    }
+                    let named = match header.trait_item {
+                        Some(trait_item) => {
+                            self.def_path(trait_item).as_deref() == Some(trait_path)
+                        }
+                        None => std_trait,
+                    };
+                    if named
+                        && let Some(instanced) =
+                            self.trait_member(header.id, trait_name, member, &self_type, &rest)
+                    {
+                        found.push(instanced);
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// `member` of `impl_`, a concrete impl of the trait `trait_name` for
+    /// `self_type`, when the impl's trait takes `rest` as its arguments: a
+    /// trait written with none takes its `Self` for each, as `PartialOrd`
+    /// is `PartialOrd<Self>`.
+    fn trait_member(
+        &self,
+        impl_: ImplId,
+        trait_name: &str,
+        member: &str,
+        self_type: &Type,
+        rest: &[Type],
+    ) -> Option<Instanced> {
+        let package = self.crates.package(impl_.module.package);
+        let module = &package.modules[impl_.module.module];
+        let block = &module.impls[impl_.impl_];
+        if block.generic
+            || block.trait_path.as_ref()?.last().map(String::as_str) != Some(trait_name)
+        {
+            return None;
+        }
+        let written = block.members.iter().any(|declared| {
+            declared.kind == Kind::Fn && !declared.generic && declared.name == member
+        });
+        let provided = crate::crate_source::bound::PROVIDED
+            .iter()
+            .any(|(owner, _, provided)| *owner == trait_name && *provided == member);
+        if !written && !provided {
+            return None;
+        }
+        let text = self.crates.text(impl_.module.package, &module.file)?;
+        let header = text.get(block.header.clone())?;
+        let tokens = polyglot::placed(header);
+        let Written::Path(_, written_arguments) = impl_trait(header, &tokens)? else {
+            return None;
+        };
+        let taken = if written_arguments.is_empty() {
+            rest.iter().all(|argument| argument == self_type)
+        } else {
+            written_arguments.len() == rest.len()
+                && written_arguments
+                    .iter()
+                    .zip(rest)
+                    .all(|(written, fixed)| match written {
+                        Written::Path(segments, inner)
+                            if inner.is_empty() && segments.len() == 1 && segments[0] == "Self" =>
+                        {
+                            fixed == self_type
+                        }
+                        written => {
+                            self.resolved(impl_.module, written, DEPTH).as_ref() == Some(fixed)
+                        }
+                    })
+        };
+        if !taken {
+            return None;
+        }
+        let canonical = self.crates.member_canonical(impl_, member);
+        let (impl_name, _) = canonical.name.split_once("::")?;
+        Some(Instanced {
+            package: impl_.module.package,
+            module: canonical.module.clone(),
+            impl_: impl_name.to_owned(),
+            arguments: Vec::new(),
+            members: BTreeSet::from([canonical.name.clone()]),
+            generic: BTreeMap::new(),
+        })
     }
 
     /// Each inherent impl of a package the walk reads at each instance a
@@ -1310,6 +1451,33 @@ fn impl_self(text: &str, tokens: &[(Token<'_>, usize)]) -> Option<(bool, Written
         }
     }
     Some((lifetimes, written(text, &tokens[start..end])))
+}
+
+/// The trait an impl's header `text`, whose tokens are `tokens`, writes,
+/// with its arguments: `PartialOrd<LevelFilter>` of `impl
+/// PartialOrd<LevelFilter> for Level`. `None` for an inherent impl.
+fn impl_trait(text: &str, tokens: &[(Token<'_>, usize)]) -> Option<Written> {
+    let at = tokens
+        .iter()
+        .position(|(token, _)| matches!(token, Token::Ident("impl", _)))?;
+    let mut start = at + 1;
+    if tokens.get(start).map(|(token, _)| *token) == Some(Token::Punct(b'<')) {
+        let (_, close) = arguments(tokens, start)?;
+        start = close + 1;
+    }
+    let mut depth = 0_isize;
+    for (index, (token, _)) in tokens.iter().enumerate().skip(start) {
+        match token {
+            Token::Punct(b'<' | b'(' | b'[') => depth += 1,
+            Token::Punct(b'>' | b')' | b']') => depth -= 1,
+            Token::Ident("for", _) if depth == 0 => {
+                return Some(written(text, &tokens[start..index]));
+            }
+            Token::Ident("where", _) | Token::Punct(b'{') if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The ranges of a generic list's entries, which opens at `open`, and the

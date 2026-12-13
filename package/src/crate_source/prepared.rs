@@ -175,7 +175,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// with a private field, as iced_core's `Tag(TypeId)` (#2764). Format 74
 /// binds what a concrete body no other crate reaches touches, as
 /// iced_core's `Receipt::new` writes `Receipt(Rc::new(()))` (#2810).
-const FORMAT: u32 = 74;
+/// Format 75 holds each concrete trait impl's member a recorded call of
+/// its trait's member names at the impl's types, a provided comparison
+/// through the member the impl writes (`Walk::called_trait_members`).
+const FORMAT: u32 = 75;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

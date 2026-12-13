@@ -135,6 +135,20 @@ const DERIVES: [(&str, &str, &str); 3] = [
     ),
 ];
 
+/// The provided members of std's comparison traits that a concrete impl
+/// gives its type without writing them, each with its trait and the
+/// member the impl writes, whose binding's signature the provided one
+/// takes with a `bool` output: log's `impl PartialOrd<LevelFilter> for
+/// Level` writes only `partial_cmp`, and `lvl <= STATIC_MAX_LEVEL` calls
+/// `le`.
+pub(crate) const PROVIDED: [(&str, &str, &str); 5] = [
+    ("PartialOrd", "partial_cmp", "lt"),
+    ("PartialOrd", "partial_cmp", "le"),
+    ("PartialOrd", "partial_cmp", "gt"),
+    ("PartialOrd", "partial_cmp", "ge"),
+    ("PartialEq", "eq", "ne"),
+];
+
 /// The names of the prelude, which a binding written in another module
 /// spells as the defining module does: rustc resolves them alike in both.
 #[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
@@ -2292,7 +2306,66 @@ impl Bound<'_> {
                 }
             }
         }
+        if self.impl_lifetimes.is_none() {
+            self.provided(body, &owner, unnamed, wanted, key);
+        }
         self.impl_lifetimes = None;
+    }
+
+    /// The binding of each of [`PROVIDED`]'s members that a comparison
+    /// impl in `body` doesn't write and `wanted` names: the call of the
+    /// provided member, at the signature of the member the impl writes,
+    /// with a `bool` output. log's `impl PartialOrd<LevelFilter> for
+    /// Level` binds `<Level as PartialOrd<LevelFilter>>::le`.
+    fn provided(
+        &mut self,
+        body: &[(Token<'_>, usize)],
+        owner: &Owner,
+        unnamed: &dyn Fn(&str) -> bool,
+        wanted: &dyn Fn(&str) -> bool,
+        key: &str,
+    ) {
+        let Some(trait_name) = owner
+            .qualified
+            .as_deref()
+            .and_then(|qualified| qualified.strip_suffix('>'))
+            .and_then(|qualified| qualified.rsplit(" as ").next())
+            .and_then(|written| written.split('<').next())
+            .and_then(|path| path.rsplit("::").next())
+        else {
+            return;
+        };
+        let methods = polyglot::module_items(self.text, body);
+        for (_, through, provided) in PROVIDED.iter().filter(|(owner, ..)| *owner == trait_name) {
+            if !wanted(provided) || methods.iter().any(|method| method.name == Some(provided)) {
+                continue;
+            }
+            let Some(method) = methods
+                .iter()
+                .find(|method| method.keyword == "fn" && method.name == Some(through))
+            else {
+                continue;
+            };
+            let Some(mut binding) = self.binding(body, method, Some(owner)) else {
+                continue;
+            };
+            let Some(path) = binding.path.strip_suffix(&format!("::{through}")) else {
+                continue;
+            };
+            if unnamed(&binding.parameters.join(", "))
+                || binding
+                    .parameters
+                    .iter()
+                    .any(|parameter| lends_for_static(parameter))
+            {
+                continue;
+            }
+            binding.path = format!("{path}::{provided}");
+            "bool".clone_into(&mut binding.output);
+            binding.discarded = false;
+            self.key = format!("{key}{provided}");
+            self.write(&binding);
+        }
     }
 
     /// The owner of `item`, an inherent impl that declares only lifetime
@@ -3491,6 +3564,33 @@ mod tests {
         // private type is bound.
         assert!(!bound.contains("Vec"), "{bound}");
         assert!(!bound.contains("Cache"), "{bound}");
+    }
+
+    /// A comparison impl that writes only `partial_cmp` binds the provided
+    /// member its prepared set names through it, at its signature with a
+    /// `bool` output, as log's `impl PartialOrd<LevelFilter> for Level`
+    /// binds `le` for `lvl <= STATIC_MAX_LEVEL`; a demand reads it as
+    /// `Level::le`. A provided member no set names binds nothing.
+    #[test]
+    fn a_comparison_impls_provided_member_binds_through_its_written_one() {
+        let text = "pub enum Level { Warn }\npub enum Filter { Off }\n\
+                    impl PartialOrd<Filter> for Level {\n    \
+                        fn partial_cmp(&self, other: &Filter) -> Option<core::cmp::Ordering> { None }\n}\n\
+                    impl PartialEq<Filter> for Level { fn eq(&self, other: &Filter) -> bool { true } }\n";
+        let wanted = |name: &str| name == "impl#0::le";
+        let written = super::functions(text, &[], &wanted, &Default::default());
+        assert!(
+            written.contains(
+                "(__a0: &Level, __a1: &Filter) -> bool {\n    \
+                 <Level as PartialOrd<Filter>>::le(__a0, __a1)\n}"
+            ),
+            "{written}"
+        );
+        for unnamed in ["::lt(", "::ne(", "::partial_cmp("] {
+            assert!(!written.contains(unnamed), "{unnamed}\nin\n{written}");
+        }
+        let members = super::impl_members(text, ["impl#0::le"].into_iter());
+        assert!(members.contains(&"Level::le".to_owned()), "{members:?}");
     }
 
     /// An impl's associated type that projects through another impl of the

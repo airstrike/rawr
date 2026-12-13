@@ -915,6 +915,76 @@ fn a_recorded_call_fixes_a_generic_member_at_a_joined_instance() {
     assert!(!sets[0].1.contains("name: \"T\""), "{sets:?}");
 }
 
+/// A recorded operator call on two of a crate's concrete types holds the
+/// member of the trait impl its operands pick (D1157.2), though no seed
+/// brings the type's impls (D1158.2): log's `lvl <= STATIC_MAX_LEVEL`
+/// is `<Level as PartialOrd<LevelFilter>>::le`, which the impl gives
+/// without writing it. The same call at `Level` on both sides picks no
+/// impl the crate writes.
+#[test]
+fn a_recorded_operator_call_holds_the_impl_member_its_operands_pick() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("rawr-package is a member of rawr's workspace")
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-operator", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("levels/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"compared\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nlevels = { path = \"levels\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("levels/Cargo.toml"),
+        "[package]\nname = \"levels\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("levels/src/lib.rs"),
+        "#[derive(Clone, Copy)]\npub enum Level { Warn, Trace }\n\
+         #[derive(Clone, Copy)]\npub enum Filter { Off, Warn }\n\
+         impl PartialEq<Filter> for Level { fn eq(&self, other: &Filter) -> bool { true } }\n\
+         impl PartialOrd<Filter> for Level {\n    \
+             fn partial_cmp(&self, other: &Filter) -> Option<core::cmp::Ordering> { None }\n}\n\
+         impl PartialEq<Level> for Filter { fn eq(&self, other: &Level) -> bool { true } }\n\
+         impl PartialOrd<Level> for Filter {\n    \
+             fn partial_cmp(&self, other: &Level) -> Option<core::cmp::Ordering> { None }\n}\n\
+         pub fn enabled<T>(value: T) -> T {\n    let _ = Level::Trace <= Filter::Off;\n    value\n}\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    let _ = levels::enabled(1);\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let levels = *within.first().unwrap();
+    let mut typed = super::fixed::Typed::new();
+    super::fixed::typed_calls(
+        "levels::enabled@src/lib.rs:13:1\tcore::cmp::PartialOrd::le@src/cmp.rs:1:1\t\
+         crate::Level, crate::Filter\t\t\n\
+         levels::enabled@src/lib.rs:13:1\tcore::cmp::PartialOrd::lt@src/cmp.rs:1:1\t\
+         crate::Level, crate::Level\t\t\n",
+        levels,
+        &mut typed,
+    );
+    let reach = Reach::prepared(&crates, &within, None, Some(typed));
+    let _ = std::fs::remove_dir_all(&root);
+    let held = reach
+        .instances
+        .iter()
+        .filter(|instanced| instanced.arguments.is_empty() && instanced.generic.is_empty())
+        .flat_map(|instanced| instanced.members.iter().cloned())
+        .filter(|member| member.ends_with("::le") || member.ends_with("::lt"))
+        .collect::<Vec<_>>();
+    assert_eq!(held, ["impl#1::le"], "{:?}", reach.instances);
+}
+
 /// A recorded call fixes a generic member where rustc writes an argument's
 /// crate the caller reaches only through its dependencies by the crate
 /// that loaded it, then the crate's own name, as iced_widget's
