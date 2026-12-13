@@ -4,6 +4,7 @@
 //! `pub use background::Background;`. The running build holds `Mark` at
 //! `picked::Mark` alone, and `Tick` nowhere but there either.
 
+use crate::looks;
 use crate::widgets::Widget;
 
 mod mark;
@@ -12,35 +13,50 @@ mod tick;
 pub use mark::Mark;
 pub use tick::Tick;
 
-/// A picker of one of its options, as iced's `ComboBox<'a, T, Message>`.
-pub struct Picker<T, Message> {
+/// A picker of one of its options, as iced's `ComboBox<'a, T, Message>`,
+/// whose class the theme's catalog in another module gives.
+pub struct Picker<'a, T, Message, Theme = crate::Theme>
+where
+    Theme: Catalog,
+{
     options: Vec<T>,
     mark: Mark,
     on_pick: Box<dyn Fn(T) -> Message>,
+    class: <Theme as looks::Catalog>::Class<'a>,
 }
 
 /// A picker of `options`, as iced's `combo_box(state, .., on_selected)`.
-pub fn picker<T, Message>(
+pub fn picker<'a, T, Message, Theme>(
     options: Vec<T>,
     on_pick: impl Fn(T) -> Message + 'static,
-) -> Picker<T, Message> {
+) -> Picker<'a, T, Message, Theme>
+where
+    Theme: Catalog,
+{
     Picker {
         options,
         mark: Mark(7),
         on_pick: Box::new(on_pick),
+        class: <Theme as looks::Catalog>::initial(),
     }
 }
 
-impl<T, Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Picker<T, Message>
+impl<T, Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Picker<'_, T, Message, Theme>
 where
     T: Clone + std::fmt::Display,
+    Theme: Catalog,
 {
     fn labels(&self, labels: &mut Vec<String>) {
         let mut options = Vec::new();
         for option in &self.options {
             options.push(format!("{option}"));
         }
-        labels.push(format!("picker {} of {}", self.mark.0, options.join("/")));
+        let shade = <Theme as looks::Catalog>::shade(&self.class);
+        labels.push(format!(
+            "picker {} of {} shade {shade}",
+            self.mark.0,
+            options.join("/")
+        ));
     }
 
     fn press(&self, label: &str) -> Option<Message> {
@@ -50,3 +66,9 @@ where
             .map(|option| (self.on_pick)(option.clone()))
     }
 }
+
+/// The classes a theme gives a picker, through the looks' own catalog, as
+/// iced's `combo_box::Catalog: text_input::Catalog + menu::Catalog`.
+pub trait Catalog: looks::Catalog {}
+
+impl Catalog for crate::Theme {}

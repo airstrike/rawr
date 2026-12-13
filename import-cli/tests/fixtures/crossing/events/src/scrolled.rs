@@ -44,12 +44,35 @@ struct Interact {
 struct Segment {
     start: u16,
     length: u16,
+    axis: Axis,
+}
+
+/// The direction a segment runs, which its crate's parent module may
+/// name, as iced_widget's `pub(super) enum Axis`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Axis {
+    Y,
+}
+
+/// The rail's parts, in a module of the scroller's own its parent may
+/// name, which names the scroller's `Axis`, as iced_widget's
+/// `scrollable::internals` does.
+pub(super) mod internals {
+    use super::Axis;
+
+    /// A rail's bar, along its scroller's axis.
+    #[derive(Clone, Copy)]
+    pub struct Bar {
+        pub width: u16,
+        pub axis: Axis,
+    }
 }
 
 /// The scroller's state.
 struct State {
     segment: Segment,
     interact: Interact,
+    bar: internals::Bar,
 }
 
 impl State {
@@ -58,9 +81,14 @@ impl State {
             segment: Segment {
                 start: offset,
                 length: 10,
+                axis: Axis::Y,
             },
             interact: Interact {
                 content: Some(Content { cursor: offset + 1 }),
+            },
+            bar: internals::Bar {
+                width: 3,
+                axis: Axis::Y,
             },
         }
     }
@@ -71,9 +99,14 @@ impl State {
             .content
             .as_ref()
             .map_or(0, |content| content.cursor);
+        let axis = if self.segment.axis == Axis::Y && self.bar.axis == Axis::Y {
+            "y"
+        } else {
+            "x"
+        };
         format!(
-            "scroller {}+{} at {cursor}",
-            self.segment.start, self.segment.length
+            "scroller {}+{} at {cursor} {axis} bar {}",
+            self.segment.start, self.segment.length, self.bar.width
         )
     }
 }
