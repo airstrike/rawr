@@ -872,6 +872,18 @@ pub(crate) fn joined(members: usize) {
     }
 }
 
+/// With `RAWR_VERBOSE`, say how many recorded calls of trait impls'
+/// bodies the program's adapters hold at the instances of their traits
+/// the start holds (D1157.2, D1159.1).
+pub(crate) fn held(calls: usize) {
+    if verbose() {
+        say(&format!(
+            "rawr-import: the program's adapters hold {calls} recorded calls of trait impls' \
+             bodies at their traits' held instances"
+        ));
+    }
+}
+
 /// With `RAWR_VERBOSE`, say how many members of crates' generic trait
 /// impls the contract holds, which a type's demand reads with it
 /// (D1158.2, D1159).
@@ -1390,6 +1402,7 @@ fn reported(report: hook::Report<'_>) {
         hook::Report::Headed(units) => headed(units),
         hook::Report::Sited(paths) => sited(paths),
         hook::Report::Joined(members) => joined(members),
+        hook::Report::Held(calls) => held(calls),
         hook::Report::GenericMembers(members) => generic_members(members),
         hook::Report::Phase(step) => phase(step),
         hook::Report::GrewFromSource => grew_from_source(),

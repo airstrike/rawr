@@ -4528,8 +4528,12 @@ fn a_save_that_imports_a_container_the_base_never_named_takes_effect() {
 /// runs from source as the stand-in's type, with its `Widget` impl and
 /// the private types that impl holds in turn: `State`, its `Segment` and
 /// `Interact`, and `Interact`'s `Content`, whose name a public enum's
-/// variant shares. The save takes effect in place, with nothing rebuilt
-/// (D1186 (d), D1143.1).
+/// variant shares. Its `Widget` impl boxes a private `Icon` into the
+/// crate's native `overlay::Element`, which the program's adapters hold at
+/// `Widget`'s stand-in's arguments the start holds, as rustc's record of
+/// the impl's body names it (D1157.2, D1159.1), and the icon crosses as
+/// `Overlay`'s stand-in (D1156.2). The save takes effect in place, with
+/// nothing rebuilt (D1186 (d), D1143.1).
 #[test]
 fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
     let text = CROSSING.read("variants/via_boxed.rs");
@@ -4554,7 +4558,11 @@ fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
     );
     fs::write(&main, saved).unwrap();
     run.until_unless(
-        |line| line.contains(" view ") && line.contains("scroller 0+10 at 1 y bar 3 traced 5"),
+        |line| {
+            line.contains(" view ")
+                && line.contains("scroller 0+10 at 1 y bar 3 traced 5")
+                && line.contains("icon 0")
+        },
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();

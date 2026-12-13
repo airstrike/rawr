@@ -219,6 +219,17 @@ impl Reach {
         Walk::new(crates, Follow::Generic).touched(within, touches)
     }
 
+    /// Each of `called`, a recorded call of a package of `within`, that
+    /// the program's adapters hold at each instance of its caller's trait
+    /// the start holds ([`fixed::HeldCall`], D1157.2, D1159.1).
+    pub(crate) fn held_calls(
+        crates: &Crates,
+        within: &BTreeSet<usize>,
+        called: &[fixed::CalledBy],
+    ) -> BTreeSet<fixed::HeldCall> {
+        Walk::new(crates, Follow::Generic).held_calls(within, called)
+    }
+
     /// What the generic items of the packages the program's direct
     /// dependencies make nameable reach through every body that may run
     /// from source, in any package: D1121.5's linked set, a function of

@@ -20,6 +20,10 @@ pub enum Report<'a> {
     /// Trait impl members the program's adapters hold at the instances of
     /// its types its own entries hold (D1159).
     Joined(usize),
+    /// Recorded calls of trait impls' bodies the program's adapters hold
+    /// at the instances of their traits the start holds (D1157.2,
+    /// D1159.1).
+    Held(usize),
     /// Members of crates' generic trait impls the contract holds
     /// (D1158.2, D1159).
     GenericMembers(usize),
@@ -68,6 +72,12 @@ pub(crate) fn sited(paths: usize) {
 /// held instances.
 pub(crate) fn joined(members: usize) {
     report(Report::Joined(members));
+}
+
+/// Report `calls` recorded calls of trait impls' bodies the program's
+/// adapters hold at the instances of their traits the start holds.
+pub(crate) fn held(calls: usize) {
+    report(Report::Held(calls));
 }
 
 /// Report `members` members of generic trait impls the contract holds.

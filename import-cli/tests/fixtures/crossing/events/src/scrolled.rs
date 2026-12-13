@@ -3,7 +3,9 @@
 //! value of, whose `Widget` impl keeps its scroll in private types only
 //! generic code holds: `State` holds a `Segment` and an `Interact`, which
 //! holds a `Content`, a name a public enum's variant shares, as iced's
-//! `Source::Content` beside its private `Content`.
+//! `Source::Content` beside its private `Content`. Its `Widget` impl boxes
+//! a private `Icon` into the crate's native `overlay::Element`, as iced's
+//! `Scrollable::overlay` boxes its `AutoScrollIcon`.
 
 use crate::widgets::Widget;
 
@@ -68,6 +70,44 @@ pub(super) mod internals {
     }
 }
 
+/// A layer drawn above a widget, in the shape of iced's `overlay`.
+pub mod overlay {
+    /// What a layer is, as iced's `Overlay`.
+    pub trait Overlay<Message, Theme, Renderer> {
+        /// What it shows.
+        fn describe(&self) -> String;
+    }
+
+    /// A layer behind a box, as iced's `overlay::Element`, whose box
+    /// holds no borrow.
+    pub struct Element<Message, Theme, Renderer> {
+        overlay: Box<dyn Overlay<Message, Theme, Renderer>>,
+    }
+
+    impl<Message, Theme, Renderer> Element<Message, Theme, Renderer> {
+        /// The layer `overlay`, as iced's `overlay::Element::new`.
+        pub fn new(overlay: Box<dyn Overlay<Message, Theme, Renderer>>) -> Self {
+            Self { overlay }
+        }
+
+        /// What the layer shows.
+        pub fn describe(&self) -> String {
+            self.overlay.describe()
+        }
+    }
+}
+
+/// The scroller's icon, private, as iced's `AutoScrollIcon`.
+struct Icon {
+    offset: u16,
+}
+
+impl<Message, Theme, Renderer> overlay::Overlay<Message, Theme, Renderer> for Icon {
+    fn describe(&self) -> String {
+        format!("icon {}", self.offset)
+    }
+}
+
 /// The scroller's state.
 struct State {
     segment: Segment,
@@ -119,6 +159,10 @@ where
 {
     fn labels(&self, labels: &mut Vec<String>) {
         labels.push(State::new(self.offset).label());
+        let icon = overlay::Element::<Message, Theme, Renderer>::new(Box::new(Icon {
+            offset: self.offset,
+        }));
+        labels.push(icon.describe());
         self.content.labels(labels);
     }
 

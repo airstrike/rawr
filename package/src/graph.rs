@@ -135,6 +135,10 @@ pub struct Package {
     /// re-export, with the path it is bound at in the module that declares
     /// it (`crate_source::Prepared::routes`).
     crate_source_routes: BTreeMap<Box<str>, Box<str>>,
+    /// Each recorded call of a trait impl's body the program's adapters
+    /// hold at each instance of the trait the start holds
+    /// (`crate_source::Prepared::held_calls`, D1157.2, D1159.1).
+    crate_source_held_calls: Vec<(Box<str>, Box<str>, Box<str>, Box<[usize]>)>,
     /// Each crate type this compile runs from source in place of the
     /// native type the build holds, by that native type's identity, with
     /// the program's path to the from-source item
@@ -578,6 +582,16 @@ impl Package {
     /// generic bodies reach, which the crates' API is resolved for from
     /// the first start (D1120.5).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    /// Each recorded call of a trait impl's body the program's adapters
+    /// hold at each instance of the trait the start holds: the trait's and
+    /// the callee's type's paths, the callee's name and the trait's
+    /// argument each of its type arguments is (D1157.2, D1159.1).
+    pub(crate) fn crate_source_held_calls(
+        &self,
+    ) -> &[(Box<str>, Box<str>, Box<str>, Box<[usize]>)] {
+        &self.crate_source_held_calls
+    }
+
     pub(crate) fn crate_source_demand(&self) -> &[Box<str>] {
         &self.crate_source_demand
     }
@@ -2083,6 +2097,7 @@ impl<'a> Builder<'a> {
             crate_source_spellings: Vec::new(),
             crate_source_respellings: BTreeMap::new(),
             crate_source_routes: BTreeMap::new(),
+            crate_source_held_calls: Vec::new(),
             crate_source_sourced: BTreeMap::new(),
         });
 
@@ -2414,6 +2429,18 @@ impl<'a> Builder<'a> {
                 .entry(Box::from(spelled.as_str()))
                 .or_insert_with(|| Box::from(bound.as_str()));
         }
+        self.packages[package.0].crate_source_held_calls = prepared
+            .held_calls
+            .iter()
+            .map(|(trait_, owner, member, positions)| {
+                (
+                    Box::from(trait_.as_str()),
+                    Box::from(owner.as_str()),
+                    Box::from(member.as_str()),
+                    positions.clone().into_boxed_slice(),
+                )
+            })
+            .collect();
         self.packages[package.0].crate_source_routes = prepared
             .routes
             .iter()

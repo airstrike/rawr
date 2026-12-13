@@ -214,6 +214,12 @@ pub(crate) struct Prepared {
         )
     )]
     pub(crate) called: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    /// Each recorded call in a trait impl's body the program's adapters
+    /// hold at each instance of the trait the start holds
+    /// (`reach::fixed::HeldCall`, D1157.2, D1159.1): the trait's and the
+    /// callee's type's paths as the build binds them, the callee's name
+    /// and, for each of its type arguments, the trait's argument it is.
+    pub(crate) held_calls: std::collections::BTreeSet<(String, String, String, Vec<usize>)>,
 }
 
 /// What a check includes from source with one from-source item, once an

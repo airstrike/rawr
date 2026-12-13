@@ -182,8 +182,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// binds any member a trait provides that a record names, at the trait's
 /// declaration of it (`bound::PROVIDED`), and 78 a unit struct's literal.
 /// Format 79 binds a generic type a touch fixes at a type of std's crates,
-/// as iced_core's `InputMethod<String>` (`Fixed::Std`).
-const FORMAT: u32 = 79;
+/// as iced_core's `InputMethod<String>` (`Fixed::Std`), and 80 each
+/// recorded call a trait impl's body makes at its trait's arguments
+/// (`Prepared::held_calls`).
+const FORMAT: u32 = 80;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -270,11 +272,15 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
     // Each touch of a type's structure the crate's generic bodies make
     // (D1157.1), which the floor holds a structural row for.
     let mut touches = Vec::new();
+    // Each recorded call by its caller, which a trait impl's body makes
+    // at its trait's arguments (`reach::fixed::HeldCall`).
+    let mut by_caller = Vec::new();
     for &package in &within {
         let file = cells.named(&crates, package, &store, "calls");
         match std::fs::read_to_string(&file) {
             Ok(text) => {
                 super::reach::fixed::typed_calls(&text, package, &mut typed);
+                super::reach::fixed::called_by(&text, package, &mut by_caller);
                 super::reach::fixed::opaque_receivers(&text, &mut opaques);
                 touches.extend(
                     super::reach::fixed::touches(&text)
@@ -522,6 +528,25 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
     // module binds it, so a concrete type binds a row of each public field
     // and variant (`bound::functions`), and a generic one binds one of the
     // touched field or variant at each fixed instance a touch names.
+    // Each recorded call the program's adapters hold at each instance of
+    // its caller's trait the start holds (D1157.2, D1159.1), by the paths
+    // the build binds the trait and the callee's type at.
+    for held in Reach::held_calls(&crates, &within, &by_caller) {
+        let at = |canonical| {
+            bound_at(
+                &crates,
+                &roots,
+                &direct,
+                canonical,
+                super::index::package::Namespace::Type,
+            )
+        };
+        if let (Some(trait_), Some(owner)) = (at(&held.trait_), at(&held.owner)) {
+            prepared
+                .held_calls
+                .insert((trait_, owner, held.member, held.positions));
+        }
+    }
     for touched in Reach::touched(&crates, &within, &touches) {
         let Some(key) = module_key(touched.package, &touched.module) else {
             continue;
@@ -1635,6 +1660,23 @@ fn written(prepared: &Prepared) -> String {
         text.push_str(name);
         text.push('\n');
     }
+    for (trait_, owner, member, positions) in &prepared.held_calls {
+        text.push(HELD);
+        text.push_str(trait_);
+        text.push('\t');
+        text.push_str(owner);
+        text.push('\t');
+        text.push_str(member);
+        text.push('\t');
+        text.push_str(
+            &positions
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        text.push('\n');
+    }
     for (spelled, bound) in &prepared.routes {
         text.push(ROUTE);
         text.push_str(spelled);
@@ -1755,10 +1797,35 @@ const ROUTE: char = '%';
 /// (`Prepared::sourced`).
 const SOURCED: char = '*';
 
+/// What starts the line of a recorded call the program's adapters hold
+/// at each instance of its caller's trait the start holds: the trait's
+/// path, the callee's type's path, the callee's name and the trait's
+/// argument each of its type arguments is, apart by tabs
+/// (`Prepared::held_calls`).
+const HELD: char = '#';
+
 /// The prepared set a file holds ([`written`]).
 fn read(text: &str) -> Prepared {
     let mut prepared = Prepared::default();
     for line in text.lines() {
+        if let Some(rest) = line.strip_prefix(HELD) {
+            let mut fields = rest.split('\t');
+            if let (Some(trait_), Some(owner), Some(member), Some(positions)) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+                && let Some(positions) = positions
+                    .split(',')
+                    .map(|position| position.parse::<usize>().ok())
+                    .collect::<Option<Vec<_>>>()
+            {
+                prepared.held_calls.insert((
+                    trait_.to_owned(),
+                    owner.to_owned(),
+                    member.to_owned(),
+                    positions,
+                ));
+            }
+            continue;
+        }
         if let Some(rest) = line.strip_prefix(SOURCED) {
             let mut fields = rest.split('\t');
             if let (Some(spelled), Some(module), Some(name)) =

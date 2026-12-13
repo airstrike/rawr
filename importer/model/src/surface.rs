@@ -388,6 +388,27 @@ pub struct Compiler<'contract, B> {
     /// mirrors ([`Compiler::carry`]), which prove a bound at an instance
     /// of its types (D1159).
     carried: Vec<joined::Goal>,
+    /// The recorded calls of trait impls' bodies the program's adapters
+    /// hold at each instance of the trait the start holds
+    /// ([`Compiler::hold_calls`], D1157.2, D1159.1).
+    held: Vec<HeldCall>,
+}
+
+/// A recorded call in a trait impl's body of an inherent member of a
+/// crate's generic type, at arguments the impl's trait's arguments give
+/// (D1157.2): held at each instance of the trait the start holds at a
+/// stand-in (D1159.1), as iced_widget's `Widget for Scrollable` calls
+/// `overlay::Element::new` at `Widget`'s `Message, Theme, Renderer`.
+#[derive(Clone, Debug)]
+pub struct HeldCall {
+    /// The trait's identity.
+    pub trait_identity: [u8; 32],
+    /// The identity of the callee's impl's type.
+    pub owner: [u8; 32],
+    /// The callee's name.
+    pub member: Box<str>,
+    /// For each of the callee's type arguments, the trait's argument it is.
+    pub positions: Box<[usize]>,
 }
 
 /// A classified outcome of a contract and a selector it takes, as only
@@ -893,6 +914,7 @@ impl Contract<Classified> {
             anticipated: Vec::new(),
             stand_ins: std::cell::OnceCell::new(),
             carried: Vec::new(),
+            held: Vec::new(),
         })
     }
 }
@@ -1142,6 +1164,77 @@ impl<'contract, B> Compiler<'contract, B> {
         ));
     }
 
+    /// Each of [`Compiler::hold_calls`]'s calls, as the member it names and
+    /// its type arguments, at each instance of its trait that a stand-in
+    /// of the program's entries or of what they anticipate takes.
+    fn held_members(
+        &self,
+    ) -> Vec<(
+        crate::classify::Outcome<'contract>,
+        Box<[rawr_import_vocabulary::classify::representability::convert::Type]>,
+    )> {
+        use rawr_import_vocabulary::classify::representability::convert;
+        use rawr_import_vocabulary::classify::representability::Representability;
+        let mut instances = std::collections::BTreeSet::new();
+        for entry in self.entries.iter().chain(&self.anticipated) {
+            for ty in entry.identity.types() {
+                if let convert::Type::Object(object) = ty
+                    && object.pointer() == rawr_identity::object::Pointer::StandIn
+                {
+                    instances.insert((*object.principal().as_bytes(), object.arguments().to_vec()));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for held in &self.held {
+            let Some(owner) = self.contract.outcomes().find(|outcome| {
+                outcome
+                    .identity()
+                    .definition()
+                    .is_some_and(|definition| *definition.as_bytes() == held.owner)
+            }) else {
+                continue;
+            };
+            let members = owner
+                .implementations()
+                .flat_map(|implementation| implementation.associated())
+                .filter(|member| {
+                    member.trait_of().is_none()
+                        && member.name() == &*held.member
+                        && matches!(
+                            member.representability(),
+                            Representability::FunctionItem(_) | Representability::Invocation(_)
+                        )
+                })
+                .collect::<Vec<_>>();
+            let [member] = members[..] else {
+                continue;
+            };
+            for (trait_identity, arguments) in &instances {
+                if *trait_identity != held.trait_identity {
+                    continue;
+                }
+                let Some(types) = held
+                    .positions
+                    .iter()
+                    .map(|position| arguments.get(*position).cloned())
+                    .collect::<Option<Box<[_]>>>()
+                else {
+                    continue;
+                };
+                found.push((member, types));
+            }
+        }
+        found
+    }
+
+    /// Hold `held`, recorded calls of trait impls' bodies, at each instance
+    /// of the trait the start holds at a stand-in, once the program's own
+    /// entries are in (D1157.2, D1159.1).
+    pub fn hold_calls(&mut self, held: impl IntoIterator<Item = HeldCall>) {
+        self.held.extend(held);
+    }
+
     /// The identity of the item or instance required last, which a
     /// check asks the last runner about (D1120.2).
     #[must_use]
@@ -1170,6 +1263,22 @@ impl<'contract, B> Compiler<'contract, B> {
                 instance::Arguments::configured(types),
                 &origin,
             );
+        }
+        // Each recorded call of a trait impl's body at each instance of the
+        // trait the start holds at a stand-in, the program's adapters'
+        // (D1157.2, D1159.1).
+        if !self.held.is_empty() {
+            let before = self.anticipated.len();
+            for (outcome, types) in self.held_members() {
+                let selector = outcome.identity().selector().clone();
+                self.anticipate(
+                    outcome,
+                    &selector,
+                    instance::Arguments::configured(types),
+                    &origin,
+                );
+            }
+            crate::progress::hook::held(self.anticipated.len() - before);
         }
         // Each trait impl member whose header's types the program's own
         // entries hold at an instance of its types, the program's

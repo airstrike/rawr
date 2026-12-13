@@ -99,6 +99,48 @@ pub(crate) struct Touched {
     pub(crate) member: String,
 }
 
+/// A recorded call in a trait impl's body of an inherent member of a
+/// crate's generic type, each of whose arguments is one of the impl's
+/// parameters that its trait's arguments name: what the floor holds at
+/// the class (D1157.2), which the program's adapters hold at each instance
+/// of the trait the start holds (D1159.1). iced_widget's `Widget for
+/// Scrollable` calls `overlay::Element::new` at its `Message, Theme,
+/// Renderer`, the trait's three arguments, so a start holding `Widget`'s
+/// stand-in at `(Message, Theme, Renderer)` holds `Element::new` there.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct HeldCall {
+    /// The trait the caller's impl implements.
+    pub(crate) trait_: Canonical,
+    /// The callee's impl's type.
+    pub(crate) owner: Canonical,
+    /// The callee's name.
+    pub(crate) member: String,
+    /// For each of the callee's type arguments, the index of the trait's
+    /// argument it is.
+    pub(crate) positions: Vec<usize>,
+}
+
+/// One recorded call by its caller, as a crate's cell of calls holds it:
+/// the caller's crate by its package's index, the caller's and the
+/// callee's paths, and the callee's generic arguments as the caller's
+/// crate writes them.
+pub(crate) type CalledBy = (usize, String, String, Vec<String>);
+
+/// Into `called`, each row of a crate's cell of calls, `text`, whose
+/// crate is the package at `package`, by its caller ([`CalledBy`]).
+pub(crate) fn called_by(text: &str, package: usize, called: &mut Vec<CalledBy>) {
+    for line in calls(text) {
+        let mut fields = line.split('\t');
+        let (Some(caller), Some(callee), Some(arguments)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let path = |at: &str| at.split_once('@').map_or(at, |(path, _)| path).to_owned();
+        called.push((package, path(caller), path(callee), top_level(arguments)));
+    }
+}
+
 /// The calls rustc's type check recorded in the generic bodies of the
 /// linked crates (D1131.1), by their callee's path: each call's crate,
 /// by its package's index, and the generic arguments it gives the callee,
@@ -687,6 +729,145 @@ impl Walk<'_> {
             }
         }
         found
+    }
+
+    /// Each of `called`, a recorded call of a package of `within`, that is
+    /// a [`HeldCall`]: its caller is a member of a trait impl and its
+    /// callee an inherent member of a generic type, at arguments that are
+    /// each a parameter of the caller's impl its trait's arguments name.
+    pub(super) fn held_calls(
+        &self,
+        within: &BTreeSet<usize>,
+        called: &[CalledBy],
+    ) -> BTreeSet<HeldCall> {
+        let mut found = BTreeSet::new();
+        for (_, caller, callee, arguments) in called {
+            let arguments = arguments
+                .iter()
+                .filter(|argument| !argument.starts_with('\''))
+                .collect::<Vec<_>>();
+            if arguments.is_empty() || !arguments.iter().all(|argument| parameter(argument)) {
+                continue;
+            }
+            let Some((callee_impl, member)) = self.inherent_member_in(within, callee) else {
+                continue;
+            };
+            let Some(trait_arguments) = self.caller_trait(within, caller) else {
+                continue;
+            };
+            let (trait_item, named) = trait_arguments;
+            let Some(positions) = arguments
+                .iter()
+                .map(|argument| named.iter().position(|name| name == argument.as_str()))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let package = self.crates.package(callee_impl.module.package);
+            let block = &package.modules[callee_impl.module.module].impls[callee_impl.impl_];
+            let Some(Resolved::Item(owner)) = block.self_path.as_ref().and_then(|path| {
+                self.crates.resolve(
+                    callee_impl.module,
+                    path,
+                    crate::crate_source::index::package::Namespace::Type,
+                )
+            }) else {
+                continue;
+            };
+            found.insert(HeldCall {
+                trait_: self.crates.canonical(trait_item),
+                owner: self.crates.canonical(owner),
+                member: member.to_owned(),
+                positions,
+            });
+        }
+        found
+    }
+
+    /// The trait the trait impl whose member `caller`, as rustc writes it,
+    /// is implements, and each of its arguments as the impl's header
+    /// writes it, by name where it is one of the impl's parameters: of
+    /// `iced_widget::scrollable::{impl#6}::overlay`, `Widget` and
+    /// `[Message, Theme, Renderer]`. rustc's `impl#N` counts impls macros
+    /// and derives write too, so the impl is the trait impl of the module
+    /// that declares the member, `N` telling two apart.
+    fn caller_trait(
+        &self,
+        within: &BTreeSet<usize>,
+        caller: &str,
+    ) -> Option<(ItemId, Vec<String>)> {
+        let (path, rest) = caller.split_once("::{impl#")?;
+        let (at, member) = rest.split_once("}::")?;
+        if member.contains("::") {
+            return None;
+        }
+        let at = at.parse::<usize>().ok()?;
+        let mut segments = path.split("::");
+        let krate = segments.next()?;
+        let module_path = segments.collect::<Vec<_>>();
+        let package = within.iter().copied().find(|index| {
+            self.crates
+                .graph()
+                .library(*index)
+                .is_some_and(|(library, _)| library == krate)
+        })?;
+        let indexed = self.crates.package(package);
+        let index = indexed.modules.iter().position(|declared| {
+            declared
+                .path
+                .iter()
+                .map(String::as_str)
+                .eq(module_path.iter().copied())
+        })?;
+        let module = &indexed.modules[index];
+        let declaring = module
+            .impls
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| {
+                block.trait_path.is_some()
+                    && block
+                        .members
+                        .iter()
+                        .any(|declared| declared.kind == Kind::Fn && declared.name == member)
+            })
+            .map(|(impl_, _)| impl_)
+            .collect::<Vec<_>>();
+        let impl_ = match declaring[..] {
+            [only] => only,
+            _ => *declaring.iter().find(|impl_| **impl_ == at)?,
+        };
+        let block = &module.impls[impl_];
+        let text = self.crates.text(package, &module.file)?;
+        let header = text.get(block.header.clone())?;
+        let tokens = polyglot::placed(header);
+        let Written::Path(trait_path, trait_arguments) = impl_trait(header, &tokens)? else {
+            return None;
+        };
+        let Some(Resolved::Item(trait_item)) = self.crates.resolve(
+            ModuleId {
+                package,
+                module: index,
+            },
+            &trait_path,
+            crate::crate_source::index::package::Namespace::Type,
+        ) else {
+            return None;
+        };
+        let named = trait_arguments
+            .iter()
+            .map(|argument| match argument {
+                Written::Path(segments, arguments)
+                    if arguments.is_empty()
+                        && segments.len() == 1
+                        && block.parameters.contains(&segments[0]) =>
+                {
+                    segments[0].clone()
+                }
+                _ => String::new(),
+            })
+            .collect();
+        Some((trait_item, named))
     }
 
     /// The inherent impl and member a recorded callee's path names, as

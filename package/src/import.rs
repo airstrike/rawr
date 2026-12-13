@@ -358,6 +358,7 @@ impl super::Compiler<'_> {
         // failure at any other of its items is that item's (D1152.4).
         #[cfg(not(target_arch = "wasm32"))]
         let crate_reached = graph.entry_package().crate_source_reached().clone();
+        let crate_held_calls = graph.entry_package().crate_source_held_calls().to_vec();
         #[cfg(not(target_arch = "wasm32"))]
         let runner = kept.as_deref().and_then(Kept::runner).cloned();
         // A failure in a unit that binds prepared items goes on to the
@@ -1235,6 +1236,28 @@ impl super::Compiler<'_> {
             };
             compiler.carry(script.owner().clone(), identity, script.arguments().into());
         }
+        // Each recorded call of a trait impl's body the program's adapters
+        // hold at each instance of the trait the start holds at a stand-in
+        // (D1157.2, D1159.1), by the trait's and the callee's type's
+        // identities the registry holds them at.
+        let held = crate_held_calls
+            .iter()
+            .filter_map(|(trait_path, owner_path, member, positions)| {
+                let trait_identity = rawr_resolve::crate_trait_identity(&registry, trait_path)?;
+                let owner = *registry
+                    .type_(owner_path)?
+                    .identity()
+                    .imported()?
+                    .as_bytes();
+                Some(rawr_import_model::surface::HeldCall {
+                    trait_identity,
+                    owner,
+                    member: member.clone(),
+                    positions: positions.clone(),
+                })
+            })
+            .collect::<Vec<_>>();
+        compiler.hold_calls(held);
         snapshot
             .revalidate()
             .map_err(Error::from)
