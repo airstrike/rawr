@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 370;
+const CLASSIFIER_VERSION: u32 = 371;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -12429,7 +12429,11 @@ impl<'graph> Context<'graph> {
             .map(|parameter| {
                 let bounds = self.derivable_bounds(generics, parameter.index());
                 let static_str = self.static_str_parameter(generics, parameter.index());
-                parameter.with_bounds(bounds).with_static_str(static_str)
+                let outlived = self.outlived_parameter(generics, parameter.index());
+                parameter
+                    .with_bounds(bounds)
+                    .with_static_str(static_str)
+                    .with_outlived(outlived)
             })
             .collect();
         if !futures.is_empty() {
@@ -15057,6 +15061,51 @@ impl<'graph> Context<'graph> {
     /// `.id(impl Into<Id>)` is (#726). A trait has at most one
     /// impl for a string reference, since two would overlap, so that impl
     /// is the one a `&str` argument selects.
+    /// The lifetime the type parameter at `index` outlives, where that
+    /// bound is its only one but `Sized`, as `Message: 'a` of events'
+    /// `plaque<'a, Message: 'a>`. Where it has a trait bound too, rustc
+    /// blames whichever the item writes first, and the generics keep no
+    /// order, so the trait bound is taken.
+    fn outlived_parameter(
+        &self,
+        generics: &model::Generics,
+        index: u32,
+    ) -> Option<representability::signature::Outlived> {
+        let declared = generics
+            .parameters()
+            .filter(|parameter| parameter.index() == index)
+            .flat_map(|parameter| match parameter.kind() {
+                model::ParameterKind::Type { bounds, .. } => bounds.iter().collect::<Vec<_>>(),
+                _ => Vec::new(),
+            });
+        let mut outlived = None;
+        let mut traits = declared.collect::<Vec<_>>();
+        for predicate in generics.predicates() {
+            match predicate {
+                model::Predicate::Bound {
+                    ty: model::Type::Parameter { index: bounded, .. },
+                    bound,
+                } if *bounded == index => traits.push(bound),
+                model::Predicate::TypeOutlives {
+                    ty: model::Type::Parameter { index: bounded, .. },
+                    lifetime,
+                } if *bounded == index => {
+                    let lifetime = match lifetime {
+                        model::Lifetime::Static => representability::signature::Outlived::Static,
+                        _ => representability::signature::Outlived::Parameter,
+                    };
+                    outlived.get_or_insert(lifetime);
+                }
+                _ => {}
+            }
+        }
+        let bounded = traits.into_iter().any(|bound| {
+            matches!(bound, model::Bound::Trait { trait_id, .. }
+                if !self.is_core_trait(trait_id, "Sized"))
+        });
+        outlived.filter(|_| !bounded)
+    }
+
     fn static_str_parameter(&self, generics: &model::Generics, index: u32) -> bool {
         let declared = generics
             .parameters()

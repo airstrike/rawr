@@ -6593,6 +6593,15 @@ fn declare_parameters(
         if let Some(shown) = parameter.renamed() {
             builder.shown(parameter.name().into(), shown.into())?;
         }
+        if let Some(outlived) = parameter.outlived() {
+            let outlived = match outlived {
+                representability::signature::Outlived::Static => host::signature::Outlived::Static,
+                representability::signature::Outlived::Parameter => {
+                    host::signature::Outlived::Parameter
+                }
+            };
+            builder.outlived(parameter.name().into(), outlived)?;
+        }
     }
     Ok(())
 }

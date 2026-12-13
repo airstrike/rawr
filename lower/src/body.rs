@@ -1131,6 +1131,23 @@ impl<'a> Parser<'a> {
     /// unknown, as `let v = Vec::new();` with no use that fixes its
     /// element: rustc needs every local's type known.
     pub(super) fn finish_local_types(&self) -> Result<(), Error> {
+        // A crate call's type argument nothing infers whose one bound but
+        // `Sized` is an outlives bound: rustc's next solver blames that
+        // bound before any `let`, as E0284 at the call.
+        if let Some(argument) = self
+            .outlived_arguments
+            .iter()
+            .find(|argument| matches!(self.inference.resolve(&argument.ty), Ty::Infer(_)))
+        {
+            let unsatisfied = format!("cannot satisfy `_: {}`", argument.outlived.written());
+            return Err(Error::StdPath {
+                code: "E0284",
+                message: format!("type annotations needed: {unsatisfied}").into(),
+                label: Some(unsatisfied.into()),
+                note: Some(format!("required by a bound in `{}`", argument.item).into()),
+                reference: argument.call,
+            });
+        }
         for local in &self.local_types {
             let ty = self.inference.resolve(&local.ty);
             let unknown = std::cell::RefCell::new(None);

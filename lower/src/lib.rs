@@ -1120,6 +1120,9 @@ struct Parser<'a> {
     /// Each operator whose left operand's type was unknown where it was
     /// read, in the body's order.
     operand_uses: Vec<scope::OperandUse>,
+    /// Each crate call's type argument whose one bound but `Sized` is an
+    /// outlives bound: one inference leaves open is rustc's E0284.
+    outlived_arguments: Vec<scope::OutlivedArgument>,
     /// Whether the value being coerced is a crate call's argument, where
     /// a slice of a crate's widgets stands for an `impl IntoIterator`
     /// parameter that an array or an iterator of them fills
@@ -1528,6 +1531,7 @@ impl<'a> Parser<'a> {
             pending_defaults: Vec::new(),
             host_bounds: Vec::new(),
             operand_uses: Vec::new(),
+            outlived_arguments: Vec::new(),
             crate_argument: false,
             no_struct: false,
             split_angle: None,

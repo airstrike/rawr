@@ -117,6 +117,24 @@ impl<'a> Parser<'a> {
             }
         }
         #[cfg(feature = "rust-import")]
+        for (name, ty, _) in requirements {
+            if let Some(outlived) = item.signature().outlived(name) {
+                let path = item.path();
+                let item = match item.kind() {
+                    rawr_runtime::host::item::Kind::Function => {
+                        path.rsplit("::").next().unwrap_or(&path).into()
+                    }
+                    _ => path.into(),
+                };
+                self.outlived_arguments.push(scope::OutlivedArgument {
+                    ty: ty.clone(),
+                    outlived,
+                    call,
+                    item,
+                });
+            }
+        }
+        #[cfg(feature = "rust-import")]
         for relation in item.signature().relations() {
             let Some((_, ty, _)) = requirements
                 .iter()

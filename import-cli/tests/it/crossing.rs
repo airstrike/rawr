@@ -581,10 +581,10 @@ fn a_crate_generic_only_an_opaque_output_names_takes_the_expected_type() {
 }
 
 /// The crate's `plaque` where nothing is expected of its output is rustc's
-/// E0282 at the call (#1769).
+/// E0284 at the call (#1769): its next solver blames `Message: 'a`.
 #[test]
 fn a_crate_generic_only_an_opaque_output_names_needs_an_expected_type() {
-    let stderr = rejected_as_cargo("expected_none.rs", "E0282");
+    let stderr = rejected_as_cargo("expected_none.rs", "E0284");
     assert!(stderr.contains("type annotations needed"), "{stderr}");
 }
 

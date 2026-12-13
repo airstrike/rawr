@@ -201,6 +201,19 @@ pub(super) struct OperandUse {
     pub(super) other: Ty,
 }
 
+/// A crate call's type argument whose one bound but `Sized` makes it
+/// outlive a lifetime (`Lowering::outlived_arguments`).
+pub(super) struct OutlivedArgument {
+    /// The type argument.
+    pub(super) ty: Ty,
+    /// The lifetime it outlives.
+    pub(super) outlived: rawr_runtime::host::signature::Outlived,
+    /// The call.
+    pub(super) call: Span,
+    /// The item, as rustc names it.
+    pub(super) item: ImmutableString,
+}
+
 /// A crate call's type argument a bound of the item holds of
 /// (`Lowering::host_bounds`).
 pub(super) struct HostBound {

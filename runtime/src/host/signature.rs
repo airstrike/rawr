@@ -31,6 +31,36 @@ pub struct Definition {
     /// Into<Size>` or `<S as Future>::Output`, by its name: what a message
     /// shows.
     shown: Box<[(ImmutableString, ImmutableString)]>,
+    /// The lifetime each type parameter whose one bound but `Sized` is an
+    /// outlives bound outlives, by its name (`Outlived`).
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    outlived: Box<[(ImmutableString, Outlived)]>,
+}
+
+/// The lifetime a type parameter's one bound but `Sized` makes it
+/// outlive, as `Message: 'a` of `plaque<'a, Message: 'a>`: rustc's next
+/// solver blames that bound first when nothing infers the parameter, as
+/// E0284 "cannot satisfy `_: '_`".
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
+pub enum Outlived {
+    /// `T: 'static`.
+    Static,
+    /// A lifetime parameter of the item's, as `T: 'a`.
+    Parameter,
+}
+
+impl Outlived {
+    /// The lifetime as rustc writes it in the bound it can't satisfy:
+    /// `'static`, or `'_` for a lifetime parameter, which inference
+    /// stands in for.
+    #[must_use]
+    pub const fn written(self) -> &'static str {
+        match self {
+            Self::Static => "'static",
+            Self::Parameter => "'_",
+        }
+    }
 }
 
 /// A bound `R: Trait<A..>` on an imported generic item's type parameter
@@ -307,6 +337,7 @@ pub struct Builder {
     instance: Option<host::type_ref::Type>,
     lengths: Vec<ImmutableString>,
     shown: Vec<(ImmutableString, ImmutableString)>,
+    outlived: Vec<(ImmutableString, Outlived)>,
 }
 
 impl Builder {
@@ -324,6 +355,7 @@ impl Builder {
             instance: None,
             lengths: Vec::new(),
             shown: Vec::new(),
+            outlived: Vec::new(),
         }
     }
 
@@ -424,6 +456,21 @@ impl Builder {
         Ok(self)
     }
 
+    /// Mark the declared parameter `name` as one whose one bound but
+    /// `Sized` makes it outlive `outlived`.
+    #[cfg(feature = "rust-import")]
+    pub fn outlived(
+        &mut self,
+        name: ImmutableString,
+        outlived: Outlived,
+    ) -> Result<&mut Self, host::Error> {
+        self.outlived
+            .try_reserve(1)
+            .map_err(|_| host::Error::Allocation)?;
+        self.outlived.push((name, outlived));
+        Ok(self)
+    }
+
     /// Set the callable output type.
     pub fn output(&mut self, ty: host::type_ref::Type) -> &mut Self {
         self.output = Some(ty);
@@ -460,6 +507,7 @@ impl Builder {
             instance: self.instance.map(Box::new),
             lengths: self.lengths.into_boxed_slice(),
             shown: self.shown.into_boxed_slice(),
+            outlived: self.outlived.into_boxed_slice(),
         }
     }
 }
@@ -546,6 +594,7 @@ impl Definition {
                 .transpose()?,
             lengths: self.lengths.clone(),
             shown: self.shown.clone(),
+            outlived: self.outlived.clone(),
         })
     }
 
@@ -571,6 +620,16 @@ impl Definition {
             .iter()
             .find(|(declared, _)| declared.as_str() == name)
             .map_or(name, |(_, shown)| shown.as_str())
+    }
+
+    /// The lifetime the type parameter `name` outlives, where that is its
+    /// one bound but `Sized`.
+    #[must_use]
+    pub fn outlived(&self, name: &str) -> Option<Outlived> {
+        self.outlived
+            .iter()
+            .find(|(declared, _)| declared.as_str() == name)
+            .map(|(_, outlived)| *outlived)
     }
 
     /// What the item's bounds tie between its type parameters.
@@ -756,6 +815,7 @@ impl Definition {
             instance,
             lengths: self.lengths.clone(),
             shown: self.shown.clone(),
+            outlived: self.outlived.clone(),
         })
     }
 

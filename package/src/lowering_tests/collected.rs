@@ -88,6 +88,20 @@ fn call_facade() -> facade::Definition {
                 .implementing(Some([0x64; 32])),
         )
         .unwrap();
+    // `outlived<'a, T: 'a>() -> T`, whose one bound is an outlives bound.
+    let mut outlived = signature::Builder::new();
+    outlived.type_parameter("T", &[]).unwrap();
+    outlived
+        .outlived("T".into(), signature::Outlived::Parameter)
+        .unwrap();
+    outlived.output(type_ref::Type::parameter("T").unwrap());
+    builder
+        .item(
+            item::Definition::function("outlived", outlived.finish())
+                .unwrap()
+                .imported(selector(9)),
+        )
+        .unwrap();
     let mut idle = signature::Builder::new();
     idle.output(type_ref::Type::builtin(type_ref::Builtin::I64));
     builder
@@ -1101,6 +1115,33 @@ fn an_unfixed_crate_type_argument_is_ambiguous_by_its_bound() {
         assert_eq!(report.message(), "type annotations needed", "{source}");
         assert_eq!(report.notes().collect::<Vec<_>>(), notes, "{source}");
     }
+}
+
+/// A crate call's type argument nothing fixes whose one bound is an
+/// outlives bound, as `Message: 'a` of `plaque<'a, Message: 'a>`, is
+/// rustc's E0284 at the call: its next solver blames that bound before the
+/// `let` (#1769). One with no bound stays E0282
+/// (`an_unfixed_crate_type_argument_is_ambiguous_by_its_bound`).
+#[test]
+fn an_unfixed_crate_type_argument_that_only_outlives_is_e0284() {
+    let mut engine = Engine::new();
+    engine.register_host_facade(call_facade()).unwrap();
+    let source = "pub fn run() { let made = native::outlived(); }";
+    let error = Compiler::new(&engine)
+        .compile_executable(source)
+        .map(|_| ())
+        .expect_err(source);
+    let file = rawr_runtime::diagnostic::Source::new("main.rs", source).unwrap();
+    let report = error.report(file).unwrap();
+    assert_eq!(report.code().as_str(), "E0284");
+    assert_eq!(
+        report.message(),
+        "type annotations needed: cannot satisfy `_: '_`"
+    );
+    assert_eq!(
+        report.notes().collect::<Vec<_>>(),
+        ["required by a bound in `outlived`"]
+    );
 }
 
 /// An associated const a body names through its crate root's re-export

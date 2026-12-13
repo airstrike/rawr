@@ -27,6 +27,11 @@ pub struct Parameter {
     /// lives for the program, as a literal does.
     #[serde(default, skip_serializing_if = "crate::written::unset")]
     static_str: bool,
+    /// The lifetime its one bound but `Sized` makes it outlive, as
+    /// `Message: 'a` of events' `plaque<'a, Message: 'a>`: rustc's next
+    /// solver blames that bound first when nothing infers it (E0284).
+    #[serde(default, skip_serializing_if = "crate::written::none")]
+    outlived: Option<Outlived>,
     /// How rustc spells a parameter Rawr names for it, as `impl Into<Size>`
     /// or `<S as Future>::Output`: what a message shows, where `name` is
     /// what a signature declares.
@@ -125,6 +130,16 @@ pub const DERIVABLE: [&str; 7] = [
     "Eq",
     "Hash",
 ];
+
+/// The lifetime a type parameter's bound makes it outlive
+/// ([`Parameter::outlived`]).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub enum Outlived {
+    /// `T: 'static`.
+    Static,
+    /// A lifetime parameter of the item's, as `T: 'a`.
+    Parameter,
+}
 
 /// One admitted generic substitution kind.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -924,6 +939,7 @@ impl Parameter {
             bounds: Box::new([]),
             argument_impl: false,
             static_str: false,
+            outlived: None,
             shown: None,
         }
     }
@@ -963,6 +979,19 @@ impl Parameter {
     #[must_use]
     pub const fn static_str(&self) -> bool {
         self.static_str
+    }
+
+    /// This parameter, whose one bound but `Sized` makes it outlive
+    /// `outlived`.
+    pub const fn with_outlived(mut self, outlived: Option<Outlived>) -> Self {
+        self.outlived = outlived;
+        self
+    }
+
+    /// The lifetime its one bound but `Sized` makes it outlive.
+    #[must_use]
+    pub const fn outlived(&self) -> Option<Outlived> {
+        self.outlived
     }
 
     /// This parameter as an argument's `impl Trait`, renamed so a
