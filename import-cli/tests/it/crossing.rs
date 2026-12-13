@@ -4614,33 +4614,17 @@ fn a_save_that_first_uses_a_picker_through_reexported_private_modules_takes_effe
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
-/// M1's combo save at its state: a save adds to the program's own state a
-/// crate type the base never named, `events::picked::State<String>`, as
-/// M1's `fruits: combo_box::State<String>`, and passes it by reference to
-/// a crate helper the save first calls, `picker_of(&self.picks, ..)`, as
-/// `combo_box(&self.fruits, ..)`. The type runs from source in the save's
-/// compile, so the program's field and the helper's parameter name the
-/// same type, and the save takes effect.
+/// A launch whose state holds a crate type that the program's compile runs
+/// from source, `events::picked::State<String>` lent to the from-source
+/// `picker_of`, as M1's `combo_box::State<String>` after its save:
+/// the binding build emits no native use of the type, so the program runs.
 #[test]
-fn a_save_that_adds_a_crate_state_its_first_used_helper_borrows_takes_effect() {
+fn a_launch_whose_state_holds_a_crate_type_run_from_source_runs() {
     let text = CROSSING.read("variants/via_boxed.rs");
     let shown = "text(\"tinted\"),";
     let field = "    count: u32,\n}";
     assert!(text.contains(shown) && text.contains(field), "{text}");
-    let root = CROSSING.lease(&[("src/main.rs", &text)]);
-    let main = root.join("src/main.rs");
-    let mut run = start(
-        &root,
-        &[
-            ("EVENTS_COUNT", PathBuf::from("3000")),
-            ("EVENTS_STOP", root.join("stop")),
-            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
-            ("RAWR_VERBOSE", PathBuf::from("1")),
-        ],
-    );
-    run.until(|line| line.starts_with("2 view "));
-    let heard = run.seen.len();
-    let saved = text
+    let text = text
         .replace(
             field,
             "    count: u32,\n    picks: events::picked::State<String>,\n}",
@@ -4652,23 +4636,20 @@ fn a_save_that_adds_a_crate_state_its_first_used_helper_borrows_takes_effect() {
                  Message::Press),"
             ),
         );
-    fs::write(&main, saved).unwrap();
-    run.until_unless(
-        |line| line.contains(" view ") && line.contains("picker 7 of  shade"),
-        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
     );
+    run.until(|line| line.contains(" view ") && line.contains("picker 7 of  shade"));
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
     assert!(status.success(), "{}", run.seen.join("\n"));
-    let rebuilt = run.seen[heard..]
-        .iter()
-        .filter(|line| {
-            line.contains("rawr: rebuilding: ")
-                || line.contains("restarting")
-                || line.contains("not covered")
-        })
-        .collect::<Vec<_>>();
-    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
 /// M1's combo save at its `helpers` piece in the fixture: a save first

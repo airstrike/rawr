@@ -151,6 +151,26 @@ impl<'a> Parser<'a> {
         expected: &Ty,
         value: &mut ParsedExpr,
     ) -> Result<Option<String>, Error> {
+        let coerced = self.coerce_value(expected, value);
+        // A native crate call's value where a crate type this compile runs
+        // from source is expected, as a from-source `picker_of` returns
+        // `picker(..)`: the call runs from source too, as the reveal
+        // decides once it hears of it (D1143.1, D1186.2).
+        #[cfg(feature = "rust-import")]
+        if coerced.is_err()
+            && self.holds_sourced_crate_type(expected)
+            && let Some(call) = self.host_calls.get(&value.span).cloned()
+        {
+            self.crate_sources.push(call);
+        }
+        coerced
+    }
+
+    fn coerce_value(
+        &mut self,
+        expected: &Ty,
+        value: &mut ParsedExpr,
+    ) -> Result<Option<String>, Error> {
         self.reject_invocation(&value.ty, value.span, "used except to call its methods")?;
         let mut source = self.inference.resolve(&value.ty);
         let target = self.inference.resolve(expected);

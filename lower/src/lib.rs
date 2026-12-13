@@ -970,6 +970,12 @@ struct Parser<'a> {
     /// the function's path (`Import::CrateSource`).
     #[cfg(feature = "rust-import")]
     crate_sources: Vec<(rawr_runtime::Position, ImmutableString)>,
+    /// Each native call of a crate function the body lowered, by its
+    /// span, with where it starts and the function's path: a value of one
+    /// that a crate type this compile runs from source is expected of runs
+    /// from source too (`Parser::coerce_expr`, D1143.1).
+    #[cfg(feature = "rust-import")]
+    host_calls: BTreeMap<Span, (rawr_runtime::Position, ImmutableString)>,
     /// In an instance, each parameter its template bounds by `Into<U>`
     /// into a native type, by its declaration, with its `U`
     /// (`Instances::conversions`).
@@ -1488,6 +1494,8 @@ impl<'a> Parser<'a> {
             sourced: BTreeMap::new(),
             #[cfg(feature = "rust-import")]
             crate_sources: Vec::new(),
+            #[cfg(feature = "rust-import")]
+            host_calls: BTreeMap::new(),
             instance_conversions: BTreeMap::new(),
             collecting_instances: false,
             pending_template_calls: Vec::new(),

@@ -490,6 +490,9 @@ impl<'a> Parser<'a> {
         self.host_turbofish = None;
         self.host_owner = None;
         let (item, signature) = selected?;
+        #[cfg(feature = "rust-import")]
+        self.host_calls
+            .insert(call, (call.start(), item.path().into()));
         if signature.inputs.len() != arguments.len() {
             return Err(Error::argument_count(
                 Callee::Function,
@@ -528,7 +531,17 @@ impl<'a> Parser<'a> {
             self.collect_iterable(expected, argument);
             if !profile_mapper {
                 self.fill_fn_bound(expected, argument);
-                self.coerce_crate_argument(expected, argument)?;
+                let coerced = self.coerce_crate_argument(expected, argument);
+                // An argument of a crate type this compile runs from
+                // source, as M1's `combo_box(&self.fruits, ..)` lends its
+                // `combo_box::State<String>`, never crosses to the native
+                // function: the call runs from source too, as the reveal
+                // decides once it hears of it (D1143.1, D1186.2).
+                #[cfg(feature = "rust-import")]
+                if coerced.is_err() && self.holds_sourced_crate_type(&argument.ty) {
+                    self.crate_sources.push((call.start(), item.path().into()));
+                }
+                coerced?;
             }
             self.lend_guarded_place(expected, argument);
             if item.imported_identity().is_some() && !argument.ty.is_imported_static_operand() {
@@ -794,6 +807,32 @@ impl<'a> Parser<'a> {
     ) -> Option<super::models::ScriptFunction> {
         let declaration = self.sourced_declaration(at)?;
         self.models.function_by_key(declaration).cloned()
+    }
+
+    /// Whether `ty` holds a crate type the compile runs from source: a
+    /// type a program module of a crate module declares (`naming::name`),
+    /// at an instance whose types are all known, never at a generic
+    /// body's own type parameters, which only an instance's lowering fixes.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn holds_sourced_crate_type(&self, ty: &Ty) -> bool {
+        let ty = self.inference.resolve(ty);
+        if super::ty::contains_unsettled(&ty)
+            || super::ty::contains(&ty, &|inner| matches!(inner, Ty::Param(..)))
+        {
+            return false;
+        }
+        super::ty::contains(&ty, &|inner| {
+            let Ty::Script(id, _) = inner else {
+                return false;
+            };
+            self.models
+                .definition(*id)
+                .definition()
+                .key()
+                .modules()
+                .first()
+                .is_some_and(|module| rawr_runtime::naming::is_name(module))
+        })
     }
 
     /// The program's declaration of a crate type's inherent method the

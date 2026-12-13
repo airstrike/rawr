@@ -4846,8 +4846,27 @@ impl<'a> Resolver<'a> {
                 name: module.clone(),
             };
             self.tables.declaration(&address)?;
-            // A module prepared alone keeps every item native (D1120.5).
-            if self.tables.crate_source_prepared(context.package, &module) {
+            // A module prepared alone keeps every item native (D1120.5),
+            // but a type a piece of it declares, which the compile runs
+            // from source, is that type for the program's own paths too,
+            // as a state's `fruits: combo_box::State<String>` is the
+            // `State` `combo_box(&self.fruits, ..)` lends (D1143.1,
+            // D1187.4).
+            if self.tables.crate_source_prepared(context.package, &module)
+                && !path.get(split).is_some_and(|next| {
+                    let item = Address {
+                        package: package.clone(),
+                        modules: Box::new([module.clone()]),
+                        name: next.clone(),
+                    };
+                    self.tables.declaration(&item).is_some_and(|declaration| {
+                        matches!(
+                            declaration.target,
+                            Target::Type(resolved::Target::Script { .. })
+                        )
+                    })
+                })
+            {
                 return None;
             }
             // A child module only the program module's glob of its crate
