@@ -148,24 +148,12 @@ pub(crate) fn prune(shared: &Path, messages: &[u8], key: &Key<'_>) {
         // Each live unit of a crate may have an incremental directory, which
         // no message names: a crate keeps that many, its newest.
         let mut crates = BTreeMap::<String, usize>::new();
-        for directory in ["deps", ".fingerprint", "build"] {
-            for entry in fs::read_dir(profile.join(directory))
-                .into_iter()
-                .flatten()
-                .flatten()
-            {
-                let file = entry.file_name();
-                let Some((krate, hash)) = file.to_str().and_then(super::unit_key) else {
-                    continue;
-                };
-                if !live.contains(hash) {
-                    if directory == ".fingerprint" {
-                        removed.push(krate.clone());
-                    }
-                    remove(&entry.path());
-                } else if directory == ".fingerprint" {
-                    *crates.entry(krate).or_default() += 1;
-                }
+        for unit in super::Unit::all(profile) {
+            if live.contains(&unit.hash) {
+                *crates.entry(unit.krate).or_default() += 1;
+            } else {
+                remove(&unit.directory);
+                removed.push(unit.krate);
             }
         }
         let mut directories = BTreeMap::<String, Vec<(std::time::SystemTime, PathBuf)>>::new();
@@ -254,12 +242,15 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    /// A checked unit of `name`, its rmeta and fingerprint.
+    /// A checked unit of `name`, its rmeta and fingerprint, in its own
+    /// `build/<package>/<hash>/` as the pinned Cargo's build-dir layout has it.
     fn unit(profile: &Path, name: &str, digit: char) -> [PathBuf; 2] {
         let hash: String = std::iter::repeat_n(digit, 16).collect();
-        let rmeta = profile.join(format!("deps/lib{name}-{hash}.rmeta"));
+        let directory = profile.join(format!("build/{name}/{hash}"));
+        fs::create_dir_all(directory.join("out")).unwrap();
+        let rmeta = directory.join(format!("out/lib{name}.rmeta"));
         fs::write(&rmeta, b"").unwrap();
-        let fingerprint = profile.join(format!(".fingerprint/{name}-{hash}"));
+        let fingerprint = directory.join("fingerprint");
         fs::create_dir_all(&fingerprint).unwrap();
         [rmeta, fingerprint]
     }
@@ -285,9 +276,10 @@ mod tests {
         let root = crate::store::TestProject::new("rawr-deps-nightly");
         let shared = root.path().join("nightly");
         let profile = shared.join("aarch64-apple-darwin/debug");
-        for directory in ["deps", ".fingerprint", "build", "incremental"] {
+        for directory in ["build", "incremental"] {
             fs::create_dir_all(profile.join(directory)).unwrap();
         }
+        fs::write(profile.join(".cargo-build-lock"), b"").unwrap();
         let (first, second) = (root.path().join("a"), root.path().join("b"));
         for project in [&first, &second] {
             fs::create_dir_all(project.join("target")).unwrap();
@@ -376,9 +368,10 @@ mod tests {
         let root = crate::store::TestProject::new("rawr-deps-nightly-rounds");
         let shared = root.path().join("nightly");
         let profile = shared.join("aarch64-apple-darwin/debug");
-        for directory in ["deps", ".fingerprint", "build", "incremental"] {
+        for directory in ["build", "incremental"] {
             fs::create_dir_all(profile.join(directory)).unwrap();
         }
+        fs::write(profile.join(".cargo-build-lock"), b"").unwrap();
         let project = root.path().join("a");
         fs::create_dir_all(&project).unwrap();
         fs::write(project.join("Cargo.toml"), b"").unwrap();

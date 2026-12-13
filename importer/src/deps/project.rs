@@ -35,15 +35,7 @@ impl Before {
     pub(crate) fn take(shared: &Path) -> Self {
         let mut units = BTreeSet::new();
         for profile in super::profiles(shared) {
-            let entries = fs::read_dir(profile.join(".fingerprint"))
-                .into_iter()
-                .flatten()
-                .flatten();
-            for entry in entries {
-                if let Some((_, hash)) = entry.file_name().to_str().and_then(super::unit_key) {
-                    units.insert(hash.to_owned());
-                }
-            }
+            units.extend(super::Unit::all(&profile).into_iter().map(|unit| unit.hash));
         }
         Self {
             started: SystemTime::now(),
@@ -60,10 +52,11 @@ impl Before {
     }
 }
 
-/// A unit on disk: its crate and its entries in `deps`, `.fingerprint` and
-/// `build`.
+/// A unit on disk: its crate, its directory and the entries in it (`out`,
+/// `fingerprint` and a build script's `run`).
 struct Present {
     krate: String,
+    directory: PathBuf,
     entries: Vec<PathBuf>,
 }
 
@@ -156,11 +149,14 @@ pub(crate) fn prune(
         .collect();
     let depended = depended_on(&present, &candidates);
     for hash in candidates.iter().filter(|hash| !depended.contains(**hash)) {
-        for path in &present[*hash].entries {
+        let unit = &present[*hash];
+        for path in &unit.entries {
             if before.predates(path) {
                 remove(path);
             }
         }
+        // The unit's directory goes once nothing is left in it.
+        let _ = fs::remove_dir(&unit.directory);
     }
     let mut current = BTreeMap::<&str, usize>::new();
     for (hash, unit) in named.iter() {
@@ -179,7 +175,7 @@ pub(crate) fn prune(
                 && unit.rebuilt()
                 && let Some(on_disk) = present.get(hash)
             {
-                prune_objects(&profiles, unit, hash, on_disk);
+                prune_objects(on_disk);
             }
         }
         super::prune_incremental(
@@ -213,20 +209,13 @@ pub(crate) fn prune(
 /// still under way may write: a unit's incremental directory has no name
 /// of the unit's, so a unit removed leaves its directory to no record, as
 /// each project's runner, floor and members leave theirs at every change.
-/// A crate's units are counted by their files in `deps`, which carry the
-/// crate's name as its incremental directories do.
+/// A crate's units are counted by their directories in `build`, whose
+/// package name is the crate's as its incremental directories spell it.
 fn trim_incremental(profiles: &[PathBuf], before: &Before) {
     for profile in profiles {
         let mut units = BTreeMap::<String, BTreeSet<String>>::new();
-        for entry in fs::read_dir(profile.join("deps"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let file = entry.file_name();
-            if let Some((krate, hash)) = file.to_str().and_then(super::unit_key) {
-                units.entry(krate).or_default().insert(hash.to_owned());
-            }
+        for unit in super::Unit::all(profile) {
+            units.entry(unit.krate).or_default().insert(unit.hash);
         }
         let mut directories = BTreeMap::<String, Vec<(SystemTime, PathBuf)>>::new();
         for entry in fs::read_dir(profile.join("incremental"))
@@ -267,25 +256,21 @@ const RUNNER_CRATE: &str = "rawr_generated_runner";
 fn present(profiles: &[PathBuf]) -> BTreeMap<String, Present> {
     let mut present = BTreeMap::<String, Present>::new();
     for profile in profiles {
-        for directory in ["deps", ".fingerprint", "build"] {
-            for entry in fs::read_dir(profile.join(directory))
+        for unit in super::Unit::all(profile) {
+            let entries = fs::read_dir(&unit.directory)
                 .into_iter()
                 .flatten()
                 .flatten()
-            {
-                let file = entry.file_name();
-                let Some((krate, hash)) = file.to_str().and_then(super::unit_key) else {
-                    continue;
-                };
-                present
-                    .entry(hash.to_owned())
-                    .or_insert_with(|| Present {
-                        krate,
-                        entries: Vec::new(),
-                    })
-                    .entries
-                    .push(entry.path());
-            }
+                .map(|entry| entry.path())
+                .collect();
+            present.insert(
+                unit.hash,
+                Present {
+                    krate: unit.krate,
+                    directory: unit.directory,
+                    entries,
+                },
+            );
         }
     }
     present
@@ -310,14 +295,12 @@ fn generated_sources(unit: &Present, rawr: &super::Generated<'_>) -> bool {
     };
     unit.entries
         .iter()
+        .filter(|path| path.file_name().is_some_and(|name| name == super::OUT))
+        .flat_map(|out| fs::read_dir(out).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "d"))
-        .filter(|path| {
-            path.parent()
-                .and_then(Path::file_name)
-                .is_some_and(|name| name == "deps")
-        })
         .any(|path| {
-            fs::read_to_string(path).is_ok_and(|text| {
+            fs::read_to_string(&path).is_ok_and(|text| {
                 text.lines()
                     .next()
                     .and_then(|line| line.split_once(": "))
@@ -387,11 +370,9 @@ fn depended_on(
 }
 
 fn fingerprint_directories(unit: &Present) -> impl Iterator<Item = &PathBuf> {
-    unit.entries.iter().filter(|path| {
-        path.parent()
-            .and_then(Path::file_name)
-            .is_some_and(|name| name == ".fingerprint")
-    })
+    unit.entries
+        .iter()
+        .filter(|path| path.file_name().is_some_and(|name| name == "fingerprint"))
 }
 
 /// The fingerprints, as their files spell them, that the fingerprint JSON at
@@ -413,36 +394,46 @@ fn fingerprint_dependencies(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Remove the codegen objects of the rebuilt unit `krate`-`hash` that its
-/// output no longer holds: each incremental compile leaves a new set beside
-/// it (macOS keeps debug info in them), and the earlier sets stay. The
-/// current set is the one its rlib holds or its binary's debug map names;
-/// without either every object stays. The objects are the unit's entries
-/// `on_disk`, so a profile with none reads no output.
-fn prune_objects(profiles: &[PathBuf], unit: &super::named::Unit, hash: &str, on_disk: &Present) {
-    let krate = unit.krate();
-    let unit = format!("{krate}-{hash}");
-    let prefix = format!("{unit}.");
-    for profile in profiles {
-        let deps = profile.join("deps");
-        let objects: Vec<(&PathBuf, &str)> = on_disk
-            .entries
-            .iter()
-            .filter(|path| path.parent() == Some(deps.as_path()))
-            .filter_map(|path| Some((path, path.file_name()?.to_str()?)))
-            .filter(|(_, file)| file.starts_with(&prefix) && file.ends_with(".rcgu.o"))
-            .collect();
-        if objects.is_empty() {
-            continue;
+/// Remove the codegen objects of the rebuilt unit `on_disk` that its output
+/// no longer holds: each incremental compile leaves a new set beside it in
+/// its `out` (macOS keeps debug info in them), and the earlier sets stay.
+/// The current set is the one its rlib holds or its binary's debug map
+/// names; without either every object stays.
+fn prune_objects(on_disk: &Present) {
+    let outputs: Vec<PathBuf> = on_disk
+        .entries
+        .iter()
+        .filter(|path| path.file_name().is_some_and(|name| name == super::OUT))
+        .flat_map(|out| fs::read_dir(out).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .collect();
+    let objects: Vec<(&PathBuf, &str)> = outputs
+        .iter()
+        .filter_map(|path| Some((path, path.file_name()?.to_str()?)))
+        .filter(|(_, file)| file.ends_with(".rcgu.o"))
+        .collect();
+    if objects.is_empty() {
+        return;
+    }
+    let extension = |path: &Path, wanted: &str| {
+        path.extension().and_then(|extension| extension.to_str()) == Some(wanted)
+    };
+    let rlib = outputs.iter().find(|path| extension(path, "rlib"));
+    let binary = outputs.iter().find(|path| {
+        let suffix = std::env::consts::EXE_EXTENSION;
+        if suffix.is_empty() {
+            path.extension().is_none() && path.is_file()
+        } else {
+            extension(path, suffix)
         }
-        let current = super::archive_members(&deps.join(format!("lib{unit}.rlib"))).or_else(|| {
-            super::debug_map_objects(&deps.join(format!("{unit}{}", std::env::consts::EXE_SUFFIX)))
-        });
-        let Some(current) = current else { continue };
-        for (path, file) in objects {
-            if !current.contains(file) {
-                let _ = fs::remove_file(path);
-            }
+    });
+    let current = rlib
+        .and_then(|rlib| super::archive_members(rlib))
+        .or_else(|| binary.and_then(|binary| super::debug_map_objects(binary)));
+    let Some(current) = current else { return };
+    for (path, file) in objects {
+        if !current.contains(file) {
+            let _ = fs::remove_file(path);
         }
     }
 }
@@ -516,7 +507,9 @@ mod tests {
     }
 
     /// A library unit `name`-`hash` whose dep-info names `source`, and whose
-    /// fingerprint `fingerprint` lists the fingerprints `dependencies`.
+    /// fingerprint `fingerprint` lists the fingerprints `dependencies`, in
+    /// its own `build/<package>/<hash>/` as the pinned Cargo's build-dir
+    /// layout has it.
     fn unit(
         profile: &Path,
         name: &str,
@@ -525,15 +518,17 @@ mod tests {
         (fingerprint, dependencies): (u64, &[u64]),
     ) -> Vec<PathBuf> {
         let hash = hash(digit);
-        let output = profile.join(format!("deps/lib{name}-{hash}.rlib"));
+        let unit = profile.join(format!("build/{}/{hash}", name.replace('_', "-")));
+        fs::create_dir_all(unit.join("out")).unwrap();
+        let output = unit.join(format!("out/lib{name}.rlib"));
         fs::write(&output, b"").unwrap();
-        let info = profile.join(format!("deps/{name}-{hash}.d"));
+        let info = unit.join(format!("out/{name}.d"));
         fs::write(
             &info,
             format!("{}: {}\n", output.display(), source.display()),
         )
         .unwrap();
-        let directory = profile.join(format!(".fingerprint/{}-{hash}", name.replace('_', "-")));
+        let directory = unit.join("fingerprint");
         fs::create_dir_all(&directory).unwrap();
         fs::write(
             directory.join(format!("lib-{name}")),
@@ -550,6 +545,14 @@ mod tests {
         )
         .unwrap();
         vec![output, info, directory]
+    }
+
+    /// A profile directory of the pinned Cargo's build-dir layout.
+    fn profile(profile: &Path) {
+        for directory in ["build", "incremental"] {
+            fs::create_dir_all(profile.join(directory)).unwrap();
+        }
+        fs::write(profile.join(".cargo-build-lock"), b"").unwrap();
     }
 
     fn artifact(output: &Path, package: &str, fresh: bool) -> String {
@@ -575,9 +578,7 @@ mod tests {
         let project = crate::store::TestProject::new("rawr-deps-env");
         let shared = project.path().join("build");
         let profile = shared.join("debug");
-        for directory in ["deps", ".fingerprint", "build", "incremental"] {
-            fs::create_dir_all(profile.join(directory)).unwrap();
-        }
+        self::profile(&profile);
         let work = project.path().join("rawr/runner");
         fs::create_dir_all(&work).unwrap();
         let floor = "path+file:///floor#rawr-generated-runner-floor@0.0.0";
@@ -637,9 +638,7 @@ mod tests {
         let project = crate::store::TestProject::new("rawr-deps-project");
         let shared = project.path().join("target");
         let profile = shared.join("debug");
-        for directory in ["deps", ".fingerprint", "build", "incremental"] {
-            fs::create_dir_all(profile.join(directory)).unwrap();
-        }
+        self::profile(&profile);
         let work = shared.join("rawr/runner");
         fs::create_dir_all(&work).unwrap();
         // The runner's binary and the project's own, each a workspace
@@ -767,16 +766,6 @@ mod tests {
         );
         assert!(removed(&made_located), "nothing depends on it any more");
         assert!(exists(&new_program) && exists(&serde) && exists(&cargo_user));
-
-        assert_eq!(
-            super::super::unit_key("librawr_iced-0123456789abcdef.rlib"),
-            Some(("rawr_iced".to_owned(), "0123456789abcdef"))
-        );
-        assert_eq!(
-            super::super::unit_key("liblibc-0123456789abcdef.rlib").map(|key| key.0),
-            Some("libc".to_owned())
-        );
-        assert_eq!(super::super::unit_key("invoked.timestamp"), None);
     }
 
     /// A project's path package the runner reaches through one of its links
@@ -789,9 +778,7 @@ mod tests {
         let project = crate::store::TestProject::new("rawr-deps-linked");
         let shared = project.path().join("target");
         let profile = shared.join("debug");
-        for directory in ["deps", ".fingerprint", "build", "incremental"] {
-            fs::create_dir_all(profile.join(directory)).unwrap();
-        }
+        self::profile(&profile);
         let work = shared.join("rawr/runner");
         let package = |root: &Path, name: &str| {
             fs::create_dir_all(root.join("src")).unwrap();
@@ -890,13 +877,14 @@ mod tests {
         let project = crate::store::TestProject::new("rawr-deps-objects");
         let shared = project.path().join("target");
         let profile = shared.join("debug");
-        for directory in ["deps", ".fingerprint", "incremental"] {
-            fs::create_dir_all(profile.join(directory)).unwrap();
-        }
+        self::profile(&profile);
         let work = shared.join("rawr/runner");
         fs::create_dir_all(&work).unwrap();
-        let runner = format!("rawr_generated_runner-{}", hash('1'));
-        let old_objects = profile.join(format!("deps/{runner}.cgu.old.rcgu.o"));
+        let unit = profile.join(format!("build/rawr-generated-runner/{}", hash('1')));
+        let out = unit.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let runner = "rawr_generated_runner";
+        let old_objects = out.join(format!("{runner}.cgu.old.rcgu.o"));
         fs::write(&old_objects, b"").unwrap();
         let old_incremental = profile.join("incremental/rawr_generated_runner-old");
         fs::create_dir_all(&old_incremental).unwrap();
@@ -906,7 +894,7 @@ mod tests {
         )
         .unwrap();
         let before = later();
-        let new_objects = profile.join(format!("deps/{runner}.cgu.new.rcgu.o"));
+        let new_objects = out.join(format!("{runner}.cgu.new.rcgu.o"));
         fs::write(&new_objects, b"").unwrap();
         // A linked runner whose debug map (one `N_OSO` stab) names the new set.
         let oso = format!("\0{}\0", new_objects.display()).into_bytes();
@@ -921,12 +909,9 @@ mod tests {
         macho.extend_from_slice(&[0x66, 0, 0, 0]);
         macho.extend_from_slice(&0_u64.to_le_bytes());
         macho.extend_from_slice(&oso);
-        let binary = profile.join(format!("deps/{runner}"));
+        let binary = out.join(runner);
         fs::write(&binary, &macho).unwrap();
-        fs::create_dir_all(
-            profile.join(format!(".fingerprint/rawr-generated-runner-{}", hash('1'))),
-        )
-        .unwrap();
+        fs::create_dir_all(unit.join("fingerprint")).unwrap();
         let copy = work.join("target/debug/rawr-generated-runner");
         fs::create_dir_all(copy.parent().unwrap()).unwrap();
         fs::hard_link(&binary, &copy).unwrap();

@@ -1,10 +1,10 @@
 //! The units one Cargo build named, read from its JSON messages.
 //!
-//! Every file of a unit in a build directory carries the unit's 16-hex hash
-//! (`deps/libserde-<hash>.rlib`, `.fingerprint/serde-<hash>`,
-//! `build/serde-<hash>/out`), so a unit is its hash. A message that names
-//! only an uplifted copy (a binary, which Cargo copies out of `deps`) is
-//! matched to the hashed file of its name and bytes.
+//! In the pinned Cargo's build-dir layout every file of a unit lies in the
+//! unit's own `build/<package>/<hash>/` (`out/libserde.rlib`, `fingerprint`,
+//! `out` of a build script's run), so a unit is its hash. A message that
+//! names only an uplifted copy (a binary, which Cargo copies out of the
+//! unit's `out`) is matched to the unit's file of its name and bytes.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -20,7 +20,7 @@ pub(crate) struct Named {
 
 /// One unit a build named.
 pub(crate) struct Unit {
-    /// Its crate, as `deps` spells it.
+    /// Its crate, as its package's name with dashes as underscores.
     krate: String,
     /// Whether this build compiled it.
     rebuilt: bool,
@@ -110,64 +110,62 @@ impl Unit {
     }
 }
 
-/// The unit `path` belongs to: by its hashed name or its directory's, or,
-/// for an uplifted copy, the hashed file in `deps` of its name and bytes.
+/// The unit `path` belongs to: the unit whose directory holds it, or, for
+/// an uplifted copy, the unit in `listing` whose output has its name and
+/// bytes.
 fn unit_of<'listing>(
     path: &Path,
-    hashed: impl FnOnce() -> &'listing [PathBuf],
+    listing: impl FnOnce() -> &'listing [Output],
 ) -> Option<(String, String)> {
-    let named = [path.file_name(), path.parent().and_then(Path::file_name)]
-        .into_iter()
-        .flatten()
-        .find_map(|part| part.to_str().and_then(super::unit_key));
-    if let Some((krate, hash)) = named {
-        return Some((krate, hash.to_owned()));
+    if let Some(unit) = super::Unit::of(path) {
+        return Some(unit);
     }
     let name = path.file_name()?.to_str()?.replace('-', "_");
     let length = fs::metadata(path).ok()?.len();
     // Of one name and length there is almost always one; only then do the
     // bytes need comparing.
     let mut alike = Vec::new();
-    for candidate in hashed() {
-        let Some(file) = candidate.file_name().and_then(|file| file.to_str()) else {
+    for output in listing() {
+        let Some(file) = output.path.file_name().and_then(|file| file.to_str()) else {
             continue;
         };
-        let Some((krate, hash)) = super::unit_key(file) else {
-            continue;
-        };
-        if unhashed(file, hash) == name
-            && fs::metadata(candidate).is_ok_and(|original| original.len() == length)
+        if unhashed(file, &output.hash) == name
+            && fs::metadata(&output.path).is_ok_and(|original| original.len() == length)
         {
-            alike.push((candidate, krate, hash));
+            alike.push(output);
         }
     }
     if alike.len() > 1 {
         let bytes = fs::read(path).ok()?;
-        alike.retain(|(candidate, _, _)| fs::read(candidate).is_ok_and(|other| other == bytes));
+        alike.retain(|output| fs::read(&output.path).is_ok_and(|other| other == bytes));
     }
-    let [(_, krate, hash)] = <[_; 1]>::try_from(alike).ok()?;
-    Some((krate, hash.to_owned()))
+    let [output] = <[_; 1]>::try_from(alike).ok()?;
+    Some((output.krate.clone(), output.hash.clone()))
 }
 
-/// The hashed files in each profile's `deps`.
-fn listing(profiles: &[PathBuf]) -> Vec<PathBuf> {
+/// A file in a unit's `out`, with its unit.
+struct Output {
+    path: PathBuf,
+    krate: String,
+    hash: String,
+}
+
+/// The files in each profile's units' `out`.
+fn listing(profiles: &[PathBuf]) -> Vec<Output> {
     let mut files = Vec::new();
     for profile in profiles {
-        let entries = fs::read_dir(profile.join("deps"))
-            .into_iter()
-            .flatten()
-            .flatten();
-        files.extend(entries.map(|entry| entry.path()).filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .and_then(super::unit_key)
-                .is_some()
-        }));
+        for unit in super::Unit::all(profile) {
+            files.extend(unit.outputs().into_iter().map(|path| Output {
+                path,
+                krate: unit.krate.clone(),
+                hash: unit.hash.clone(),
+            }));
+        }
     }
     files
 }
 
-/// `file` with its `-<hash>` taken out and dashes as underscores, as Cargo
+/// `file` with any `-<hash>` taken out and dashes as underscores, as Cargo
 /// names the uplifted copy.
 fn unhashed(file: &str, hash: &str) -> String {
     file.replacen(&format!("-{hash}"), "", 1).replace('-', "_")
@@ -181,15 +179,18 @@ mod tests {
     fn a_build_names_its_units_by_hash_and_an_uplifted_copy_by_its_original() {
         let project = crate::store::TestProject::new("rawr-deps-named");
         let profile = project.path().join("build/debug");
-        let deps = profile.join("deps");
-        fs::create_dir_all(&deps).unwrap();
         let hash = |digit: char| std::iter::repeat_n(digit, 16).collect::<String>();
-        let rlib = deps.join(format!("libserde-{}.rlib", hash('a')));
+        let out = |package: &str, digit: char| {
+            let out = profile.join(format!("build/{package}/{}/out", hash(digit)));
+            fs::create_dir_all(&out).unwrap();
+            out
+        };
+        let rlib = out("serde", 'a').join("libserde.rlib");
         fs::write(&rlib, b"rlib").unwrap();
-        let binary = deps.join(format!("rawr_generated_runner-{}", hash('b')));
+        let binary = out("rawr-generated-runner", 'b').join("rawr_generated_runner");
         fs::write(&binary, b"runner").unwrap();
         fs::write(
-            deps.join(format!("rawr_generated_runner-{}", hash('c'))),
+            out("rawr-generated-runner", 'c').join("rawr_generated_runner"),
             b"older",
         )
         .unwrap();
@@ -197,7 +198,7 @@ mod tests {
         fs::create_dir_all(&artifacts).unwrap();
         let copy = artifacts.join("rawr-generated-runner");
         fs::write(&copy, b"runner").unwrap();
-        let out = profile.join(format!("build/serde-{}/out", hash('d')));
+        let run = profile.join(format!("build/serde/{}/out", hash('d')));
         let messages = [
             format!(
                 r#"{{"reason":"compiler-artifact","package_id":"registry+https://x#serde@1.0.0","fresh":true,"filenames":["{}"]}}"#,
@@ -210,7 +211,7 @@ mod tests {
             ),
             format!(
                 r#"{{"reason":"build-script-executed","package_id":"registry+https://x#serde@1.0.0","out_dir":"{}"}}"#,
-                out.display()
+                run.display()
             ),
         ]
         .join("\n");

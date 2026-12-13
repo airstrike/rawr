@@ -161,7 +161,7 @@ pub(crate) fn prune_rawr_from(shared: &Path, sources: &[PathBuf], kept: &BTreeSe
 }
 
 /// The profile directories in `shared` and Rawr's own units in them: each
-/// unit's crate, hash and first source file, from `deps/<crate>-<hash>.d`.
+/// unit's crate, hash and first source file, from its dep-info.
 #[allow(clippy::type_complexity)]
 fn rawr_units(shared: &Path) -> (Vec<PathBuf>, Vec<(String, String, PathBuf)>) {
     // The runner's crates and its members' (`runner::workspace::member`) are
@@ -175,26 +175,18 @@ fn rawr_units(shared: &Path) -> (Vec<PathBuf>, Vec<(String, String, PathBuf)>) {
     let profiles = profiles(shared);
     let mut units = Vec::new();
     for profile in &profiles {
-        for entry in fs::read_dir(profile.join("deps"))
+        for unit in Unit::all(profile)
             .into_iter()
-            .flatten()
-            .flatten()
+            .filter(|unit| own(&unit.krate))
         {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Some((krate, hash)) = name
-                .strip_suffix(".d")
-                .and_then(|stem| stem.rsplit_once('-'))
-                .filter(|(krate, _)| own(krate))
-            else {
-                continue;
-            };
             // Only Rawr's own units' dep-info is read (#1848).
-            let source = fs::read_to_string(entry.path()).ok().and_then(|text| {
+            let source = unit.dep_info().into_iter().find_map(|path| {
+                let text = fs::read_to_string(path).ok()?;
                 let (_, sources) = text.lines().next()?.split_once(": ")?;
                 sources.split(' ').next().map(PathBuf::from)
             });
             if let Some(source) = source {
-                units.push((krate.to_owned(), hash.to_owned(), source));
+                units.push((unit.krate, unit.hash, source));
             }
         }
     }
@@ -207,59 +199,104 @@ fn remove_units(profiles: &[PathBuf], stale: &[&str]) {
         return;
     }
     for profile in profiles {
-        for directory in ["deps", ".fingerprint", "incremental"] {
-            for entry in fs::read_dir(profile.join(directory))
-                .into_iter()
-                .flatten()
-                .flatten()
-            {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.contains("rawr") && stale.iter().any(|hash| name.contains(hash)) {
-                    let path = entry.path();
-                    let _ = if path.is_dir() {
-                        fs::remove_dir_all(&path)
-                    } else {
-                        fs::remove_file(&path)
-                    };
-                }
+        for unit in Unit::all(profile) {
+            if unit.krate.contains("rawr") && stale.contains(&unit.hash.as_str()) {
+                let _ = fs::remove_dir_all(&unit.directory);
             }
         }
     }
 }
 
-/// The `<crate>-<16 hex>` unit key a Cargo output name starts with
-/// (`libserde-0123456789abcdef.rlib`, `serde-0123….d`, `serde-0123…`), with
-/// the crate part's dashes as underscores.
-fn unit_key(name: &str) -> Option<(String, &str)> {
-    // Libraries carry `lib`; dep-info, objects and binaries do not (`libc`'s
-    // dep-info is `libc-<hash>.d`, its rlib `liblibc-<hash>.rlib`).
-    let library = [".rlib", ".rmeta", ".dylib", ".so", ".a"]
-        .iter()
-        .any(|extension| name.ends_with(extension));
-    let name = if library {
-        name.strip_prefix("lib").unwrap_or(name)
-    } else {
-        name
-    };
-    let (krate, hash) = unit_key_at(name)?;
-    Some((krate.replace('-', "_"), hash))
+/// A unit in a profile directory. In the pinned Cargo's build-dir layout
+/// each unit has its own `build/<package>/<hash>/`: its outputs and rustc's
+/// dep-info in `out`, its fingerprint in `fingerprint` and a build script's
+/// run in `run`.
+struct Unit {
+    /// Its package's name with dashes as underscores, as its crate and its
+    /// incremental directories spell it.
+    krate: String,
+    /// The 16-hex hash Cargo names its directory with.
+    hash: String,
+    directory: PathBuf,
 }
 
-fn unit_key_at(name: &str) -> Option<(&str, &str)> {
-    let mut search = 0;
-    while let Some(offset) = name[search..].find('-') {
-        let dash = search + offset;
-        let hash = name.get(dash + 1..dash + 17)?;
-        let ends = name[dash + 17..]
-            .chars()
-            .next()
-            .is_none_or(|next| next == '.');
-        if hash.bytes().all(|byte| byte.is_ascii_hexdigit()) && ends && dash > 0 {
-            return Some((&name[..dash], hash));
+impl Unit {
+    /// The units of `profile`.
+    fn all(profile: &Path) -> Vec<Self> {
+        let mut units = Vec::new();
+        for package in fs::read_dir(profile.join(BUILD))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = package.file_name();
+            let Some(krate) = name.to_str().map(|name| name.replace('-', "_")) else {
+                continue;
+            };
+            for unit in fs::read_dir(package.path()).into_iter().flatten().flatten() {
+                let Some(hash) = unit
+                    .file_name()
+                    .to_str()
+                    .filter(|hash| is_hash(hash))
+                    .map(str::to_owned)
+                else {
+                    continue;
+                };
+                units.push(Self {
+                    krate: krate.clone(),
+                    hash,
+                    directory: unit.path(),
+                });
+            }
         }
-        search = dash + 1;
+        units
     }
-    None
+
+    /// The crate and hash of the unit `path` lies in: a path under
+    /// `build/<package>/<hash>/`.
+    fn of(path: &Path) -> Option<(String, String)> {
+        path.ancestors().find_map(|directory| {
+            let hash = directory
+                .file_name()?
+                .to_str()
+                .filter(|hash| is_hash(hash))?;
+            let package = directory.parent()?;
+            (package.parent()?.file_name()? == BUILD).then_some(())?;
+            let krate = package.file_name()?.to_str()?.replace('-', "_");
+            Some((krate, hash.to_owned()))
+        })
+    }
+
+    /// The files the unit's `out` holds.
+    fn outputs(&self) -> Vec<PathBuf> {
+        fs::read_dir(self.directory.join(OUT))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect()
+    }
+
+    /// rustc's dep-info of the unit, in its `out`.
+    fn dep_info(&self) -> Vec<PathBuf> {
+        let mut dep_info: Vec<PathBuf> = self
+            .outputs()
+            .into_iter()
+            .filter(|path| path.extension().is_some_and(|extension| extension == "d"))
+            .collect();
+        dep_info.sort();
+        dep_info
+    }
+}
+
+/// The directory of a profile's units.
+const BUILD: &str = "build";
+/// A unit's outputs, in its directory.
+const OUT: &str = "out";
+
+/// Whether `name` is a unit's 16-hex hash.
+fn is_hash(name: &str) -> bool {
+    name.len() == 16 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// The object files a 64-bit Mach-O executable's debug map (`N_OSO` stabs)
@@ -307,16 +344,19 @@ fn debug_map_objects(binary: &Path) -> Option<std::collections::HashSet<String>>
 }
 
 /// The profile directories of the build directory `shared`:
-/// `<shared>/<profile>` and `<shared>/<target>/<profile>`.
+/// `<shared>/<profile>` and `<shared>/<target>/<profile>`, each with Cargo's
+/// `.cargo-build-lock` and its units' `build`.
 fn profiles(shared: &Path) -> Vec<PathBuf> {
+    let profile =
+        |path: &Path| path.join(".cargo-build-lock").is_file() && path.join(BUILD).is_dir();
     let mut profiles = Vec::new();
     for child in fs::read_dir(shared).into_iter().flatten().flatten() {
         let child = child.path();
-        if child.join(".fingerprint").is_dir() {
+        if profile(&child) {
             profiles.push(child.clone());
         }
         for grandchild in fs::read_dir(&child).into_iter().flatten().flatten() {
-            if grandchild.path().join(".fingerprint").is_dir() {
+            if profile(&grandchild.path()) {
                 profiles.push(grandchild.path());
             }
         }
@@ -662,18 +702,23 @@ mod tests {
             ),
             ("debug", "rawr_resolution_harness", "6666666666666666", &old),
         ] {
+            // The pinned Cargo's build-dir layout: each unit in its own
+            // `build/<package>/<hash>/`.
             let profile = shared.join(profile);
-            let deps = profile.join("deps");
-            let fingerprint = profile
-                .join(".fingerprint")
-                .join(format!("{}-{hash}", krate.replace('_', "-")));
+            let unit = profile
+                .join("build")
+                .join(krate.replace('_', "-"))
+                .join(hash);
+            let deps = unit.join("out");
+            let fingerprint = unit.join("fingerprint");
             fs::create_dir_all(&deps).unwrap();
             fs::create_dir_all(&fingerprint).unwrap();
-            let rlib = deps.join(format!("lib{krate}-{hash}.rlib"));
+            fs::write(profile.join(".cargo-build-lock"), b"").unwrap();
+            let rlib = deps.join(format!("lib{krate}.rlib"));
             fs::write(&rlib, b"").unwrap();
             let source = root.join("src/lib.rs");
             fs::write(
-                deps.join(format!("{krate}-{hash}.d")),
+                deps.join(format!("{krate}.d")),
                 format!("{}: {}\n", rlib.display(), source.display()),
             )
             .unwrap();
@@ -702,15 +747,18 @@ mod tests {
     fn two_installs_dont_prune_each_others_units() {
         let project = crate::store::TestProject::new("rawr-deps-installs");
         let shared = project.path().join("shared");
-        let deps = shared.join("debug/deps");
-        fs::create_dir_all(&deps).unwrap();
-        fs::create_dir_all(shared.join("debug/.fingerprint")).unwrap();
+        // The pinned Cargo's build-dir layout: each unit in its own
+        // `build/<package>/<hash>/`.
+        fs::create_dir_all(shared.join("debug/build")).unwrap();
+        fs::write(shared.join("debug/.cargo-build-lock"), b"").unwrap();
         let unit = |hash: &str, install: &str| {
-            let rlib = deps.join(format!("librawr-{hash}.rlib"));
+            let deps = shared.join("debug/build/rawr").join(hash).join("out");
+            fs::create_dir_all(&deps).unwrap();
+            let rlib = deps.join("librawr.rlib");
             fs::write(&rlib, b"").unwrap();
             let source = project.path().join(install).join("src/lib.rs");
             fs::write(
-                deps.join(format!("rawr-{hash}.d")),
+                deps.join("rawr.d"),
                 format!("{}: {}\n", rlib.display(), source.display()),
             )
             .unwrap();
