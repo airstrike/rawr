@@ -81,9 +81,9 @@ pub(super) fn resolution(error: &crate::Error, f: &mut fmt::Formatter<'_>) -> fm
         crate::Error::KnownPanic { lint, label, .. } => {
             write!(f, "{}: {label}", lint.message())
         }
-        crate::Error::LocalTypeNeeded { ty, note, .. } => {
+        crate::Error::LocalTypeNeeded { ty, notes, .. } => {
             write!(f, "{}", crate::TypeNeeded(ty.as_deref()))?;
-            match note {
+            match notes.first() {
                 Some(note) => write!(f, ": {note}"),
                 None => Ok(()),
             }

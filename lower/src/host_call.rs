@@ -91,20 +91,29 @@ impl<'a> Parser<'a> {
     /// bound holds of, with the bound's trait (`host_bounds`): a std
     /// trait its requirements name, as the `S: Default` a derived
     /// `Default` impl puts on `Rgb<S, T>`, or a crate trait its relations
-    /// name, as iced's `Theme: Catalog` of `button`.
+    /// name, as iced's `Theme: Catalog` of `button`. A trait impl's member
+    /// takes its bounds from the impl's where-clause.
     fn keep_host_bounds(
         &mut self,
         item: &rawr_runtime::host::item::Definition,
         requirements: &[(ImmutableString, Ty, capability::Set)],
         call: Span,
     ) {
+        #[cfg(feature = "rust-import")]
+        let nested = item.trait_of().is_some();
+        #[cfg(not(feature = "rust-import"))]
+        let nested = false;
         for (_, ty, required) in requirements {
             if let Some(capability) = required
                 .iter()
                 .find(|capability| *capability != capability::Kind::Static)
             {
-                self.host_bounds
-                    .push((ty.clone(), capability.name().into(), call));
+                self.host_bounds.push(scope::HostBound {
+                    ty: ty.clone(),
+                    bound: capability.name().into(),
+                    call,
+                    nested,
+                });
             }
         }
         #[cfg(feature = "rust-import")]
@@ -121,8 +130,12 @@ impl<'a> Parser<'a> {
                 (None, None) => None,
             };
             if let Some(path) = path {
-                let name = path.rsplit("::").next().unwrap_or(&path).into();
-                self.host_bounds.push((ty.clone(), name, call));
+                self.host_bounds.push(scope::HostBound {
+                    ty: ty.clone(),
+                    bound: path.rsplit("::").next().unwrap_or(&path).into(),
+                    call,
+                    nested,
+                });
             }
         }
         #[cfg(not(feature = "rust-import"))]

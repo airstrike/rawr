@@ -586,11 +586,14 @@ fn a_type_nothing_settles_where_rustc_needs_it_is_e0282() {
     );
     let (code, _, _) = refused("fn main() {\n    let x: i32;\n    println!(\"{x}\");\n}\n");
     assert_eq!(code, "E0381");
-    // An `.into()` no use gives a target.
-    let (code, message, _) = refused("fn main() {\n    let n: u8 = 1;\n    let x = n.into();\n}\n");
+    // An `.into()` no use gives a target: std's blanket `Into` proves its
+    // `From` bound only under its own obligation, which rustc's next solver
+    // never blames, so rustc asks for the local's type with no mark.
+    let (code, message, label) =
+        refused("fn main() {\n    let n: u8 = 1;\n    let x = n.into();\n}\n");
     assert_eq!(
-        (code.as_str(), message.as_str()),
-        ("E0283", "type annotations needed")
+        (code.as_str(), message.as_str(), label),
+        ("E0282", "type annotations needed", None)
     );
 }
 

@@ -1772,9 +1772,9 @@ pub enum Error {
         declaration: Span,
         /// Where its type must be known, when rustc says.
         needed: Option<Span>,
-        /// rustc's note on the trait the type must implement, as
+        /// rustc's notes on what the type must satisfy, in its order, as
         /// "the type must implement `From<u8>`".
-        note: Option<ImmutableString>,
+        notes: Box<[ImmutableString]>,
         /// The type rustc suggests writing for the local, when its `let`
         /// declares it alone with no type.
         annotation: Option<Box<Annotation>>,
@@ -4067,11 +4067,11 @@ impl fmt::Display for Written<'_> {
                 code,
                 ty,
                 declaration,
-                note,
+                notes,
                 ..
             } => {
                 write!(formatter, "{} at {declaration}", TypeNeeded(ty.as_deref()))?;
-                if let Some(note) = note {
+                if let Some(note) = notes.first() {
                     write!(formatter, ": {note}")?;
                 }
                 write!(formatter, " ({code})")

@@ -826,11 +826,12 @@ fn a_crate_traits_own_into_in_scope_is_ambiguous_with_into() {
 }
 
 /// `let y = turn.into(); y * 2.0` fixes only that `y` is a float, and the
-/// crate converts a `Turn` to `f32` and to `f64`: rustc's E0283 at `y`,
-/// never the first impl that fits (D741).
+/// crate converts a `Turn` to `f32` and to `f64`: rustc's E0284 at `y`,
+/// whose `*` its next solver blames, never the first impl that fits
+/// (D741).
 #[test]
 fn a_target_known_only_as_a_float_is_ambiguous_between_from_impls() {
-    let stderr = rejected_as_cargo("turned_open.rs", "E0283");
+    let stderr = rejected_as_cargo("turned_open.rs", "E0284");
     assert!(
         stderr.contains("type annotations needed") && stderr.contains("main.rs:10:9"),
         "{stderr}"
@@ -838,10 +839,11 @@ fn a_target_known_only_as_a_float_is_ambiguous_between_from_impls() {
 }
 
 /// `let _unused = turn.into();` with nothing fixing the target is rustc's
-/// E0283 (D741).
+/// E0282 (D741): its next solver never blames the `From` bound core's
+/// blanket `Into` reaches.
 #[test]
 fn a_target_no_use_fixes_is_ambiguous_between_from_impls() {
-    let stderr = rejected_as_cargo("turned_unfixed.rs", "E0283");
+    let stderr = rejected_as_cargo("turned_unfixed.rs", "E0282");
     assert!(
         stderr.contains("type annotations needed") && stderr.contains("main.rs:9:9"),
         "{stderr}"
@@ -1612,11 +1614,11 @@ fn an_associated_function_of_a_blanket_impl_runs_on_each_type_it_applies_to() {
 }
 
 /// `Rgb { red: 1.0, ..Rgb::default() }` with nothing that fixes the
-/// color's standard is rustc's E0283 at the `let` (#611): palette's derived
-/// `Default` bounds the standard, so its obligation stays ambiguous.
+/// color's standard is rustc's E0282 at the `let` (#611): palette's derived
+/// `Default` bounds the standard, which rustc's next solver never blames.
 #[test]
 fn a_struct_update_from_an_unfixed_default_is_ambiguous() {
-    let stderr = rejected_as_cargo("palette_untyped.rs", "E0283");
+    let stderr = rejected_as_cargo("palette_untyped.rs", "E0282");
     assert!(
         stderr.contains("type annotations needed") && stderr.contains("main.rs:9:9"),
         "{stderr}"

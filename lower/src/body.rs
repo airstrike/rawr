@@ -1032,10 +1032,99 @@ impl<'a> Parser<'a> {
             ty: (ty != unknown).then(|| ty.name(&self.models)),
             declaration: local.binding,
             needed: Some(made.unwrap_or(needed)),
-            note: ambiguous
+            notes: ambiguous
                 .filter(|_| made.is_none())
-                .map(|bound| format!("the type must implement `{bound}`").into()),
+                .map(|bound| format!("the type must implement `{bound}`").into())
+                .into_iter()
+                .collect(),
         })
+    }
+
+    /// rustc's error for `unknown`, which only an obligation under an
+    /// impl's where-clause leaves ambiguous, as `impl<T, U: From<T>>
+    /// Into<U> for T` leaves the target of `turn.into()`, or a derived
+    /// `Default` impl the standard of `Rgb::default()`. rustc's next
+    /// solver proves that bound only under the impl's own obligation and
+    /// never blames it, so it blames the variable's next obligation: the
+    /// first operator whose left operand it is (E0284 for arithmetic, E0283
+    /// for a comparison), else the first `let` whose type holds it (E0282,
+    /// marking the use at `at` where the `let`'s type is more than the
+    /// variable), else the use at `at` (E0282).
+    pub(super) fn unblamed(&self, unknown: &Ty, at: Span) -> Error {
+        let unknown = self.inference.resolve(unknown);
+        let open = |ty: &Ty| {
+            matches!(
+                ty,
+                Ty::Infer(_) | Ty::Int(Int::Var(_)) | Ty::Float(Float::Var(_))
+            ) && *ty == unknown
+        };
+        let Some((local, ty)) = self.local_types.iter().find_map(|local| {
+            let ty = self.inference.resolve(&local.ty);
+            contains(&ty, &open).then_some((local, ty))
+        }) else {
+            return Error::StdPath {
+                code: "E0282",
+                message: "type annotations needed".into(),
+                label: None,
+                note: None,
+                reference: at,
+            };
+        };
+        let operand = self
+            .operand_uses
+            .iter()
+            .find(|operand| open(&self.inference.resolve(&operand.operand)))
+            .and_then(|operand| self.operand_obligation(operand));
+        let whole = open(&ty);
+        let (code, needed, notes) = match operand {
+            Some((code, notes, at)) => (code, Some(at), notes),
+            None => ("E0282", (!whole).then_some(at), Box::default()),
+        };
+        Error::LocalTypeNeeded {
+            annotation: self.annotation(local.declaration).map(Box::new),
+            code,
+            name: local.name.clone(),
+            ty: (!whole).then(|| ty.name(&self.models)),
+            declaration: local.binding,
+            needed,
+            notes,
+        }
+    }
+
+    /// rustc's code and notes for the obligation `operand`'s operator puts
+    /// on its left operand's type, and where: the operator's trait, with
+    /// its output's projection for arithmetic. `None` for one with no
+    /// trait, as `&&`.
+    fn operand_obligation(
+        &self,
+        operand: &scope::OperandUse,
+    ) -> Option<(&'static str, Box<[ImmutableString]>, Span)> {
+        // An unsuffixed literal is named by its fallback type.
+        let other = match self.inference.resolve(&operand.other) {
+            Ty::Int(Int::Var(_)) => "i32".into(),
+            Ty::Float(Float::Var(_)) => "f64".into(),
+            Ty::Infer(_) => "_".into(),
+            other => other.name(&self.models),
+        };
+        let compared = match operand.operator {
+            Token::EqualsTo | Token::NotEqualsTo => Some("PartialEq"),
+            Token::LessThan
+            | Token::LessThanEqualsTo
+            | Token::GreaterThan
+            | Token::GreaterThanEqualsTo => Some("PartialOrd"),
+            _ => None,
+        };
+        if let Some(compared) = compared {
+            let note = format!("the type must implement `{compared}<{other}>`");
+            return Some(("E0283", Box::new([note.into()]), operand.at));
+        }
+        let symbol = operand.operator.literal_syntax();
+        let (_, arithmetic) = super::operator::arithmetic_trait(symbol, "_", &other)?;
+        let notes = [
+            format!("cannot satisfy `<_ as {arithmetic}<{other}>>::Output == _`").into(),
+            format!("the type must also implement `{arithmetic}<{other}>`").into(),
+        ];
+        Some(("E0284", Box::new(notes), operand.at))
     }
 
     /// rustc's E0282 at the first `let` whose type the read body leaves
@@ -1053,13 +1142,14 @@ impl<'a> Parser<'a> {
             };
             // A crate call's type argument its item's bound holds of is
             // rustc's E0283 at the call, the bound's obligation ambiguous.
+            // One a trait impl's where-clause bounds is not (`unblamed`).
             let bounded = self
                 .host_bounds
                 .iter()
-                .find(|(ty, ..)| self.inference.resolve(ty) == unknown)
-                .map(|(_, bound, call)| (bound.to_string(), *call));
+                .find(|bound| self.inference.resolve(&bound.ty) == unknown);
             let error = match bounded {
-                Some((bound, call)) => self.unsettled(&unknown, call, Some(bound)),
+                Some(bound) if bound.nested => Some(self.unblamed(&unknown, bound.call)),
+                Some(bound) => self.unsettled(&unknown, bound.call, Some(bound.bound.to_string())),
                 None => self.unsettled(&unknown, local.value.unwrap_or(local.declaration), None),
             };
             if let Some(error) = error {
@@ -1131,7 +1221,7 @@ impl<'a> Parser<'a> {
                 ty: None,
                 declaration,
                 needed: Some(needed),
-                note: None,
+                notes: Box::default(),
             },
             None if unknown => Error::LocalTypeNeeded {
                 annotation: annotation.map(Box::new),
@@ -1140,7 +1230,7 @@ impl<'a> Parser<'a> {
                 ty: None,
                 declaration,
                 needed: None,
-                note: None,
+                notes: Box::default(),
             },
             None => self.uninitialized(
                 &first.name,

@@ -73,6 +73,21 @@ fn call_facade() -> facade::Definition {
                 .imported(selector(6)),
         )
         .unwrap();
+    // A trait impl's member whose impl bounds `T`, as a derived
+    // `Default` impl's `default` bounds `Rgb<S, T>`'s `S`.
+    let mut defaulted = signature::Builder::new();
+    defaulted
+        .type_parameter("T", &[rawr_runtime::capability::Kind::Default])
+        .unwrap();
+    defaulted.output(type_ref::Type::parameter("T").unwrap());
+    builder
+        .item(
+            item::Definition::function("defaulted", defaulted.finish())
+                .unwrap()
+                .imported(selector(8))
+                .implementing(Some([0x64; 32])),
+        )
+        .unwrap();
     let mut idle = signature::Builder::new();
     idle.output(type_ref::Type::builtin(type_ref::Builtin::I64));
     builder
@@ -1053,10 +1068,12 @@ pub fn run() -> i64 {
 }
 
 /// A crate call's type argument nothing fixes is rustc's E0283 where the
-/// item bounds it, as `made<T: Default>() -> T` does and a derived
-/// `Default` impl bounds `Rgb<S, T>`'s `S` (#611): the bound's obligation
-/// stays ambiguous, and rustc notes the bound. With no bound, as
-/// `make<T>() -> T`, it is E0282.
+/// item bounds it, as `made<T: Default>() -> T` does (#611): the bound's
+/// obligation stays ambiguous, and rustc notes the bound. With no bound,
+/// as `make<T>() -> T`, it is E0282, and so it is where only a trait
+/// impl's where-clause bounds it, as a derived `Default` impl bounds
+/// `Rgb<S, T>`'s `S`: rustc's next solver proves that bound under the
+/// impl's own obligation and never blames it.
 #[test]
 fn an_unfixed_crate_type_argument_is_ambiguous_by_its_bound() {
     let mut engine = Engine::new();
@@ -1068,6 +1085,11 @@ fn an_unfixed_crate_type_argument_is_ambiguous_by_its_bound() {
             &["the type must implement `Default`"][..],
         ),
         ("pub fn run() { let made = native::make(); }", "E0282", &[]),
+        (
+            "pub fn run() { let made = native::defaulted(); }",
+            "E0282",
+            &[],
+        ),
     ] {
         let error = Compiler::new(&engine)
             .compile_executable(source)

@@ -312,6 +312,14 @@ impl<'a> Parser<'a> {
                 rhs.prelude = origin::Fragment::default();
                 rhs.lvalue = None;
             }
+            if matches!(self.inference.resolve(&lhs.ty), Ty::Infer(_)) {
+                self.operand_uses.push(scope::OperandUse {
+                    operand: lhs.ty.clone(),
+                    operator: operator.clone(),
+                    at: operator_at,
+                    other: rhs.ty.clone(),
+                });
+            }
             let operands = (lhs.span, rhs.span);
             lhs = self.apply_binary(operator.clone(), Some(operator_at), lhs, rhs)?;
             self.values.insert(lhs.span);

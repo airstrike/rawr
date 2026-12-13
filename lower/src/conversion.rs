@@ -698,12 +698,12 @@ impl<'a> Parser<'a> {
     /// write both, so the blanket's body is never a crate's `into`. `None`
     /// when neither converts it. More than one that fits, or a target the
     /// program has not fixed where the forms are a trait method's
-    /// instances, is rustc's E0283: rustc infers `Into<U>`'s `U` before it
-    /// selects an impl, never a first fit. A target whose type is known but
-    /// whose arguments are still open, as `Slot<'_, _>` in a row whose
-    /// message only a later child fixes, is fixed enough: rustc selects the
-    /// one impl that unifies, and its unification binds what it can
-    /// (#1403).
+    /// instances, is rustc's ambiguity (`unblamed`): rustc infers
+    /// `Into<U>`'s `U` before it selects an impl, never a first fit. A
+    /// target whose type is known but whose arguments are still open, as
+    /// `Slot<'_, _>` in a row whose message only a later child fixes, is
+    /// fixed enough: rustc selects the one impl that unifies, and its
+    /// unification binds what it can (#1403).
     pub(super) fn host_into_helper(
         &mut self,
         host: &HostInto,
@@ -750,7 +750,7 @@ impl<'a> Parser<'a> {
                     )
                     .map(Some);
             }
-            _ => return Err(self.ambiguous_conversion(target, source, call, fitting.len())),
+            _ => return Err(self.unblamed(target, call)),
         }
         Ok(None)
     }
@@ -821,9 +821,7 @@ impl<'a> Parser<'a> {
         let item = match <[_; 1]>::try_from(fitting) {
             Ok([item]) => item,
             Err(fitting) if fitting.is_empty() => return Ok(None),
-            Err(fitting) => {
-                return Err(self.ambiguous_conversion(target, source, call, fitting.len()));
-            }
+            Err(_) => return Err(self.unblamed(target, call)),
         };
         // A value that borrows the text opens a scope frame (D558 tier 1),
         // which only a conversion whose target is known as it is parsed
@@ -851,8 +849,7 @@ impl<'a> Parser<'a> {
                 source: call,
             });
         }
-        let signature =
-            fits(self, &item).ok_or_else(|| self.ambiguous_conversion(target, source, call, 1))?;
+        let signature = fits(self, &item).ok_or_else(|| self.unblamed(target, call))?;
         let output = self.inference.resolve(&signature.output);
         self.push_intrinsic(
             item,
@@ -1056,25 +1053,6 @@ impl<'a> Parser<'a> {
         Ok(from)
     }
 
-    /// rustc's E0283 for a conversion of `source` whose target the program
-    /// leaves open, or that `impls` impls fit: at the local whose type it
-    /// is, as rustc asks for that local's type, or at the call.
-    pub(super) fn ambiguous_conversion(
-        &self,
-        target: &Ty,
-        source: &Ty,
-        call: Span,
-        impls: usize,
-    ) -> Error {
-        let bound = format!("From<{}>", source.name(&self.models));
-        let note = if impls > 1 {
-            format!("multiple `impl`s satisfying `_: {bound}` found")
-        } else {
-            format!("the type must implement `{bound}`")
-        };
-        self.annotations_needed(target, note, call)
-    }
-
     /// rustc's E0283 for a call whose types `target` leaves open, with
     /// `note`: at the local whose type holds them, as rustc asks for that
     /// local's type, or at the call.
@@ -1098,7 +1076,7 @@ impl<'a> Parser<'a> {
                 ty: (!open(&ty)).then(|| ty.name(&self.models)),
                 declaration: local.binding,
                 needed: Some(call),
-                note: Some(note.into()),
+                notes: Box::new([note.into()]),
             },
             None => Error::StdPath {
                 code: "E0283",
@@ -1293,21 +1271,14 @@ impl<'a> Parser<'a> {
         for (target, item, collect) in std::mem::take(&mut self.pending_collects) {
             self.collected_into(&target, &item, collect)?;
         }
-        // A `text.into()` no use gives a target: rustc's E0283, as std has
-        // many `From<String>` impls. Its target is the text's own type, a
-        // `String`, or a std type of std's `From` of text, which an `if`'s
-        // other branch may give (`Cow<str>`); another is a mismatch.
+        // A `text.into()` no use gives a target: std has many `From<String>`
+        // impls, which std's blanket `Into` reaches (`unblamed`). Its target
+        // is the text's own type, a `String`, or a std type of std's `From`
+        // of text, which an `if`'s other branch may give (`Cow<str>`);
+        // another is a mismatch.
         for into in std::mem::take(&mut self.text_into) {
             let helper = match self.inference.resolve(&into.target) {
-                Ty::Infer(_) => {
-                    return Err(Error::StdPath {
-                        code: "E0283",
-                        message: "type annotations needed".into(),
-                        label: Some("type must be known at this point".into()),
-                        note: None,
-                        reference: into.span,
-                    });
-                }
+                target @ Ty::Infer(_) => return Err(self.unblamed(&target, into.span)),
                 target if target == Ty::String || target == into.source => String::new(),
                 target => match self.std_conversion(&target, &into.source) {
                     Some(op) => op
@@ -1400,20 +1371,7 @@ impl<'a> Parser<'a> {
                     reference: conversion.span,
                 });
             } else if matches!(target, Ty::Infer(_)) {
-                let bound = format!("From<{}>", conversion.source.name(&self.models));
-                if let Some(error) = self.unsettled(&target, conversion.span, Some(bound)) {
-                    return Err(error);
-                }
-                let source = conversion.source.name(&self.models);
-                return Err(Error::InvalidMethodCall {
-                    owner: source.clone(),
-                    method: "into".into(),
-                    reason: format!(
-                        "type annotations needed: the type must implement `From<{source}>` (E0283)"
-                    )
-                    .into(),
-                    call: conversion.span,
-                });
+                return Err(self.unblamed(&target, conversion.span));
             } else if self.unifies(&target, &conversion.source) {
                 self.unify_type(&target, &conversion.source);
                 String::new()

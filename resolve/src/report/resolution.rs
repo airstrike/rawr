@@ -2505,9 +2505,9 @@ pub fn resolution_builder(error: &crate::Error) -> Builder {
                 "expected {kind} signature `{expected}`\n   found {kind} signature `{found}`"
             ))
         }
-        crate::Error::LocalTypeNeeded {
-            note: Some(note), ..
-        } => builder.note(note.clone()),
+        crate::Error::LocalTypeNeeded { notes, .. } => notes
+            .iter()
+            .fold(builder, |builder, note| builder.note(note.clone())),
         crate::Error::KnownPanic { lint, .. } => {
             builder.note(format!("`#[deny({})]` on by default", lint.name()))
         }

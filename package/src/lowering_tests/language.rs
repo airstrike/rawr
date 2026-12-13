@@ -14488,8 +14488,8 @@ fn language_a_closure_of_a_value_for_a_borrowing_bound_is_e0631() {
     );
 }
 
-/// `.into()` whose target nothing fixes is rustc's E0283, for a crate
-/// value as for the program's own; a fixed target converts.
+/// `.into()` whose target nothing fixes is rustc's E0282 at the local,
+/// for a crate value as for the program's own; a fixed target converts.
 #[test]
 fn language_an_into_whose_target_nothing_fixes_needs_annotations() {
     compile_with(
@@ -14501,24 +14501,17 @@ fn language_an_into_whose_target_nothing_fixes_needs_annotations() {
         borrowed_style_facade(),
         "use ui::{Theme, theme};\npub fn chosen() {\n    let t = theme().into();\n}",
     )
-    .expect_err("rustc needs the target of `.into()` (E0283)");
+    .expect_err("rustc needs the target of `.into()` (E0282)");
     let message = error.to_string();
-    assert!(
-        message.contains("type annotations needed")
-            && message.contains("the type must implement `From<"),
-        "{message}"
-    );
+    assert_eq!(message, "type annotations needed (line 3, position 9)");
     assert_eq!(error.position().line(), Some(3), "{message}");
     let message = compile_with(
         borrowed_style_facade(),
         "struct Foo;\npub fn chosen() {\n    let t = Foo.into();\n}",
     )
-    .expect_err("rustc needs the target of `.into()` (E0283)")
+    .expect_err("rustc needs the target of `.into()` (E0282)")
     .to_string();
-    assert!(
-        message.contains("type annotations needed") && message.contains("From<Foo>"),
-        "{message}"
-    );
+    assert_eq!(message, "type annotations needed (line 3, position 9)");
     compile_with(
         borrowed_style_facade(),
         "struct Foo;\npub fn chosen() -> Foo { let t: Foo = Foo.into(); t }",

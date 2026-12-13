@@ -100,12 +100,13 @@ main();
 }
 
 #[test]
-fn language_text_into_with_no_target_is_e0283() {
+fn language_text_into_with_no_target_is_e0282() {
     // std has many `From<String>` impls: the use must give the target
-    // (#736).
+    // (#736). std's blanket `Into` reaches them, so rustc's next solver
+    // asks for the local's type.
     let report = refused("fn main() { let x = String::new().into(); }\nmain();\n");
     assert!(
-        report.starts_with("error[E0283]: type annotations needed\n"),
+        report.starts_with("error[E0282]: type annotations needed\n"),
         "{report}"
     );
     // A use that gives it. `Err("text".into())` boxed as `dyn Error` is

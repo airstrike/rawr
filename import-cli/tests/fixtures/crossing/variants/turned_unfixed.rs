@@ -1,5 +1,5 @@
 // rawr
-// `turn.into()` into a local no use gives a type: rustc's E0283, as the
+// `turn.into()` into a local no use gives a type: rustc's E0282, as the
 // crate has `From<Turn>` for both `f32` and `f64`.
 
 use events::controls::Turn;

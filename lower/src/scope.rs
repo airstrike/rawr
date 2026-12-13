@@ -4,6 +4,7 @@
 use super::ty::Ty;
 use super::{iterator, origin, pattern, sequence, ParsedExpr};
 use rawr_resolve::borrowck;
+use rawr_runtime::tokenizer::Token;
 use rawr_runtime::{ImmutableString, Position, Span};
 use std::collections::BTreeSet;
 
@@ -184,6 +185,35 @@ pub(super) struct UninitializedUse {
     /// The operator the use is the operand of while its type is unknown,
     /// which needs the type there: rustc's code for it and its place.
     pub(super) operator: Option<(&'static str, Span)>,
+}
+
+/// An operator whose left operand's type was still unknown where it was
+/// read (`Lowering::operand_uses`): rustc's obligation on that type, which
+/// it blames when nothing else does.
+pub(super) struct OperandUse {
+    /// The left operand's type.
+    pub(super) operand: Ty,
+    /// The operator.
+    pub(super) operator: Token,
+    /// The operator as written.
+    pub(super) at: Span,
+    /// The right operand's type.
+    pub(super) other: Ty,
+}
+
+/// A crate call's type argument a bound of the item holds of
+/// (`Lowering::host_bounds`).
+pub(super) struct HostBound {
+    /// The type argument.
+    pub(super) ty: Ty,
+    /// The bound's trait.
+    pub(super) bound: ImmutableString,
+    /// The call.
+    pub(super) call: Span,
+    /// Whether the where-clause of the trait impl the item is a member of
+    /// holds it, as a derived `Default` impl's `S: Default` holds of
+    /// `Rgb<S, T>`: rustc proves it only under the impl's own obligation.
+    pub(super) nested: bool,
 }
 
 /// Whether `pattern` binds some part of its value by value: a name, not a

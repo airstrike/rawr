@@ -1113,11 +1113,13 @@ struct Parser<'a> {
     /// `Default::default()` calls whose type inference fixes later:
     /// `(placeholder, type, span)`, written over with the type's default.
     pending_defaults: Vec<(String, Ty, Span)>,
-    /// Each crate call's type argument a bound of the item holds of, with
-    /// the bound's trait and the call: one inference leaves open is
-    /// rustc's E0283, as the bound's obligation stays ambiguous, where an
-    /// unbounded one is its E0282.
-    host_bounds: Vec<(Ty, ImmutableString, Span)>,
+    /// Each crate call's type argument a bound of the item holds of: one
+    /// inference leaves open is rustc's E0283, as the bound's obligation
+    /// stays ambiguous, where an unbounded one is its E0282.
+    host_bounds: Vec<scope::HostBound>,
+    /// Each operator whose left operand's type was unknown where it was
+    /// read, in the body's order.
+    operand_uses: Vec<scope::OperandUse>,
     /// Whether the value being coerced is a crate call's argument, where
     /// a slice of a crate's widgets stands for an `impl IntoIterator`
     /// parameter that an array or an iterator of them fills
@@ -1525,6 +1527,7 @@ impl<'a> Parser<'a> {
             pending_float_kinds: Vec::new(),
             pending_defaults: Vec::new(),
             host_bounds: Vec::new(),
+            operand_uses: Vec::new(),
             crate_argument: false,
             no_struct: false,
             split_angle: None,
