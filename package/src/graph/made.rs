@@ -75,6 +75,11 @@ pub(super) struct ModuleText<'a> {
     /// re-exports, with the program's path to it there
     /// (`crate_source::located::Located::reexported`).
     pub(super) reexported: &'a [crate::crate_source::generic::Reexported],
+    /// Each module it declares that no other crate names, with the names
+    /// its program module declares: a kept module's `use` through one of
+    /// a name it doesn't declare is left out
+    /// (`generic::without_uses_through_undeclared`).
+    pub(super) children: &'a std::collections::BTreeMap<String, BTreeSet<String>>,
     /// The program's path it stands for.
     pub(super) own: &'a [ImmutableString],
     /// Whether it is its crate's root.
@@ -98,13 +103,14 @@ impl std::fmt::Debug for ModuleText<'_> {
             bindings,
             path,
             reexported,
+            children,
             own,
             root,
         } = self;
         write!(
             formatter,
             "{kept:?}|{included:?}|{sourced:?}|{failed:?}|{unheld:?}|{bound:?}|{refusing:?}|{imported:?}|\
-             {instances:?}|{bindings:?}|{path:?}|{reexported:?}|{own:?}|{root:?}"
+             {instances:?}|{bindings:?}|{path:?}|{reexported:?}|{children:?}|{own:?}|{root:?}"
         )
     }
 }
@@ -177,8 +183,15 @@ impl ModuleText<'_> {
         // A `use` of a function the build binds only once a seed includes
         // it names nothing its check can bind while none does (#2698).
         let selected = generic::without_unheld_reexports(&selected, self.unheld);
+        // A kept module's `use` of a name its child's program module
+        // doesn't declare names nothing; its glob of the native module
+        // binds it, as a save's first opening of iced_core's root needs no
+        // round to find.
         let selected = if self.kept {
-            selected
+            match self.path {
+                Some(_) => generic::without_uses_through_undeclared(&selected, self.children),
+                None => selected,
+            }
         } else {
             generic::without_reexports(&selected)
         };

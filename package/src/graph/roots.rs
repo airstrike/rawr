@@ -68,6 +68,13 @@ impl Roots {
             .or_else(|| self.pieces.get(module))
     }
 
+    /// Whether a root that runs from source is the crate module at `own`,
+    /// the program's path to its crate's root and the module's path from
+    /// it.
+    pub(super) fn runs_from_source(&self, own: &[ImmutableString]) -> bool {
+        self.by_own.contains_key(own)
+    }
+
     /// Keep `root` as the root the pieces of its program module read by,
     /// when no load opened that module, or opened it with its prepared
     /// bindings alone, which no path goes through (D1120.5).

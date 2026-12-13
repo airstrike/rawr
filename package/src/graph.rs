@@ -766,16 +766,33 @@ impl Package {
         rest: &[ImmutableString],
     ) -> Option<(Vec<ImmutableString>, Vec<ImmutableString>)> {
         let found = self.crate_source_roots.module(module)?;
-        let at = found
-            .children
-            .binary_search_by(|(child, _)| child.as_str().cmp(name))
-            .ok()?;
-        let (child, route) = &found.children[at];
         let declared = std::iter::once(ImmutableString::from("crate"))
             .chain(found.path.iter().cloned())
-            .chain([child.clone()])
+            .chain([ImmutableString::from(name)])
             .chain(rest.iter().cloned())
             .collect();
+        let Ok(at) = found
+            .children
+            .binary_search_by(|(child, _)| child.as_str().cmp(name))
+        else {
+            // A child no other crate reaches whose items run from source,
+            // as iced_core's `overlay::element`, which a save first opens
+            // for `Element`: a path into it is its program module's, which
+            // `declared` names (D1186.2).
+            let own = found
+                .root
+                .iter()
+                .chain(&found.path)
+                .chain([&ImmutableString::from(name)])
+                .cloned()
+                .collect::<Vec<_>>();
+            if rest.is_empty() || !self.crate_source_roots.runs_from_source(&own) {
+                return None;
+            }
+            let routed = own.into_iter().chain(rest.iter().cloned()).collect();
+            return Some((declared, routed));
+        };
+        let route = &found.children[at].1;
         let routed = found
             .root
             .iter()
@@ -2455,6 +2472,33 @@ impl<'a> Builder<'a> {
             .filter_map(|opening| opening.at.clone())
             .collect::<std::collections::BTreeSet<_>>();
         let mut claimed = std::collections::BTreeSet::new();
+        // By each opened module's path, each module it declares that no
+        // other crate names, with the names that one's program module
+        // declares: what an instance includes, or its crate module's own
+        // items no other path names, of its items that run from source.
+        // A prepared one declares none of its items.
+        let mut children_of = BTreeMap::<
+            &[ImmutableString],
+            BTreeMap<String, std::collections::BTreeSet<String>>,
+        >::new();
+        for child in opened.iter().filter(|child| !child.found.nameable) {
+            let Some((name, parent)) = child.path.split_last() else {
+                continue;
+            };
+            let declared = if child.from_source {
+                let sourced = made::sourced(child.selecting, &child.selected);
+                crate::crate_source::generic::from_source_items(&child.selected)
+                    .into_iter()
+                    .filter(|item| child.reached.contains(item) || sourced.contains(item))
+                    .collect()
+            } else {
+                std::collections::BTreeSet::new()
+            };
+            children_of
+                .entry(parent)
+                .or_default()
+                .insert(name.to_string(), declared);
+        }
         for opening in opened.iter() {
             let listed::Opening {
                 path,
@@ -2526,6 +2570,7 @@ impl<'a> Builder<'a> {
             let mounted = found.mount.is_some();
             let nameable = found.nameable;
             let kept_path = path.clone();
+            let children = children_of.get(&*kept_path).cloned().unwrap_or_default();
             // The items of a module run from source that failed where no
             // seed included them: its text leaves them out, so a module
             // whose every reached item resolves loads (D1152.4, #2698).
@@ -2589,6 +2634,7 @@ impl<'a> Builder<'a> {
                 bindings,
                 path: nameable.then_some(&*path),
                 reexported: &found.reexported,
+                children: &children,
                 own: &path,
                 root: found.module.is_empty(),
             };

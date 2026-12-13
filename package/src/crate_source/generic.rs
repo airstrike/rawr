@@ -334,6 +334,102 @@ pub(crate) fn without_refused_imports(text: &str, refused: &dyn Fn(&str) -> bool
     kept
 }
 
+/// The names of the items of a crate module, whose text is `text`, that
+/// its program module declares once an instance includes them, when it
+/// runs from source: each struct, enum, union, alias or function the
+/// module writes as an item that runs from source, generic or a private
+/// type only from-source code holds ([`generic_items`]). A type a macro
+/// declares, as `bitflags!`'s `Modifiers`, is no such item.
+pub(crate) fn from_source_items(text: &str) -> std::collections::BTreeSet<String> {
+    let tokens = placed(text);
+    let items = module_items(text, &tokens);
+    let interpreted = super::private::Touches::of(&tokens, &items).interpreted();
+    items
+        .iter()
+        .filter(|item| matches!(item.keyword, "struct" | "enum" | "union" | "type" | "fn"))
+        .filter_map(|item| {
+            let name = item.name?;
+            (item.generic || item.keyword != "type" && interpreted.contains(name))
+                .then(|| name.to_owned())
+        })
+        .collect()
+}
+
+/// `text`, a kept module's program text, with each name blank, with its
+/// comma, that a `use` binds through a child module `children` holds but
+/// whose program module doesn't declare it, and a `use` that binds only
+/// such names blank whole. `children` holds each child no other crate
+/// names, with the names its program module declares: what an instance
+/// includes of its items that run from source, or nothing when it binds
+/// only its prepared items. As iced_core's root's `pub use
+/// background::Background;`, whose prepared `background` imports
+/// `Background` back from the root, or `keyboard`'s `pub use
+/// modifiers::Modifiers;` of a type `bitflags!` declares: nothing binds
+/// the name there, and the module's glob of the native module binds it, as
+/// a check's round that failed at it leaves it out (D1152.4, D1156.4).
+pub(crate) fn without_uses_through_undeclared(
+    text: &str,
+    children: &BTreeMap<String, std::collections::BTreeSet<String>>,
+) -> String {
+    if children.is_empty() {
+        return text.to_owned();
+    }
+    let tokens = placed(text);
+    let mut undeclared = std::collections::BTreeSet::new();
+    for item in module_items(text, &tokens) {
+        if item.keyword != "use" {
+            continue;
+        }
+        // The `use`'s tree: its header stops at a group's brace.
+        let mut header = tokens
+            .iter()
+            .filter(|(_, at)| item.bytes.contains(at))
+            .map(|(token, _)| *token)
+            .skip_while(|token| !matches!(token, Token::Ident("use", _)))
+            .skip(1)
+            .skip_while(|token| *token == Token::Punct(b':'))
+            .peekable();
+        // `use self::background::..` starts at the child too.
+        if header
+            .peek()
+            .is_some_and(|token| matches!(token, Token::Ident("self", _)))
+        {
+            header.next();
+            while header.next_if_eq(&Token::Punct(b':')).is_some() {}
+        }
+        let Some(Token::Ident(first, _)) = header.next() else {
+            continue;
+        };
+        let Some(declared) = children.get(first) else {
+            continue;
+        };
+        // The names the `use` binds: the last word of each tree.
+        let mut last = None;
+        for token in header {
+            match token {
+                Token::Ident(name, _) => last = Some(name),
+                Token::Punct(b',' | b'}' | b';') => {
+                    if let Some(name) = last.take()
+                        && !matches!(name, "self" | "_")
+                        && !declared.contains(name)
+                    {
+                        undeclared.insert(name.to_owned());
+                    }
+                }
+                Token::Punct(b'{' | b'*') => last = None,
+                _ => {}
+            }
+        }
+        if let Some(name) = last
+            && !matches!(name, "self" | "_")
+            && !declared.contains(name)
+        {
+            undeclared.insert(name.to_owned());
+        }
+    }
+    without_uses_of(text, &undeclared, Uses::Every)
+}
+
 /// `text`, a kept module's program text, with each name a `use` binds that
 /// `unheld` holds blank, with its comma, and a `use` that binds only such
 /// names blank whole: the module re-exports an item that runs from source,
@@ -410,6 +506,15 @@ fn without_uses_of(text: &str, unheld: &std::collections::BTreeSet<String>, uses
             if bound(&item.bytes).is_some_and(|name| unheld.contains(name)) {
                 blank(&mut kept, item.bytes.clone());
             }
+            continue;
+        }
+        // A group all of whose names go goes whole, so no empty group
+        // names its path.
+        if names.iter().all(|name| {
+            let written = &text[name.clone()];
+            !written.contains(['{', '*']) && bound(name).is_some_and(|bound| unheld.contains(bound))
+        }) {
+            blank(&mut kept, item.bytes.clone());
             continue;
         }
         for name in names {
@@ -1052,6 +1157,73 @@ mod tests {
         );
         assert!(kept(&|asked| asked == super::Asked::Item("Meta")).is_empty());
         assert!(kept(&|_| false).is_empty());
+    }
+
+    /// A kept module's `use` of a name its child's program module doesn't
+    /// declare is blank, its line kept, as iced_core's root's `pub use
+    /// background::Background;` on a save's first opening of the root, and
+    /// so is that name of a group; the group's other names, a `use`
+    /// through a child the map doesn't hold, and every other `use` stay.
+    #[test]
+    fn a_use_of_a_name_a_child_doesnt_declare_is_blank() {
+        let text = "mod background;\nmod angle;\npub mod border;\n\
+                    pub use background::Background;\npub use self::angle::{Degrees, Radians};\n\
+                    pub use border::Border;\nuse crate::color::Color;\n";
+        let children = [
+            ("background".to_owned(), Default::default()),
+            (
+                "angle".to_owned(),
+                ["Radians".to_owned()].into_iter().collect(),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let kept = super::without_uses_through_undeclared(text, &children);
+        let lines = kept.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), text.lines().count(), "{kept}");
+        assert!(lines[3].trim().is_empty(), "{kept}");
+        assert_eq!(
+            lines[4].split_whitespace().collect::<Vec<_>>(),
+            ["pub", "use", "self::angle::{", "Radians};"]
+        );
+        // A group whose every name goes goes whole.
+        let children = [("angle".to_owned(), Default::default())]
+            .into_iter()
+            .collect();
+        let kept = super::without_uses_through_undeclared(text, &children);
+        assert!(
+            kept.lines()
+                .nth(4)
+                .is_some_and(|line| line.trim().is_empty()),
+            "{kept}"
+        );
+        assert_eq!(
+            [lines[0], lines[1], lines[2], lines[5], lines[6]],
+            [
+                "mod background;",
+                "mod angle;",
+                "pub mod border;",
+                "pub use border::Border;",
+                "use crate::color::Color;",
+            ]
+        );
+    }
+
+    /// The items a module run from source declares are those that run
+    /// from source: generic ones and private types only generic code
+    /// holds, never a concrete public one or a type a macro declares.
+    #[test]
+    fn a_modules_from_source_items_are_its_generic_and_interpreted_ones() {
+        let text = "pub struct Size<T>(T);\npub struct Plain(u8);\nstruct Hidden(u8);\n\
+                    pub fn wrap<T>(value: T) -> Size<T> { Size(value) }\n\
+                    fn hide<T>(_: T) -> Hidden { Hidden(0) }\n\
+                    bitflags! { pub struct Modifiers: u32 { const SHIFT = 1; } }\n";
+        assert_eq!(
+            super::from_source_items(text)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["Hidden", "Size", "hide", "wrap"]
+        );
     }
 
     /// The import a check refused, which no binding's text holds, is gone
