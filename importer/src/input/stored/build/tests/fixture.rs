@@ -89,7 +89,9 @@ impl Fixture {
             }));
         }
         for suffix in ["a", "b"] {
-            let execution = base.join(format!("target/build/{suffix}"));
+            // The pinned Cargo's build-dir layout: `build/<package>/<hash>/out`,
+            // with the run's stdout in `run/stdout`.
+            let execution = base.join(format!("target/build/package/{suffix}"));
             let out = execution.join("out");
             fs::create_dir_all(out.join("empty")).expect("output directory");
             fs::write(out.join("generated"), b"generated source").expect("generated file");
@@ -98,7 +100,8 @@ impl Fixture {
             } else {
                 b"cargo:rerun-if-changed=declared\ncargo:rerun-if-changed=absent\ncargo:rerun-if-changed=declared\ncargo:rerun-if-env-changed=SET\ncargo:rerun-if-env-changed=EMPTY\ncargo:rerun-if-env-changed=MISSING\ncargo:rerun-if-env-changed=SET\ncargo:rustc-cfg=fixture\n".as_slice()
             };
-            fs::write(execution.join("output"), saved).expect("saved output");
+            fs::create_dir_all(execution.join("run")).expect("run directory");
+            fs::write(execution.join("run/stdout"), saved).expect("saved output");
             messages.push(json!({"reason":"build-script-executed", "package_id":id,
                 "out_dir":out,"cfgs":["zeta","alpha"],"env":[["OUTPUT","value"],["ZERO",""]]}));
         }

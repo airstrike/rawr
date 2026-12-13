@@ -281,7 +281,11 @@ fn changed_inventory_or_structured_declarations_cannot_select_a_recipe_subset() 
     fs::write(dep, b"target: source\\ \xc3\xa9.rs second.rs\n# env-dep:DEP_SET=value=tail\n# env-dep:DEP_EMPTY=\n# env-dep:DEP_UNSET\n").expect("restore parsed dependency");
     let script = &fixture.build.build().evidence.scripts[0];
     fs::write(
-        script.out_dir.parent().expect("execution").join("output"),
+        script
+            .out_dir
+            .parent()
+            .expect("execution")
+            .join("run/stdout"),
         b"cargo:rerun-if-changed=declared\ncargo:metadata=new\n",
     )
     .expect("changed saved output");
@@ -430,7 +434,7 @@ fn saved_output_read_failure_precedes_its_header_comparison() {
         .out_dir
         .parent()
         .expect("execution")
-        .join("output");
+        .join("run/stdout");
     fs::write(output, b"unterminated").expect("incomplete saved output");
     assert!(matches!(
         observe(&fixture, &recipes),

@@ -17,16 +17,21 @@ impl Fixture {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        fs::create_dir_all(root.join("build/package-hash/out")).expect("saved-output fixture");
+        // The pinned Cargo's build-dir layout: `build/<package>/<hash>/out`,
+        // with the run's stdout in `run/stdout` beside it.
+        fs::create_dir_all(root.join("build/package/0123456789abcdef/out"))
+            .expect("saved-output fixture");
+        fs::create_dir_all(root.join("build/package/0123456789abcdef/run"))
+            .expect("saved-output run fixture");
         Self(fs::canonicalize(root).expect("canonical fixture"))
     }
 
     fn out(&self) -> PathBuf {
-        self.0.join("build/package-hash/out")
+        self.0.join("build/package/0123456789abcdef/out")
     }
 
     fn output(&self) -> PathBuf {
-        self.0.join("build/package-hash/output")
+        self.0.join("build/package/0123456789abcdef/run/stdout")
     }
 
     fn read(&self, bytes: &[u8], allocation: &mut Allocation) -> Result<Declarations> {
@@ -46,9 +51,7 @@ impl Fixture {
             items: 5,
             bytes: "fixture-package".len()
                 + out.as_os_str().len()
-                + out.parent().expect("OUT_DIR parent").as_os_str().len()
-                + 1
-                + "output".len()
+                + output.as_os_str().len()
                 + output.as_os_str().len()
                 + bytes.len(),
         }

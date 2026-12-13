@@ -59,14 +59,7 @@ fn acquire(
     budget.check()?;
     let package_id = budget.owned_text(package_id)?;
     let out_dir = observe::path::canonical(out_dir, base, true, budget)?;
-    if out_dir.file_name().and_then(|name| name.to_str()) != Some(super::OUT_DIRECTORY)
-        || out_dir
-            .parent()
-            .and_then(Path::parent)
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            != Some(super::BUILD_DIRECTORY)
-    {
+    if !super::in_layout(&out_dir) {
         return Err(observe::Error::Policy("saved-output-layout").into());
     }
     let parent = out_dir

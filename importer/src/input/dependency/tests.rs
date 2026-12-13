@@ -161,32 +161,68 @@ fn duplicate_environment_storage_spends_the_original_account_before_rejecting() 
     ));
 }
 
-/// Cargo names a build script's executable after its file's stem, so a
-/// package with `build = "builder/main.rs"` has `build-script-main`, whose
-/// dep-info is `build_script_main-<hash>.d`.
+/// The pinned Cargo's build-dir layout puts a build script's executable at
+/// `build/<package>/<hash>/out/build_script_<stem>`, its file's stem as a
+/// crate name, so a package with `build = "builder/gen-main.rs"` has
+/// `build_script_gen_main`, whose dep-info is `build_script_gen_main.d`
+/// beside it. A build script with any other name is no layout rawr knows.
 #[test]
-fn a_build_script_named_after_its_file_has_dep_info_of_that_name() {
+fn a_build_script_in_the_new_build_dir_layout_has_dep_info_beside_it() {
     let fixture = Fixture::open();
     let commit = toolchain::supported_cargo_commit();
-    for (stem, crate_name) in [
-        ("build", "build"),
-        ("main", "main"),
-        ("gen-code", "gen_code"),
+    for name in [
+        "build_script_build",
+        "build_script_main",
+        "build_script_gen_main",
     ] {
-        let directory = fixture.0.join(format!("pkg-{stem}-0123abcd"));
+        let directory = fixture.0.join("build/proc-macro2/9d197b8dee132f19/out");
         fs::create_dir_all(&directory).expect("build script directory");
-        let executable = directory.join(format!("build-script-{stem}"));
+        let executable = directory.join(name);
         fs::write(&executable, b"").expect("build script executable");
         let path = super::build_script_path(commit, &executable)
             .expect("a build script's dep-info path")
             .expect("an executable build script has dep-info");
+        assert_eq!(path, directory.join(format!("{name}.d")));
+    }
+    let dep_info = fixture
+        .0
+        .join("build/proc-macro2/9d197b8dee132f19/out/build_script_build.d");
+    assert_eq!(
+        super::build_script_path(commit, &dep_info).expect("a file with an extension"),
+        None
+    );
+    for other in ["build-script-build", "build_script_", "script"] {
+        let other = fixture.0.join("build/pkg/0123abcd/out").join(other);
+        fs::create_dir_all(other.parent().expect("an output's directory"))
+            .expect("other directory");
+        fs::write(&other, b"").expect("other executable");
+        assert!(super::build_script_path(commit, &other).is_err());
+    }
+}
+
+/// A library's dep-info is its file's name without `lib` and its
+/// extension, beside it: `out/libserde.rlib` has `out/serde.d`, and a
+/// proc-macro's `out/libgen_code-6bc26b4f5f9c8003.dylib` has
+/// `out/gen_code-6bc26b4f5f9c8003.d`.
+#[test]
+fn a_library_in_the_new_build_dir_layout_has_dep_info_beside_it() {
+    let commit = toolchain::supported_cargo_commit();
+    let out = PathBuf::from("/t/debug/build/serde/0123456789abcdef/out");
+    for (library, dep_info) in [
+        ("libserde.rlib", "serde.d"),
+        ("libserde.rmeta", "serde.d"),
+        (
+            "libgen_code-6bc26b4f5f9c8003.dylib",
+            "gen_code-6bc26b4f5f9c8003.d",
+        ),
+    ] {
         assert_eq!(
-            path,
-            directory.join(format!("build_script_{crate_name}-0123abcd.d"))
+            super::rustc_path(commit, &out.join(library)).expect("a pinned Cargo"),
+            Some(out.join(dep_info))
         );
     }
-    let other = fixture.0.join("pkg-0123abcd").join("script");
-    fs::create_dir_all(other.parent().unwrap()).expect("other directory");
-    fs::write(&other, b"").expect("other executable");
-    assert!(super::build_script_path(commit, &other).is_err());
+    assert_eq!(
+        super::rustc_path(commit, &out.join("build_script_build")).expect("a pinned Cargo"),
+        None
+    );
 }

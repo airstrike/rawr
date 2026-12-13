@@ -491,11 +491,8 @@ impl<'owner> Projection<'owner> {
                     Some(source) => {
                         budget.check()?;
                         if name.as_ref() == "saved-output"
-                            && Path::new(source.as_ref()).parent()
-                                == Path::new(execution.as_ref()).parent()
-                            && Path::new(source.as_ref())
-                                .file_name()
-                                .is_some_and(|name| name == "output")
+                            && super::declaration::output_file(Path::new(execution.as_ref()))
+                                .is_some_and(|output| output == Path::new(source.as_ref()))
                         {
                             Some(Location::SavedOutput {
                                 execution: identity,

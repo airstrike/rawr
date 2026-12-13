@@ -32,10 +32,14 @@ impl Fixture {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        fs::create_dir_all(root.join("build/package-hash/out")).expect("fixture layout");
+        // The pinned Cargo's build-dir layout: `build/<package>/<hash>/out`,
+        // with the run's stdout in `run/stdout` beside it.
+        fs::create_dir_all(root.join("build/package/0123456789abcdef/out"))
+            .expect("fixture layout");
+        fs::create_dir_all(root.join("build/package/0123456789abcdef/run")).expect("fixture run");
         let root = fs::canonicalize(root).expect("canonical fixture");
-        let out = root.join("build/package-hash/out");
-        let output = root.join("build/package-hash/output");
+        let out = root.join("build/package/0123456789abcdef/out");
+        let output = root.join("build/package/0123456789abcdef/run/stdout");
         let build = retained(&root, &out);
         Self {
             root,

@@ -9,7 +9,10 @@ use crate::{Error, Result};
 pub(in crate::input) mod observed;
 pub(in crate::input) mod scan;
 
-const OUTPUT_FILE: &str = "output";
+/// A build script's run, `build/<package>/<hash>/`, keeps its stdout in
+/// `run/stdout` beside its `out` directory, in the pinned Cargo's
+/// build-dir layout.
+const OUTPUT_FILE: &str = "run/stdout";
 const OUT_DIRECTORY: &str = "out";
 const BUILD_DIRECTORY: &str = "build";
 
@@ -49,18 +52,10 @@ impl Declarations {
         allocation.string(package_id)?;
         allocation.path(out_dir)?;
         let out_dir = out_directory(out_dir)?;
-        let parent = out_dir
-            .parent()
+        let candidate = output_file(&out_dir)
             .ok_or_else(|| super::input("saved-output-layout", out_dir.display()))?;
         allocation.items(1)?;
-        allocation.bytes(
-            parent
-                .as_os_str()
-                .len()
-                .saturating_add(1)
-                .saturating_add(OUTPUT_FILE.len()),
-        )?;
-        let candidate = parent.join(OUTPUT_FILE);
+        allocation.bytes(candidate.as_os_str().len())?;
         let output = super::canonical_file("Cargo saved build output", &candidate)?;
         allocation.path(&output)?;
         // The saved output is an artifact-class read bound to the physical
@@ -135,19 +130,32 @@ impl From<scan::Error<'_>> for Error {
     }
 }
 
+/// The file a build script's run saved its stdout in, beside the run's
+/// `out_dir`: `build/<package>/<hash>/run/stdout`.
+pub(super) fn output_file(out_dir: &Path) -> Option<PathBuf> {
+    Some(out_dir.parent()?.join(OUTPUT_FILE))
+}
+
+/// A build script run's `OUT_DIR`, which the pinned Cargo puts at
+/// `build/<package>/<hash>/out`.
 pub(super) fn out_directory(path: &Path) -> Result<PathBuf> {
     let path = super::canonical_directory("Cargo OUT_DIR", path)?;
-    if path.file_name().and_then(|name| name.to_str()) != Some(OUT_DIRECTORY)
-        || path
-            .parent()
-            .and_then(Path::parent)
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            != Some(BUILD_DIRECTORY)
-    {
+    if !in_layout(&path) {
         return Err(super::input("saved-output-layout", path.display()));
     }
     Ok(path)
+}
+
+/// Whether `out_dir` is where the pinned Cargo puts a run's `OUT_DIR`:
+/// `build/<package>/<hash>/out`.
+fn in_layout(out_dir: &Path) -> bool {
+    out_dir.file_name().and_then(|name| name.to_str()) == Some(OUT_DIRECTORY)
+        && out_dir
+            .ancestors()
+            .nth(3)
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            == Some(BUILD_DIRECTORY)
 }
 
 #[cfg(test)]

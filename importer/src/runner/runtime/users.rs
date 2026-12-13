@@ -79,17 +79,24 @@ fn line(executable: &Path) -> Option<String> {
 }
 
 /// Whether `executable` is a Cargo build's output: it sits in a profile
-/// directory, which holds Cargo's `.fingerprint`, or in that directory's
-/// `deps` or `examples`.
+/// directory, which holds Cargo's `.cargo-lock` (an artifact directory's)
+/// or `.cargo-build-lock` (a build directory's), in that directory's
+/// `examples`, or in a unit's `build/<package>/<hash>/out` there, where the
+/// pinned Cargo's build-dir layout puts a test binary.
 fn built(executable: &Path) -> bool {
     let Some(parent) = executable.parent() else {
         return false;
     };
     let profile = match parent.file_name().and_then(OsStr::to_str) {
-        Some("deps" | "examples") => parent.parent(),
+        Some("examples") => parent.parent(),
+        Some("out") => parent.ancestors().nth(4).filter(|_| {
+            parent.ancestors().nth(3).and_then(Path::file_name) == Some(OsStr::new("build"))
+        }),
         _ => Some(parent),
     };
-    profile.is_some_and(|profile| profile.join(".fingerprint").is_dir())
+    profile.is_some_and(|profile| {
+        profile.join(".cargo-lock").is_file() || profile.join(".cargo-build-lock").is_file()
+    })
 }
 
 /// An executable's length and modification time.
@@ -171,7 +178,8 @@ mod tests {
     }
 
     /// A Cargo build's output is no user: a dev build in a profile
-    /// directory and a test binary in its `deps` are never recorded, and a
+    /// directory and a test binary in its unit's `build/<package>/<hash>/out`
+    /// are never recorded, and a
     /// record an earlier rawr made of one reaches nothing (#1677).
     #[test]
     fn a_build_output_is_no_user() {
@@ -180,10 +188,11 @@ mod tests {
                 .join(format!("rawr-runtime-built-users-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let profile = root.join("target/debug");
-        fs::create_dir_all(profile.join(".fingerprint")).unwrap();
-        fs::create_dir_all(profile.join("deps")).unwrap();
+        let unit = profile.join("build/rawr-import/0123456789abcdef/out");
+        fs::create_dir_all(&unit).unwrap();
+        fs::write(profile.join(".cargo-lock"), b"").unwrap();
         let development = profile.join("rawr-import");
-        let test = profile.join("deps/rawr_import-0123456789abcdef");
+        let test = unit.join("rawr_import-0123456789abcdef");
         let installed = root.join("bin/rawr-import");
         fs::create_dir_all(installed.parent().unwrap()).unwrap();
         for executable in [&development, &test, &installed] {

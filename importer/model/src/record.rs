@@ -133,44 +133,28 @@ pub fn calls_beside(artifact: &Path) -> PathBuf {
 }
 
 /// Removes Cargo's fingerprint of the unit whose artifact is `artifact`,
-/// `<profile>/deps/lib<name>-<hash>.rmeta`, so the next build checks it
-/// again: a unit checked before its entry was tracked is kept fresh and
+/// `<profile>/build/<package>/<hash>/out/lib<name>.rmeta` in the pinned
+/// Cargo's build-dir layout, whose fingerprint is the unit's own
+/// `<profile>/build/<package>/<hash>/fingerprint`, so the next build checks
+/// it again: a unit checked before its entry was tracked is kept fresh and
 /// writes no calls (D1135.2). Says whether a fingerprint was removed.
 ///
 /// # Errors
 ///
-/// The fingerprint's directory can't be read or removed.
+/// The fingerprint's directory can't be removed.
 pub fn invalidate(artifact: &Path) -> io::Result<bool> {
-    let Some(hash) = artifact
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .and_then(|stem| stem.rsplit_once('-'))
-        .map(|(_, hash)| hash)
+    let Some(unit) = artifact
+        .parent()
+        .filter(|out| out.file_name().is_some_and(|name| name == "out"))
+        .and_then(Path::parent)
     else {
         return Ok(false);
     };
-    let Some(profile) = artifact.parent().and_then(Path::parent) else {
-        return Ok(false);
-    };
-    let suffix = format!("-{hash}");
-    let mut removed = false;
-    let entries = match fs::read_dir(profile.join(".fingerprint")) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    for entry in entries {
-        let entry = entry?;
-        if entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| name.ends_with(&suffix))
-        {
-            fs::remove_dir_all(entry.path())?;
-            removed = true;
-        }
+    match fs::remove_dir_all(unit.join("fingerprint")) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
-    Ok(removed)
 }
 
 /// The directory of a path package by its Cargo package id,
@@ -291,15 +275,18 @@ mod tests {
     fn a_unit_without_calls_loses_only_its_own_fingerprint() {
         let profile = std::env::temp_dir().join(format!("rawr-invalidate-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&profile);
-        let core = profile.join(".fingerprint/iced_core-0a1b");
-        let widget = profile.join(".fingerprint/iced_widget-2c3d");
-        for directory in [&core, &widget, &profile.join("deps")] {
-            std::fs::create_dir_all(directory).unwrap();
+        let core = profile.join("build/iced_core/0a1b");
+        let widget = profile.join("build/iced_widget/2c3d");
+        for unit in [&core, &widget] {
+            std::fs::create_dir_all(unit.join("out")).unwrap();
+            std::fs::create_dir_all(unit.join("fingerprint")).unwrap();
+            std::fs::write(unit.join("fingerprint/lib-iced"), b"fresh").unwrap();
         }
-        let artifact = profile.join("deps/libiced_core-0a1b.rmeta");
+        let artifact = core.join("out/libiced_core.rmeta");
         assert!(super::invalidate(&artifact).unwrap());
-        assert!(!core.exists());
-        assert!(widget.exists());
+        assert!(!core.join("fingerprint").exists());
+        assert!(core.join("out").exists());
+        assert!(widget.join("fingerprint/lib-iced").exists());
         assert!(!super::invalidate(&artifact).unwrap());
         std::fs::remove_dir_all(&profile).unwrap();
     }

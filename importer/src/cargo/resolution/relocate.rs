@@ -40,20 +40,18 @@ pub(in crate::cargo) fn relocate(
         }
         let destination = bundle.join(relative);
         copy_tree(Path::new(path), &destination, from, to)?;
-        // rustc names dep-info `<stem without lib>.d`; a build script's
-        // executable is `build-script-<stem>` after its file, and its
-        // dep-info is `build_script_<stem>-<hash>.d` beside it.
+        // rustc names a library's dep-info `<stem without lib>.d`; a build
+        // script's executable is `build_script_<stem>` after its file, and
+        // its dep-info is `build_script_<stem>.d` beside it, in the pinned
+        // Cargo's build-dir layout (`build/<package>/<hash>/out`).
         let Some(name) = destination.file_name().and_then(|name| name.to_str()) else {
             return Ok(());
         };
-        let dep_info = if let Some(stem) = name
-            .strip_prefix("build-script-")
-            .filter(|stem| !stem.is_empty() && !stem.contains('.'))
+        let dep_info = if name
+            .strip_prefix("build_script_")
+            .is_some_and(|stem| !stem.is_empty() && !stem.contains('.'))
         {
-            destination
-                .parent()
-                .and_then(|parent| parent.file_name()?.to_str()?.rsplit_once('-'))
-                .map(|(_, hash)| format!("build_script_{}-{hash}.d", stem.replace('-', "_")))
+            Some(format!("{name}.d"))
         } else {
             name.strip_prefix("lib")
                 .and_then(|stem| stem.rsplit_once('.'))
@@ -128,8 +126,14 @@ pub(in crate::cargo) fn relocate(
                     .get("out_dir")
                     .and_then(Value::as_str)
                     .map(Path::new);
-                if let Some(run) = out_dir.and_then(Path::parent) {
-                    copy(&run.to_string_lossy())?;
+                // The run is `build/<package>/<hash>/`: its `out` and the
+                // `run` directory that keeps its saved output, never its
+                // `fingerprint`.
+                if let Some(out_dir) = out_dir {
+                    copy(&out_dir.to_string_lossy())?;
+                    if let Some(run) = out_dir.parent() {
+                        copy(&run.join("run").to_string_lossy())?;
+                    }
                 }
                 // The run's package was compiled with the project's output
                 // in place of the run's own (D609.4): the message says what
@@ -519,7 +523,7 @@ fn copy_tree(source: &Path, destination: &Path, from: &str, to: &str) -> Result<
         let digest = if dep_info
             || matches!(
                 destination.file_name().and_then(|name| name.to_str()),
-                Some("output" | "root-output")
+                Some("stdout" | "root-output")
             ) {
             let text = fs::read(source).map_err(io("read shared build text", source))?;
             let text = String::from_utf8_lossy(&text);
@@ -631,35 +635,33 @@ mod tests {
         relocates_under("rawr-relocate My Counter #1 $x:y");
     }
 
-    /// A build script named after another file (`builder/main.rs`) is
-    /// `build-script-main`, and its dep-info `build_script_main-<hash>.d`
-    /// goes into the bundle beside it, as `build-script-build`'s does.
+    /// A build script named after another file (`builder/gen-main.rs`) is
+    /// `build_script_gen_main`, and its dep-info `build_script_gen_main.d`
+    /// goes into the bundle beside it, as `build_script_build`'s does, in
+    /// the pinned Cargo's build-dir layout.
     #[test]
     fn relocation_keeps_the_dep_info_of_a_build_script_named_after_its_file() {
         let root = std::env::temp_dir().join(format!("relocate-named-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (shared, bundle) = (root.join("shared"), root.join("bundle/build/final"));
-        for (stem, crate_name) in [
-            ("build", "build"),
-            ("main", "main"),
-            ("gen-code", "gen_code"),
+        for name in [
+            "build_script_build",
+            "build_script_main",
+            "build_script_gen_main",
         ] {
-            let script = shared.join(format!("t/debug/build/s-{stem}-0a1b"));
+            let script = shared.join(format!("t/debug/build/s/{name}/out"));
             fs::create_dir_all(&script).unwrap();
-            fs::write(script.join(format!("build-script-{stem}")), b"exe").unwrap();
-            let dep_info = format!("build_script_{crate_name}-0a1b.d");
+            fs::write(script.join(name), b"exe").unwrap();
+            let dep_info = format!("{name}.d");
             fs::write(script.join(&dep_info), b"deps").unwrap();
             let messages = format!(
                 "{{\"reason\":\"compiler-artifact\",\"filenames\":[{}],\"executable\":null}}\n",
-                serde_json::to_string(&script.join(format!("build-script-{stem}"))).unwrap(),
+                serde_json::to_string(&script.join(name)).unwrap(),
             );
             super::relocate(messages.as_bytes(), &shared, &bundle).unwrap();
-            let copied = bundle.join(format!("t/debug/build/s-{stem}-0a1b"));
-            assert!(
-                copied.join(format!("build-script-{stem}")).is_file(),
-                "{stem}"
-            );
-            assert_eq!(fs::read(copied.join(&dep_info)).unwrap(), b"deps", "{stem}");
+            let copied = bundle.join(format!("t/debug/build/s/{name}/out"));
+            assert!(copied.join(name).is_file(), "{name}");
+            assert_eq!(fs::read(copied.join(&dep_info)).unwrap(), b"deps", "{name}");
         }
         fs::remove_dir_all(root).unwrap();
     }
@@ -670,27 +672,37 @@ mod tests {
         let root = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let (shared, bundle) = (root.join("shared"), root.join("bundle/build/final"));
-        let deps = shared.join("t/debug/deps");
-        let run = shared.join("t/debug/build/s-1");
+        // The pinned Cargo's build-dir layout: each unit in
+        // `build/<package>/<hash>/`, its outputs in `out` and its
+        // fingerprint in `fingerprint`, a run's saved output in `run`.
+        let deps = shared.join("t/debug/build/a/1/out");
+        let run = shared.join("t/debug/build/s/2");
         fs::create_dir_all(&deps).unwrap();
         fs::create_dir_all(run.join("out")).unwrap();
-        fs::write(deps.join("liba-1.rlib"), b"link").unwrap();
-        fs::write(deps.join("liba-1.rmeta"), b"meta").unwrap();
-        fs::write(deps.join("liba-1.o"), b"object").unwrap();
+        fs::create_dir_all(run.join("run")).unwrap();
+        fs::create_dir_all(run.join("fingerprint")).unwrap();
+        fs::write(
+            run.join("fingerprint/run-build-script-build-script-build"),
+            b"f",
+        )
+        .unwrap();
+        fs::write(deps.join("liba.rlib"), b"link").unwrap();
+        fs::write(deps.join("liba.rmeta"), b"meta").unwrap();
+        fs::write(deps.join("a.o"), b"object").unwrap();
         let s = shared.to_str().unwrap();
         let dep_info = |s: &str| {
             let rule = escape_path(s);
             format!(
-                "{rule}/t/debug/deps/liba-1.rmeta: src/lib.rs {rule}/t/debug/build/s-1/out/g.rs\n\n\
-                 # env-dep:OUT_DIR={}/t/debug/build/s-1/out\n",
+                "{rule}/t/debug/build/a/1/out/liba.rmeta: src/lib.rs {rule}/t/debug/build/s/2/out/g.rs\n\n\
+                 # env-dep:OUT_DIR={}/t/debug/build/s/2/out\n",
                 escape_environment(s)
             )
         };
-        fs::write(deps.join("a-1.d"), dep_info(s)).unwrap();
+        fs::write(deps.join("a.d"), dep_info(s)).unwrap();
         fs::write(run.join("out/g.rs"), b"pub fn g() {}").unwrap();
         fs::write(
-            run.join("output"),
-            format!("cargo:rustc-link-search={s}/t/debug/build/s-1/out\n"),
+            run.join("run/stdout"),
+            format!("cargo:rustc-link-search={s}/t/debug/build/s/2/out\n"),
         )
         .unwrap();
         let json = |path: String| serde_json::to_string(&path).unwrap();
@@ -699,9 +711,9 @@ mod tests {
              {{\"reason\":\"build-script-executed\",\"out_dir\":{}}}\n\
              not json\n\
              {{\"reason\":\"build-finished\",\"success\":true}}",
-            json(format!("{s}/t/debug/deps/liba-1.rlib")),
-            json(format!("{s}/t/debug/deps/liba-1.rmeta")),
-            json(format!("{s}/t/debug/build/s-1/out")),
+            json(format!("{s}/t/debug/build/a/1/out/liba.rlib")),
+            json(format!("{s}/t/debug/build/a/1/out/liba.rmeta")),
+            json(format!("{s}/t/debug/build/s/2/out")),
         );
         let relocated = super::relocate(messages.as_bytes(), &shared, &bundle).unwrap();
         let relocated = std::str::from_utf8(&relocated).unwrap();
@@ -709,29 +721,27 @@ mod tests {
         assert!(!relocated.contains(json(s.into()).trim_matches('"')));
         assert!(relocated.contains(&format!(
             "\"filenames\":[{}]",
-            json(format!("{b}/t/debug/deps/liba-1.rmeta"))
+            json(format!("{b}/t/debug/build/a/1/out/liba.rmeta"))
         )));
         assert!(relocated.contains(&format!(
             "\"out_dir\":{}",
-            json(format!("{b}/t/debug/build/s-1/out"))
+            json(format!("{b}/t/debug/build/s/2/out"))
         )));
         assert!(relocated.ends_with("\nnot json\n{\"reason\":\"build-finished\",\"success\":true}"));
         for line in relocated.lines().filter(|line| *line != "not json") {
             serde_json::from_str::<serde_json::Value>(line).unwrap();
         }
-        let copies = bundle.join("t/debug/deps");
-        assert_eq!(fs::read(copies.join("liba-1.rmeta")).unwrap(), b"meta");
-        assert!(!copies.join("liba-1.rlib").exists() && !copies.join("liba-1.o").exists());
-        assert_eq!(
-            fs::read_to_string(copies.join("a-1.d")).unwrap(),
-            dep_info(b)
-        );
-        let copied = bundle.join("t/debug/build/s-1");
+        let copies = bundle.join("t/debug/build/a/1/out");
+        assert_eq!(fs::read(copies.join("liba.rmeta")).unwrap(), b"meta");
+        assert!(!copies.join("liba.rlib").exists() && !copies.join("a.o").exists());
+        assert_eq!(fs::read_to_string(copies.join("a.d")).unwrap(), dep_info(b));
+        let copied = bundle.join("t/debug/build/s/2");
         assert_eq!(fs::read(copied.join("out/g.rs")).unwrap(), b"pub fn g() {}");
         assert_eq!(
-            fs::read_to_string(copied.join("output")).unwrap(),
-            format!("cargo:rustc-link-search={b}/t/debug/build/s-1/out\n")
+            fs::read_to_string(copied.join("run/stdout")).unwrap(),
+            format!("cargo:rustc-link-search={b}/t/debug/build/s/2/out\n")
         );
+        assert!(!copied.join("fingerprint").exists());
         fs::remove_dir_all(root).unwrap();
     }
 

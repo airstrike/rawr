@@ -7,8 +7,9 @@ use crate::cargo::toolchain;
 use crate::input::Allocation;
 use crate::{Error, Result};
 
-/// The prefix of a build script's executable; the rest is its file's stem.
-const BUILD_SCRIPT_EXECUTABLE: &str = "build-script-";
+/// The prefix of a build script's executable; the rest is its file's stem
+/// as a crate name.
+const BUILD_SCRIPT_EXECUTABLE: &str = "build_script_";
 
 pub(in crate::input) mod observed;
 pub(in crate::input) mod scan;
@@ -113,28 +114,20 @@ pub(super) fn build_script_path(cargo_commit: &str, output: &Path) -> Result<Opt
     if output.extension().is_some() || !output.is_file() {
         return Ok(None);
     }
-    // Cargo names a build script's target `build-script-<stem>` after its
-    // file (`build.rs` gives `build-script-build`, `builder/main.rs` gives
-    // `build-script-main`), and its dep-info `<target as a crate name>-<hash>.d`.
-    let stem = output
+    // In the pinned Cargo's build-dir layout a build script's executable is
+    // `build/<package>/<hash>/out/build_script_<stem>`, its target's name as a
+    // crate name after its file (`build.rs` gives `build_script_build`,
+    // `builder/gen-main.rs` gives `build_script_gen_main`), and its dep-info
+    // is that name with `.d` beside it.
+    let name = output
         .file_name()
         .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_prefix(BUILD_SCRIPT_EXECUTABLE))
-        .filter(|stem| !stem.is_empty())
+        .filter(|name| {
+            name.strip_prefix(BUILD_SCRIPT_EXECUTABLE)
+                .is_some_and(|stem| !stem.is_empty())
+        })
         .ok_or_else(|| super::input("custom-build-dep-info-layout", output.display()))?;
-    let directory = output
-        .parent()
-        .ok_or_else(|| super::input("custom-build-dep-info-layout", output.display()))?;
-    let hash = directory
-        .file_name()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.rsplit_once('-').map(|(_, hash)| hash))
-        .filter(|hash| !hash.is_empty())
-        .ok_or_else(|| super::input("custom-build-dep-info-layout", output.display()))?;
-    let crate_name = stem.replace('-', "_");
-    Ok(Some(
-        directory.join(format!("build_script_{crate_name}-{hash}.d")),
-    ))
+    Ok(Some(output.with_file_name(format!("{name}.d"))))
 }
 
 #[allow(

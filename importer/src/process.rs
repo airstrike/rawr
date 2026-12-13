@@ -1263,12 +1263,20 @@ fn find_driver_in() -> Result<PathBuf> {
         path: executable.clone(),
         reason: "has no containing directory".into(),
     })?;
-    let target_directory = if directory.file_name().is_some_and(|name| name == "deps") {
-        directory.parent().ok_or_else(|| Error::Path {
-            field: "current importer executable",
-            path: executable.clone(),
-            reason: "is not inside a Cargo target directory".into(),
-        })?
+    // A test binary sits in its unit's `<profile>/build/<package>/<hash>/out`
+    // in the pinned Cargo's build-dir layout; the driver is in the profile.
+    let target_directory = if directory.file_name().is_some_and(|name| name == "out") {
+        directory
+            .ancestors()
+            .nth(4)
+            .filter(|_| {
+                directory.ancestors().nth(3).and_then(Path::file_name) == Some(OsStr::new("build"))
+            })
+            .ok_or_else(|| Error::Path {
+                field: "current importer executable",
+                path: executable.clone(),
+                reason: "is not inside a Cargo target directory".into(),
+            })?
     } else {
         directory
     };
