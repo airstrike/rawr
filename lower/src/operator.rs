@@ -1010,9 +1010,9 @@ impl<'a> Parser<'a> {
                 return Err(self.native_miss(true, error));
             }
         }
-        if let Ty::Host { proof, .. } = &host
-            && let Some(rhs) = rhs.as_deref()
-        {
+        // A unary one, `-v` or `!v`, is its method of no argument, as
+        // iced's `-translation` calls `Vector`'s `Neg::neg`.
+        if let Ty::Host { proof, .. } = &host {
             let method = member.trim_end_matches("_assign");
             let path = format!("{}::{method}", proof.definition.path());
             if self.models.host_items(&path).is_some_and(|items| {
@@ -1021,7 +1021,8 @@ impl<'a> Parser<'a> {
                     .any(|item| item.kind() == rawr_runtime::host::item::Kind::Method)
             }) {
                 let receiver = self.operator_expr(lhs.rendered_source(), host.clone(), lhs.span);
-                self.pending_arguments = Some((vec![rhs.clone()], expression.end()));
+                let arguments = rhs.as_deref().cloned().into_iter().collect();
+                self.pending_arguments = Some((arguments, expression.end()));
                 let mut value = self.parse_host_method(receiver, method.into(), expression)?;
                 value.span = expression;
                 return Ok(Some(value));

@@ -3,7 +3,7 @@
 //! differs from `Self`. `Point - Point` is a `Vector` and `Point - Vector`
 //! a `Point`, two impls of one generic trait for one type.
 
-use std::ops::{Add, Mul, Sub};
+use std::ops::{Add, Mul, Neg, Sub};
 
 /// A position, as iced's `Point`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -74,6 +74,14 @@ impl<T: Mul<Output = T> + Copy> Mul<T> for Vector<T> {
 
     fn mul(self, scale: T) -> Self {
         Self::new(self.x * scale, self.y * scale)
+    }
+}
+
+impl<T: Neg<Output = T>> Neg for Vector<T> {
+    type Output = Self;
+
+    fn neg(self) -> Self {
+        Self::new(-self.x, -self.y)
     }
 }
 

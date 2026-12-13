@@ -1878,6 +1878,16 @@ fn an_operator_takes_the_output_of_the_impl_its_operand_picks() {
     );
 }
 
+/// iced's scrollable: `-translation` of a crate's generic `Vector`, a
+/// unary minus through the crate's `impl Neg`, as rustc calls it, where it
+/// was refused as a number's (E0308). The output is `cargo run`'s.
+#[test]
+fn a_unary_operator_on_a_crate_value_calls_its_impl() {
+    let (rawr, cargo) = both_printed("plane_negated.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr, "Vector { x: -1.5, y: 2.0 } Point { x: 1.5, y: 6.0 }");
+}
+
 /// A program's generic impl of a std operator trait whose method takes a
 /// crate's type at the impl's parameter, as iced_core's `impl<T>
 /// Add<Vector<T>> for Point<T>` reads `vector.x` when `Point` runs from
