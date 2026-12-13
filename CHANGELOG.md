@@ -60,6 +60,9 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - rawr-import reads crate APIs with any nightly from nightly-2026-07-11 through nightly-2026-12-12, so a project on a nightly from the last six weeks imports again instead of being refused. (#1785)
 - rawr builds its crate reader for a project's own nightly again: the files it carries for that build now include one the reader has named by path since 2026-12-08, and a test keeps that list complete. (#2839)
 - rawr is built on nightly-2026-11-26, named in a tracked `rust-toolchain.toml`, and rawr-import reads crate APIs with any nightly from nightly-2026-11-26 through nightly-2026-12-12. An older nightly is refused by name. (#2840)
+- A crate's code run from source counts with the crate's own static where rustc exported it from the floor, so compiled and interpreted calls of a function such as iced's `image::Id::unique` no longer hand out the same id. A mutable crate static rawr can't reach fails by name at its first use, naming #2798, and is never copied (D1198). (#2843; part of #2798)
+- rawr runs on nightly-2026-11-26 again. std's `Infallible` (iced's `Never`) is the `!` it now is, so a view that sends no message runs, and a crate's `Arc` of its own type crosses as the crate's pointer. (#2844)
+- rawr's check gives nightly-2026-11-26's error codes for ambiguous types, now that the next trait solver is its default. An `.into()` or a derived `Default` that no use fixes is E0282, or the E0284 or E0283 of the operator that uses it. A crate call's type argument that only an outlives bound constrains is E0284 "cannot satisfy `_: '_`". (#2845)
 
 ## 0.5.26 (2026-12-08)
 
