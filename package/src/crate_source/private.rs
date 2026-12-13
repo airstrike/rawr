@@ -66,11 +66,15 @@ impl<'t> Touches<'t> {
             .filter(|item| !written_visibility(tokens, item))
             .filter_map(|item| Some((item.name?, Vec::new())))
             .collect::<BTreeMap<_, _>>();
+        // A word that names no type: a variant an enum declares, as
+        // iced_widget's `Source::Content` beside its private `Content`,
+        // or a member of a type's path, as `Source::Content` written.
+        let unnamed = not_types(tokens, items);
         let names = |range: std::ops::Range<usize>| {
-            tokens[range]
-                .iter()
-                .filter_map(|(token, _)| match token {
-                    Token::Ident(name, _) => Some(*name),
+            range
+                .filter(|index| !unnamed.contains(index))
+                .filter_map(|index| match tokens[index].0 {
+                    Token::Ident(name, _) => Some(name),
                     _ => None,
                 })
                 .collect::<BTreeSet<_>>()
@@ -295,6 +299,50 @@ fn variants<'t>(
     variants
 }
 
+/// The index in `tokens` of each word among `items` that names no type:
+/// each variant name an enum declares, the first word of each entry of
+/// its body past its attributes, and each word after a path's segment
+/// that starts upper case, a type's member or variant (`Source::Content`).
+fn not_types(tokens: &[(Token<'_>, usize)], items: &[ModuleItem<'_>]) -> BTreeSet<usize> {
+    let mut unnamed = BTreeSet::new();
+    for item in items {
+        if item.keyword != "enum" || item.header.end >= item.end {
+            continue;
+        }
+        let mut depth = 0_usize;
+        let mut expecting = false;
+        for (index, (token, _)) in tokens
+            .iter()
+            .enumerate()
+            .take(item.end + 1)
+            .skip(item.header.end)
+        {
+            match token {
+                Token::Punct(b'{' | b'(' | b'[' | b'<') => {
+                    depth += 1;
+                    expecting |= depth == 1;
+                }
+                Token::Punct(b'}' | b')' | b']' | b'>') => depth = depth.saturating_sub(1),
+                Token::Punct(b',') if depth == 1 => expecting = true,
+                Token::Ident(_, _) if depth == 1 && expecting => {
+                    unnamed.insert(index);
+                    expecting = false;
+                }
+                _ => {}
+            }
+        }
+    }
+    for (index, window) in tokens.windows(4).enumerate() {
+        if let [(Token::Ident(owner, _), _), (Token::Punct(b':'), _), (Token::Punct(b':'), _), (Token::Ident(_, _), _)] =
+            window
+            && owner.starts_with(|first: char| first.is_ascii_uppercase())
+        {
+            unnamed.insert(index + 3);
+        }
+    }
+    unnamed
+}
+
 /// Whether `item` is written with any visibility, `pub(crate)` too.
 fn written_visibility(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
     let start = tokens.partition_point(|(_, at)| *at < item.bytes.start);
@@ -384,6 +432,37 @@ mod tests {
         assert!(held.contains(&("Stored".into(), "Static(Some(\"STORED\"))".into())));
         assert!(held.contains(&("Local".into(), "Static(None)".into())));
         assert!(held.contains(&("Made".into(), "Item(Some(\"make\"))".into())));
+    }
+
+    /// A variant that shares a private type's name, declared or written
+    /// in a path, is no touch of the type, as iced_widget's public
+    /// `Source::Content` beside its private `Content`, which only generic
+    /// code holds (#2698).
+    #[test]
+    fn a_variant_named_as_a_private_type_is_no_touch_of_it() {
+        let (interpreted, held) = verdict(
+            "struct Content { cursor: u8 }\n\
+             struct Interact { content: Option<Content> }\n\
+             pub enum Source { Action, Content, Resize(Content) }\n\
+             fn source() -> Source { Source::Content }\n\
+             fn update<P>(interact: Interact) {}\n",
+        );
+        assert_eq!(interpreted, ["Interact"]);
+        assert_eq!(
+            held,
+            [
+                ("Content".to_owned(), "Field(\"Interact\")".to_owned()),
+                ("Content".to_owned(), "Field(\"Source\")".to_owned()),
+            ]
+        );
+        let (interpreted, _) = verdict(
+            "struct Content { cursor: u8 }\n\
+             struct Interact { content: Option<Content> }\n\
+             pub enum Source { Action, Content, Resize }\n\
+             fn source() -> Source { Source::Content }\n\
+             fn update<P>(interact: Interact) {}\n",
+        );
+        assert_eq!(interpreted, ["Content", "Interact"]);
     }
 
     /// A type held by another candidate's field is interpreted with it,

@@ -1206,6 +1206,22 @@ impl<'t> Closure<'t> {
                 .find(|item| item.keyword == "fn" && item.name == Some(name))
                 .map(|item| item.bytes.clone())
         };
+        // A type's declaration and its impls: the piece holds them whole
+        // when it declares the type (`generic::generic_items`), so what
+        // they name is the piece's to hold too.
+        let declared = |name: &str| {
+            items
+                .iter()
+                .filter(|item| match item.keyword {
+                    "struct" | "enum" | "union" | "type" => item.name == Some(name),
+                    "impl" => {
+                        super::generic::impl_owner(&tokens[item.header.clone()]) == Some(name)
+                    }
+                    _ => false,
+                })
+                .map(|item| item.bytes.clone())
+                .collect::<Vec<_>>()
+        };
         let mut functions = BTreeSet::new();
         let mut types = BTreeSet::new();
         let mut pending = Vec::new();
@@ -1217,19 +1233,7 @@ impl<'t> Closure<'t> {
             Root::Member(bytes) => pending.push(bytes),
             Root::Type(name) => {
                 types.insert(name);
-                pending.extend(
-                    items
-                        .iter()
-                        .filter(|item| match item.keyword {
-                            "struct" | "enum" | "union" => item.name == Some(name),
-                            "impl" => {
-                                super::generic::impl_owner(&tokens[item.header.clone()])
-                                    == Some(name)
-                            }
-                            _ => false,
-                        })
-                        .map(|item| item.bytes.clone()),
-                );
+                pending.extend(declared(name));
             }
         }
         let mut read = Vec::new();
@@ -1261,8 +1265,12 @@ impl<'t> Closure<'t> {
                         functions.insert(word);
                         pending.extend(function(word));
                     }
+                    // A type the piece holds brings what its fields and
+                    // impls name, as iced_widget's `scrollable::State`
+                    // brings its `Segment`.
                     Sibling::Type => {
                         types.insert(word);
+                        pending.extend(declared(word));
                     }
                 }
             }
@@ -1645,12 +1653,20 @@ impl Build<'_> {
             .configuration
             .program_module(ty, &spelled)
             .item(&ty.canonical.name);
-        let why = if !resident_type(&at, self.registry) {
-            "the running build holds no native type for it"
-        } else if self.held_nowhere(ty, &at) {
-            "the runner holds its members at no instance"
-        } else {
-            return None;
+        // Where the build holds it natively: at its module, or where an
+        // ancestor re-exports it, as iced_core's root holds `Size` through
+        // `pub use size::Size;` (`Configuration::type_paths`).
+        let resident = self
+            .configuration
+            .type_paths(ty, &spelled, &ty.canonical.name)
+            .into_iter()
+            .find(|path| resident_type(path, self.registry));
+        let why = match resident {
+            None => "the running build holds no native type for it",
+            Some(resident) if self.held_nowhere(ty, &resident) => {
+                "the runner holds its members at no instance"
+            }
+            Some(_) => return None,
         };
         if self.verbose {
             eprintln!(

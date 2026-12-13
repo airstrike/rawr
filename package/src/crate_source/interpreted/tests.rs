@@ -588,3 +588,83 @@ fn a_written_result_is_a_path_at_the_function_s_own_type_parameters() {
         None
     );
 }
+
+/// A type's piece holds what the types it holds name in turn (#2698):
+/// iced_widget's `Scrollable` keeps a private `State` whose field is a
+/// private `Segment` and whose impl builds a private `Target`, so its
+/// piece declares all three, while a type the build holds stays out.
+#[test]
+fn a_type_s_piece_holds_what_its_held_types_name() {
+    let text = "pub struct Scrollable { content: u8 }\n\
+                impl Scrollable { fn state(&self) -> State { State::new() } }\n\
+                struct State { segment: Segment }\n\
+                impl State { fn new() -> Self { let _ = Target { at: 0 }; todo!() } }\n\
+                struct Segment { start: Length }\n\
+                struct Target { at: u8 }\n\
+                pub struct Length;\n\
+                struct Unused;\n";
+    let closure = super::Closure::of(text, super::Root::Type("Scrollable"), |sibling| {
+        sibling.name != "Length"
+    });
+    assert_eq!(
+        closure.types.iter().copied().collect::<Vec<_>>(),
+        ["Scrollable", "Segment", "State", "Target"]
+    );
+}
+
+/// A crate type the build holds where an ancestor re-exports it, as
+/// iced_core's root holds `Size` through `pub use size::Size;`, is no
+/// first use of a call that names it (D1156.1, D1187.5): the save never
+/// opens its private module, whose crate root would follow. A type the
+/// build holds nowhere is.
+#[test]
+fn a_type_the_build_holds_where_it_is_re_exported_is_no_first_use() {
+    use rawr_runtime::host::facade;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("rawr-package is a member of rawr's workspace")
+        .join("target/tmp")
+        .join(format!("rawr-reexported-first-use-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let main = "fn main() { deep::plant(1u8); }\n";
+    for (path, text) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\ndeep = { path = \"deep\" }\n\n[workspace]\n",
+        ),
+        ("src/main.rs", main),
+        (
+            "deep/Cargo.toml",
+            "[package]\nname = \"deep\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "deep/src/lib.rs",
+            "mod cells;\npub use cells::Tree;\npub struct Leaf<T>(T);\n\
+             pub fn plant<T>(value: T) -> (Tree<T>, Leaf<T>) { todo!() }\n",
+        ),
+        ("deep/src/cells.rs", "pub struct Tree<T>(T);\n"),
+    ] {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let program = Program {
+        manifest: root.join("Cargo.toml"),
+        modules: vec![(Vec::new(), root.join("src/main.rs"), Rc::from(main))],
+    };
+    let mut engine = rawr_runtime::Engine::new();
+    let mut deep = facade::Builder::new("deep", facade::Abi::new(1).unwrap()).unwrap();
+    struct Tree;
+    deep.type_::<Tree>("Tree", &["T"], &[]).unwrap();
+    engine.register_host_facade(deep.finish().unwrap()).unwrap();
+    let called = [vec!["deep".to_owned(), "plant".to_owned()]];
+    let first = super::first_used_types(&program, &called, engine.host_registry(), None, || None);
+    let seeds = first
+        .iter()
+        .map(|(seed, _)| seed.as_str())
+        .collect::<Vec<_>>();
+    assert!(seeds.iter().any(|seed| seed.ends_with("Leaf")), "{seeds:?}");
+    assert!(!seeds.iter().any(|seed| seed.contains("Tree")), "{seeds:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
