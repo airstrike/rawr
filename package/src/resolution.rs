@@ -3459,6 +3459,11 @@ impl<'a> Resolver<'a> {
                     {
                         (path, Some((key, routed.join("::").into())))
                     }
+                    // `use crate::picked::{self, Mark};` binds the module
+                    // `picked` alone, never the function of its name the
+                    // route reaches, as iced_widget's `helpers` binds the
+                    // module `button` beside its own `fn button`.
+                    Some((_, Target::Item(_))) if module_only => (path, None),
                     Some((routed, _)) => (routed.into_boxed_slice(), None),
                     None => (path, None),
                 };
@@ -3616,6 +3621,21 @@ impl<'a> Resolver<'a> {
                         }
                     }
                 };
+                // `use crate::picked::{self, Mark};` in a program module that
+                // declares the function `picked`, as iced_widget's `helpers`
+                // beside `fn button`, binds the crate's module alone: the
+                // path names it from the crate's root, never the function.
+                let module_spelled = match target {
+                    Target::Item(_) | Target::HostItem { .. } if module_only => {
+                        self.crate_module_spelled(context, &path)
+                    }
+                    _ => None,
+                };
+                let target = if module_spelled.is_some() {
+                    Target::Module
+                } else {
+                    target
+                };
                 // A glob's name is shadowed by the one a declaration or an
                 // explicit import binds in its namespace, as in Rust: `use
                 // m::badge;` beside `use m::badge::*;` keeps the glob's
@@ -3648,13 +3668,16 @@ impl<'a> Resolver<'a> {
                     }
                     _ => None,
                 };
-                let qualified = rawr_resolve::std_reexport(
-                    &self.rust_spelling(context, &path).map_or_else(
-                        || reexported.unwrap_or_else(|| spelled.join("::")),
-                        |spelling| spelling.join("::"),
+                let qualified = match module_spelled {
+                    Some(module) => module.join("::").into(),
+                    None => rawr_resolve::std_reexport(
+                        &self.rust_spelling(context, &path).map_or_else(
+                            || reexported.unwrap_or_else(|| spelled.join("::")),
+                            |spelling| spelling.join("::"),
+                        ),
+                        self.host,
                     ),
-                    self.host,
-                );
+                };
                 if let Target::Trait(address) = &target {
                     traits.push(self.known_trait_name(address.clone()));
                 }
@@ -4307,10 +4330,76 @@ impl<'a> Resolver<'a> {
                 ))
                 .is_some()
         });
-        self.tables.declaration(&named).is_some()
-            || self.tables.export(&named).is_some()
-            || self.tables.alias(&named).is_some()
-            || provided
+        // A path that goes on through the name needs the name in the type
+        // namespace: iced_widget's root program module, which holds the
+        // generic functions of `helpers` it globs, declares the function
+        // `button`, which binds no module `button` for `crate::button::
+        // Button` to go through.
+        let through = rest.len() > 1;
+        let declared = self.tables.declaration(&named).is_some_and(|declaration| {
+            !through || declaration.target.namespace() != item::Namespace::Value
+        });
+        let imported = [self.tables.export(&named), self.tables.alias(&named)]
+            .into_iter()
+            .flatten()
+            .any(|import| !through || self.imports_a_prefix(import));
+        declared || imported || provided
+    }
+
+    /// The crate's path to the module `path` names from the crate root or
+    /// a parent (`crate::picked`, `super::picked`) in a program module of
+    /// a crate module, when the crate has a module there.
+    fn crate_module_spelled(
+        &self,
+        context: &Context,
+        path: &[ImmutableString],
+    ) -> Option<Vec<ImmutableString>> {
+        let module = context.namespace.modules().first()?;
+        let supers = path
+            .iter()
+            .take_while(|segment| *segment == "super")
+            .count();
+        let (supers, rest) = match path.first()?.as_str() {
+            "crate" => (0, &path[1..]),
+            "super" => (supers, &path[supers..]),
+            _ => return None,
+        };
+        let spelled = self
+            .tables
+            .crate_source_path(context.package, module, supers, rest)?;
+        matches!(
+            self.host.entry(&spelled.join("::")),
+            Some(host::Entry::Module | host::Entry::ModuleItem(_))
+        )
+        .then_some(spelled)
+    }
+
+    /// Whether `import` binds what a longer path may go through that only
+    /// the program module holds, never the crate's own module or item. Its
+    /// crate path is read from its own module's root, never through another
+    /// binding, so the check never asks itself again.
+    fn imports_a_prefix(&self, import: &Export) -> bool {
+        let Some(module) = import.context.namespace.modules().first() else {
+            return true;
+        };
+        let supers = import
+            .path
+            .iter()
+            .take_while(|segment| *segment == "super")
+            .count();
+        let (supers, rest) = match import.path.first().map(ImmutableString::as_str) {
+            Some("crate") => (0, &import.path[1..]),
+            Some("super") => (supers, &import.path[supers..]),
+            // A path from a crate's root, as a re-export's `events::framed`.
+            _ => return self.host.entry(&import.path.join("::")).is_none(),
+        };
+        // One that names a crate's own module or item, as the `self` of
+        // `use crate::framed::{self, Framed};` names the module `framed`,
+        // binds nothing a path through it reaches but the crate's own, which
+        // the crate path spells: only a program module's own binding does.
+        self.tables
+            .crate_source_path(import.context.package, module, supers, rest)
+            .is_none_or(|spelled| self.host.entry(&spelled.join("::")).is_none())
     }
 
     /// `path` in a program module of a crate module's generic items whose

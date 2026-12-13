@@ -4586,6 +4586,55 @@ fn a_save_that_first_uses_a_picker_through_reexported_private_modules_takes_effe
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at its `helpers` piece in the fixture: a save first
+/// calls a crate's generic helper whose module the crate root globs
+/// (`events::helped`), and whose module reaches a sibling module through
+/// `use crate::picked::{self, Mark};` beside its own function `picked`,
+/// as iced_widget's `helpers`
+/// writes `use crate::button::{self, Button};` beside `fn button`. The
+/// path through `picked` is the module's, never the function's, so the
+/// helper's piece resolves and the save takes effect.
+#[test]
+fn a_save_that_first_calls_a_helper_named_as_its_sibling_module_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            text(events::picked(2u8).as_str()),"),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("2 1@"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's edit1 at its next step in the fixture: a save first uses a widget
 /// whose from-source `Widget` impl diffs its content through a generic
 /// method of a type the running build holds natively, lending the content

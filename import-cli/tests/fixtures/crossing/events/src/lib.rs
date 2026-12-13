@@ -32,6 +32,7 @@ pub mod gauge;
 pub mod grid;
 pub mod handed;
 pub mod held;
+mod helped;
 pub mod image;
 pub mod instanced;
 pub mod keyed;
@@ -81,6 +82,7 @@ pub mod viewed;
 pub mod visits;
 pub mod walks;
 
+pub use helped::*;
 pub use made::*;
 /// The crate its frames' colors come from, by std's name, as iced_widget
 /// re-exports iced_core as `core`.
