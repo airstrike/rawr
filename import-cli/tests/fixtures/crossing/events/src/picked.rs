@@ -37,7 +37,7 @@ where
         options,
         mark: Mark(7),
         on_pick: Box::new(on_pick),
-        class: <Theme as looks::Catalog>::initial(),
+        class: <Theme as looks::Catalog>::default(),
     }
 }
 

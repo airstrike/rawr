@@ -2229,7 +2229,19 @@ impl<'a> Parser<'a> {
                     _ => owner,
                 };
                 let path = format!("{owner}::default");
-                let Some(items) = self.models.host_items(&path).map(<[_]>::to_vec) else {
+                // `Default`'s `default` beside a crate trait's own of that
+                // name, as a theme's `Catalog::default`: two impls' members
+                // the registry holds as one path's family, of which the
+                // call is `Default`'s, as the bound that names it says.
+                #[cfg(feature = "rust-import")]
+                let held = self
+                    .models
+                    .host_items(&path)
+                    .map(<[_]>::to_vec)
+                    .or_else(|| self.default_of_family(&path).map(|item| vec![item]));
+                #[cfg(not(feature = "rust-import"))]
+                let held = self.models.host_items(&path).map(<[_]>::to_vec);
+                let Some(items) = held else {
                     if proof.definition.native_identity().is_some() {
                         return Err(Error::MissingCapability {
                             owner: ty.name(&self.models),
@@ -3612,4 +3624,22 @@ pub(super) fn default_value(
         .runtime
         .materialize_default(&identity, definition.schema())
         .ok()
+}
+
+impl Parser<'_> {
+    /// The member of the family of impls' `default`s at `path` (a path two
+    /// traits' impls both give, `host::family`) that std's `Default` gives:
+    /// the one no crate trait header names, since a crate trait's members
+    /// are found by its header.
+    #[cfg(feature = "rust-import")]
+    fn default_of_family(&self, path: &str) -> Option<rawr_runtime::host::item::Definition> {
+        let family = self.models.host.pending_family(path)?;
+        let mut std = family.methods().iter().filter(|method| {
+            method
+                .trait_of()
+                .is_some_and(|identity| self.models.host.trait_paths(identity).is_empty())
+        });
+        let found = std.next()?;
+        std.next().is_none().then(|| found.clone())
+    }
 }

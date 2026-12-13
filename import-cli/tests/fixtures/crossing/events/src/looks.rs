@@ -8,7 +8,7 @@ pub trait Catalog {
     type Class<'a>;
 
     /// The class a picker starts with.
-    fn initial<'a>() -> Self::Class<'a>;
+    fn default<'a>() -> Self::Class<'a>;
 
     /// The shade `class` gives.
     fn shade(class: &Self::Class<'_>) -> u16;
@@ -17,7 +17,7 @@ pub trait Catalog {
 impl Catalog for crate::Theme {
     type Class<'a> = u16;
 
-    fn initial<'a>() -> Self::Class<'a> {
+    fn default<'a>() -> Self::Class<'a> {
         4
     }
 
