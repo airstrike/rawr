@@ -1609,3 +1609,48 @@ fn an_unbound_use_in_an_appended_source_is_reported_by_name() {
         report.notes().collect::<Vec<_>>()
     );
 }
+
+/// A save's miss that is a path nothing resolves, as iced_core's `pub use
+/// background::Background;` in a crate module the save opens, is refused
+/// with that error as rustc gives it (E0432), never as a use the running
+/// build wasn't compiled with (D1157.4).
+#[test]
+fn an_unresolved_path_a_save_misses_is_refused_as_itself() {
+    use rawr_runtime::diagnostic;
+    let unresolved = || {
+        crate::Error::import_diagnostic(
+            diagnostic::Report::error(
+                diagnostic::code::RESOLVE_UNRESOLVED_IMPORT,
+                "unresolved import `background::Background`",
+            )
+            .finish(),
+        )
+    };
+    let source = diagnostic::Source::new(
+        "core/src/lib.rs",
+        "mod background;\npub use background::Background;\n",
+    )
+    .expect("the source is valid");
+    let at = rawr_runtime::Span::new(
+        rawr_runtime::Position::new(2, 21),
+        rawr_runtime::Position::new(2, 31),
+    );
+    let refused = super::Unbound {
+        at: Some((source, at)),
+        miss: Some(unresolved()),
+        what: None,
+        types: Box::default(),
+        resident: None,
+    }
+    .refused()
+    .report()
+    .expect("the miss is its own report");
+    assert_eq!(refused.code(), diagnostic::code::RESOLVE_UNRESOLVED_IMPORT);
+    assert!(
+        !refused
+            .message()
+            .contains("not compiled into the running build"),
+        "{}",
+        refused.message()
+    );
+}

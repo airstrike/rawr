@@ -684,6 +684,15 @@ impl Unbound {
     /// natively, which the save never prepares for, so the program keeps
     /// running its previous generation (D1157.3, D1156.1).
     pub(crate) fn refused(self) -> crate::Error {
+        // A path nothing resolves, as an import of a crate module the save
+        // opens that names what neither the module nor the build holds, is
+        // that error as rustc gives it, never a missing operation (D1157.4).
+        if self.resident.is_none()
+            && let Some(miss) = &self.miss
+            && miss.report().is_ok_and(|report| unresolved(report.code()))
+        {
+            return self.miss.unwrap_or_else(|| unreachable!("checked above"));
+        }
         let what = self
             .resident
             .clone()
@@ -928,4 +937,16 @@ fn spelled(ty: &convert::Type, registry: &host::Registry) -> String {
         }
         convert::Type::Constant(value) => value.to_string(),
     }
+}
+
+/// Whether `code` is rustc's for a path that resolves to nothing: an
+/// unresolved import (E0432) or a path through a module or crate no scope
+/// holds (E0433).
+fn unresolved(code: diagnostic::code::Code) -> bool {
+    [
+        diagnostic::code::RESOLVE_UNKNOWN_IMPORT,
+        diagnostic::code::RESOLVE_UNRESOLVED_IMPORT,
+        diagnostic::code::RESOLVE_FAILED_PATH,
+    ]
+    .contains(&code)
 }
