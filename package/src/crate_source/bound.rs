@@ -2310,14 +2310,13 @@ impl Bound<'_> {
             return;
         }
         // A unit struct's literal is its name, as log's `GlobalLogger` that
-        // its `log!` rules build: written with braces, as a unit variant's
-        // row is.
+        // its `log!` rules build.
         if tokens.get(item.header.end).map(|(token, _)| *token) == Some(Token::Punct(b';')) {
             let binding = self.next_name();
             let opening = self.opening();
             let _ = writeln!(
                 self.written,
-                "{opening}fn {binding}() -> {name} {{\n    {name} {{}}\n}}"
+                "{opening}fn {binding}() -> {name} {{\n    {name}\n}}"
             );
             return;
         }
@@ -3709,10 +3708,10 @@ mod tests {
         let text = "pub struct GlobalLogger;\npub struct Pair(pub u8, pub u8);\n";
         let written = super::functions(text, &[], &|_| true, &Default::default());
         assert!(
-            written.contains("() -> GlobalLogger {\n    GlobalLogger {}\n}"),
+            written.contains("() -> GlobalLogger {\n    GlobalLogger\n}"),
             "{written}"
         );
-        assert!(!written.contains("Pair {}"), "{written}");
+        assert!(!written.contains("-> Pair"), "{written}");
     }
 
     /// A trait impl's method that lends a type at `'static` mutably binds
