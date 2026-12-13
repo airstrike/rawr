@@ -919,6 +919,10 @@ struct Parser<'a> {
     /// are references (`Some(mutable)`) when it matches through one, as
     /// rustc's default binding mode makes them.
     host_binding_mode: std::cell::Cell<Option<bool>>,
+    /// The place an `if let`'s subject is, when it is a native `&mut` a
+    /// crate method gave (`guarded_output`): what the variant pattern on it
+    /// binds `ref mut` reaches there (`Kind::Place`), never in a copy.
+    host_subject_place: Option<origin::Fragment>,
     /// A host call's one signature, whose closure arguments take their
     /// parameter types from the arguments before them, as Rust infers
     /// `pick_list(selected, options, |x| x.to_string())`'s `x`.
@@ -1469,6 +1473,7 @@ impl<'a> Parser<'a> {
             slice_arity: std::cell::Cell::new(0),
             host_checks: std::cell::RefCell::new(Vec::new()),
             host_binding_mode: std::cell::Cell::new(None),
+            host_subject_place: None,
             deferred_hints: None,
             pending_bounds: Vec::new(),
             generic_traits: BTreeMap::new(),

@@ -109,3 +109,36 @@ impl<'a> Strip<'a> {
 pub fn fill(pixel: &mut Pixel, value: u8) {
     pixel.0 = [value; 4];
 }
+
+/// Where a pen is, as iced's `InputMethod`: a variant with named fields.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mode {
+    Up,
+    Down { at: i32, width: i32 },
+}
+
+/// A pen whose mode is lent mutably, as iced_core's
+/// `Shell::input_method_mut` lends its input method.
+#[derive(Debug)]
+pub struct Pen {
+    mode: Mode,
+}
+
+impl Pen {
+    /// A pen down at `at`.
+    pub fn down(at: i32) -> Self {
+        Self {
+            mode: Mode::Down { at, width: 1 },
+        }
+    }
+
+    /// The pen's mode, lent mutably.
+    pub fn mode_mut(&mut self) -> &mut Mode {
+        &mut self.mode
+    }
+
+    /// The pen's mode.
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+}

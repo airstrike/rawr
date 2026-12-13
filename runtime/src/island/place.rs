@@ -23,6 +23,11 @@ pub enum Access<'a> {
     /// The target replaced by what the callback makes of a copy of it, all
     /// inside one guard.
     Update(&'a mut dyn FnMut(Dynamic) -> Result<Dynamic, Box<EvalAltResult>>),
+    /// The callback run on the target where the guard holds it, as a
+    /// place below the target, such as a variant's field, reaches it in
+    /// place: no copy of the target is made. A guard whose target is no
+    /// `'static` type refuses it.
+    Reach(&'a mut dyn FnMut(&mut dyn Any) -> Result<(), Box<EvalAltResult>>),
 }
 
 /// The generated runner's access to the target.
@@ -57,6 +62,15 @@ impl Place {
         apply: &mut dyn FnMut(Dynamic) -> Result<Dynamic, Box<EvalAltResult>>,
     ) -> Result<Dynamic, Box<EvalAltResult>> {
         (self.0)(Access::Update(apply))
+    }
+
+    /// `visit` of the target where the guard holds it, through one call of
+    /// the guard's method ([`Access::Reach`]).
+    pub fn reach(
+        &self,
+        visit: &mut dyn FnMut(&mut dyn Any) -> Result<(), Box<EvalAltResult>>,
+    ) -> Result<(), Box<EvalAltResult>> {
+        (self.0)(Access::Reach(visit)).map(drop)
     }
 }
 

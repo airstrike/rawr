@@ -866,6 +866,7 @@ pub(super) const fn structural_use(
         Kind::Borrow { .. } if field => "borrowing this field (`&`)",
         Kind::Borrow { .. } => "borrowing this variant's field in a pattern",
         Kind::Store => "assigning to this field",
+        Kind::Place { .. } => "binding this variant's field mutably in a pattern",
     }
 }
 

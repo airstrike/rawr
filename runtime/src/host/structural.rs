@@ -52,6 +52,13 @@ pub enum Kind {
     /// A field set in place to a value, through the place's handle or a
     /// value native code lends `&mut`.
     Store,
+    /// One field of a value of the variant as a place where the variant
+    /// holds it, as a `ref mut` binding of a pattern through `&mut` binds
+    /// it: a read copies the field and a store sets it, each in place.
+    Place {
+        /// The field's index in the variant.
+        field: u32,
+    },
 }
 
 impl Kind {
@@ -69,6 +76,7 @@ impl Kind {
                 | Self::Read { .. }
                 | Self::Borrow { .. }
                 | Self::Store
+                | Self::Place { .. }
         )
     }
 
@@ -354,6 +362,15 @@ impl Proof {
         })
     }
 
+    /// Whether `value` is the place of a native `&mut` a crate method gave
+    /// (`island::place::Place`), which a variant field's place takes
+    /// (`Kind::Place`): its adapter downcasts the place's target to the
+    /// enum's exact type at each access, so no attestation of the operand
+    /// is the type's.
+    fn guard_place(kind: Kind, value: &Dynamic) -> bool {
+        matches!(kind, Kind::Place { .. }) && value.is::<crate::island::place::Place>()
+    }
+
     pub fn invoke_prepared(
         &self,
         runtime: &host::runtime::Registry,
@@ -375,6 +392,9 @@ impl Proof {
             .into());
         }
         for (index, (operand, value)) in self.operands.iter().zip(args.iter()).enumerate() {
+            if Self::guard_place(self.definition.kind, value) {
+                continue;
+            }
             if let Err(error) = operand.ty.validate(value, model, runtime) {
                 assert!(
                     !error.is_invariant(),
@@ -405,8 +425,9 @@ impl Proof {
         };
 
         for (index, (operand, value)) in self.operands.iter().zip(args.iter()).enumerate() {
-            let observable =
-                operand.receiver && !matches!(self.receiver, Some(crate::receiver::Mode::Owned));
+            let observable = operand.receiver
+                && !matches!(self.receiver, Some(crate::receiver::Mode::Owned))
+                && !Self::guard_place(self.definition.kind, value);
             if observable && let Err(error) = operand.ty.validate(value, model, runtime) {
                 return Err(EvalAltResult::ErrorRuntime(
                         format!(
@@ -428,6 +449,13 @@ impl Proof {
         // tree.children` of a lent `&Tree` borrows it.
         if self.definition.kind().lends()
             && (crate::scope::is_opening(&result) || result.is::<crate::scope::Projected>())
+        {
+            return Ok(result);
+        }
+        // A variant field's place: each read gives the field at its own
+        // type, as the adapter's give converts it from the field itself.
+        if matches!(self.definition.kind, Kind::Place { .. })
+            && result.is::<crate::island::place::Place>()
         {
             return Ok(result);
         }

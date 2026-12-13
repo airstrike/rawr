@@ -1114,6 +1114,18 @@ fn a_returned_mut_reference_is_lent_beside_another_mut_argument() {
     );
 }
 
+/// A pattern over a `&mut` a crate method returns binds its parts `ref
+/// mut`, and a write through one reaches the crate's value, as iced's
+/// scrollable `*cursor -= ..` of `let InputMethod::Enabled { cursor, .. } =
+/// shell.input_method_mut()` in a let chain does: never E0384. The output
+/// is `cargo run`'s (`events::pixels::Pen`).
+#[test]
+fn a_pattern_over_a_returned_mut_reference_binds_its_parts_mutably() {
+    let (rawr, cargo) = both_printed("painted_matched.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr, "101\nDown { at: 7, width: 3 }");
+}
+
 /// ferris's `*self.rotation.radians_mut() = self.rotation.radians() + ..`
 /// (#1945): an assignment's value reads the crate value before the method
 /// lends the place it writes, as rustc evaluates it. The output is `cargo

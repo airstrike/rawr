@@ -827,6 +827,20 @@ impl<'a> Parser<'a> {
         // Matching through `&T` binds references, Rust's default binding mode.
         let written_ty = self.inference.resolve(&subject.ty);
         let subject_ty = self.referenced(&written_ty);
+        // A native `&mut` a crate method gave is the place a variant
+        // pattern on it binds `ref mut` fields in (`Kind::Place`).
+        let subject_place = match &subject.lvalue {
+            Some(Lvalue::Nested(nested))
+                if matches!(self.inference.resolve(&subject_ty), Ty::Host { .. })
+                    && matches!(
+                        nested.steps.as_slice(),
+                        [PlaceStep::Cell { native: true, .. }]
+                    ) =>
+            {
+                Some(nested.base.clone())
+            }
+            _ => None,
+        };
         let mut resolved = self
             .resolve_root_pattern(&syntax, &written_ty)
             .map_err(|error| error.matched(|| self.subject_origin(&subject)))?;
@@ -855,7 +869,10 @@ impl<'a> Parser<'a> {
                 scrutinee.to_string(),
             ),
         };
-        let host = self.take_host_checks()?;
+        self.host_subject_place = subject_place;
+        let host = self.take_host_checks();
+        self.host_subject_place = None;
+        let host = host?;
         for binding in &resolved.bindings {
             self.bindings.insert(
                 binding.name.clone(),

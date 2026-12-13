@@ -2415,7 +2415,8 @@ impl ImportedOperation {
             | Kind::Lend
             | Kind::LendMut
             | Kind::Read { .. }
-            | Kind::Borrow { .. } => self.operands.first().map(|(ty, ..)| ty),
+            | Kind::Borrow { .. }
+            | Kind::Place { .. } => self.operands.first().map(|(ty, ..)| ty),
         };
         let Some(owner) = owner else {
             return Box::default();

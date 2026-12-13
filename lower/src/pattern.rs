@@ -5,7 +5,7 @@ use super::coverage;
 use super::coverage::{
     field_order, reject_empty_range, render_literal, scalar_text, tuple_members, tuple_rest,
 };
-use super::lvalue::Lvalue;
+use super::lvalue::{Lvalue, PlaceStep};
 use super::models::Nominal;
 #[cfg(feature = "rust-import")]
 use super::op::ImportedOperation;
@@ -491,6 +491,10 @@ pub(super) struct Host {
     /// whole value before a part that moves or lends it, and a part before
     /// what reads it.
     pub(super) steps: Vec<HostStep>,
+    /// Each binding, by its index in `binds`, that holds the place of a
+    /// variant's field (`Kind::Place`), and the field's type: a `ref mut`
+    /// binding each use of which reaches the field where it is.
+    pub(super) places: Vec<(usize, Ty)>,
 }
 
 /// What one alternative of an or-pattern on a library value reads
@@ -605,6 +609,14 @@ impl Host {
         self.parts.len() - 1
     }
 
+    /// Bind `binding` to `place`, the place of a variant's field of type
+    /// `ty` (`Kind::Place`).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn bind_place(&mut self, binding: PatternBinding, place: origin::Fragment, ty: Ty) {
+        self.places.push((self.binds.len(), ty));
+        self.bind(binding, place);
+    }
+
     /// Bind `binding` to member `index` of the part `part`, or to `copy`
     /// where the part is not read.
     #[cfg(feature = "rust-import")]
@@ -706,6 +718,12 @@ impl Host {
                 HostStep::Bind(index) => HostStep::Bind(binds + index),
                 HostStep::Part(index) => HostStep::Part(parts + index),
             }));
+        self.places.extend(
+            other
+                .places
+                .into_iter()
+                .map(|(bind, ty)| (binds + bind, ty)),
+        );
         self.binds.extend(other.binds);
         self.values.extend(other.values);
         self.parts.extend(other.parts);
@@ -3654,7 +3672,7 @@ impl<'a> Parser<'a> {
     /// Bind each name a facade pattern makes for the code it guards.
     pub(super) fn bind_host_pattern(&mut self, pattern: &Host) {
         self.define_host_binds(&pattern.binds);
-        for binding in &pattern.binds {
+        for (index, binding) in pattern.binds.iter().enumerate() {
             self.bindings.insert(
                 binding.name.clone(),
                 Binding {
@@ -3665,6 +3683,27 @@ impl<'a> Parser<'a> {
                     kind: BindingKind::Local,
                 },
             );
+            // A variant's field bound `ref mut` through its place: each use
+            // reaches the field there, as a crate method's `&mut` does
+            // (`guarded_output`), so `*cursor -= d` changes the crate's
+            // value.
+            if let Some((_, ty)) = pattern.places.iter().find(|(at, _)| *at == index) {
+                let place = super::lvalue::Nested {
+                    binding: binding.name.clone(),
+                    base: origin::Fragment::plain(binding.name.as_str()),
+                    steps: vec![PlaceStep::Cell {
+                        release: false,
+                        native: true,
+                    }],
+                    ty: ty.clone(),
+                };
+                self.borrow_lvalue(
+                    binding.name.clone(),
+                    binding.span,
+                    binding.ty.clone(),
+                    Lvalue::Nested(Box::new(place)),
+                );
+            }
         }
     }
 
@@ -4125,6 +4164,9 @@ impl<'a> Parser<'a> {
         let Ty::Host { proof, arguments } = ty else {
             unreachable!("imported variant patterns match imported values");
         };
+        // The subject's own place, for this pattern alone: a pattern below
+        // it matches a field.
+        let subject_place = self.host_subject_place.take();
         let definition = proof.definition.clone();
         let path: ImmutableString = definition.path().as_str().into();
         let rawr_runtime::host::type_def::Shape::Enum { variants, .. } = definition.shape() else {
@@ -4424,6 +4466,47 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if matches!(member, Syntax::Discard { .. }) {
+                continue;
+            }
+            // A field bound `ref mut`, as a binding through `&mut` binds it,
+            // that no part lends is a place where the variant holds it:
+            // each read and store reaches it there (D1197.4), never a copy.
+            let placed = match member {
+                Syntax::Binding { mutable: false, .. } => outer == Some(true),
+                Syntax::Ref { mutable, .. } => *mutable,
+                _ => false,
+            } && !native(self, &fields[index]);
+            if placed
+                && let Syntax::Binding { name, span, .. } | Syntax::Ref { name, span, .. } = member
+            {
+                let field = u32::try_from(index).map_err(|_| Error::InvalidMatch {
+                    owner: path.clone(),
+                    reason: "the variant has too many fields".into(),
+                    pattern: at,
+                })?;
+                let field_ty = fields[index].clone();
+                let reached = ImportedOperation {
+                    kind: rawr_runtime::host::structural::Kind::Place { field },
+                    operands: vec![(ty.clone(), at, true)].into_boxed_slice(),
+                    output: field_ty.clone(),
+                    receiver: None,
+                };
+                let helper = self.push_imported_op(&path, selector, Some(reached), at)?;
+                let subject = subject_place.clone().unwrap_or_else(|| value.clone());
+                self.require_new_host_binding(out, name, *span)?;
+                out.bind_place(
+                    PatternBinding {
+                        name: name.clone(),
+                        span: *span,
+                        ty: Ty::Reference {
+                            mutable: true,
+                            target: Box::new(field_ty.clone()),
+                        },
+                        mutable: false,
+                    },
+                    origin::Fragment::call(&helper, [subject]),
+                    field_ty,
+                );
                 continue;
             }
             let copy = reader(self, index, false)?;

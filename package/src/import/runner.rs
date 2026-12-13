@@ -693,7 +693,8 @@ fn structural_path<'facade>(
                     | host::structural::Kind::Lend
                     | host::structural::Kind::LendMut
                     | host::structural::Kind::Read { .. }
-                    | host::structural::Kind::Borrow { .. } => row.kind(),
+                    | host::structural::Kind::Borrow { .. }
+                    | host::structural::Kind::Place { .. } => row.kind(),
                     _ => host::structural::Kind::Variant,
                 })
             }),

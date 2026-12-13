@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        573,
+        574,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -11854,6 +11854,12 @@ enum Matcher {
     /// it, as a pattern below the variant's tests and binds it
     /// (`render_borrowed_field`).
     Borrow(u32),
+    /// The field at the index as a place where the variant holds it, as a
+    /// `ref mut` binding of a pattern through `&mut` binds it: each read
+    /// and store reaches the field in place, by name through a match on
+    /// the variant (D1197.4), so a write is the crate's
+    /// (`render_place_field`).
+    Place(u32),
 }
 
 impl Matcher {
@@ -11868,8 +11874,9 @@ impl Matcher {
             Self::LendMut => b"rawr-variant-lend-mut",
             Self::Read(_) => b"rawr-variant-read",
             Self::Borrow(_) => b"rawr-variant-borrow",
+            Self::Place(_) => b"rawr-variant-place",
         });
-        if let Self::Read(field) | Self::Borrow(field) = self {
+        if let Self::Read(field) | Self::Borrow(field) | Self::Place(field) = self {
             hasher.update(field.to_le_bytes());
         }
         hasher.update(plan.identity().as_bytes());
@@ -11885,6 +11892,7 @@ impl Matcher {
             Self::LendMut => "lend_mut".to_owned(),
             Self::Read(field) => format!("read_{field}"),
             Self::Borrow(field) => format!("borrow_{field}"),
+            Self::Place(field) => format!("place_{field}"),
         };
         format!("{}_{suffix}", adapter_name(plan))
     }
@@ -11899,6 +11907,7 @@ impl Matcher {
             Self::LendMut => "LendMut".to_owned(),
             Self::Read(field) => format!("Read {{ field: {field} }}"),
             Self::Borrow(field) => format!("Borrow {{ field: {field} }}"),
+            Self::Place(field) => format!("Place {{ field: {field} }}"),
         }
     }
 }
@@ -11936,7 +11945,11 @@ fn matchers(plan: &Plan) -> Vec<Matcher> {
         Matcher::LendMut,
     ];
     for field in (0..fields.len()).filter_map(|index| u32::try_from(index).ok()) {
-        matchers.extend([Matcher::Read(field), Matcher::Borrow(field)]);
+        matchers.extend([
+            Matcher::Read(field),
+            Matcher::Borrow(field),
+            Matcher::Place(field),
+        ]);
     }
     matchers
 }
@@ -12027,6 +12040,131 @@ fn field_pattern(
     }
 }
 
+/// The place of the field at `index` of the variant of the value the
+/// first argument holds (`Matcher::Place`): an island place whose read
+/// copies the field and whose store sets it, each reaching it where the
+/// variant holds it, through a guard's place a crate method gave
+/// (`Access::Reach`) or the value's lender, and naming it through a match
+/// on the variant, as rustc's `ref mut` binding reaches it. No copy of
+/// the value is made, and nothing is written back. A field of another
+/// variant than the value holds by then is no place.
+fn render_place_field(
+    plan: &Plan,
+    index: usize,
+    output: &mut Vec<u8>,
+) -> Result<(), request::Error> {
+    let Operation::EnumVariant {
+        name, form, fields, ..
+    } = plan.operation()
+    else {
+        return Ok(());
+    };
+    let adapter = Matcher::Place(
+        u32::try_from(index).map_err(|_| request::drift("a variant field's index"))?,
+    )
+    .name(plan);
+    let path = rust_path(plan);
+    let ty = structural_type(plan);
+    let field = fields
+        .get(index)
+        .ok_or_else(|| request::drift("a variant field's index"))?;
+    let mut take = Vec::new();
+    let mut give = Vec::new();
+    let rust = concrete_type(field.ty());
+    let renders = reaches_fields(plan)
+        && rust.is_some()
+        && render_take(0, 0, field.ty(), &mut take).is_ok()
+        && render_give(field.ty(), "output", &mut give).is_ok();
+    let Some(rust) = rust.filter(|_| renders) else {
+        return writeln!(
+            output,
+            "fn {adapter}(arguments: &mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error> {{
+    let _ = arguments;
+    Err(Error::TypeMismatch)
+}}
+"
+        )
+        .map_err(request::unwritable);
+    };
+    let take = String::from_utf8(take).map_err(request::unwritable)?;
+    let give = String::from_utf8(give).map_err(request::unwritable)?;
+    let pattern = field_pattern(&path, name, *form, fields, index);
+    let copy = copy_macro(field.ty());
+    writeln!(
+        output,
+        "#[allow(unreachable_patterns, clippy::redundant_closure_call)]
+fn {adapter}(arguments: &mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error> {{
+    let subject = (**arguments.values.first().ok_or(Error::MissingArgument)?).clone();
+    let guard = subject.read_lock::<__rawr_runtime::island::place::Place>().map(|guard| guard.clone());
+    let lender = match guard {{
+        Some(_) => None,
+        None => Some(Lender::of(&subject)?),
+    }};
+    let place = __rawr_runtime::island::place::Place::new(move |access: __rawr_runtime::island::place::Access<'_>| {{
+        use __rawr_runtime::island::place::Access;
+        // The field, reached where the variant holds it.
+        let at = |body: &mut dyn FnMut(&mut {rust}) -> Result<(), Error>| -> Result<(), Box<__rawr_runtime::EvalAltResult>> {{
+            let mut visit = |value: &mut {ty}| -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
+                match value {{
+                    {pattern} => body(field_0).map(|()| Dynamic::UNIT).map_err(runtime_error),
+                    _ => Err(runtime_error(Error::Unreached(\"a variant's field of another variant than the value holds\".into()))),
+                }}
+            }};
+            match (&guard, &lender) {{
+                (Some(guard), _) => guard.reach(&mut |target| {{
+                    let value = target.downcast_mut::<{ty}>().ok_or_else(|| runtime_error(Error::TypeMismatch))?;
+                    visit(value).map(drop)
+                }}),
+                (None, Some(lender)) => reach_lender_mut::<{ty}>(lender, &mut visit).map(drop),
+                (None, None) => Err(runtime_error(Error::TypeMismatch)),
+            }}
+        }};
+        let read = || -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
+            let mut copied = None;
+            at(&mut |field_0| {{
+                copied = Some({copy}!(&*field_0)?);
+                Ok(())
+            }})?;
+            let output = copied.ok_or_else(|| runtime_error(Error::Unhandled))?;
+            with_arena(|arena| {{
+                let arguments = &mut Arguments {{ values: &mut [], arena }};
+                let _ = &arguments;
+            {give}
+            }})
+            .map_err(runtime_error)
+        }};
+        let store = |value: Dynamic| -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
+            let mut value = value;
+            let mut stored = Some(with_arena(|arena| {{
+                let mut values = [&mut value];
+                let arguments = &mut Arguments {{ values: values.as_mut_slice(), arena }};
+            {take}
+                Ok(argument_0)
+            }})
+            .map_err(runtime_error)?);
+            at(&mut |field_0| {{
+                *field_0 = stored.take().ok_or(Error::Unhandled)?;
+                Ok(())
+            }})?;
+            Ok(Dynamic::UNIT)
+        }};
+        match access {{
+            Access::Read => read(),
+            Access::Store(value) => store(value),
+            Access::Update(apply) => {{
+                let value = read()?;
+                store(apply(value)?)
+            }}
+            Access::Reach(_) => Err(runtime_error(Error::TypeMismatch)),
+        }}
+    }});
+    Ok(Dynamic::from(place))
+}}
+"
+    )
+    .map_err(request::unwritable)
+}
+
 /// The matcher `matcher` of a variant: `Some` of the variant's fields,
 /// copied, or of `()` for its test, when the value the first argument
 /// holds is that variant, otherwise `None`; one field copied; or the
@@ -12106,6 +12244,7 @@ fn render_matcher(
             return render_borrowed_field(plan, name, *form, fields, field, output);
         }
         Matcher::Borrow(field) => return render_read_field(plan, field, output),
+        Matcher::Place(field) => return render_place_field(plan, field as usize, output),
         Matcher::Read(field) => {
             let index = field as usize;
             let Some(read) = fields.get(index..=index) else {
@@ -20846,6 +20985,27 @@ fn render_yoked_place(
     };
     let read = with(&format!("{copy}!(&*guard)"));
     let store = with(&format!("*guard = argument_{inputs}"));
+    // A place below the target, as a variant's field, reaches it where the
+    // guard holds it (`Access::Reach`): a target of a `'static` type alone
+    // is reached as `dyn Any`.
+    let reached = if concrete_type(element).is_some()
+        && !carries_lifetime(element)
+        && !matches!(element, convert::Type::Object(_))
+    {
+        let body = with("visit(&mut *guard as &mut dyn ::core::any::Any)");
+        format!(
+            "with_arena(|arena| {{
+                let arguments = &mut Arguments {{ values: &mut [], arena }};
+                {body}
+            }})
+            .map_err(runtime_error)??;
+            Ok(Dynamic::UNIT)"
+        )
+    } else {
+        "let _ = visit;
+            Err(runtime_error(Error::TypeMismatch))"
+            .to_owned()
+    };
     // Whether the guard targets the borrowed value itself is known where
     // the method gives it: a later reborrow of the value ends this guard,
     // and the value is still the place's target.
@@ -20886,6 +21046,9 @@ fn render_yoked_place(
             Access::Update(apply) => {{
                 let value = reach(None)?;
                 reach(Some(apply(value)?))
+            }}
+            Access::Reach(visit) => {{
+            {reached}
             }}
         }}
     }});
