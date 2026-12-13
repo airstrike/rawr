@@ -13733,9 +13733,9 @@ impl<'graph> Context<'graph> {
         }))
     }
 
-    /// The type of a private field that is an `Arc<dyn Fn(A..) -> B + Send
-    /// + Sync>`, or an `Rc` of one, as iced_core's `shell::Waker` keeps its
-    /// `wake`: rawr's counted pointer of core's callable, which the runner
+    /// The type of a private field that is a shared callable, an
+    /// `Arc<dyn Fn(A..) -> B + Send + Sync>` or an `Rc` of one, as
+    /// iced_core's `shell::Waker` keeps its `wake`: rawr's counted pointer of core's callable, which the runner
     /// writes in native storage at the offset rustc recorded from the
     /// program's callable as the callable stand-in (D1197.3, D1131.2). A
     /// place only: no API item takes or gives one this way. `None` for any
