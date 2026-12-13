@@ -51,9 +51,9 @@ pub(crate) struct Interpreted<'t> {
 
 impl<'t> Touches<'t> {
     /// The record of the module whose text's tokens are `tokens` and whose
-    /// items are `items`. A candidate is a struct or enum with no
-    /// visibility, no parameter and no lifetime, so only its own module
-    /// and its children name it.
+    /// items are `items`. A candidate is a struct or enum no other crate
+    /// names, as rustc means private (D1197.2): no visibility, or one
+    /// restricted to its crate, and no parameter and no lifetime.
     pub(crate) fn of(tokens: &[(Token<'t>, usize)], items: &[ModuleItem<'t>]) -> Self {
         let mut types = items
             .iter()
@@ -63,7 +63,7 @@ impl<'t> Touches<'t> {
                     .iter()
                     .any(|(token, _)| *token == Token::Punct(b'<'))
             })
-            .filter(|item| !written_visibility(tokens, item))
+            .filter(|item| !nameable_outside(tokens, item))
             .filter_map(|item| Some((item.name?, Vec::new())))
             .collect::<BTreeMap<_, _>>();
         // A word that names no type: a variant an enum declares, as
@@ -343,15 +343,22 @@ fn not_types(tokens: &[(Token<'_>, usize)], items: &[ModuleItem<'_>]) -> BTreeSe
     unnamed
 }
 
-/// Whether `item` is written with any visibility, `pub(crate)` too.
-fn written_visibility(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
+/// Whether `item` is written `pub` with no restriction, so another crate
+/// may name it. `pub(crate)`, `pub(super)`, `pub(self)` and `pub(in ..)`
+/// keep it inside its crate, which is what makes a type private to rustc
+/// and so a candidate (D1143.1, D1197.2), as iced_widget's `pub(super)
+/// enum Axis` of `scrollable`.
+fn nameable_outside(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
     let start = tokens.partition_point(|(_, at)| *at < item.bytes.start);
+    let written = &tokens[start..item.header.start];
     let mut depth = 0_usize;
-    for (token, _) in &tokens[start..item.header.start] {
+    for (index, (token, _)) in written.iter().enumerate() {
         match token {
             Token::Punct(b'[') => depth += 1,
             Token::Punct(b']') => depth = depth.saturating_sub(1),
-            Token::Ident("pub", _) if depth == 0 => return true,
+            Token::Ident("pub", _) if depth == 0 => {
+                return !matches!(written.get(index + 1), Some((Token::Punct(b'('), _)));
+            }
             _ => {}
         }
     }
@@ -406,8 +413,10 @@ mod tests {
 
     /// iced_winit's `Control`, which only generic code builds and reads,
     /// runs from source; one a static, a native type's field or a
-    /// concrete function holds stays native, as do a `pub(crate)` one
-    /// and one with a lifetime.
+    /// concrete function holds stays native, as do a `pub` one and one
+    /// with a lifetime. A `pub(crate)` or `pub(super)` one is private to
+    /// rustc, so it is a candidate as a plain private one is (D1197.2), as
+    /// iced_widget's `pub(super) enum Axis`.
     #[test]
     fn a_private_type_only_generic_code_touches_is_interpreted() {
         let (interpreted, held) = verdict(
@@ -425,9 +434,12 @@ mod tests {
              enum Made { One }\n\
              fn make() { let _ = Made::One; }\n\
              pub(crate) enum Shared { One }\n\
+             pub(super) enum Axis { X, Y }\n\
+             pub(in crate::widget) struct Within(u8);\n\
+             pub enum Open { One }\n\
              struct Borrowed<'a> { text: &'a str }\n",
         );
-        assert_eq!(interpreted, ["Control", "Kept"]);
+        assert_eq!(interpreted, ["Axis", "Control", "Kept", "Shared", "Within"]);
         assert!(held.contains(&("Latch".into(), "Field(\"Latched\")".into())));
         assert!(held.contains(&("Stored".into(), "Static(Some(\"STORED\"))".into())));
         assert!(held.contains(&("Local".into(), "Static(None)".into())));
