@@ -438,7 +438,7 @@ impl<'a> Parser<'a> {
                 expected_arguments
                     .iter()
                     .zip(actual_arguments.iter())
-                    .all(|(expected, actual)| self.unify_type(expected, actual))
+                    .all(|(expected, actual)| self.unify_argument(expected, actual))
             }
             #[cfg(feature = "rust-import")]
             (
@@ -469,6 +469,23 @@ impl<'a> Parser<'a> {
                 accepted
             }
             _ => false,
+        }
+    }
+
+    /// Whether a crate type's type argument `expected` unifies with
+    /// `actual`. A type argument is no coercion site, so a `!` there, as
+    /// iced's `Never` (std's `Infallible`) fills `Column<'a, Never>`, fixes
+    /// a variable as any other type does.
+    fn unify_argument(&mut self, expected: &Ty, actual: &Ty) -> bool {
+        match (
+            self.inference.resolve(expected),
+            self.inference.resolve(actual),
+        ) {
+            (Ty::Infer(id), Ty::Never) => {
+                self.inference.bind(id, Ty::Never);
+                true
+            }
+            _ => self.unify_type(expected, actual),
         }
     }
 

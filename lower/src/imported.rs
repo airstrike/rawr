@@ -1212,8 +1212,10 @@ pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<resolve
         Ty::Int(kind) => builtin(kind.name(), Vec::new()),
         Ty::Float(Float::Var(_)) => builtin("f64", Vec::new()),
         Ty::Float(kind) => builtin(kind.name(), Vec::new()),
-        // std's types Rawr knows by name, as iced's `Never` is std's
-        // `Infallible`, a message no widget sends.
+        // `!`, as iced's `Never` is std's `Infallible`: a message no widget
+        // sends.
+        Ty::Never => builtin(rawr_runtime::item::type_ref::NEVER_TYPE, Vec::new()),
+        // std's errors of a parse, by name.
         Ty::ParseError(error) => builtin(error.name(), Vec::new()),
         Ty::Ordering => builtin("Ordering", Vec::new()),
         Ty::Time(time) => builtin(time.name(), Vec::new()),

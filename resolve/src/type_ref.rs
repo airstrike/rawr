@@ -857,6 +857,16 @@ fn resolve_path(
             span,
         });
     }
+    // `std::convert::Infallible`, by a crate's re-export too, as iced's
+    // `Never` is: std's alias of `!`.
+    if super::std_never(&written) {
+        return Ok(Path {
+            name: item::type_ref::NEVER_TYPE.into(),
+            target: Target::Builtin,
+            arguments: Box::default(),
+            span,
+        });
+    }
     // `std::time::Duration` names iced's where iced's `time` re-exports it,
     // and else Rawr's `Duration`, unless the crate names one.
     let name: ImmutableString = super::std_reexport(&name, host);
