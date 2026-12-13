@@ -67,6 +67,40 @@ where
     }
 }
 
+/// The options a picker shows, which the program keeps in its own state
+/// between views, as iced's `combo_box::State<T>`.
+pub struct State<T> {
+    options: Vec<T>,
+}
+
+impl<T> State<T> {
+    /// A state of `options`.
+    pub fn new(options: Vec<T>) -> Self {
+        Self { options }
+    }
+}
+
+impl<T> Default for State<T> {
+    fn default() -> Self {
+        Self {
+            options: Vec::new(),
+        }
+    }
+}
+
+/// A picker of the options `state` keeps, as iced's `combo_box(&state, ..,
+/// on_selected)`.
+pub fn picker_of<'a, T, Message, Theme>(
+    state: &'a State<T>,
+    on_pick: impl Fn(T) -> Message + 'static,
+) -> Picker<'a, T, Message, Theme>
+where
+    T: Clone,
+    Theme: Catalog,
+{
+    picker(state.options.clone(), on_pick)
+}
+
 /// The classes a theme gives a picker, through the looks' own catalog, as
 /// iced's `combo_box::Catalog: text_input::Catalog + menu::Catalog`.
 pub trait Catalog: looks::Catalog {}
