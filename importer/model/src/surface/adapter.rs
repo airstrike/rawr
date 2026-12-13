@@ -1280,6 +1280,7 @@ fn clone_signature_at(
             .with_opaques(source.opaques().into())
             .with_lends(source.lends().into())
             .with_statics(source.statics().into())
+            .with_static_lent(source.static_lent().into())
             .with_lasting(source.lasting().into())
             .with_regional(source.regional().into())
             .with_keep_receiver(source.keep_receiver().into())

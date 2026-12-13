@@ -769,18 +769,12 @@ fn refuses_output(binding: &Binding) -> bool {
     rawr_resolve::unsupported_mutable_output(&output, receiver).is_some()
 }
 
-/// Whether the parameter `written`, `name: Type`, borrows for `'static`,
-/// or lends a type at `'static` mutably, as iced_wgpu's `configure_surface`
-/// takes `&mut Self::Surface`, a `&mut wgpu::Surface<'static>`: a `&mut`
-/// is invariant in what it lends, and an adapter takes a lent value at a
-/// lifetime of its own call, so rustc refuses its call (E0521).
+/// Whether the parameter `written`, `name: Type`, borrows for `'static`.
 fn lends_for_static(written: &str) -> bool {
     let ty = written.split_once(": ").map_or(written, |(_, ty)| ty);
-    let ty = ty.split_whitespace().collect::<String>();
-    ty.contains("&'static")
-        || ty
-            .find("&mut")
-            .is_some_and(|at| ty[at..].contains("'static"))
+    ty.split_whitespace()
+        .collect::<String>()
+        .contains("&'static")
 }
 
 /// The functions that bind those of `text`'s concrete items `wanted` names,
@@ -3714,12 +3708,13 @@ mod tests {
         assert!(!written.contains("-> Pair"), "{written}");
     }
 
-    /// A trait impl's method that lends a type at `'static` mutably binds
-    /// nothing: iced_wgpu's `configure_surface(&mut self, surface: &mut
-    /// Self::Surface, ..)`, whose `Surface` is `wgpu::Surface<'static>`,
-    /// has no adapter rustc can type (E0521). Its `&` sibling binds.
+    /// A trait impl's method that lends a type at `'static` mutably binds,
+    /// as its `&` sibling does: iced_wgpu's `configure_surface(&mut self,
+    /// surface: &mut Self::Surface, ..)`, whose `Surface` is
+    /// `wgpu::Surface<'static>`, has an adapter that leases it at
+    /// `'static`.
     #[test]
-    fn a_method_that_lends_a_static_type_mutably_binds_nothing() {
+    fn a_method_that_lends_a_static_type_mutably_binds() {
         let text = "pub struct Surface<'a>(&'a u8);\npub struct Compositor;\n\
                     pub trait Draw { type Surface; fn configure(&mut self, surface: &mut Self::Surface, width: u32); \
                     fn present(&self, surface: &Self::Surface); }\n\
@@ -3727,7 +3722,7 @@ mod tests {
                         fn configure(&mut self, surface: &mut Self::Surface, width: u32) {}\n    \
                         fn present(&self, surface: &Self::Surface) {}\n}\n";
         let written = super::functions(text, &[], &|_| true, &Default::default());
-        assert!(!written.contains("::configure("), "{written}");
+        assert!(written.contains("::configure("), "{written}");
         assert!(written.contains("::present("), "{written}");
         assert!(written.contains("&Surface<'static>"), "{written}");
     }

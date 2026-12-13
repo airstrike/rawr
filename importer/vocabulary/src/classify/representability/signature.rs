@@ -241,6 +241,12 @@ pub struct Signature {
     /// a value that lives as long as the runner fills it.
     #[serde(default, skip_serializing_if = "crate::written::empty")]
     statics: Box<[u32]>,
+    /// The inputs, by position, that borrow a crate value at a type whose
+    /// every lifetime is `'static`, as iced_wgpu's `configure_surface`
+    /// takes `&mut wgpu::Surface<'static>`: the adapter writes the type at
+    /// `'static`, as a `&mut` lends it invariantly.
+    #[serde(default, skip_serializing_if = "crate::written::empty")]
+    static_lent: Box<[u32]>,
     /// The inputs, by position, that borrow a crate value at lifetime
     /// arguments the call picks, as tracing-core's `Event::dispatch(..,
     /// fields: &ValueSet<'_>)` takes one: a value a scope frame's region
@@ -1092,6 +1098,7 @@ impl Signature {
             opaques: Box::new([]),
             lends: Box::new([]),
             statics: Box::new([]),
+            static_lent: Box::new([]),
             regional: Box::new([]),
             keep_receiver: Box::new([]),
             lends_receiver: false,
@@ -1217,6 +1224,18 @@ impl Signature {
     #[must_use]
     pub fn statics(&self) -> &[u32] {
         &self.statics
+    }
+
+    pub fn with_static_lent(mut self, lent: Box<[u32]>) -> Self {
+        self.static_lent = lent;
+        self
+    }
+
+    /// The inputs, by position, that borrow a type at `'static`
+    /// lifetimes.
+    #[must_use]
+    pub fn static_lent(&self) -> &[u32] {
+        &self.static_lent
     }
 
     pub fn with_regional(mut self, regional: Box<[u32]>) -> Self {

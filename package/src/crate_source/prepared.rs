@@ -177,15 +177,17 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// iced_core's `Receipt::new` writes `Receipt(Rc::new(()))` (#2810).
 /// Format 75 holds each concrete trait impl's member a recorded call of
 /// its trait's member names at the impl's types, a provided comparison
-/// through the member the impl writes (`Walk::called_trait_members`),
-/// and 76 none that lends a type at `'static` mutably (E0521). Format 77
+/// through the member the impl writes (`Walk::called_trait_members`).
+/// Format 77
 /// binds any member a trait provides that a record names, at the trait's
 /// declaration of it (`bound::PROVIDED`), and 78 a unit struct's literal.
 /// Format 79 binds a generic type a touch fixes at a type of std's crates,
 /// as iced_core's `InputMethod<String>` (`Fixed::Std`), and 80 each
 /// recorded call a trait impl's body makes at its trait's arguments
-/// (`Prepared::held_calls`).
-const FORMAT: u32 = 80;
+/// (`Prepared::held_calls`). Format 81 binds a member that lends a type at
+/// `'static` mutably, as iced_wgpu's `configure_surface` takes `&mut
+/// wgpu::Surface<'static>`, which the adapter writes at `'static`.
+const FORMAT: u32 = 81;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

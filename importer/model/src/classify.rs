@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 379;
+const CLASSIFIER_VERSION: u32 = 380;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -10199,6 +10199,33 @@ impl<'graph> Context<'graph> {
         }
     }
 
+    /// The inputs of `signature`, by position, that borrow a crate type
+    /// whose every lifetime is `'static`, as iced_wgpu's
+    /// `configure_surface` takes `surface: &mut Self::Surface`, a `&mut
+    /// wgpu::Surface<'static>` (`Signature::static_lent`).
+    fn static_lent_inputs(&self, signature: &model::Signature) -> Box<[u32]> {
+        signature
+            .inputs()
+            .enumerate()
+            .filter(|(_, input)| {
+                let model::Type::Reference { ty, .. } = input else {
+                    return false;
+                };
+                let ty = self.projected(ty).unwrap_or(ty);
+                if !matches!(ty, model::Type::Definition { .. }) {
+                    return false;
+                }
+                let mut lifetimes = Vec::new();
+                named_lifetimes(ty, &mut lifetimes);
+                !lifetimes.is_empty()
+                    && lifetimes
+                        .iter()
+                        .all(|lifetime| **lifetime == model::Lifetime::Static)
+            })
+            .filter_map(|(index, _)| u32::try_from(index).ok())
+            .collect()
+    }
+
     /// The struct at `definition`. With `instance`, the arguments an
     /// instance alias fixes (`instance_alias_plan`), it is that instance:
     /// no parameters, and each field of its type at those arguments.
@@ -12829,6 +12856,7 @@ impl<'graph> Context<'graph> {
         .with_scope(scope)
         .with_lends(lends.into_boxed_slice())
         .with_statics(static_inputs(signature))
+        .with_static_lent(self.static_lent_inputs(signature))
         .with_lasting(lasting_inputs(signature))
         .with_regional(self.regional.borrow().clone())
         .with_keep_receiver(kept_receiver(signature))
@@ -19691,6 +19719,35 @@ fn static_inputs(signature: &model::Signature) -> Box<[u32]> {
         })
         .filter_map(|(index, _)| u32::try_from(index).ok())
         .collect()
+}
+
+/// Each lifetime `ty` names, in its references and its types' arguments,
+/// into `lifetimes`.
+fn named_lifetimes<'ty>(ty: &'ty model::Type, lifetimes: &mut Vec<&'ty model::Lifetime>) {
+    match ty {
+        model::Type::Reference { lifetime, ty, .. } => {
+            lifetimes.push(lifetime);
+            named_lifetimes(ty, lifetimes);
+        }
+        model::Type::Definition { arguments, .. } => {
+            for argument in arguments {
+                match argument {
+                    model::Argument::Lifetime(lifetime) => lifetimes.push(lifetime),
+                    model::Argument::Type(ty) => named_lifetimes(ty, lifetimes),
+                    model::Argument::Const(_) => {}
+                }
+            }
+        }
+        model::Type::Tuple(members) => {
+            for member in members {
+                named_lifetimes(member, lifetimes);
+            }
+        }
+        model::Type::Slice(element) | model::Type::Array { element, .. } => {
+            named_lifetimes(element, lifetimes);
+        }
+        _ => {}
+    }
 }
 
 /// Whether `ty` is a shared borrow of a tuple, or of a slice or array of

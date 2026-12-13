@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        574,
+        575,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -24110,10 +24110,17 @@ fn render_take_input(
         // The rest of the body may run inside a lend's accessor only when
         // what the call gives borrows nothing (`render_reached_around`).
         let around = !future && !carries_lifetime_or_borrow(&given);
+        let at = if u32::try_from(local).is_ok_and(|local| signature.static_lent().contains(&local))
+        {
+            LentAt::Static
+        } else {
+            LentAt::Inferred
+        };
         return render_lease(
             local,
             index,
             &substituted(ty, signature, substitutions)?,
+            at,
             future,
             around,
             output,
@@ -24706,6 +24713,18 @@ fn render_lent_or_leased(
     .map_err(request::unwritable)
 }
 
+/// The lifetimes a lent input's type is written at.
+#[derive(Clone, Copy)]
+enum LentAt {
+    /// Each as rustc infers it, `'_`.
+    Inferred,
+    /// Each `'static`, as the signature writes them, as iced_wgpu's
+    /// `configure_surface` takes `&mut wgpu::Surface<'static>`
+    /// (`Signature::static_lent`): a closure's `'_` would be its own, which
+    /// a `&mut` can't lend at `'static` (E0521).
+    Static,
+}
+
 /// A `&T` or `&mut T` input of a value in the arena, as ratatui's
 /// `render_stateful_widget` takes `&mut ListState`: the value leaves its
 /// slot for the call, which refuses every other use meanwhile (E0499), and
@@ -24714,11 +24733,13 @@ fn render_lent_or_leased(
 /// which asks `Send`; a call holds it on the owner thread, so a value that
 /// isn't `Send`, as rand's `ThreadRng`, is lent as rustc lends it. A `&mut
 /// T` of a type that carries a lifetime is reached around the rest of the
-/// body when `around` (`render_reached_around`).
+/// body when `around` (`render_reached_around`). A type `at` `'static`
+/// lifetimes carries none the call picks.
 fn render_lease(
     local: usize,
     index: usize,
     ty: &convert::Type,
+    at: LentAt,
     future: bool,
     around: bool,
     output: &mut Vec<u8>,
@@ -24726,8 +24747,12 @@ fn render_lease(
     let convert::Type::Borrowed { mutable, ty } = ty else {
         return Err(request::drift("a lease of other than a borrow"));
     };
-    let rust = concrete_type(ty).ok_or_else(|| request::drift("borrowed input type"))?;
-    if around && *mutable && carries_lifetime(ty) && matches!(**ty, convert::Type::Nominal { .. }) {
+    let (rust, carries_lifetime) = match at {
+        LentAt::Inferred => (concrete_type(ty), carries_lifetime(ty)),
+        LentAt::Static => (static_type(ty), false),
+    };
+    let rust = rust.ok_or_else(|| request::drift("borrowed input type"))?;
+    if around && *mutable && carries_lifetime && matches!(**ty, convert::Type::Nominal { .. }) {
         return output
             .write_all(render_reached_around(local, index, &rust).as_bytes())
             .map_err(request::unwritable);
@@ -24748,12 +24773,12 @@ fn render_lease(
         )
     });
     let lasting = lasting.as_deref().unwrap_or_default();
-    if LENT_ARGUMENTS.get() && !carries_lifetime(ty) && !future {
+    if LENT_ARGUMENTS.get() && !carries_lifetime && !future {
         // Or a value native code lent a marked function (D558.3), reached
         // through its accessor, which the call runs inside.
         return render_lent_or_leased(local, index, &rust, *mutable, output);
     }
-    if LENT_ARGUMENTS.get() && !carries_lifetime(ty) {
+    if LENT_ARGUMENTS.get() && !carries_lifetime {
         // Or a value native code lent a marked function (D558.3), reached
         // through its accessor, which the call runs inside.
         let (reference, reach) = if *mutable {
@@ -32646,25 +32671,12 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
         }
         ty if let Some(rust) = std_value(ty) => rust,
         ty if let Some(time) = std_time(ty) => time.to_owned(),
+        // Each lifetime the type declares, as rustc names one it infers in
+        // a body: `'_`. An item names them (`named_lifetimes`).
         convert::Type::Nominal {
             definition,
             arguments,
-        } => {
-            let mut text =
-                TYPE_PATHS.with_borrow(|paths| paths.get(definition.as_bytes()).cloned())?;
-            // Each lifetime the type declares, as rustc names one it
-            // infers in a body: `'_`. An item names them (`named_lifetimes`).
-            let lifetimes = scoped_definition(definition).map_or(0, |lifetimes| lifetimes.count);
-            let parts = std::iter::repeat_n(Some("'_".to_owned()), lifetimes as usize)
-                .chain(arguments.iter().map(concrete_type))
-                .collect::<Option<Vec<_>>>()?;
-            if !parts.is_empty() {
-                text.push('<');
-                text.push_str(&parts.join(", "));
-                text.push('>');
-            }
-            text
-        }
+        } => nominal_type(definition, arguments, "'_", &concrete_type)?,
         convert::Type::Option(element) => format!("Option<{}>", concrete_type(element)?),
         convert::Type::Range(element) => format!("std::ops::Range<{}>", concrete_type(element)?),
         convert::Type::Result(ok, err) => {
@@ -32740,6 +32752,42 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
         | convert::Type::Borrowed { .. }
         | convert::Type::Parameter(_) => return None,
     })
+}
+
+/// The crate type `definition` at `arguments`, each written by `written`,
+/// and each lifetime it declares at `lifetime`.
+fn nominal_type(
+    definition: &rawr_identity::Definition,
+    arguments: &[convert::Type],
+    lifetime: &str,
+    written: &dyn Fn(&convert::Type) -> Option<String>,
+) -> Option<String> {
+    let mut text = TYPE_PATHS.with_borrow(|paths| paths.get(definition.as_bytes()).cloned())?;
+    let lifetimes = scoped_definition(definition).map_or(0, |lifetimes| lifetimes.count);
+    let parts = std::iter::repeat_n(Some(lifetime.to_owned()), lifetimes as usize)
+        .chain(arguments.iter().map(written))
+        .collect::<Option<Vec<_>>>()?;
+    if !parts.is_empty() {
+        text.push('<');
+        text.push_str(&parts.join(", "));
+        text.push('>');
+    }
+    Some(text)
+}
+
+/// `ty` as [`concrete_type`] writes it, with each lifetime its crate types
+/// declare at `'static`, as a signature names `wgpu::Surface<'static>`
+/// (`Signature::static_lent`).
+fn static_type(ty: &convert::Type) -> Option<String> {
+    match ty {
+        convert::Type::Nominal {
+            definition,
+            arguments,
+        } if scoped_definition(definition).is_some() => {
+            nominal_type(definition, arguments, "'static", &static_type)
+        }
+        ty => concrete_type(ty),
+    }
 }
 
 /// The element of a slice of script values a type argument `&[T]` borrows,
@@ -35244,6 +35292,48 @@ mod tests {
                  cardinality"
             )
         );
+    }
+
+    /// iced_wgpu's `configure_surface(&mut self, surface: &mut
+    /// Self::Surface, ..)`, whose `Surface` is `wgpu::Surface<'static>`:
+    /// the input is leased at `'static`, as the signature writes it, never
+    /// reached around in a closure whose `'_` is its own (E0521).
+    #[test]
+    fn a_type_lent_at_static_is_leased_at_static() {
+        let surface = rawr_identity::Definition::authenticated([9; 32]);
+        super::TYPE_PATHS.with_borrow_mut(|paths| {
+            paths.insert(*surface.as_bytes(), "wgpu::Surface".to_owned());
+        });
+        super::SCOPED_TYPES.with_borrow_mut(|types| {
+            types.insert(
+                *surface.as_bytes(),
+                super::Lifetimes {
+                    count: 1,
+                    covariant: true,
+                    debug: false,
+                    clone: false,
+                    partial_eq: false,
+                },
+            );
+        });
+        let lent = Type::Borrowed {
+            mutable: true,
+            ty: Box::new(Type::Nominal {
+                definition: surface,
+                arguments: Box::default(),
+            }),
+        };
+        let mut output = Vec::new();
+        super::render_lease(0, 1, &lent, super::LentAt::Static, false, true, &mut output)
+            .expect("a lent surface renders");
+        let output = String::from_utf8(output).expect("generated Rust is UTF-8");
+        super::TYPE_PATHS.with_borrow_mut(std::collections::BTreeMap::clear);
+        super::SCOPED_TYPES.with_borrow_mut(std::collections::BTreeMap::clear);
+        assert!(
+            output.contains("PlaceHeld<wgpu::Surface<'static>>"),
+            "{output}"
+        );
+        assert!(!output.contains("argument_0_rest"), "{output}");
     }
 
     /// An impl whose type names its parameters in another order than it
