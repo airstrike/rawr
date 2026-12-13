@@ -1557,6 +1557,97 @@ pub fn option_function() -> api::Graph {
     .expect("option fixture seals")
 }
 
+/// A struct whose private field holds a shared callable, as iced_core's
+/// `shell::Waker`: `fixture::Waker { wake: Arc<dyn Fn() + Send + Sync +
+/// 'static> }`.
+#[cfg(test)]
+pub(crate) fn waker_field() -> api::Graph {
+    let waker = definition("70", identity::Namespace::Type);
+    let arc = sysroot_definition("71", identity::Namespace::Type, "alloc");
+    let fn_ = sysroot_definition("72", identity::Namespace::Type, "core");
+    let send = sysroot_definition("73", identity::Namespace::Type, "core");
+    let sync = sysroot_definition("74", identity::Namespace::Type, "core");
+    let bound = |id: &identity::Definition, arguments: Box<[model::Argument]>| {
+        model::ObjectBound::Trait(model::Bound::Trait {
+            trait_id: id.clone(),
+            arguments,
+            polarity: model::Polarity::Positive,
+            binders: Box::default(),
+        })
+    };
+    let object = model::Type::TraitObject {
+        bounds: Box::from([
+            bound(
+                &fn_,
+                Box::from([model::Argument::Type(model::Type::Tuple(Box::default()))]),
+            ),
+            bound(&send, Box::default()),
+            bound(&sync, Box::default()),
+        ]),
+        lifetime: model::Lifetime::Static,
+    };
+    let wake = model::Type::Definition {
+        id: arc.clone(),
+        arguments: Box::from([model::Argument::Type(object)]),
+    };
+    let sysroot = |id: &identity::Definition, segments: &[&str], kind: &str, at: u32| {
+        model::Definition::new(
+            id.clone(),
+            path(segments),
+            model::Owner::Free,
+            model::Visibility::Public,
+            model::Kind::Sysroot {
+                compiler_kind: kind.into(),
+                visible_path: Box::default(),
+            },
+            span(at, at + 5),
+            model::Origin::Source,
+        )
+    };
+    let mut definitions = vec![
+        model::Definition::new(
+            waker.clone(),
+            path(&["fixture", "Waker"]),
+            model::Owner::Free,
+            model::Visibility::Public,
+            model::Kind::Struct {
+                fields: model::FieldSet::new(
+                    model::FieldForm::Record,
+                    Box::from([model::Field::new(
+                        "wake".into(),
+                        0,
+                        model::Visibility::Restricted(waker.clone()),
+                        wake,
+                        span(720, 724),
+                    )]),
+                    false,
+                    false,
+                ),
+                generics: generics(),
+            },
+            span(700, 730),
+            model::Origin::Source,
+        ),
+        sysroot(&arc, &["alloc", "rcs", "arc", "Arc"], "struct", 740),
+        sysroot(&fn_, &["core", "ops", "function", "Fn"], "trait", 750),
+        sysroot(&send, &["core", "marker", "Send"], "trait", 760),
+        sysroot(&sync, &["core", "marker", "Sync"], "trait", 770),
+    ];
+    definitions.sort_by(|left, right| left.id().cmp(right.id()));
+    let exports = vec![ledger::Path::Imported(ledger::Export::new(
+        identity::Export::new(
+            "fixture".into(),
+            Box::from([Box::<str>::from("Waker")]),
+            identity::Namespace::Type,
+        ),
+        waker,
+        Box::default(),
+        Box::default(),
+        span(780, 781),
+    ))];
+    rebuilt(&option_function(), definitions, exports, Vec::new())
+}
+
 /// A free function taking and returning core's `Result`:
 /// `fixture::check(Result<i64, String>) -> Result<Option<bool>, i64>`.
 pub fn result_function() -> api::Graph {

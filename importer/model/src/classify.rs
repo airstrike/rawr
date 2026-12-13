@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 373;
+const CLASSIFIER_VERSION: u32 = 378;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -6559,9 +6559,12 @@ fn field_type_nameable(
             arguments,
         } => {
             // Or a type Rawr declares itself, as std's `PathBuf` and
-            // `Duration` are.
+            // `Duration` are, or core's callable, as the `Arc<dyn Fn() +
+            // Send + Sync>` iced_core's `Waker` keeps is rawr's counted
+            // pointer of it (D1197.3).
             (nominal.contains(definition)
-                || rawr_import_vocabulary::surface::identity::is_projected(definition.as_bytes()))
+                || rawr_import_vocabulary::surface::identity::is_projected(definition.as_bytes())
+                || *definition == rawr_import_vocabulary::surface::identity::callable())
                 && arguments
                     .iter()
                     .all(|argument| field_type_nameable(argument, nominal))
@@ -13173,10 +13176,34 @@ impl<'graph> Context<'graph> {
         &self,
         bounds: &[model::ObjectBound],
     ) -> Option<representability::convert::Type> {
+        Some(representability::convert::Type::Nominal {
+            definition: rawr_import_vocabulary::surface::identity::boxed(),
+            arguments: Box::new([self.callable_object(bounds, false)?]),
+        })
+    }
+
+    /// Core's callable at the inputs and output of the object `bounds`, a
+    /// `dyn Fn(A..) -> B` with no bound beside `Fn` and its `Output`, and,
+    /// where `auto` says, the auto traits `Send` and `Sync`, which the
+    /// runner's callable stand-in holds (`Box<dyn Fn(A..) -> B + Send +
+    /// Sync>`). `None` for any other object, or one whose inputs or output
+    /// rawr can't give.
+    fn callable_object(
+        &self,
+        bounds: &[model::ObjectBound],
+        auto: bool,
+    ) -> Option<representability::convert::Type> {
         let mut inputs = None;
         let mut output = None;
         for bound in bounds {
             match bound {
+                model::ObjectBound::Trait(model::Bound::Trait {
+                    trait_id,
+                    polarity: model::Polarity::Positive,
+                    ..
+                }) if auto
+                    && (self.is_core_trait(trait_id, "Send")
+                        || self.is_core_trait(trait_id, "Sync")) => {}
                 model::ObjectBound::Trait(model::Bound::Trait {
                     trait_id,
                     arguments,
@@ -13204,11 +13231,8 @@ impl<'graph> Context<'graph> {
             None => representability::convert::Type::Unit,
         };
         Some(representability::convert::Type::Nominal {
-            definition: rawr_import_vocabulary::surface::identity::boxed(),
-            arguments: Box::new([representability::convert::Type::Nominal {
-                definition: rawr_import_vocabulary::surface::identity::callable(),
-                arguments: converted.into_iter().chain([output]).collect(),
-            }]),
+            definition: rawr_import_vocabulary::surface::identity::callable(),
+            arguments: converted.into_iter().chain([output]).collect(),
         })
     }
 
@@ -14088,6 +14112,23 @@ impl<'graph> Context<'graph> {
                             std_binding::Unrun::Other,
                         )
                         .into())
+                    }
+                    // An `Arc<dyn Fn(A..) -> B + Send + Sync>`, or an
+                    // `Rc` of one, as iced_core's `shell::Waker` keeps its
+                    // `wake`: rawr's counted pointer of core's callable, of
+                    // which the runner's callable stand-in is the value
+                    // (D1197.3, D1131.2).
+                    Some(Std::Counted { arc })
+                        if let Some(model::Type::TraitObject {
+                            bounds,
+                            lifetime: model::Lifetime::Static,
+                        }) = std_binding::type_argument(arguments, 0)
+                            && let Some(callable) = self.callable_object(bounds, true) =>
+                    {
+                        Type::Nominal {
+                            definition: rawr_import_vocabulary::surface::identity::counted(arc),
+                            arguments: Box::new([callable]),
+                        }
                     }
                     // An `Rc<dyn Trait>` or `Arc<dyn Trait>` of a crate's
                     // trait, as a `Box<dyn Trait>` is (#1304).
@@ -21227,6 +21268,44 @@ mod tests {
         assert_eq!(standard.raw_fingerprint(), raw);
         assert_eq!(prior.raw_fingerprint(), raw);
         assert_ne!(standard.fingerprint(), prior.fingerprint());
+    }
+
+    /// A private `Arc<dyn Fn() + Send + Sync>` field, as iced_core's
+    /// `Waker` keeps, is held as rawr's `Arc` of core's callable, so the
+    /// struct's literal is built at rustc's recorded layout (D1197.3).
+    #[test]
+    fn a_private_shared_callable_field_is_a_counted_callable() {
+        use rawr_import_vocabulary::classify::representability::convert::Type;
+        let contract = crate::test_fixture::waker_field()
+            .classify(
+                &Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
+            .expect("the waker graph classifies");
+        let Representability::Struct(waker) = contract
+            .outcomes()
+            .find(|outcome| outcome.name() == "Waker")
+            .expect("`Waker` has an outcome")
+            .representability()
+            .clone()
+        else {
+            panic!("`Waker` is a struct plan");
+        };
+        let wake = waker
+            .shape()
+            .iter()
+            .find(|declared| declared.name() == "wake")
+            .expect("the shape lists `wake`");
+        assert_eq!(
+            wake.ty(),
+            Some(&Type::Nominal {
+                definition: rawr_import_vocabulary::surface::identity::counted(true),
+                arguments: Box::new([Type::Nominal {
+                    definition: rawr_import_vocabulary::surface::identity::callable(),
+                    arguments: Box::new([Type::Unit]),
+                }]),
+            })
+        );
     }
 
     #[test]

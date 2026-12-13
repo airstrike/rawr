@@ -25753,6 +25753,22 @@ fn render_take(
             )
             .map_err(request::unwritable);
         }
+        // An `Arc<dyn Fn(A..) -> B + Send + Sync>`, or an `Rc` of one, as
+        // iced_core's `Waker { wake }` literal takes: the program's
+        // callable rawr's pointer holds, as the callable stand-in, made
+        // the crate's pointer (D1197.3, D1131.2).
+        ty if let Some((pointer, inputs, returned)) = counted_callable(ty) => {
+            let boxed = boxed_callable_spelled(inputs, returned)
+                .ok_or_else(|| request::drift("a counted callable's input or output"))?;
+            let rust = counted_callable_type(ty)
+                .ok_or_else(|| request::drift("a counted callable's input or output"))?;
+            let made = render_boxed_closure(inputs, returned, &boxed, "callable")?;
+            return writeln!(
+                output,
+                "    let argument_{local}: {rust} = {{ let value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); let (callable, _, _) = __rawr_runtime::crossing::pointee(&value).ok_or(Error::TypeMismatch)?; let boxed: {boxed} = {made}?; {pointer}::from(boxed) }};"
+            )
+            .map_err(request::unwritable);
+        }
         // One of a value rawr holds as its own, as iced_core's
         // `Receipt(Rc<()>)` literal takes: the pointer rawr's stands for,
         // made of its value at its first crossing (#2810).
@@ -27340,6 +27356,36 @@ fn counted_element(ty: &convert::Type) -> Option<(&'static str, &convert::Type)>
         }
         _ => None,
     }
+}
+
+/// The Rust path of the pointer, and the inputs and output of core's
+/// callable, when `ty` is rawr's `Rc` or `Arc` of one, as iced_core's
+/// `Waker` keeps `wake: Arc<dyn Fn() + Send + Sync>` (D1197.3).
+fn counted_callable(
+    ty: &convert::Type,
+) -> Option<(&'static str, &[convert::Type], &convert::Type)> {
+    let (pointer, element) = counted_element(ty)?;
+    let (inputs, output) = bare_callable(element)?;
+    Some((pointer, inputs, output))
+}
+
+/// `Box<dyn Fn(A..) -> B + Send + Sync>` of `inputs` and `output`, the
+/// callable stand-in, spelled ([`callable_box`]).
+fn boxed_callable_spelled(inputs: &[convert::Type], output: &convert::Type) -> Option<String> {
+    let inputs = inputs
+        .iter()
+        .map(concrete_type)
+        .collect::<Option<Vec<_>>>()?;
+    Some(callable_box(&inputs, &concrete_type(output)?))
+}
+
+/// The pointer of a [`counted_callable`] over the object itself, spelled:
+/// `std::sync::Arc<dyn Fn(A..) -> B + Send + Sync>`.
+fn counted_callable_type(ty: &convert::Type) -> Option<String> {
+    let (pointer, inputs, output) = counted_callable(ty)?;
+    let boxed = boxed_callable_spelled(inputs, output)?;
+    let object = boxed.strip_prefix("Box<")?.strip_suffix('>')?;
+    Some(format!("{pointer}<{object}>"))
 }
 
 /// Rust's `rc::Weak<T>` or `sync::Weak<T>` (#2810), when `ty` is one: the
@@ -32565,6 +32611,7 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
             format!("std::task::Poll<{}>", concrete_type(element)?)
         }
         ty if is_context(ty) => "std::task::Context<'_>".to_owned(),
+        ty if let Some(rust) = counted_callable_type(ty) => rust,
         ty if let Some((pointer, element)) = counted_element(ty) => {
             format!("{pointer}<{}>", concrete_type(element)?)
         }
@@ -35343,6 +35390,37 @@ mod tests {
             ),
             "{taken}"
         );
+    }
+
+    /// An `Arc<dyn Fn() + Send + Sync>` field, as iced_core's `Waker`
+    /// keeps, is taken as the program's callable rawr's pointer holds,
+    /// boxed as the callable stand-in and made the crate's pointer
+    /// (D1197.3), and spelled over the object itself.
+    #[test]
+    fn a_counted_callable_is_taken_as_the_crates_pointer_of_the_callable() {
+        let counted = Type::Nominal {
+            definition: rawr_import_vocabulary::surface::identity::counted(true),
+            arguments: Box::new([Type::Nominal {
+                definition: rawr_import_vocabulary::surface::identity::callable(),
+                arguments: Box::new([Type::Unit]),
+            }]),
+        };
+        assert_eq!(
+            super::concrete_type(&counted).as_deref(),
+            Some("std::sync::Arc<dyn Fn() -> () + Send + Sync>")
+        );
+        let mut taken = Vec::new();
+        super::render_take(0, 0, &counted, &mut taken).expect("an `Arc<dyn Fn()>` renders");
+        let taken = String::from_utf8(taken).expect("rendered text");
+        assert!(
+            taken.contains("let argument_0: std::sync::Arc<dyn Fn() -> () + Send + Sync> = "),
+            "{taken}"
+        );
+        assert!(
+            taken.contains("__rawr_runtime::crossing::pointee(&value)"),
+            "{taken}"
+        );
+        assert!(taken.contains("std::sync::Arc::from(boxed)"), "{taken}");
     }
 
     /// A tuple substitution names its members, as `MinHeap::<(u64,
