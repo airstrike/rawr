@@ -2629,16 +2629,21 @@ pub(super) fn call_owner_method(
                 None
             }
             // An element (`v[0]`) or a place below a field
-            // (`g.rows[i].cells[j]`) is changed where it is.
+            // (`g.rows[i].cells[j]`) is changed where it is. One below a
+            // `&mut` binding is reached through it without `mut`, as
+            // iced's `let state = tree.state.downcast_mut::<State>();`
+            // then `state.interact(..)` is (`require_mutable_place`).
             receiver::Mode::Mutable
-                if let Some(Lvalue::Place { binding, place, .. }) = &value.lvalue =>
+                if let Some(lvalue @ Lvalue::Place { place, .. }) = &value.lvalue =>
             {
-                parser.require_mutable_binding(binding, member_span)?;
+                parser.require_mutable_place(lvalue, member_span)?;
                 Some(Writeback::Place(place.clone()))
             }
-            receiver::Mode::Mutable if let Some(Lvalue::Nested(nested)) = &value.lvalue => {
+            receiver::Mode::Mutable
+                if let Some(lvalue @ Lvalue::Nested(nested)) = &value.lvalue =>
+            {
+                parser.require_mutable_place(lvalue, member_span)?;
                 let nested = (**nested).clone();
-                parser.require_mutable_binding(&nested.binding, member_span)?;
                 if method_copied(&definition, &parser.models).is_empty() {
                     Some(Writeback::Place(parser.nested_place(&nested)))
                 } else {

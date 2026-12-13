@@ -17503,3 +17503,29 @@ fn language_a_copy_changed_after_it_was_made_is_changed_alone() {
         1 + 10 * 10 + 110 * 100 + 2 * 100000 + 20 * 1000000 + 1010 * 100000000 + 10 * 10000000000
     );
 }
+
+/// A `&mut` binding not declared `mut` reaches a place below it mutably,
+/// as rustc reborrows through it: `rows[0].bump(2)` of `let rows =
+/// held.rows_mut();`, as iced's `let state = tree.state.downcast_mut::<State>();`
+/// then `state.interact(..)` (E0596 before).
+#[test]
+fn a_mut_reference_binding_lends_a_place_below_it_mutably() {
+    let source = r#"
+struct Counter { n: i64 }
+impl Counter {
+    fn bump(&mut self, by: i64) -> i64 { self.n += by; self.n }
+}
+struct Held { rows: Vec<Counter> }
+impl Held {
+    fn rows_mut(&mut self) -> &mut Vec<Counter> { &mut self.rows }
+}
+fn main() {
+    let mut held = Held { rows: vec![Counter { n: 1 }] };
+    let rows = held.rows_mut();
+    let bumped = rows[0].bump(2);
+    println!("{bumped} {}", held.rows[0].n);
+}
+main();
+"#;
+    assert_eq!(printed(source), "3 3\n");
+}
