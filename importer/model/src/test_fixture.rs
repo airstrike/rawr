@@ -2659,6 +2659,47 @@ pub fn trait_methods() -> (api::Graph, identity::Definition) {
     (graph, shape)
 }
 
+/// `trait_methods`' crate trait `Shape` beside std's `Box`, and `Box<dyn
+/// Shape + 'a>` at an early lifetime, as iced_core's
+/// `overlay::Element::new` takes a `Box<dyn Overlay<..> + 'a>`.
+#[cfg(test)]
+pub(crate) fn boxed_shape() -> (api::Graph, model::Type) {
+    let (graph, shape) = trait_methods();
+    let boxed = sysroot_definition("boxed-shape-box", identity::Namespace::Type, "alloc");
+    let mut definitions = graph.definitions().cloned().collect::<Vec<_>>();
+    definitions.push(model::Definition::new(
+        boxed.clone(),
+        path(&["alloc", "boxed", "Box"]),
+        model::Owner::Free,
+        model::Visibility::Public,
+        model::Kind::Sysroot {
+            compiler_kind: "struct".into(),
+            visible_path: Box::default(),
+        },
+        span(10, 15),
+        model::Origin::Source,
+    ));
+    definitions.sort_by(|left, right| left.id().cmp(right.id()));
+    let graph = rebuilt(&graph, definitions, Vec::new(), Vec::new());
+    let object = model::Type::TraitObject {
+        bounds: Box::from([model::ObjectBound::Trait(model::Bound::Trait {
+            trait_id: shape.clone(),
+            arguments: Box::default(),
+            polarity: model::Polarity::Positive,
+            binders: Box::default(),
+        })]),
+        lifetime: model::Lifetime::Early {
+            owner: shape,
+            index: 0,
+        },
+    };
+    let ty = model::Type::Definition {
+        id: boxed,
+        arguments: Box::from([model::Argument::Type(object)]),
+    };
+    (graph, ty)
+}
+
 /// Return a trait `Shape` with an associated type `Out` and `count` unit
 /// structs `S0`.. each implementing it with `type Out = u8`, as a crate's
 /// trait implemented for many of its types is, with the trait's and its

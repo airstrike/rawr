@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 381;
+const CLASSIFIER_VERSION: u32 = 382;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -15995,6 +15995,42 @@ impl<'graph> Context<'graph> {
         Ok(Some((target, mode)))
     }
 
+    /// `ty` at `'static` when it is std's `Box` of a trait object at an
+    /// early lifetime, `Box<dyn Trait + 'a>`: what an input of one takes
+    /// (`convert_input`).
+    fn static_boxed_object(&self, ty: &model::Type) -> Option<model::Type> {
+        let model::Type::Definition { id, arguments } = ty else {
+            return None;
+        };
+        let definition = self
+            .graph
+            .definition_index(id)
+            .and_then(|index| self.graph.definition_at(index))?;
+        if std_binding::of(definition) != Some(Std::Box) {
+            return None;
+        }
+        let Some(model::Type::TraitObject {
+            bounds,
+            lifetime: model::Lifetime::Early { .. },
+        }) = std_binding::type_argument(arguments, 0)
+        else {
+            return None;
+        };
+        let object = model::Type::TraitObject {
+            bounds: bounds.clone(),
+            lifetime: model::Lifetime::Static,
+        };
+        let mut arguments = arguments.to_vec();
+        let first = arguments
+            .iter_mut()
+            .find(|argument| matches!(argument, model::Argument::Type(_)))?;
+        *first = model::Argument::Type(object);
+        Some(model::Type::Definition {
+            id: id.clone(),
+            arguments: arguments.into_boxed_slice(),
+        })
+    }
+
     /// `Text` for an output of a crate type that implements `Display`.
     fn display_output(&self, ty: &model::Type) -> Option<representability::convert::Type> {
         let model::Type::Definition { id, .. } = ty else {
@@ -16007,6 +16043,15 @@ impl<'graph> Context<'graph> {
     }
 
     fn convert_input(&self, ty: &model::Type) -> Result<representability::convert::Type, Failure> {
+        // A `Box<dyn Trait + 'a>` the call takes, as iced_core's
+        // `overlay::Element::new` does, is taken as the box at `'static`:
+        // rawr passes a `'static` stand-in, which rustc's subtyping lets
+        // fill `'a`, and holds no non-`'static` object (D1142.4). One a
+        // call gives stays refused (`convert`): it lives only inside its
+        // lending region (D1119.4).
+        if let Some(boxed) = self.static_boxed_object(ty) {
+            return self.convert_input(&boxed);
+        }
         // `&'static str`, as iced's `Font::new(name)` takes: Rawr's
         // string, pinned for as long as the runner lives.
         if is_str_reference(ty)
@@ -22817,6 +22862,32 @@ mod tests {
         };
         assert!(super::own_form(&lifetimes, &parser, Some(&generics)));
         assert!(!super::own_form(&lifetimes, &callback, Some(&generics)));
+    }
+
+    /// A crate trait's object boxed at an early lifetime, as iced_core's
+    /// `overlay::Element::new(overlay: Box<dyn Overlay<..> + 'a>)` takes
+    /// one, is taken as the box at `'static`, which rustc's subtyping lets
+    /// a `'static` stand-in fill (D1142.4); given, it stays refused, as rawr
+    /// holds no non-`'static` object (D1119.4).
+    #[test]
+    fn a_boxed_object_at_an_early_lifetime_is_taken_but_never_given() {
+        use rawr_import_vocabulary::classify::representability::convert::Type;
+        use rawr_import_vocabulary::classify::representability::reject::Kind;
+
+        let (graph, boxed) = crate::test_fixture::boxed_shape();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
+        let shared = graph.share();
+        let context = super::Context::new(&shared, super::Authority::production(&limits))
+            .expect("fixture context is bounded");
+        let taken = context
+            .convert_input(&boxed)
+            .unwrap_or_else(|_| panic!("the boxed object is taken"));
+        assert!(
+            matches!(&taken, Type::Object(object)
+                if object.pointer() == rawr_identity::object::Pointer::Boxed),
+            "{taken:?}"
+        );
+        assert_eq!(rejection(context.convert(&boxed)), Kind::TraitObject);
     }
 
     fn rejection<T>(

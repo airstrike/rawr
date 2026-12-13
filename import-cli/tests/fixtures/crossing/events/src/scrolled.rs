@@ -78,15 +78,15 @@ pub mod overlay {
         fn describe(&self) -> String;
     }
 
-    /// A layer behind a box, as iced's `overlay::Element`, whose box
-    /// holds no borrow.
-    pub struct Element<Message, Theme, Renderer> {
-        overlay: Box<dyn Overlay<Message, Theme, Renderer>>,
+    /// A layer behind a box, as iced's `overlay::Element`, whose box may
+    /// borrow for `'a`.
+    pub struct Element<'a, Message, Theme, Renderer> {
+        overlay: Box<dyn Overlay<Message, Theme, Renderer> + 'a>,
     }
 
-    impl<Message, Theme, Renderer> Element<Message, Theme, Renderer> {
+    impl<'a, Message, Theme, Renderer> Element<'a, Message, Theme, Renderer> {
         /// The layer `overlay`, as iced's `overlay::Element::new`.
-        pub fn new(overlay: Box<dyn Overlay<Message, Theme, Renderer>>) -> Self {
+        pub fn new(overlay: Box<dyn Overlay<Message, Theme, Renderer> + 'a>) -> Self {
             Self { overlay }
         }
 
