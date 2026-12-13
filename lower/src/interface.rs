@@ -485,13 +485,6 @@ impl Interface {
         self.lookups(Site::Source(source), Reader::Lowering)
     }
 
-    /// Each declaration the names of `source`'s bodies reach, as reveal's
-    /// reading of a body reads them, in the order of their digests
-    /// (D1167.2).
-    pub(super) fn revealed_reached(&self, source: source::Id) -> Lookups {
-        self.lookups(Site::Source(source), Reader::Reveal)
-    }
-
     /// Each declaration `site`'s walk for `reader` reached, as `reader`
     /// reads it (`Declarations::read`), in the order of their digests:
     /// made once, and shared by each that asks for it (`Lists`).
@@ -545,7 +538,7 @@ impl Interface {
 
     /// What reveal's reading of a body of `source` reads of the program
     /// beside the declarations its names reach, which it reads one by one
-    /// (`revealed_reached`, D1167.2), and the instances its calls take.
+    /// (`revealed_reached_at`, D1167.2), and the instances its calls take.
     pub(super) fn revealing(&self, source: source::Id) -> Parts {
         self.revealed(source)
             .without(Input::ProgramDeclarations)
@@ -653,7 +646,9 @@ impl Interface {
         self.lookups(site, Reader::Lowering)
     }
 
-    /// [`Self::revealed_reached`] of `place`.
+    /// Each declaration the names of `site`'s bodies reach, as reveal's
+    /// reading of a body reads them, in the order of their digests
+    /// (D1167.2).
     pub(super) fn revealed_reached_at(&self, site: Site) -> Lookups {
         self.lookups(site, Reader::Reveal)
     }
@@ -8023,7 +8018,10 @@ mod tests {
             let sources = (0..program.source().texts().count()).map(source::Id::from_index);
             let made = base.finish(&program, &kept.instances).unwrap();
             for source in sources.clone() {
-                let _ = (made.reached(source), made.revealed_reached(source));
+                let _ = (
+                    made.reached(source),
+                    made.revealed_reached_at(super::Site::Source(source)),
+                );
             }
             let updated = base
                 .revealed(
@@ -8057,8 +8055,8 @@ mod tests {
             for source in sources {
                 assert_eq!(carried.reached(source), read.reached(source));
                 assert_eq!(
-                    carried.revealed_reached(source),
-                    read.revealed_reached(source)
+                    carried.revealed_reached_at(super::Site::Source(source)),
+                    read.revealed_reached_at(super::Site::Source(source))
                 );
             }
             assert_eq!(updated.digested.digests, anew.digested.digests);

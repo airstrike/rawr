@@ -742,7 +742,8 @@ impl Keys {
                             inputs,
                             [
                                 interface.reached(source),
-                                interface.revealed_reached(source),
+                                interface
+                                    .revealed_reached_at(super::interface::Site::Source(source)),
                             ],
                         ),
                     )
