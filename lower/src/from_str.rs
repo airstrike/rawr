@@ -98,8 +98,8 @@ impl<'a> Parser<'a> {
         last: bool,
     ) -> Result<Option<String>, Error> {
         let resolved = self.inference.resolve(target);
-        if let Some(kind) = ParseError::of(&resolved) {
-            self.require_type(&Ty::ParseError(kind), error, span)?;
+        if let Some(parsed) = ParseError::of(&resolved) {
+            self.require_type(&parsed, error, span)?;
             let helper = self.push_op(Op::Kinded {
                 op: PreludeOp::Parse,
                 kinds: [resolved.clone(), resolved],
@@ -226,8 +226,6 @@ pub(super) enum ParseError {
     Float,
     Bool,
     Char,
-    /// `std::convert::Infallible`, the error of `parse::<String>()`.
-    Infallible,
     /// `std::string::FromUtf8Error`, the error of `String::from_utf8`.
     Utf8,
     /// `std::num::TryFromIntError`, the error of `u8::try_from(x)` and
@@ -242,7 +240,6 @@ impl ParseError {
             "ParseFloatError" => Self::Float,
             "ParseBoolError" => Self::Bool,
             "ParseCharError" => Self::Char,
-            "Infallible" => Self::Infallible,
             "FromUtf8Error" => Self::Utf8,
             "TryFromIntError" => Self::TryFromInt,
             _ => return None,
@@ -255,7 +252,6 @@ impl ParseError {
             Self::Float => "ParseFloatError",
             Self::Bool => "ParseBoolError",
             Self::Char => "ParseCharError",
-            Self::Infallible => "Infallible",
             Self::Utf8 => "FromUtf8Error",
             Self::TryFromInt => "TryFromIntError",
         }
@@ -268,22 +264,22 @@ impl ParseError {
             Self::Float => "core::num::float_parse::ParseFloatError",
             Self::Bool => "core::str::error::ParseBoolError",
             Self::Char => "core::char::convert::ParseCharError",
-            Self::Infallible => "core::convert::Infallible",
             Self::Utf8 => "alloc::string::FromUtf8Error",
             Self::TryFromInt => "core::num::error::TryFromIntError",
         }
     }
 
-    /// The error of parsing into `target`, which Rust's `FromStr` covers.
-    pub(super) fn of(target: &Ty) -> Option<Self> {
-        Some(match target {
+    /// The error type of parsing into `target`, which Rust's `FromStr`
+    /// covers: `!` for a `String`, std's `Infallible`.
+    pub(super) fn of(target: &Ty) -> Option<Ty> {
+        Some(Ty::ParseError(match target {
             Ty::Int(_) => Self::Int,
             Ty::Float(_) => Self::Float,
             Ty::Bool => Self::Bool,
             Ty::Char => Self::Char,
-            Ty::String => Self::Infallible,
+            Ty::String => return Some(Ty::Never),
             _ => return None,
-        })
+        }))
     }
 
     /// Each message (the error's `Display`, its value at runtime) with the
@@ -333,7 +329,7 @@ impl ParseError {
             // A `TryFromIntError` is its `Debug` text, which names the
             // side it overflowed, and its message is one for both. A
             // `FromUtf8Error` is its `Debug` text, which holds its bytes.
-            Self::Infallible | Self::Utf8 | Self::TryFromInt => &[],
+            Self::Utf8 | Self::TryFromInt => &[],
         }
     }
 }

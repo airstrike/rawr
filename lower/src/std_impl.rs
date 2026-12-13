@@ -157,7 +157,6 @@ pub(super) fn std_type(definition: &str, arguments: &[Ty]) -> Option<Ty> {
         "core::num::float_parse::ParseFloatError" => Ty::ParseError(ParseError::Float),
         "core::str::error::ParseBoolError" => Ty::ParseError(ParseError::Bool),
         "core::char::convert::ParseCharError" => Ty::ParseError(ParseError::Char),
-        "core::convert::Infallible" => Ty::ParseError(ParseError::Infallible),
         "alloc::string::FromUtf8Error" => Ty::ParseError(ParseError::Utf8),
         "core::num::error::TryFromIntError" => Ty::ParseError(ParseError::TryFromInt),
         "core::ops::range::Range" => Ty::Range(first()?),
@@ -287,12 +286,11 @@ impl Solve for Probe<'_, '_> {
 }
 
 /// Whether std's table states `ty`'s impl of the std trait `capability`.
-/// rustc makes `Clone` and `Copy` of a tuple itself, `!`'s impls are of a
-/// type stable Rust doesn't name, and the table writes the lengths of std's
-/// per-length `Default` impls for arrays as their anonymous constants.
+/// rustc makes `Clone` and `Copy` of a tuple itself, and the table writes
+/// the lengths of std's per-length `Default` impls for arrays as their
+/// anonymous constants.
 pub(super) fn states(ty: &Ty, capability: capability::Kind) -> bool {
     match ty {
-        Ty::Never => false,
         Ty::Unit | Ty::Tuple(_) => {
             !matches!(capability, capability::Kind::Clone | capability::Kind::Copy)
         }

@@ -1004,7 +1004,7 @@ impl<'a> Parser<'a> {
         match resolved {
             Ty::Reference { target, .. } => return self.coverage_constructors(&target),
             // Types with no values: no constructor.
-            Ty::Never | Ty::ParseError(super::from_str::ParseError::Infallible) => {
+            Ty::Never => {
                 return Some(Vec::new());
             }
             Ty::Bool => {

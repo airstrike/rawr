@@ -205,8 +205,7 @@ impl<'a> Parser<'a> {
             | Ty::Ordering
             | Ty::Host { .. }
             // A type with no values, whose match has no arms.
-            | Ty::Never
-            | Ty::ParseError(ParseError::Infallible) => subject.rendered_source(),
+            | Ty::Never => subject.rendered_source(),
             Ty::Script(definition_id, ..) => {
                 let Nominal::Enum { definition, item } =
                     self.models.definition(*definition_id).clone()

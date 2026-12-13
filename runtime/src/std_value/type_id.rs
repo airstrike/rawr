@@ -118,6 +118,8 @@ impl Known {
     fn primitive(text: &str) -> Option<TypeId> {
         Some(match text {
             "()" => TypeId::of::<()>(),
+            // `!`, which stable Rust names as std's `Infallible`.
+            "!" => TypeId::of::<std::convert::Infallible>(),
             "bool" => TypeId::of::<bool>(),
             "char" => TypeId::of::<char>(),
             "i8" => TypeId::of::<i8>(),
@@ -142,7 +144,6 @@ impl Known {
             "core::num::float_parse::ParseFloatError" => TypeId::of::<std::num::ParseFloatError>(),
             "core::str::error::ParseBoolError" => TypeId::of::<std::str::ParseBoolError>(),
             "core::char::convert::ParseCharError" => TypeId::of::<std::char::ParseCharError>(),
-            "core::convert::Infallible" => TypeId::of::<std::convert::Infallible>(),
             "alloc::string::FromUtf8Error" => TypeId::of::<std::string::FromUtf8Error>(),
             "core::num::error::TryFromIntError" => TypeId::of::<std::num::TryFromIntError>(),
             _ => return None,

@@ -2650,7 +2650,7 @@ impl<'a> Parser<'a> {
         // `i32::from_str(s)`: std's `FromStr` for the type, which is
         // `s.parse::<i32>()`.
         if member.as_str() == "from_str"
-            && let Some(kind) = ParseError::of(&builtin)
+            && let Some(error) = ParseError::of(&builtin)
             && let [text] = arguments.as_mut_slice()
         {
             self.coerce_expr(&Ty::Str, text)?;
@@ -2659,7 +2659,7 @@ impl<'a> Parser<'a> {
                 kinds: [builtin.clone(), builtin.clone()],
             });
             let source = origin::Fragment::call(&helper, [text.rendered_source()]);
-            let ty = Ty::Result(Box::new(builtin), Box::new(Ty::ParseError(kind)));
+            let ty = Ty::Result(Box::new(builtin), Box::new(error));
             return Ok(self.operator_expr(source, ty, expression));
         }
         if builtin == Ty::String && member.as_str() == "new" && arguments.is_empty() {

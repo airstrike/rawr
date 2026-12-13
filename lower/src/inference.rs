@@ -585,7 +585,7 @@ impl Inference {
                         .contains_key(&(id, trait_name.clone(), name.clone()))
                 });
                 if !own && let Some(error) = ParseError::of(&base) {
-                    return Ty::ParseError(error);
+                    return error;
                 }
             }
             // An iterator's `Item`, by std's `Iterator` and `IntoIterator`

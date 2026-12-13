@@ -9,7 +9,7 @@ use super::ty::Ty;
 #[cfg(feature = "rust-import")]
 use super::ty::{Counter, Float, Int, Time};
 #[cfg(feature = "rust-import")]
-use super::{location, sequence, ImportedContext, ParseError};
+use super::{location, sequence, ImportedContext};
 use rawr_resolve::Error;
 #[cfg(feature = "rust-import")]
 use rawr_runtime::capability;
@@ -381,12 +381,6 @@ pub(super) fn imported_surface_type(
             definition: rawr_import_vocabulary::surface::identity::instant(),
             arguments: Box::default(),
         },
-        // std's `Infallible`, iced's `Never`: the message of a view that
-        // sends none, as `impl Widget<Never>` fixes it.
-        Ty::ParseError(ParseError::Infallible) => Type::Nominal {
-            definition: rawr_import_vocabulary::surface::identity::infallible(),
-            arguments: Box::default(),
-        },
         // A `&dyn Trait` of a crate's trait the program holds, as iced's
         // `window::run` lends a program's `open_file(window: &dyn Window)`: the
         // object's shared pointer, which `Pointer::Shared` is, as rfd's
@@ -457,9 +451,13 @@ pub(super) fn imported_surface_type(
         Ty::Infer(_) => Type::Inferred,
         // `3` of `Buf<3>`: a const argument is its value.
         Ty::Const(value) => Type::Constant(value.as_str().into()),
-        // `!`, as a future that never completes gives its output: no value
-        // of it is ever made, so the bridge names it as an output `!` is.
-        Ty::Never => Type::Never,
+        // `!`, which stable Rust names as std's `Infallible`: the message
+        // of a view that sends none, as `impl Widget<Never>` fixes it with
+        // iced's `Never`, and the output of a future that never completes.
+        Ty::Never => Type::Nominal {
+            definition: rawr_import_vocabulary::surface::identity::infallible(),
+            arguments: Box::default(),
+        },
         // A shared borrow of a script value, as `Canvas::new(self)` takes
         // `&Arc` for its `P: Program`: the proxy shares the value's handle,
         // so it is the borrow, and the impls the program writes for the
@@ -1280,10 +1278,6 @@ pub(super) fn instance_surface_type(
             definition: rawr_import_vocabulary::surface::identity::instant(),
             arguments: Box::default(),
         },
-        Ty::ParseError(ParseError::Infallible) => Type::Nominal {
-            definition: rawr_import_vocabulary::surface::identity::infallible(),
-            arguments: Box::default(),
-        },
         // A script closure a crate value holds, as `Map<W, F, A>` does: the
         // boxed closure `imported_surface_type` names, so a call on the
         // value keys the adapter generated for it (T417).
@@ -1389,7 +1383,10 @@ pub(super) fn instance_surface_type(
         Ty::Infer(_) => Type::Inferred,
         Ty::Const(value) => Type::Constant(value.as_str().into()),
         // `!`, as `imported_surface_type` has it.
-        Ty::Never => Type::Never,
+        Ty::Never => Type::Nominal {
+            definition: rawr_import_vocabulary::surface::identity::infallible(),
+            arguments: Box::default(),
+        },
         Ty::Script(definition, arguments) => Type::Script {
             path: models.script_path(*definition),
             arguments: arguments

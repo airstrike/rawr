@@ -2660,7 +2660,6 @@ pub fn std_parse_error(path: &str) -> Option<&'static str> {
         "ParseFloatError" => ("num", "ParseFloatError"),
         "ParseBoolError" => ("str", "ParseBoolError"),
         "ParseCharError" => ("char", "ParseCharError"),
-        "Infallible" => ("convert", "Infallible"),
         "FromUtf8Error" => ("string", "FromUtf8Error"),
         "TryFromIntError" => ("num", "TryFromIntError"),
         _ => return None,
@@ -2699,21 +2698,29 @@ pub fn std_canonical(spelling: &str) -> Option<&'static str> {
         "TryFromIntError" => "std::num::TryFromIntError",
         "ParseBoolError" => "std::str::ParseBoolError",
         "ParseCharError" => "std::char::ParseCharError",
-        "Infallible" => "std::convert::Infallible",
         "FromUtf8Error" => "std::string::FromUtf8Error",
         _ => return None,
     })
 }
 
 /// The Rawr type the std type path `qualified` names when a `use` binds
-/// it as `name`, another name than its own, as iced's `Never` is std's
-/// `convert::Infallible`.
+/// it as `name`, another name than its own, as `Span` is std's
+/// `time::Duration`. std's alias of `!` is `!` by any name, as iced's
+/// `Never` and std's own `convert::Infallible` are.
 pub fn renamed_std_type(qualified: &str, name: &str) -> Option<&'static str> {
     let path = qualified
         .strip_prefix("std::")
         .or_else(|| qualified.strip_prefix("core::"))?;
-    let ty = std_parse_error(qualified).or_else(|| std_time(qualified))?;
+    let ty = std_parse_error(qualified)
+        .or_else(|| std_time(qualified))
+        .or_else(|| std_never(qualified).then_some(rawr_runtime::item::type_ref::NEVER_TYPE))?;
     (path.contains("::") && ty != name).then_some(ty)
+}
+
+/// Whether the std path `path` is std's alias of `!`, as
+/// `std::convert::Infallible` is.
+pub fn std_never(path: &str) -> bool {
+    rawr_runtime::std_table::aliased(path) == Some(rawr_runtime::item::type_ref::NEVER_TYPE)
 }
 
 /// `std::time::Duration` and `Instant`: the type's name.

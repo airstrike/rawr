@@ -50,7 +50,6 @@ const TYPES: &[(&str, &str)] = &[
     ("core::num::float_parse::ParseFloatError", "ParseFloatError"),
     ("core::str::error::ParseBoolError", "ParseBoolError"),
     ("core::char::convert::ParseCharError", "ParseCharError"),
-    ("core::convert::Infallible", "Infallible"),
     ("alloc::string::FromUtf8Error", "FromUtf8Error"),
     ("core::num::error::TryFromIntError", "TryFromIntError"),
     ("alloc::collections::vec_deque::VecDeque", "VecDeque"),

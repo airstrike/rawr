@@ -629,6 +629,11 @@ impl<'a> Parser<'a> {
             {
                 return self.parse_arguments_type();
             }
+            if rawr_resolve::std_never(&path)
+                || std_path.as_deref().is_some_and(rawr_resolve::std_never)
+            {
+                return Ok(Ty::Never);
+            }
             // `std::num::ParseIntError` and kin, the errors of `str::parse`.
             if let Some(error) = rawr_resolve::std_parse_error(&path).or(std_error) {
                 return Ok(Ty::ParseError(
@@ -1695,6 +1700,9 @@ impl<'a> Parser<'a> {
                 }
                 if scoped.as_deref().is_some_and(rawr_resolve::std_arguments) {
                     return self.parse_arguments_type();
+                }
+                if scoped.as_deref().is_some_and(rawr_resolve::std_never) {
+                    return Ok(Ty::Never);
                 }
                 if let Some(error) = scoped.as_deref().and_then(rawr_resolve::std_parse_error) {
                     return Ok(Ty::ParseError(
