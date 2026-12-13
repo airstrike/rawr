@@ -129,10 +129,10 @@ pub(super) fn std_type(definition: &str, arguments: &[Ty]) -> Option<Ty> {
         "core::option::Option" => Ty::Option(first()?),
         "core::result::Result" => Ty::Result(first()?, Box::new(arguments.get(1)?.clone())),
         "alloc::boxed::Box" => Ty::Boxed(first()?),
-        "alloc::rc::Rc" => Ty::Counted(Counter::Rc, first()?),
-        "alloc::sync::Arc" => Ty::Counted(Counter::Arc, first()?),
-        "alloc::rc::Weak" => Ty::Weak(Counter::Rc, first()?),
-        "alloc::sync::Weak" => Ty::Weak(Counter::Arc, first()?),
+        "alloc::rcs::rc::Rc" => Ty::Counted(Counter::Rc, first()?),
+        "alloc::rcs::arc::Arc" => Ty::Counted(Counter::Arc, first()?),
+        "alloc::rcs::rc::Weak" => Ty::Weak(Counter::Rc, first()?),
+        "alloc::rcs::arc::Weak" => Ty::Weak(Counter::Arc, first()?),
 
         "std::collections::hash::map::HashMap" => {
             Ty::Keyed(Keyed::HashMap, arguments.get(..2)?.into())

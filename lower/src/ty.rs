@@ -531,8 +531,8 @@ impl Counter {
     /// The std definitions of the pointer and of its `Weak`.
     pub(super) const fn std_paths(self) -> (&'static str, &'static str) {
         match self {
-            Self::Rc => ("alloc::rc::Rc", "alloc::rc::Weak"),
-            Self::Arc => ("alloc::sync::Arc", "alloc::sync::Weak"),
+            Self::Rc => ("alloc::rcs::rc::Rc", "alloc::rcs::rc::Weak"),
+            Self::Arc => ("alloc::rcs::arc::Arc", "alloc::rcs::arc::Weak"),
         }
     }
 

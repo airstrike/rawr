@@ -1446,7 +1446,10 @@ mod tests {
             between.generics().collect::<Vec<_>>(),
             ["T", "U", "A", "const:N"]
         );
-        assert_eq!(between.wheres(), [("T", "PartialEq<U>")]);
+        assert_eq!(
+            between.wheres(),
+            [("T", "PartialEq<U>"), ("A", "std::alloc::Allocator")]
+        );
         let parameter = |path| Written::Path {
             path,
             arguments: vec![],
@@ -1468,7 +1471,7 @@ mod tests {
         assert!(matches!(written("(A, B)"), Written::Tuple(members) if members.len() == 2));
         assert!(matches!(written("(T,)"), Written::Tuple(members) if members.len() == 1));
         assert!(matches!(written("FnOnce() -> T"), Written::Other(_)));
-        assert_eq!(definition_of("std::rc::Rc"), Some("alloc::rc::Rc"));
+        assert_eq!(definition_of("std::rc::Rc"), Some("alloc::rcs::rc::Rc"));
         assert_eq!(definition_of("String"), Some("alloc::string::String"));
         assert_eq!(
             split_bounds("PartialEq<U> + Clone"),
