@@ -2306,7 +2306,22 @@ impl Bound<'_> {
         let Some(name) = item.name else {
             return;
         };
-        if !tokens[item.header.clone()].is_empty() || item.header.end >= item.end {
+        if !tokens[item.header.clone()].is_empty() {
+            return;
+        }
+        // A unit struct's literal is its name, as log's `GlobalLogger` that
+        // its `log!` rules build: written with braces, as a unit variant's
+        // row is.
+        if tokens.get(item.header.end).map(|(token, _)| *token) == Some(Token::Punct(b';')) {
+            let binding = self.next_name();
+            let opening = self.opening();
+            let _ = writeln!(
+                self.written,
+                "{opening}fn {binding}() -> {name} {{\n    {name} {{}}\n}}"
+            );
+            return;
+        }
+        if item.header.end >= item.end {
             return;
         }
         let body = &tokens[item.header.end..=item.end];
@@ -3684,6 +3699,20 @@ mod tests {
         // private type is bound.
         assert!(!bound.contains("Vec"), "{bound}");
         assert!(!bound.contains("Cache"), "{bound}");
+    }
+
+    /// A unit struct binds its literal, as log's `pub struct GlobalLogger;`
+    /// that its `log!` rules build in a crate's body; a tuple struct binds
+    /// none here.
+    #[test]
+    fn a_unit_struct_binds_its_literal() {
+        let text = "pub struct GlobalLogger;\npub struct Pair(pub u8, pub u8);\n";
+        let written = super::functions(text, &[], &|_| true, &Default::default());
+        assert!(
+            written.contains("() -> GlobalLogger {\n    GlobalLogger {}\n}"),
+            "{written}"
+        );
+        assert!(!written.contains("Pair {}"), "{written}");
     }
 
     /// A trait impl's method that lends a type at `'static` mutably binds

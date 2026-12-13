@@ -180,8 +180,8 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// through the member the impl writes (`Walk::called_trait_members`),
 /// and 76 none that lends a type at `'static` mutably (E0521). Format 77
 /// binds any member a trait provides that a record names, at the trait's
-/// declaration of it (`bound::PROVIDED`).
-const FORMAT: u32 = 77;
+/// declaration of it (`bound::PROVIDED`), and 78 a unit struct's literal.
+const FORMAT: u32 = 78;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
