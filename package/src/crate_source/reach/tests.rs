@@ -1412,3 +1412,69 @@ fn an_inclusion_follows_the_alias_its_member_names() {
     assert!(alias.alias, "{alias:?}");
     assert!(!style.alias, "{style:?}");
 }
+
+/// A recorded touch of a generic enum at a type of std's crates, as
+/// iced_widget's scrollable matches iced_core's `InputMethod<String>`,
+/// fixes the enum at that type by its public path, written or by the
+/// parameter's default `T = String`, so the floor holds the row the body
+/// needs (D1157.2): a std type no package of the graph declares fixed
+/// nothing, and the row was never bound.
+#[test]
+fn a_touch_at_a_std_type_fixes_it_by_its_path() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("rawr-package is a member of rawr's workspace")
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-touched-std", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("shapes/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"touched\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nshapes = { path = \"shapes\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/Cargo.toml"),
+        "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/src/lib.rs"),
+        "pub enum Method<T = String> {\n    Disabled,\n    Enabled { cursor: i32, text: T },\n}\n\
+         pub fn shift<M>(method: &mut Method, _: M) {\n    \
+             if let Method::Enabled { cursor, .. } = method {\n        *cursor -= 1;\n    }\n}\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    shapes::shift(&mut shapes::Method::Disabled, ());\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let shapes = *within.first().unwrap();
+    let touches = super::fixed::touches(
+        "+\tshapes::shift@src/lib.rs:5:1\tmatch\tshapes::Method@src/lib.rs:1:1\tstd::string::String\tEnabled\n\
+         +\tshapes::shift@src/lib.rs:5:1\tvariant\tshapes::Method@src/lib.rs:1:1\t\tDisabled\n",
+    )
+    .into_iter()
+    .map(|touch| (shapes, touch))
+    .collect::<Vec<_>>();
+    let touched = Reach::touched(&crates, &within, &touches);
+    let _ = std::fs::remove_dir_all(&root);
+    let string = super::fixed::Fixed::Std("std::string::String".to_owned(), Vec::new());
+    for member in ["Enabled", "Disabled"] {
+        let found = touched
+            .iter()
+            .find(|touched| touched.member == member)
+            .unwrap_or_else(|| panic!("no touch of {member}: {touched:?}"));
+        assert_eq!(
+            found.arguments,
+            [("T".to_owned(), string.clone())],
+            "{found:?}"
+        );
+    }
+}

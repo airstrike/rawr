@@ -181,7 +181,9 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// and 76 none that lends a type at `'static` mutably (E0521). Format 77
 /// binds any member a trait provides that a record names, at the trait's
 /// declaration of it (`bound::PROVIDED`), and 78 a unit struct's literal.
-const FORMAT: u32 = 78;
+/// Format 79 binds a generic type a touch fixes at a type of std's crates,
+/// as iced_core's `InputMethod<String>` (`Fixed::Std`).
+const FORMAT: u32 = 79;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -1169,6 +1171,16 @@ fn spelled(
     use super::reach::fixed::Fixed;
     let (canonical, arguments) = match fixed {
         Fixed::Primitive(name) => return Some(name.clone()),
+        Fixed::Std(path, arguments) => {
+            if arguments.is_empty() {
+                return Some(path.clone());
+            }
+            let arguments = arguments
+                .iter()
+                .map(|argument| spelled(crates, roots, direct, argument))
+                .collect::<Option<Vec<_>>>()?;
+            return Some(format!("{path}<{}>", arguments.join(", ")));
+        }
         Fixed::Item(canonical, arguments) => (canonical, arguments),
         Fixed::Class => return Some(super::bound::CLASS.to_owned()),
     };

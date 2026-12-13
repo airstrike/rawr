@@ -36,11 +36,15 @@ const UNIT: &str = "()";
 const DEPTH: usize = 8;
 
 /// A type whose every argument is fixed: a primitive, or an item of the
-/// graph at fixed arguments.
+/// graph or of std at fixed arguments.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Fixed {
     Primitive(String),
     Item(Canonical, Vec<Fixed>),
+    /// A type of std's crates by its public path, as rustc writes it:
+    /// `std::string::String`, which iced_core's `InputMethod<T = String>`
+    /// defaults to and a body's touch of it names.
+    Std(String, Vec<Fixed>),
     /// The runner's class: a parameter of the body that touches a field,
     /// which a program's value fills where the body runs from source, as
     /// iced_core's `Shell<'a, Message>` at the program's `Message`
@@ -293,11 +297,12 @@ impl Written {
 }
 
 /// A type resolved: a primitive, or an item at its arguments, fixed or
-/// not.
+/// not, or a type of std's crates by its public path at its arguments.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Type {
     Primitive(String),
     Item(ItemId, Vec<Type>),
+    Std(String, Vec<Type>),
 }
 
 impl Walk<'_> {
@@ -1127,7 +1132,7 @@ impl Walk<'_> {
             )
             .or_else(|| self.through_loader(module.package, segments))
         else {
-            return None;
+            return self.std_resolved(module, segments, arguments, depth);
         };
         let package = self.crates.package(item.module.package);
         let declared = &package.modules[item.module.module].items[item.item];
@@ -1406,9 +1411,49 @@ impl Walk<'_> {
         )
     }
 
+    /// The type of std's crates `segments` names in `module`, at
+    /// `arguments` read there: a path through `std`, `core` or `alloc`, or
+    /// a name std's prelude gives every module, as `String`. Its path is
+    /// the shortest stable one through `std`, as rustc writes it.
+    fn std_resolved(
+        &self,
+        module: ModuleId,
+        segments: &[String],
+        arguments: &[Written],
+        depth: usize,
+    ) -> Option<Type> {
+        let written = segments.join("::");
+        let found = match segments {
+            [only] => rawr_runtime::std_table::path(
+                &format!("std::prelude::v1::{only}"),
+                rawr_runtime::std_table::Namespace::Type,
+            ),
+            [root, ..] if matches!(root.as_str(), "std" | "core" | "alloc") => {
+                rawr_runtime::std_table::path(&written, rawr_runtime::std_table::Namespace::Type)
+            }
+            _ => None,
+        }?;
+        if !matches!(found.kind, "struct" | "enum" | "union") {
+            return None;
+        }
+        let path = rawr_runtime::std_table::public_path(found.definition)?;
+        let fixed = arguments
+            .iter()
+            .map(|argument| self.resolved(module, argument, depth))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Type::Std(path.to_owned(), fixed))
+    }
+
     fn canonical_type(&self, ty: &Type) -> Fixed {
         match ty {
             Type::Primitive(name) => Fixed::Primitive(name.clone()),
+            Type::Std(path, arguments) => Fixed::Std(
+                path.clone(),
+                arguments
+                    .iter()
+                    .map(|argument| self.canonical_type(argument))
+                    .collect(),
+            ),
             Type::Item(item, arguments) => Fixed::Item(
                 self.crates.canonical(*item),
                 arguments
@@ -1423,6 +1468,12 @@ impl Walk<'_> {
 /// Into `instances`, `ty` when it is a generic type at its arguments, and
 /// each such type among its arguments.
 fn collect(ty: &Type, instances: &mut BTreeSet<(ItemId, Vec<Type>)>) {
+    if let Type::Std(_, arguments) = ty {
+        for argument in arguments {
+            collect(argument, instances);
+        }
+        return;
+    }
     if let Type::Item(item, arguments) = ty
         && !arguments.is_empty()
     {
