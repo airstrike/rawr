@@ -355,6 +355,16 @@ pub(crate) fn from_source_items(text: &str) -> std::collections::BTreeSet<String
         .collect()
 }
 
+/// The name of each module `text`, a crate module's file, declares.
+pub(crate) fn declared_modules(text: &str) -> Vec<String> {
+    let tokens = placed(text);
+    module_items(text, &tokens)
+        .into_iter()
+        .filter(|item| item.keyword == "mod")
+        .filter_map(|item| item.name.map(str::to_owned))
+        .collect()
+}
+
 /// `text`, a kept module's program text, with each name blank, with its
 /// comma, that a `use` binds through a child module `children` holds but
 /// whose program module doesn't declare it, and a `use` that binds only
@@ -428,6 +438,32 @@ pub(crate) fn without_uses_through_undeclared(
         }
     }
     without_uses_of(text, &undeclared, Uses::Every)
+}
+
+/// Each name `text` writes as the first segment of a path outside its
+/// `use` items, as `text_input` of `text_input::Status`: what a module
+/// its `use`s bind is used as.
+pub(crate) fn path_heads(text: &str) -> std::collections::BTreeSet<String> {
+    let tokens = placed(text);
+    let uses = module_items(text, &tokens)
+        .into_iter()
+        .filter(|item| item.keyword == "use")
+        .map(|item| item.bytes)
+        .collect::<Vec<_>>();
+    tokens
+        .windows(3)
+        .enumerate()
+        .filter_map(|(index, window)| {
+            let [(Token::Ident(head, _), at), (Token::Punct(b':'), _), (Token::Punct(b':'), _)] =
+                window
+            else {
+                return None;
+            };
+            let after_path = index > 0 && matches!(tokens[index - 1].0, Token::Punct(b':'));
+            (!after_path && !uses.iter().any(|bytes| bytes.contains(at)))
+                .then(|| (*head).to_owned())
+        })
+        .collect()
 }
 
 /// `text`, a kept module's program text, with each name a `use` binds that
@@ -1224,6 +1260,27 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Hidden", "Size", "hide", "wrap"]
         );
+    }
+
+    /// The names a module's paths start at outside its `use`s, as
+    /// `text_input` of `text_input::Status`, never a path's later segment
+    /// or a `use`'s own.
+    #[test]
+    fn a_modules_path_heads_are_the_first_segments_outside_its_uses() {
+        let text = "use crate::text_input;\nuse crate::core::widget;\n\
+                    fn status() -> text_input::Status { crate::menu::Status::Active }\n";
+        assert_eq!(
+            super::path_heads(text).into_iter().collect::<Vec<_>>(),
+            ["crate", "text_input"]
+        );
+    }
+
+    /// The modules a crate module's file declares, file and inline alike.
+    #[test]
+    fn a_modules_declared_modules_are_its_mod_items() {
+        let text =
+            "pub mod text;\nmod element;\nmod id { pub struct Id; }\nuse element::Element;\n";
+        assert_eq!(super::declared_modules(text), ["text", "element", "id"]);
     }
 
     /// The import a check refused, which no binding's text holds, is gone

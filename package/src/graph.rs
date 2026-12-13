@@ -2472,17 +2472,19 @@ impl<'a> Builder<'a> {
             .filter_map(|opening| opening.at.clone())
             .collect::<std::collections::BTreeSet<_>>();
         let mut claimed = std::collections::BTreeSet::new();
-        // By each opened module's path, each module it declares that no
+        // By each opened crate module, each module it declares that no
         // other crate names, with the names that one's program module
         // declares: what an instance includes, or its crate module's own
         // items no other path names, of its items that run from source.
         // A prepared one declares none of its items.
+        // Each is keyed by its crate's root and its crate module's path,
+        // which one crate module has whatever path the program opens it by.
         let mut children_of = BTreeMap::<
-            &[ImmutableString],
+            (&[ImmutableString], &[ImmutableString]),
             BTreeMap<String, std::collections::BTreeSet<String>>,
         >::new();
         for child in opened.iter().filter(|child| !child.found.nameable) {
-            let Some((name, parent)) = child.path.split_last() else {
+            let Some((name, parent)) = child.found.module.split_last() else {
                 continue;
             };
             let declared = if child.from_source {
@@ -2495,7 +2497,7 @@ impl<'a> Builder<'a> {
                 std::collections::BTreeSet::new()
             };
             children_of
-                .entry(parent)
+                .entry((&child.found.root, parent))
                 .or_default()
                 .insert(name.to_string(), declared);
         }
@@ -2570,7 +2572,28 @@ impl<'a> Builder<'a> {
             let mounted = found.mount.is_some();
             let nameable = found.nameable;
             let kept_path = path.clone();
-            let children = children_of.get(&*kept_path).cloned().unwrap_or_default();
+            let mut children = children_of
+                .get(&(&*found.root, &*found.module))
+                .cloned()
+                .unwrap_or_default();
+            // A module it declares that no load opened and no route reaches,
+            // as iced_core's `widget::element` on a save's first opening of
+            // `widget`, declares nothing the program holds.
+            // A child a route reaches is that route's, whatever it opened as.
+            let routed = |child: &str| {
+                found
+                    .children
+                    .iter()
+                    .any(|(routed, _)| routed.as_str() == child)
+            };
+            children.retain(|child, _| !routed(child));
+            if kept {
+                for child in crate::crate_source::generic::declared_modules(selected) {
+                    if !routed(&child) {
+                        children.entry(child).or_default();
+                    }
+                }
+            }
             // The items of a module run from source that failed where no
             // seed included them: its text leaves them out, so a module
             // whose every reached item resolves loads (D1152.4, #2698).

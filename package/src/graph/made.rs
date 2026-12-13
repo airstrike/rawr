@@ -181,8 +181,19 @@ impl ModuleText<'_> {
                     .is_some_and(|module| self.prepared.refused(module, import))
         });
         // A `use` of a function the build binds only once a seed includes
-        // it names nothing its check can bind while none does (#2698).
-        let selected = generic::without_unheld_reexports(&selected, self.unheld);
+        // it names nothing its check can bind while none does (#2698). One
+        // that binds a module of that name too, which the module's paths
+        // go through, stays: iced_widget's `combo_box` writes `use
+        // crate::text_input;` for the module beside the generic function
+        // `text_input`, and names `text_input::Catalog`.
+        let through = generic::path_heads(&selected);
+        let unheld = self
+            .unheld
+            .iter()
+            .filter(|name| !through.contains(name.as_str()))
+            .cloned()
+            .collect();
+        let selected = generic::without_unheld_reexports(&selected, &unheld);
         // A kept module's `use` of a name its child's program module
         // doesn't declare names nothing; its glob of the native module
         // binds it, as a save's first opening of iced_core's root needs no
