@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        575,
+        576,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -32896,42 +32896,51 @@ fn render_method_head(
 /// The trait a method is called through, at the arguments its call fixes
 /// (`signature::Signature::through`): one the call leaves open is `_`, and
 /// trailing ones the trait defaults are left to their defaults. `None` for
-/// a method called on its receiver, or a trait or argument with no Rust
-/// spelling. A trait no facade spells is at `owner`, the path of the trait
-/// the method is a member of ([`is_trait_member`]), when the caller has it.
+/// a method called on its receiver. A trait no facade spells is at
+/// `owner`, the path of the trait the method is a member of
+/// ([`is_trait_member`]), when the caller has it.
+///
+/// # Panics
+///
+/// Panics if the trait or one of its arguments has no Rust spelling: a
+/// trait's member is always called through its trait, never by method
+/// syntax, which needs the trait in scope (E0599).
 fn through_trait(
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
     owner: Option<&str>,
 ) -> Result<Option<String>, request::Error> {
-    let Some(convert::Type::Nominal {
+    let Some(through) = signature.through() else {
+        return Ok(None);
+    };
+    let convert::Type::Nominal {
         definition,
         arguments,
-    }) = signature.through()
+    } = through
     else {
-        return Ok(None);
+        panic!("the classification calls a member through a trait, never {through:?}");
     };
     // A std trait no facade names, as `From` of half's `impl From<u8> for
     // bf16`, by its std path.
-    let Some(path) = TYPE_PATHS
+    let path = TYPE_PATHS
         .with_borrow(|paths| paths.get(definition.as_bytes()).cloned())
         .or_else(|| owner.map(str::to_owned))
         .or_else(|| signature.through_std().map(str::to_owned))
-    else {
-        return Ok(None);
-    };
+        .unwrap_or_else(|| {
+            panic!("a facade or std names each trait a member is called through, and none names {through:?}")
+        });
     let defaults = TRAIT_DEFAULTS
         .with_borrow(|defaults| defaults.get(definition.as_bytes()).cloned())
         .unwrap_or_default();
     let mut written = Vec::new();
     for argument in arguments {
-        let ty = substituted(argument, signature, substitutions)?;
-        written.push(match ty {
+        written.push(match substituted(argument, signature, substitutions)? {
             convert::Type::Inferred => None,
-            ty => match concrete_type(&ty) {
-                Some(rust) => Some(rust),
-                None => return Ok(None),
-            },
+            _ => Some(
+                trait_argument_type(argument, signature, substitutions)?.unwrap_or_else(|| {
+                    panic!("rawr spells each argument of a trait's path, and {argument:?} of {path} has none")
+                }),
+            ),
         });
     }
     while written.last().is_some_and(Option::is_none)
@@ -32947,6 +32956,46 @@ fn through_trait(
         .map(|argument| argument.unwrap_or_else(|| "_".to_owned()))
         .collect::<Vec<_>>();
     Ok(Some(format!("{path}<{}>", written.join(", "))))
+}
+
+/// A trait's argument as its path writes it: a slice `[T]`, `str`, a
+/// reference, an array or a tuple as the classification spells them
+/// (`classify::trait_argument`), and any other type as its value's type,
+/// at the call's substitutions.
+fn trait_argument_type(
+    argument: &convert::Type,
+    signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
+    substitutions: &[convert::Type],
+) -> Result<Option<String>, request::Error> {
+    let written = |ty: &convert::Type| trait_argument_type(ty, signature, substitutions);
+    Ok(match argument {
+        convert::Type::Sequence {
+            element,
+            owned: false,
+            length: None,
+        } => written(element)?.map(|element| format!("[{element}]")),
+        convert::Type::Sequence {
+            element,
+            length: Some(length),
+            ..
+        } => written(element)?.map(|element| format!("[{element}; {length}]")),
+        convert::Type::Builtin(convert::Builtin::Str) => Some("str".to_owned()),
+        convert::Type::Borrowed { mutable, ty } => {
+            let reference = if *mutable { "&mut " } else { "&" };
+            written(ty)?.map(|target| format!("{reference}{target}"))
+        }
+        convert::Type::Tuple(members) => {
+            let mut parts = Vec::new();
+            for member in members {
+                let Some(part) = written(member)? else {
+                    return Ok(None);
+                };
+                parts.push(part);
+            }
+            Some(format!("({},)", parts.join(", ")))
+        }
+        argument => concrete_type(&substituted(argument, signature, substitutions)?),
+    })
 }
 
 /// Whether a method called through a trait is a member of the trait's impl
@@ -34413,20 +34462,74 @@ mod tests {
     fn a_std_trait_no_facade_names_is_called_through_its_std_path() {
         let trait_identity =
             rawr_import_vocabulary::surface::identity::facade("core::convert::From");
-        let signature = Signature::new(Box::default(), Box::default(), Type::Unit).with_through(
-            Some(Type::Nominal {
+        let signature = Signature::new(Box::default(), Box::default(), Type::Unit)
+            .with_through(Some(Type::Nominal {
                 definition: trait_identity,
                 arguments: Box::from([Type::Builtin(Builtin::U8)]),
-            }),
-        );
-        assert_eq!(super::through_trait(&signature, &[], None).unwrap(), None);
-        let signature = signature.with_through_std(Some("core::convert::From".into()));
+            }))
+            .with_through_std(Some("core::convert::From".into()));
         assert_eq!(
             super::through_trait(&signature, &[], None)
                 .unwrap()
                 .as_deref(),
             Some("core::convert::From<u8>")
         );
+    }
+
+    /// bytes' `impl Borrow<[u8]> for Bytes`: a trait's member is called
+    /// through its trait at a slice argument, `<_ as Borrow<[u8]>>::borrow`,
+    /// never by method syntax, which needs `Borrow` in scope (E0599). So is
+    /// one at a `&str` or an array.
+    #[test]
+    fn a_trait_member_is_called_through_its_trait_at_a_slice_argument() {
+        let through = |argument: Type| {
+            let signature = Signature::new(Box::default(), Box::default(), Type::Unit)
+                .with_through(Some(Type::Nominal {
+                    definition: rawr_import_vocabulary::surface::identity::facade(
+                        "core::borrow::Borrow",
+                    ),
+                    arguments: Box::from([argument]),
+                }))
+                .with_through_std(Some("core::borrow::Borrow".into()));
+            super::through_trait(&signature, &[], None).unwrap()
+        };
+        let bytes = Type::Sequence {
+            element: Box::new(Type::Builtin(Builtin::U8)),
+            owned: false,
+            length: None,
+        };
+        assert_eq!(
+            through(bytes).as_deref(),
+            Some("core::borrow::Borrow<[u8]>")
+        );
+        let text = Type::Borrowed {
+            mutable: false,
+            ty: Box::new(Type::Builtin(Builtin::Str)),
+        };
+        assert_eq!(through(text).as_deref(), Some("core::borrow::Borrow<&str>"));
+        let array = Type::Sequence {
+            element: Box::new(Type::Builtin(Builtin::U8)),
+            owned: true,
+            length: Some(4),
+        };
+        assert_eq!(
+            through(array).as_deref(),
+            Some("core::borrow::Borrow<[u8; 4]>")
+        );
+    }
+
+    /// A trait no facade or std names has no path to call its member
+    /// through, which is rawr's bug, never a call by method syntax.
+    #[test]
+    #[should_panic(expected = "a facade or std names each trait")]
+    fn a_trait_with_no_path_is_never_called_by_method_syntax() {
+        let signature = Signature::new(Box::default(), Box::default(), Type::Unit).with_through(
+            Some(Type::Nominal {
+                definition: rawr_import_vocabulary::surface::identity::facade("unnamed::Trait"),
+                arguments: Box::default(),
+            }),
+        );
+        let _ = super::through_trait(&signature, &[], None);
     }
 
     /// futures' `spawn_obj(future: FutureObj<'static, ()>)`: an input the

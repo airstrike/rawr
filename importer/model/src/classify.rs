@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 380;
+const CLASSIFIER_VERSION: u32 = 381;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -807,6 +807,7 @@ pub enum EvidenceError {
     Cardinality,
 }
 
+#[derive(Debug)]
 enum Failure {
     Reject(representability::reject::Kind),
     Operational(Error),
@@ -9462,17 +9463,79 @@ impl<'graph> Context<'graph> {
         if inferred.is_empty() {
             return None;
         }
-        let arguments = arguments
-            .iter()
-            .skip(1)
-            .filter_map(|argument| match argument {
-                model::Argument::Type(ty) => Some(self.convert(ty).ok()),
-                _ => None,
-            })
-            .collect::<Option<Box<[_]>>>()?;
+        let arguments = self.trait_arguments(implementation, arguments);
         Some(representability::convert::Type::Nominal {
             definition: self.graph.surface_definition(id),
             arguments,
+        })
+    }
+
+    /// The type arguments after `Self` of `implementation`'s trait,
+    /// `arguments`, as the path a member is called through names them
+    /// (`trait_argument`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if Rawr can't spell one: the adapter calls each member of a
+    /// trait impl through its trait, never by method syntax, which needs
+    /// the trait in scope (E0599).
+    fn trait_arguments(
+        &self,
+        implementation: &model::Implementation,
+        arguments: &[model::Argument],
+    ) -> Box<[representability::convert::Type]> {
+        arguments
+            .iter()
+            .skip(1)
+            .filter_map(|argument| match argument {
+                model::Argument::Type(ty) => Some(ty),
+                _ => None,
+            })
+            .map(|ty| {
+                self.trait_argument(ty).unwrap_or_else(|failure| {
+                    panic!(
+                        "rawr spells each argument of a trait impl's path, and {ty:?} of the impl \
+                         for {:?} has none: {failure:?}",
+                        implementation.self_type()
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// A trait's argument `ty` as a path names it: as `convert`, and a
+    /// slice `[T]`, `str`, a reference, an array or a tuple, which no
+    /// value of Rawr's is, as bytes' `impl Borrow<[u8]> for Bytes` names
+    /// `[u8]`. A slice is the sequence a slice member's instance is
+    /// (`surface::slice::instance`), and `str` the builtin a borrow of it
+    /// lends.
+    fn trait_argument(&self, ty: &model::Type) -> Result<representability::convert::Type, Failure> {
+        use representability::convert::{Builtin, Type};
+        Ok(match ty {
+            model::Type::Slice(element) => Type::Sequence {
+                element: Box::new(self.trait_argument(element)?),
+                owned: false,
+                length: None,
+            },
+            model::Type::Primitive(name) if &**name == "str" => Type::Builtin(Builtin::Str),
+            model::Type::Reference { mutability, ty, .. } => Type::Borrowed {
+                mutable: *mutability == model::Mutability::Mutable,
+                ty: Box::new(self.trait_argument(ty)?),
+            },
+            model::Type::Array { element, length } => Type::Sequence {
+                element: Box::new(self.trait_argument(element)?),
+                owned: true,
+                length: Some(
+                    array_length(length).ok_or(representability::reject::Kind::ArrayType)?,
+                ),
+            },
+            model::Type::Tuple(members) if !members.is_empty() => Type::Tuple(
+                members
+                    .iter()
+                    .map(|member| self.trait_argument(member))
+                    .collect::<Result<_, _>>()?,
+            ),
+            ty => self.convert(ty)?,
         })
     }
 
@@ -10142,7 +10205,7 @@ impl<'graph> Context<'graph> {
         definition: &model::Definition,
         representability: representability::Representability,
     ) -> representability::Representability {
-        use representability::{function, method, reject, Representability};
+        use representability::{function, method, Representability};
         let signature = match &representability {
             Representability::Function(plan) => plan.signature(),
             Representability::Method(plan) => plan.signature(),
@@ -10165,24 +10228,7 @@ impl<'graph> Context<'graph> {
         let model::Trait::Trait { id, arguments } = implementation.trait_ref() else {
             return representability;
         };
-        // A trait argument Rawr can't write, as `[u8]` of bytes' `impl
-        // Borrow<[u8]> for Bytes`, leaves the member out: a call by method
-        // syntax would need the trait in scope, and the adapter names
-        // none (E0599).
-        let Some(arguments) = arguments
-            .iter()
-            .skip(1)
-            .filter_map(|argument| match argument {
-                model::Argument::Type(ty) => Some(self.convert(ty).ok()),
-                _ => None,
-            })
-            .collect::<Option<Box<[_]>>>()
-        else {
-            return Representability::Rejected(reject::Reason::classification(
-                reject::Kind::UnsupportedGenericArgument,
-                definition.span().clone(),
-            ));
-        };
+        let arguments = self.trait_arguments(implementation, arguments);
         let through = representability::convert::Type::Nominal {
             definition: self.graph.surface_definition(id),
             arguments,
@@ -22506,14 +22552,14 @@ mod tests {
     }
 
     /// A trait impl's member is called through its trait at the impl's
-    /// arguments: an adapter names no trait, so a method call would need it
-    /// in scope (E0599). One whose trait argument Rawr can't write, as
-    /// `[u8]` of bytes' `impl Borrow<[u8]> for Bytes`, is left out, never
-    /// called by method syntax.
+    /// arguments, as bytes' `impl Borrow<[u8]> for Bytes` names `[u8]`: an
+    /// adapter names no trait, so a method call would need it in scope
+    /// (E0599). A slice argument is the sequence a slice member's instance
+    /// is.
     #[test]
-    fn a_trait_members_call_names_its_trait_or_is_left_out() {
+    fn a_trait_members_call_names_its_trait_at_a_slice_argument() {
         use rawr_import_vocabulary::api::model;
-        use rawr_import_vocabulary::classify::representability::reject::Kind;
+        use rawr_import_vocabulary::classify::representability::convert::{Builtin, Type};
 
         let classified = |argument: model::Type| {
             let graph = crate::test_fixture::implementation_outcomes(Some(argument));
@@ -22530,20 +22576,27 @@ mod tests {
                 .classify_definition(index, member)
                 .expect("the member classifies")
         };
-        match classified(model::Type::Primitive("u8".into())) {
-            Representability::Method(plan) => {
-                assert!(plan.signature().through().is_some(), "{plan:?}");
-            }
-            other => panic!("a member at a written argument is called: {other:?}"),
-        }
-        match classified(model::Type::Slice(Box::new(model::Type::Primitive(
-            "u8".into(),
-        )))) {
-            Representability::Rejected(reason) => {
-                assert_eq!(reason.kind(), Kind::UnsupportedGenericArgument);
-            }
-            other => panic!("a member at an unwritten argument is left out: {other:?}"),
-        }
+        let through = |argument: model::Type| match classified(argument) {
+            Representability::Method(plan) => match plan.signature().through() {
+                Some(Type::Nominal { arguments, .. }) => arguments.to_vec(),
+                other => panic!("the member is called through its trait: {other:?}"),
+            },
+            other => panic!("the member is called: {other:?}"),
+        };
+        assert_eq!(
+            through(model::Type::Primitive("u8".into())),
+            [Type::Builtin(Builtin::U8)]
+        );
+        assert_eq!(
+            through(model::Type::Slice(Box::new(model::Type::Primitive(
+                "u8".into()
+            )))),
+            [Type::Sequence {
+                element: Box::new(Type::Builtin(Builtin::U8)),
+                owned: false,
+                length: None,
+            }]
+        );
     }
 
     /// A trait's impl for another type that names this one, as crossterm's
