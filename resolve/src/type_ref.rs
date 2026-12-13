@@ -719,7 +719,15 @@ fn resolve_path(
                     .map(|segment| segment.name.text.as_str())
                     .collect::<Vec<_>>()
                     .join("::");
-                if path.segments.len() > 1 && super::crate_trait_identity(host, &written).is_some()
+                // A path through a module the body imports, as
+                // `text_input::Catalog`, stays whole too: the bound it
+                // names is the one its path ends (`resolve_projections`).
+                if path.segments.len() > 1
+                    && (super::crate_trait_identity(host, &written).is_some()
+                        || path
+                            .segments
+                            .first()
+                            .is_some_and(|first| first.name.text.starts_with(char::is_lowercase)))
                 {
                     Some(written.into())
                 } else {

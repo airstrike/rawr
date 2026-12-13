@@ -1675,6 +1675,7 @@ impl Models {
     pub(super) fn sees(&self, method: &method::Definition) -> bool {
         method.trait_name().is_some()
             || method.source() == self.context
+            || self.crate_sees(method.source())
             || match (
                 self.namespaces.get(&self.context),
                 self.namespaces.get(&method.source()),
@@ -1706,6 +1707,37 @@ impl Models {
                 .first()
                 .is_some_and(|module| rawr_runtime::naming::is_name(module))
         })
+    }
+
+    /// Whether the source being lowered is a crate's own code run from
+    /// source and `source` is its crate's too: rustc held the crate's
+    /// privacy when it compiled it, so one sees the other's private items,
+    /// as iced_widget's `scrollable::internals` calls `Axis::coordinate`
+    /// of the module around it, whatever program modules hold the two
+    /// (D1197.2).
+    fn crate_sees(&self, source: rawr_runtime::program::source::Id) -> bool {
+        #[cfg(feature = "rust-import")]
+        {
+            fn crate_of(namespace: &rawr_resolve::Namespace) -> Option<&str> {
+                namespace
+                    .modules()
+                    .first()
+                    .filter(|module| rawr_runtime::naming::is_name(module))
+                    .and_then(|module| rawr_runtime::naming::crate_of(module))
+            }
+            match (
+                self.namespaces.get(&self.context).and_then(crate_of),
+                self.namespaces.get(&source).and_then(crate_of),
+            ) {
+                (Some(here), Some(there)) => here == there,
+                _ => false,
+            }
+        }
+        #[cfg(not(feature = "rust-import"))]
+        {
+            let _ = source;
+            false
+        }
     }
 
     /// Whether the crate type `key` is declared in the file of the source
@@ -3905,15 +3937,30 @@ fn native_projected<'i>(
             _ => {}
         }
     }
-    let mut found = items
+    // A bound's supertraits bound the parameter too, as iced_widget's
+    // `combo_box::Catalog: text_input::Catalog + menu::Catalog` gives
+    // `<Theme as text_input::Catalog>::Class` to a `Theme: Catalog`.
+    let mut bounds = items
         .flat_map(|shell| item_generics(&shell.kind))
         .flat_map(|generic| generic.native_traits.iter())
         .chain(written)
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut at = 0;
+    while let Some(bound) = bounds.get(at).cloned() {
+        at += 1;
+        for supertrait in rawr_resolve::crate_trait_supertraits(host, &bound) {
+            if !bounds.contains(&supertrait) {
+                bounds.push(supertrait);
+            }
+        }
+    }
+    let mut found = bounds
+        .into_iter()
         .filter(|path| {
             rawr_resolve::crate_trait_associated(host, path)
                 .is_some_and(|associated| !associated.is_empty())
         })
-        .cloned()
         .collect::<Vec<_>>();
     found.sort();
     found.dedup();

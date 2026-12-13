@@ -1575,7 +1575,12 @@ impl Symbols {
         host: &host::Registry,
     ) -> Result<Vec<type_def::Definition>, LocatedError> {
         let mut schemas = BTreeMap::new();
-        let capabilities = crate::derive::resolve(items, host, &crate::derive::Expanded::new())?;
+        let capabilities = crate::derive::resolve(
+            items,
+            host,
+            &crate::derive::Expanded::new(),
+            &BTreeMap::new(),
+        )?;
 
         for shell in items {
             match &shell.kind {
@@ -5950,11 +5955,23 @@ fn resolve_projections(
                     _ => Vec::new(),
                 };
                 // A crate trait written by any of its paths is the bound's.
+                // One written through a module its crate body imports, as
+                // iced_widget's `combo_box` writes `<Theme as
+                // text_input::Catalog>::Class` beside `menu::Catalog`, is the
+                // one bound whose path ends as it is written.
                 let named = written.as_ref().and_then(|written| {
-                    let identity = crate_trait_identity(host, written)?;
-                    candidates
-                        .iter()
-                        .find(|candidate| crate_trait_identity(host, candidate) == Some(identity))
+                    if let Some(identity) = crate_trait_identity(host, written) {
+                        return candidates.iter().find(|candidate| {
+                            crate_trait_identity(host, candidate) == Some(identity)
+                        });
+                    }
+                    let written = written.split("::").collect::<Vec<_>>();
+                    let mut named = candidates.iter().filter(|candidate| {
+                        let candidate = candidate.split("::").collect::<Vec<_>>();
+                        candidate.ends_with(&written) || written.ends_with(&candidate)
+                    });
+                    let found = named.next()?;
+                    named.next().is_none().then_some(found)
                 });
                 match (written, &candidates[..]) {
                     (Some(written), _) if candidates.contains(written) => Ok(written.clone()),
@@ -7095,12 +7112,42 @@ pub fn crate_trait_identity(host: &host::Registry, path: &str) -> Option<[u8; 32
     }
 }
 
+/// The root through which a crate module run from source reaches a
+/// dependency: the program's hidden dependency on it.
+#[cfg(feature = "rust-import")]
+const SOURCE_DEPENDENCY: &str = "__rawr_source_";
+
 /// The traits rustc elaborates as supertraits of the crate trait at
 /// `path`, each by its path, or a std trait by its known name, when a
 /// facade has its header.
 pub fn crate_trait_supertraits(host: &host::Registry, path: &str) -> Vec<ImmutableString> {
     #[cfg(feature = "rust-import")]
     {
+        // A header names a supertrait from its crate's own root, as
+        // `iced_widget::text_input::Catalog`: a trait the program reaches
+        // through its hidden dependency on that crate is spelled through it
+        // as the bound is (`__rawr_source_iced_widget::text_input::Catalog`).
+        let hidden = path
+            .split_once("::")
+            .filter(|(root, _)| root.starts_with(SOURCE_DEPENDENCY))
+            .is_some();
+        let spelled = |supertrait: &ImmutableString| -> ImmutableString {
+            let known = |path: &str| {
+                host::path::Path::parse(path)
+                    .ok()
+                    .and_then(|parsed| host.trait_header(&parsed))
+                    .is_some()
+            };
+            if !hidden || known(supertrait) {
+                return supertrait.clone();
+            }
+            let through = format!("{SOURCE_DEPENDENCY}{supertrait}");
+            if known(&through) {
+                through.into()
+            } else {
+                supertrait.clone()
+            }
+        };
         host::path::Path::parse(path)
             .ok()
             .and_then(|parsed| host.trait_header(&parsed))
@@ -7109,7 +7156,7 @@ pub fn crate_trait_supertraits(host: &host::Registry, path: &str) -> Vec<Immutab
                 header
                     .supertraits()
                     .iter()
-                    .map(|path| std_trait::printed(path).map_or_else(|| path.clone(), Into::into))
+                    .map(|path| std_trait::printed(path).map_or_else(|| spelled(path), Into::into))
                     .collect()
             })
             .unwrap_or_default()
