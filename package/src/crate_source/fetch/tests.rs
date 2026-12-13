@@ -135,3 +135,24 @@ fn a_path_the_check_meets_is_the_item_it_means() {
         ]
     );
 }
+
+/// A crate module's re-export of std's macro names std's macro, as rustc
+/// resolves it: the crossing fixture's `parts::__private_api` writes `pub
+/// use std::{format_args, stringify};`, as log's does, so
+/// `$crate::__private_api::format_args!` is std's `format_args!`. A name
+/// the module doesn't import from std names none.
+#[test]
+fn a_crate_modules_reexport_of_a_std_macro_is_std_s() {
+    let found = configured(|configuration| {
+        [
+            "__rawr_source_parts::__private_api::format_args",
+            "__rawr_source_parts::__private_api::print",
+            "__rawr_source_parts::traced",
+        ]
+        .map(|path| {
+            let path = path.split("::").map(String::from).collect::<Vec<_>>();
+            configuration.std_macro(&path).map(|std| std.join("::"))
+        })
+    });
+    assert_eq!(found, [Some("std::format_args".to_owned()), None, None]);
+}

@@ -421,6 +421,49 @@ impl Configuration {
         }
     }
 
+    /// The std path a crate module re-exports the macro `path` names from,
+    /// as rustc resolves it: log's `__private_api` writes `pub use
+    /// std::{format_args, module_path, stringify};`, so its rules'
+    /// `$crate::__private_api::format_args!` is std's `format_args!`.
+    /// `None` when `path`'s module imports no such name from std, core or
+    /// alloc.
+    pub(crate) fn std_macro(&self, path: &[String]) -> Option<Vec<String>> {
+        let (name, module) = path.split_last()?;
+        let through = self
+            .crates
+            .macro_crate(module)
+            .or_else(|| self.crates.hidden_crate(module));
+        let (from, module) = match through {
+            Some(found) => found,
+            None => (self.crates.program_root()?, module),
+        };
+        let module = if module.is_empty() {
+            from
+        } else {
+            let Resolved::Module(module) = self.crates.resolve(from, module, Namespace::Type)?
+            else {
+                return None;
+            };
+            module
+        };
+        let package = self.crates.package(module.package);
+        package.modules[module.module]
+            .imports
+            .iter()
+            .filter(|import| import.bound.as_deref() == Some(name.as_str()))
+            .find_map(|import| {
+                let mut imported = import.path.clone();
+                if imported.first().is_some_and(String::is_empty) {
+                    imported.remove(0);
+                }
+                matches!(
+                    imported.first().map(String::as_str),
+                    Some("std" | "core" | "alloc")
+                )
+                .then_some(imported)
+            })
+    }
+
     fn of_item(&self, id: ItemId) -> Option<Fetched> {
         if self.crates.is_program(id.module.package) {
             return None;

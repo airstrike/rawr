@@ -287,9 +287,18 @@ impl Index {
             .configuration
             .get_or_init(|| self.program.configuration(indexes()))
             .as_ref()?;
-        let found = configuration
+        let Some(found) = configuration
             .item(&path, Namespace::Macro)
-            .filter(|item| item.kind == super::index::package::Kind::Macro)?;
+            .filter(|item| item.kind == super::index::package::Kind::Macro)
+        else {
+            // A crate module's re-export of std's macro is std's macro,
+            // as rustc resolves it: its rules call it at its std path.
+            let std = configuration.std_macro(&path)?.join("::");
+            let name = path.last()?;
+            return Some(format!(
+                "macro_rules! {name} {{ ($($tokens:tt)*) => {{ {std}!($($tokens)*) }}; }}"
+            ));
+        };
         let text = configuration.text(&found)?;
         let written = text.get(found.bytes.clone())?;
         // The definition from its keyword, past its attributes.

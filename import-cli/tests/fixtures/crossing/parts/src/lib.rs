@@ -554,13 +554,21 @@ macro_rules! traced {
     };
 }
 
-/// The line `traced!` writes, as `log`'s private `format_args!` helper.
+/// The line `traced!` writes, through std's `format_args!` as the crate
+/// re-exports it, as `log`'s rules call `$crate::__private_api::format_args!`.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __joined {
     ($($arg:tt)+) => {
-        format!($($arg)+)
+        $crate::__private_api::format_args!($($arg)+).to_string()
     };
+}
+
+/// std's macros `traced!`'s rules call through the crate, as `log`'s
+/// `__private_api` re-exports them.
+#[doc(hidden)]
+pub mod __private_api {
+    pub use std::{format_args, stringify};
 }
 
 /// What `traced!` gives for `line`: its length.
