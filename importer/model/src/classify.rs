@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 371;
+const CLASSIFIER_VERSION: u32 = 372;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -10111,7 +10111,7 @@ impl<'graph> Context<'graph> {
         definition: &model::Definition,
         representability: representability::Representability,
     ) -> representability::Representability {
-        use representability::{function, method, Representability};
+        use representability::{function, method, reject, Representability};
         let signature = match &representability {
             Representability::Function(plan) => plan.signature(),
             Representability::Method(plan) => plan.signature(),
@@ -10134,6 +10134,10 @@ impl<'graph> Context<'graph> {
         let model::Trait::Trait { id, arguments } = implementation.trait_ref() else {
             return representability;
         };
+        // A trait argument Rawr can't write, as `[u8]` of bytes' `impl
+        // Borrow<[u8]> for Bytes`, leaves the member out: a call by method
+        // syntax would need the trait in scope, and the adapter names
+        // none (E0599).
         let Some(arguments) = arguments
             .iter()
             .skip(1)
@@ -10143,7 +10147,10 @@ impl<'graph> Context<'graph> {
             })
             .collect::<Option<Box<[_]>>>()
         else {
-            return representability;
+            return Representability::Rejected(reject::Reason::classification(
+                reject::Kind::UnsupportedGenericArgument,
+                definition.span().clone(),
+            ));
         };
         let through = representability::convert::Type::Nominal {
             definition: self.graph.surface_definition(id),
@@ -22314,6 +22321,47 @@ mod tests {
         assert!(method.signature().parameters().is_empty());
         assert_eq!(method.signature().inputs(), std::slice::from_ref(&integer));
         assert_eq!(method.signature().output(), &integer);
+    }
+
+    /// A trait impl's member is called through its trait at the impl's
+    /// arguments: an adapter names no trait, so a method call would need it
+    /// in scope (E0599). One whose trait argument Rawr can't write, as
+    /// `[u8]` of bytes' `impl Borrow<[u8]> for Bytes`, is left out, never
+    /// called by method syntax.
+    #[test]
+    fn a_trait_members_call_names_its_trait_or_is_left_out() {
+        use rawr_import_vocabulary::api::model;
+        use rawr_import_vocabulary::classify::representability::reject::Kind;
+
+        let classified = |argument: model::Type| {
+            let graph = crate::test_fixture::implementation_outcomes(Some(argument));
+            let limits = rawr_import_vocabulary::limits::Limits::standard();
+            let shared = graph.share();
+            let context = super::Context::new(&shared, super::Authority::production(&limits))
+                .expect("fixture context is bounded");
+            let (index, member) = graph
+                .definitions()
+                .enumerate()
+                .find(|(_, definition)| definition.display_path().last() == Some("lend"))
+                .expect("the fixture's member");
+            context
+                .classify_definition(index, member)
+                .expect("the member classifies")
+        };
+        match classified(model::Type::Primitive("u8".into())) {
+            Representability::Method(plan) => {
+                assert!(plan.signature().through().is_some(), "{plan:?}");
+            }
+            other => panic!("a member at a written argument is called: {other:?}"),
+        }
+        match classified(model::Type::Slice(Box::new(model::Type::Primitive(
+            "u8".into(),
+        )))) {
+            Representability::Rejected(reason) => {
+                assert_eq!(reason.kind(), Kind::UnsupportedGenericArgument);
+            }
+            other => panic!("a member at an unwritten argument is left out: {other:?}"),
+        }
     }
 
     /// A trait's impl for another type that names this one, as crossterm's

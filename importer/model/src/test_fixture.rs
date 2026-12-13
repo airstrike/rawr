@@ -181,6 +181,14 @@ pub fn interleaved_support_outcomes() -> api::Graph {
 /// Return the smallest classifier fixture with one exact implementation ledger
 /// and one exact associated outcome.
 pub fn classification_implementation_outcomes() -> api::Graph {
+    implementation_outcomes(None)
+}
+
+/// [`classification_implementation_outcomes`], and with `lent`, a trait
+/// `Lend` that `Target` implements at `lent`, as bytes' `impl
+/// Borrow<[u8]> for Bytes`, with a by-value method its impl writes,
+/// `lend`.
+pub fn implementation_outcomes(lent: Option<model::Type>) -> api::Graph {
     let target = definition("a0", identity::Namespace::Type);
     let implementation = definition("a1", identity::Namespace::Type);
     let associated = definition("a2", identity::Namespace::Value);
@@ -220,8 +228,80 @@ pub fn classification_implementation_outcomes() -> api::Graph {
             model::Origin::Source,
         ),
     ];
+    let target_type = model::Type::Definition {
+        id: target.clone(),
+        arguments: Box::default(),
+    };
+    let lent = lent.map(|argument| {
+        let lend = definition("a3", identity::Namespace::Type);
+        let implementation = definition("a4", identity::Namespace::Type);
+        let member = definition("a5", identity::Namespace::Value);
+        definitions.push(model::Definition::new(
+            lend.clone(),
+            path(&["fixture", "Lend"]),
+            model::Owner::Free,
+            model::Visibility::Public,
+            model::Kind::Trait {
+                unsafe_trait: false,
+                auto_trait: false,
+                supertraits: Box::default(),
+                associated: Box::default(),
+                provided: Box::default(),
+                generics: generics(),
+                visible_path: Box::default(),
+                elaborated: Box::default(),
+            },
+            span(510, 511),
+            model::Origin::Source,
+        ));
+        definitions.push(model::Definition::new(
+            member.clone(),
+            path(&["fixture", "Target", "lend"]),
+            model::Owner::Implementation(implementation.clone()),
+            model::Visibility::Public,
+            model::Kind::Function {
+                signature: model::Signature::new(
+                    model::Safety::Safe,
+                    false,
+                    false,
+                    "\"Rust\"".into(),
+                    false,
+                    Box::default(),
+                    model::Receiver::Value {
+                        ty: target_type.clone(),
+                    },
+                    Box::default(),
+                    model::Type::Primitive("bool".into()),
+                ),
+                generics: generics(),
+            },
+            span(512, 513),
+            model::Origin::Source,
+        ));
+        model::Implementation::new(
+            "fixture-target-lend".into(),
+            implementation,
+            Box::from([target.clone(), lend.clone()]),
+            model::Trait::Trait {
+                id: lend,
+                arguments: Box::from([
+                    model::Argument::Type(target_type.clone()),
+                    model::Argument::Type(argument),
+                ]),
+            },
+            target_type.clone(),
+            model::Safety::Safe,
+            model::Polarity::Positive,
+            false,
+            false,
+            generics(),
+            Box::from([member]),
+            span(514, 515),
+            model::Origin::Source,
+        )
+    });
     definitions.sort_by(|left, right| left.id().cmp(right.id()));
-    let implementations = vec![model::Implementation::new(
+    let mut implementations = vec![model::Implementation::new(
         "fixture-target-impl".into(),
         implementation,
         Box::from([target.clone()]),
@@ -239,6 +319,8 @@ pub fn classification_implementation_outcomes() -> api::Graph {
         span(504, 505),
         model::Origin::Source,
     )];
+    implementations.extend(lent);
+    implementations.sort_by(|left, right| left.id().cmp(right.id()));
     let exports = vec![ledger::Path::Imported(ledger::Export::new(
         identity::Export::new(
             "fixture".into(),
