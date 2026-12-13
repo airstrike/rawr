@@ -4484,6 +4484,108 @@ fn a_save_that_imports_a_container_the_base_never_named_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's scroll save in the fixture: a save wraps the view's text in a
+/// scroller, a widget the base never named, as iced's `scrollable(..)`.
+/// Its struct keeps a boxed callback no floor holds a value of, so it
+/// runs from source as the stand-in's type, with its `Widget` impl and
+/// the private types that impl holds in turn: `State`, its `Segment` and
+/// `Interact`, and `Interact`'s `Content`, whose name a public enum's
+/// variant shares. The save takes effect in place, with nothing rebuilt
+/// (D1186 (d), D1143.1).
+#[test]
+fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            events::scrolled::scroller(text(\"scrolled\")),"),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("scroller 0+10 at 1"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
+/// M1's combo save in the fixture: a save adds a picker, a widget the
+/// base never named, as iced's `combo_box(..)`. The picker's module re-exports its `Mark` and
+/// `Tick` by name from private modules, as iced_core's root re-exports
+/// `Size` and `Background`. The running build holds `Mark` where it is
+/// re-exported, so the save never opens its private module (D1156.1), and
+/// the picker's opened module leaves out its `use`s through private
+/// modules nothing opened, which its glob of the native module binds. The
+/// save takes effect in place, with nothing rebuilt.
+#[test]
+fn a_save_that_first_uses_a_picker_through_reexported_private_modules_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!(
+            "{shown}\n            events::picked::picker(\n                \
+             vec![\"apple\".to_owned(), \"pear\".to_owned()],\n                \
+             |_: String| Message::Press,\n            ),"
+        ),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("picker 7 of apple/pear"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's edit1 at its next step in the fixture: a save first uses a widget
 /// whose from-source `Widget` impl diffs its content through a generic
 /// method of a type the running build holds natively, lending the content
