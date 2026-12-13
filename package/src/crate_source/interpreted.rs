@@ -315,6 +315,9 @@ pub(crate) struct Boundary<'a> {
     /// Where the program would declare each crate item a round named by its
     /// path (`Sourcing::declared`).
     declarations: std::cell::RefCell<BTreeMap<ImmutableString, Option<rawr_lower::Declared>>>,
+    /// Whether the piece last resolved is an inline module's that comes
+    /// before its need's own (`Sourcing::more`).
+    more: std::cell::Cell<bool>,
 }
 
 /// What a verdict turns on beside the frozen build (D1186.1): the use, but
@@ -437,6 +440,7 @@ impl<'a> Boundary<'a> {
             carried: Vec::new(),
             decisions: std::cell::RefCell::default(),
             declarations: std::cell::RefCell::default(),
+            more: std::cell::Cell::new(false),
         }
     }
 
@@ -601,7 +605,7 @@ impl<'a> Boundary<'a> {
         }
         let text = configuration.module_text(&item)?;
         let held = Held::new(program_module.path(), self.registry);
-        let closure = Closure::of(&text, Root::Type(name), |sibling| {
+        let needs = |sibling: Named<'_>| {
             let at = program_module.item(sibling.name);
             match sibling.kind {
                 Sibling::Function => {
@@ -618,8 +622,18 @@ impl<'a> Boundary<'a> {
                             })
                     }) && !declares_type(program, &declaring, sibling.name)
                 }
+                // A module the build holds no module at, as a private
+                // inline one, runs from source in the piece with its items.
+                Sibling::Module => !matches!(
+                    self.registry.entry(&at),
+                    Some(
+                        rawr_runtime::host::Entry::Module
+                            | rawr_runtime::host::Entry::ModuleItem(_)
+                    )
+                ),
             }
-        });
+        };
+        let closure = Closure::of(&text, Root::Type(name), needs);
         if rawr_resolve::miss::verbose() {
             eprintln!(
                 "rawr: crate type {} is first used at a stand-in: it joins the compile with \
@@ -627,27 +641,138 @@ impl<'a> Boundary<'a> {
                 path.join("::")
             );
         }
+        let module = configuration.module_path(&item, &path);
+        // Each module the crate module declares inline that the type's
+        // bodies name joins first, as a piece of its own program module,
+        // so the type's piece reaches its items through it.
+        let module_path = module
+            .iter()
+            .map(|segment| segment.as_str().into())
+            .collect::<Box<[ImmutableString]>>();
+        for child in &closure.modules {
+            // What the module names of this one that only a piece declares,
+            // as `internals` names `scrollable`'s `Axis`, joins before it.
+            if let Some(body) = inline_body(&text, child) {
+                let prelude = Closure::of(&text, Root::Member(body), needs);
+                let declares = prelude
+                    .functions
+                    .iter()
+                    .chain(&prelude.types)
+                    .copied()
+                    .collect::<BTreeSet<_>>();
+                let identity = format!("{}#mod {child} names", item.file.display());
+                if !declares.is_empty() && !self.has_joined(&identity) {
+                    let piece = self.build(
+                        pieces,
+                        crate::source::Id::from_index(program.source().len()),
+                        crate::resolution::PieceText {
+                            module: declaring.clone(),
+                            path: module_path.clone(),
+                            identity,
+                            text: held.piece(&text, program_module.path(), &declares),
+                        },
+                        None,
+                    );
+                    if piece.is_some() {
+                        self.more.set(true);
+                        return piece;
+                    }
+                }
+            }
+            if let Some(piece) = self.inline_piece(pieces, (&item, &module), &text, child, program)
+            {
+                self.more.set(true);
+                return Some(piece);
+            }
+        }
         let declares = closure
             .functions
             .iter()
             .chain(&closure.types)
             .copied()
             .collect();
-        let module = configuration.module_path(&item, &path);
         self.build(
             pieces,
             crate::source::Id::from_index(program.source().len()),
             crate::resolution::PieceText {
                 module: declaring,
-                path: module
-                    .iter()
-                    .map(|segment| segment.as_str().into())
-                    .collect(),
+                path: module_path,
                 identity: format!("{}#{}", item.file.display(), name),
                 text: held.piece(&text, program_module.path(), &declares),
             },
             Some(path.join("::").into()),
         )
+    }
+
+    /// The piece of the module `child` the crate module of `parent`, whose
+    /// text is `text` and whose path is `module`, declares inline, which
+    /// the build holds no module at, as iced_widget's `pub(super) mod
+    /// internals` of `scrollable`: every item of it, at its places in the
+    /// file. Each runs from source, as no other crate names the module
+    /// (D1197.2, D1143.1). `None` when a piece of it joined already, or it
+    /// declares no item to find it by.
+    fn inline_piece(
+        &self,
+        pieces: &Pieces<'_>,
+        (parent, module): (&Fetched, &[String]),
+        text: &str,
+        child: &str,
+        program: &rawr_resolve::Program,
+    ) -> Option<rawr_resolve::append::Piece> {
+        use rawr_resolve::project::polyglot::{module_items, placed};
+        let identity = format!("{}#mod {child}", parent.file.display());
+        if self.has_joined(&identity) {
+            return None;
+        }
+        let configuration = self.configuration()?;
+        let tokens = placed(text);
+        let bytes = inline_body(text, child)?;
+        let first = tokens.partition_point(|(_, at)| *at < bytes.start);
+        let last = tokens.partition_point(|(_, at)| *at < bytes.end);
+        let names = module_items(text, &tokens[first..last])
+            .into_iter()
+            .filter_map(|item| Some((item.keyword, item.name?)))
+            .collect::<Vec<_>>();
+        let within = |name: &str| vec![child.to_owned(), name.to_owned()];
+        // An item of it, found from its parent's scope, which reads past
+        // the module's restricted visibility as its crate does.
+        let (name, found) = names.iter().find_map(|(keyword, name)| {
+            let found = match *keyword {
+                "struct" | "enum" | "union" => configuration.type_in(parent, &within(name)),
+                "fn" => configuration.function_in(parent, &within(name)),
+                _ => None,
+            }?;
+            Some((*name, found))
+        })?;
+        let path = module
+            .iter()
+            .cloned()
+            .chain([child.to_owned(), name.to_owned()])
+            .collect::<Vec<_>>();
+        let program_module = configuration.program_module(&found, &path);
+        self.build(
+            pieces,
+            crate::source::Id::from_index(program.source().len()),
+            crate::resolution::PieceText {
+                module: program_module.name(),
+                path: configuration
+                    .module_path(&found, &path)
+                    .iter()
+                    .map(|segment| segment.as_str().into())
+                    .collect(),
+                identity,
+                text: configuration.module_text(&found)?.to_string(),
+            },
+            None,
+        )
+    }
+
+    /// Whether a piece of `identity` joined the program already.
+    fn has_joined(&self, identity: &str) -> bool {
+        self.joined
+            .borrow()
+            .iter()
+            .any(|joined| joined.text.identity == identity)
     }
 
     /// Where the build holds the type `name` of the crate module of `item`,
@@ -814,6 +939,10 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         self.pieces.is_some()
     }
 
+    fn more(&self) -> bool {
+        self.more.get()
+    }
+
     fn carried(&self) -> &[ImmutableString] {
         &self.carried
     }
@@ -922,6 +1051,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         need: &rawr_lower::Need,
         program: &rawr_resolve::Program,
     ) -> Option<rawr_resolve::append::Piece> {
+        self.more.set(false);
         let pieces = self.pieces?;
         let (path, namespace) = match need {
             rawr_lower::Need::Type(path) => return self.type_piece(pieces, path, program),
@@ -1001,6 +1131,8 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                             })
                     }) && !declares_type(program, &declaring, name)
                 }
+                // A function's piece holds no inline module.
+                Sibling::Module => false,
             }
         };
         // A function's closure reads its module's template rows where they
@@ -1165,6 +1297,9 @@ struct Closure<'t> {
     /// Each type of the module a body or signature names that the piece
     /// must hold, which no piece declares (D1187.5).
     types: BTreeSet<&'t str>,
+    /// Each module the crate module declares inline that a body names and
+    /// the build holds no module at: the piece holds it whole.
+    modules: BTreeSet<&'t str>,
     /// The bytes of each body it read, the root's and each function's.
     read: Vec<std::ops::Range<usize>>,
 }
@@ -1179,6 +1314,9 @@ struct Named<'t> {
 enum Sibling {
     Function,
     Type,
+    /// A module the crate module declares inline, as iced_widget's
+    /// `scrollable` declares `internals`.
+    Module,
 }
 
 /// Where a piece's [`Closure`] starts: a function of its module, which it
@@ -1224,6 +1362,7 @@ impl<'t> Closure<'t> {
         };
         let mut functions = BTreeSet::new();
         let mut types = BTreeSet::new();
+        let mut modules = BTreeSet::new();
         let mut pending = Vec::new();
         match root {
             Root::Function(name) => {
@@ -1243,7 +1382,7 @@ impl<'t> Closure<'t> {
                 _ => None,
             });
             for word in words {
-                if functions.contains(word) || types.contains(word) {
+                if functions.contains(word) || types.contains(word) || modules.contains(word) {
                     continue;
                 }
                 let Some(kind) = items
@@ -1252,6 +1391,7 @@ impl<'t> Closure<'t> {
                     .find_map(|item| match item.keyword {
                         "fn" => Some(Sibling::Function),
                         "struct" | "enum" | "union" | "type" => Some(Sibling::Type),
+                        "mod" if tokens[item.end].0 == Token::Punct(b'}') => Some(Sibling::Module),
                         _ => None,
                     })
                 else {
@@ -1272,6 +1412,17 @@ impl<'t> Closure<'t> {
                         types.insert(word);
                         pending.extend(declared(word));
                     }
+                    // An inline module the piece holds whole, with what its
+                    // items name of the crate module around it.
+                    Sibling::Module => {
+                        modules.insert(word);
+                        pending.extend(
+                            items
+                                .iter()
+                                .filter(|item| item.keyword == "mod" && item.name == Some(word))
+                                .map(|item| item.bytes.clone()),
+                        );
+                    }
                 }
             }
             read.push(body);
@@ -1280,6 +1431,7 @@ impl<'t> Closure<'t> {
             tokens,
             functions,
             types,
+            modules,
             read,
         }
     }
@@ -1334,6 +1486,21 @@ impl<'t> Closure<'t> {
         }
         paths.into_iter().collect()
     }
+}
+
+/// The bytes of the body of the module `child` that `text`, a crate
+/// module's file, declares inline, inside its braces.
+fn inline_body(text: &str, child: &str) -> Option<std::ops::Range<usize>> {
+    use rawr_resolve::project::polyglot::{module_items, placed, Token};
+    let tokens = placed(text);
+    let declared = module_items(text, &tokens).into_iter().find(|item| {
+        item.keyword == "mod"
+            && item.name == Some(child)
+            && tokens[item.end].0 == Token::Punct(b'}')
+    })?;
+    let open = tokens.get(declared.header.end)?.1;
+    let close = tokens.get(declared.end)?.1;
+    Some(open + 1..close)
 }
 
 /// Each path `tokens` write inside one of `read`'s byte ranges that names
@@ -1510,7 +1677,7 @@ pub(crate) fn first_used_types(
                         Closure::of(&text, Root::Function(&item.canonical.name), |sibling| {
                             match sibling.kind {
                                 Sibling::Function => !held(&program.item(sibling.name)),
-                                Sibling::Type => false,
+                                Sibling::Type | Sibling::Module => false,
                             }
                         });
                     // A function of another module of a crate that the body

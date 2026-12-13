@@ -135,6 +135,7 @@ pub fn resolve(
     items: &[item::Shell],
     host: &rawr_runtime::host::Registry,
     expanded: &Expanded,
+    earlier: &BTreeMap<type_def::Id, Set>,
 ) -> Result<BTreeMap<type_def::Id, Set>, LocatedError> {
     let mut requests = BTreeMap::new();
     let mut uses = BTreeMap::<program::source::Id, Vec<&item::Use>>::new();
@@ -406,6 +407,7 @@ pub fn resolve(
                             capability,
                             Known {
                                 types: &previous,
+                                earlier,
                                 objects: &objects,
                             },
                         )
@@ -418,6 +420,7 @@ pub fn resolve(
                         capability,
                         Known {
                             types: &previous,
+                            earlier,
                             objects: &objects,
                         },
                     )
@@ -450,6 +453,7 @@ pub fn resolve(
                             capability,
                             Known {
                                 types: &resolved,
+                                earlier,
                                 objects: &objects,
                             },
                         ),
@@ -469,6 +473,10 @@ pub fn resolve(
 #[derive(Clone, Copy)]
 struct Known<'a> {
     types: &'a BTreeMap<type_def::Id, Set>,
+    /// The capabilities of the types a compiled program declared before
+    /// a batch that joins it, as a piece's type an earlier piece declared
+    /// (D1187.3).
+    earlier: &'a BTreeMap<type_def::Id, Set>,
     objects: &'a BTreeMap<ImmutableString, Set>,
 }
 
@@ -880,6 +888,7 @@ fn type_supports(ty: &resolved::Type, capability: Kind, known: Known<'_>) -> boo
             resolved::Target::Script { definition, .. } => known
                 .types
                 .get(definition)
+                .or_else(|| known.earlier.get(definition))
                 .is_some_and(|set| set.contains(capability)),
         },
     }

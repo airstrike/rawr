@@ -130,6 +130,7 @@ impl Program {
             passes.host,
             passes.expanded,
             passes.went_past,
+            &BTreeMap::new(),
         )
         .map_err(Unfinished::Definitions)?;
         crate::steps::next("resolve › methods");
@@ -209,9 +210,10 @@ pub(super) fn finish_definitions(
     host: &rawr_runtime::host::Registry,
     expanded: &super::derive::Expanded,
     went_past: bool,
+    earlier: &BTreeMap<type_def::Id, rawr_runtime::capability::Set>,
 ) -> Result<Vec<type_def::Definition>, LocatedError> {
     let mut schemas = BTreeMap::new();
-    let capabilities = super::derive::resolve(items, host, expanded)?;
+    let capabilities = super::derive::resolve(items, host, expanded, earlier)?;
     for shell in items {
         match &shell.kind {
             item::Kind::Struct(item) => {

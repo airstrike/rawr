@@ -416,12 +416,21 @@ impl Program {
             .iter()
             .map(type_def::Declaration::id)
             .collect::<BTreeSet<_>>();
+        // A field of a type an earlier piece declared derives from that
+        // type's capabilities, as `internals::Bar`'s `Axis` of
+        // iced_widget's `scrollable`.
+        let earlier = self
+            .types
+            .iter()
+            .map(|definition| (definition.id(), definition.capabilities()))
+            .collect();
         let definitions = super::assembly::finish_definitions(
             numbered,
             shells,
             host,
             &super::derive::Expanded::new(),
             false,
+            &earlier,
         )?;
         let known = self
             .types

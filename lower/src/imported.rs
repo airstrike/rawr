@@ -2576,6 +2576,15 @@ pub trait Sourcing {
         None
     }
 
+    /// Whether the piece [`Self::piece`] last gave comes before another of
+    /// the same need, which the program asks for once it admits this one:
+    /// a module the crate module declares inline, which the need's piece
+    /// names, as iced_widget's `scrollable::internals` before the piece
+    /// that declares `Scrollable`.
+    fn more(&self) -> bool {
+        false
+    }
+
     /// What the crate code `roots`, the needs a round found, call reaches
     /// by their crate's typed call edges (D1188.2): each callee a round
     /// would need once it read its caller's instance, by that need, which
@@ -3464,21 +3473,25 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             deciding.batch((program, &*models));
             let mut appended = Vec::new();
             for need in deciding.needs.iter().chain(&deciding.batched) {
-                let Some(piece) = sourcing.piece(need, program) else {
-                    continue;
-                };
-                match program.append_piece(piece, &models.host) {
-                    Ok(items) => {
-                        sourcing.admitted();
-                        appended.extend(items);
-                    }
-                    Err(refused) => {
-                        if rawr_resolve::miss::verbose() {
-                            eprintln!(
-                                "rawr: a piece the reveal needs was refused: {}",
-                                refused.error()
-                            );
+                while let Some(piece) = sourcing.piece(need, program) {
+                    let more = sourcing.more();
+                    match program.append_piece(piece, &models.host) {
+                        Ok(items) => {
+                            sourcing.admitted();
+                            appended.extend(items);
                         }
+                        Err(refused) => {
+                            if rawr_resolve::miss::verbose() {
+                                eprintln!(
+                                    "rawr: a piece the reveal needs was refused: {}",
+                                    refused.error()
+                                );
+                            }
+                            break;
+                        }
+                    }
+                    if !more {
+                        break;
                     }
                 }
             }
