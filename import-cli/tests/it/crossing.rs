@@ -1108,7 +1108,10 @@ fn a_mutable_reference_a_crate_method_returns_is_a_place() {
 fn a_returned_mut_reference_is_lent_beside_another_mut_argument() {
     let (rawr, cargo) = both_printed("painted_lent.rs", "");
     assert_eq!(rawr, cargo);
-    assert_eq!(rawr, "1 Pixel([3, 4, 0, 0]) lent 1");
+    assert_eq!(
+        rawr,
+        "[\"painted\", \"touched\"] Pixel([3, 4, 1, 0]) lent 1"
+    );
 }
 
 /// ferris's `*self.rotation.radians_mut() = self.rotation.radians() + ..`
@@ -4583,6 +4586,63 @@ fn a_save_that_first_uses_a_picker_through_reexported_private_modules_takes_effe
     fs::write(&main, saved).unwrap();
     run.until_unless(
         |line| line.contains(" view ") && line.contains("picker 7 of apple/pear shade 8"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
+/// M1's combo save at its state: a save adds to the program's own state a
+/// crate type the base never named, `events::picked::State<String>`, as
+/// M1's `fruits: combo_box::State<String>`, and passes it by reference to
+/// a crate helper the save first calls, `picker_of(&self.picks, ..)`, as
+/// `combo_box(&self.fruits, ..)`. The type runs from source in the save's
+/// compile, so the program's field and the helper's parameter name the
+/// same type, and the save takes effect.
+#[test]
+fn a_save_that_adds_a_crate_state_its_first_used_helper_borrows_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    let field = "    count: u32,\n}";
+    assert!(text.contains(shown) && text.contains(field), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text
+        .replace(
+            field,
+            "    count: u32,\n    picks: events::picked::State<String>,\n}",
+        )
+        .replace(
+            shown,
+            &format!(
+                "{shown}\n            events::picked::picker_of(&self.picks, |_: String| \
+                 Message::Press),"
+            ),
+        );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("picker 7 of  shade"),
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();

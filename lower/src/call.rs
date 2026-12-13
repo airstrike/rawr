@@ -523,9 +523,10 @@ impl<'a> Parser<'a> {
         }
         // A nested place is read and stored back where it is, so two
         // stores below one field (`swap(&mut s.pair.0, &mut s.pair.1)`)
-        // each keep the other's.
-        if let Some(Lvalue::Nested(nested)) = &place.lvalue {
-            self.require_mutable_binding(&nested.binding, place.span)?;
+        // each keep the other's. One below a `&mut` binding is stored
+        // through it without `mut` (`require_mutable_place`).
+        if let Some(lvalue @ Lvalue::Nested(nested)) = &place.lvalue {
+            self.require_mutable_place(lvalue, place.span)?;
             let nested = (**nested).clone();
             let mut store = self.store_nested(&nested, value.into());
             store.push_text(";");
@@ -1880,11 +1881,15 @@ impl<'a> Parser<'a> {
                 }
                 // A nested place copied in and back beside it is stored
                 // after it, so the receiver is read and stored around the
-                // call (`two(&mut s.p.x, &mut s.p.y)`).
+                // call (`two(&mut s.p.x, &mut s.p.y)`). One below a `&mut`
+                // binding is reached through it without `mut`, as iced's
+                // `perform(state, .., shell)` of `let state =
+                // tree.state.downcast_mut::<State>();` is
+                // (`require_mutable_place`).
                 let source = match &place.lvalue {
-                    Some(Lvalue::Nested(nested)) if places.len() > 1 => {
+                    Some(lvalue @ Lvalue::Nested(nested)) if places.len() > 1 => {
+                        self.require_mutable_place(lvalue, place.span)?;
                         let nested = (**nested).clone();
-                        self.require_mutable_binding(&nested.binding, place.span)?;
                         let (read, at, store) = self.nested_parts(&nested);
                         let result = self.temporary("result");
                         let mut source = origin::Fragment::plain("({ ");
