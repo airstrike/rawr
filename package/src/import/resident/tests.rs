@@ -2680,6 +2680,78 @@ fn a_held_transitive_resident_type_stays_native() {
     assert_eq!(fresh, program);
 }
 
+/// A resident type a runner's compile runs from source, as no member of it
+/// is held at any instance, is recorded by its native type's identity with
+/// the program's path to the from-source type (D1143.1, D1152.5): a program
+/// path that names the native type by any path, as M1's
+/// `combo_box::State<String>` through `use iced::widget::combo_box;`,
+/// names the from-source one.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_resident_type_run_from_source_is_recorded_by_its_native_identity() {
+    let growing = Growing::new(
+        "sourced-identity",
+        "// rawr\nuse parts::shapes::make;\nfn main() { let _ = make(1i32); }\n",
+    );
+    for (path, text) in [
+        ("parts/src/lib.rs", "pub mod boxes;\npub mod shapes;\n"),
+        (
+            "parts/src/boxes.rs",
+            "pub struct Boxed<T> { pub(crate) value: T }\n\
+             impl<T> Boxed<T> {\n    pub fn new(value: T) -> Self { Self { value } }\n}\n",
+        ),
+    ] {
+        std::fs::write(growing.root.join(path), text).unwrap();
+    }
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(
+        &shapes,
+        format!(
+            "{twice}use crate::boxes::Boxed;\n\
+             pub fn make<T>(value: T) -> Boxed<T> {{ Boxed::new(value) }}\n"
+        ),
+    )
+    .unwrap();
+    let engine = Growing::engine_boxing();
+    let graph = crate::Graph::load_snapshot(
+        &engine,
+        &growing.snapshot(),
+        &mut rawr_resolve::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let crates = crate::crate_source::interpreted::Program::of(&graph).unwrap();
+    let called = [vec![
+        "parts".to_owned(),
+        "shapes".to_owned(),
+        "make".to_owned(),
+    ]];
+    let none = account::fixtures::carrier();
+    let (seeds, sourced) = crate::crate_source::interpreted::first_used_types_sourced(
+        &crates,
+        &called,
+        engine.host_registry(),
+        Some(&none),
+        || None,
+    );
+    assert!(
+        seeds.iter().any(|(seed, _)| seed.ends_with("|boxes|Boxed")),
+        "no value of `Boxed` can be native: {seeds:?}"
+    );
+    let native = engine
+        .host_registry()
+        .type_("parts::boxes::Boxed")
+        .expect("the build holds `Boxed`")
+        .identity()
+        .clone();
+    assert!(
+        sourced
+            .iter()
+            .any(|(identity, at)| *identity == native && &**at == "parts::boxes::Boxed"),
+        "{sourced:?}"
+    );
+}
+
 /// A resident generic type whose inherent impls are in two of its crate's
 /// files (D1187.5, #2698): `boxes.rs` defines `Boxed<T>` and its `new`,
 /// and `access.rs` gives it `get`. A carrier that holds `get` at an

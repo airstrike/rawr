@@ -135,6 +135,11 @@ pub struct Package {
     /// re-export, with the path it is bound at in the module that declares
     /// it (`crate_source::Prepared::routes`).
     crate_source_routes: BTreeMap<Box<str>, Box<str>>,
+    /// Each crate type this compile runs from source in place of the
+    /// native type the build holds, by that native type's identity, with
+    /// the program's path to the from-source item
+    /// (`crate_source::interpreted::Sourced`).
+    crate_source_sourced: BTreeMap<rawr_runtime::host::type_def::Identity, Box<str>>,
 }
 
 /// The file of a crate module a program names (`crate_source`).
@@ -928,6 +933,16 @@ impl Package {
     /// iced_widget's `helpers::container`, when a module on the path it is
     /// bound at runs from source (D1152.5): one item, whichever path the
     /// program writes.
+    /// The program's path to the item the compile runs from source in
+    /// place of the native type whose identity is `native`
+    /// (`crate_source::interpreted::Sourced`).
+    pub(crate) fn crate_source_sourced(
+        &self,
+        native: &rawr_runtime::host::type_def::Identity,
+    ) -> Option<&str> {
+        self.crate_source_sourced.get(native).map(AsRef::as_ref)
+    }
+
     pub(crate) fn crate_source_route(
         &self,
         path: &[ImmutableString],
@@ -2068,6 +2083,7 @@ impl<'a> Builder<'a> {
             crate_source_spellings: Vec::new(),
             crate_source_respellings: BTreeMap::new(),
             crate_source_routes: BTreeMap::new(),
+            crate_source_sourced: BTreeMap::new(),
         });
 
         let module_root = request
@@ -2298,6 +2314,7 @@ impl<'a> Builder<'a> {
                 // a round that fails at them (D1187.5). A check, which has
                 // no running build to be resident in, finds them by its
                 // rounds.
+                let mut sourced = BTreeMap::new();
                 if self.snapshot.is_some() {
                     let called = program_sources(&self.sources, name)
                         .flat_map(|source| {
@@ -2308,13 +2325,14 @@ impl<'a> Builder<'a> {
                             })
                         })
                         .collect::<Vec<_>>();
-                    let first = super::crate_source::interpreted::first_used_types(
+                    let (first, found) = super::crate_source::interpreted::first_used_types_sourced(
                         &program,
                         &called,
                         self.engine.host_registry(),
                         self.carrier,
                         super::crate_source::interpreted::indexes,
                     );
+                    sourced = found.into_iter().collect();
                     for seed in first {
                         if !seeds.contains(&seed) {
                             seeds.push(seed);
@@ -2325,6 +2343,7 @@ impl<'a> Builder<'a> {
                 let modules = super::crate_source::modules_of(&seeds);
                 self.packages[package.0].crate_source_records =
                     (!records.is_empty()).then_some((records_file, records));
+                self.packages[package.0].crate_source_sourced = sourced;
                 let super::crate_source::Inclusions {
                     names: included,
                     natives,

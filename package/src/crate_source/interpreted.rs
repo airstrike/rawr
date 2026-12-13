@@ -1644,11 +1644,23 @@ pub(crate) fn first_used_types(
     carrier: Option<&rawr_import_model::runner::manifest::Carrier>,
     store: impl FnOnce() -> Option<PathBuf>,
 ) -> Vec<(String, Box<[ImmutableString]>)> {
+    first_used_types_sourced(program, called, registry, carrier, store).0
+}
+
+/// [`first_used_types`], with what each type the build holds natively
+/// runs from source as (`Sourced`).
+pub(crate) fn first_used_types_sourced(
+    program: &Program,
+    called: &[Vec<String>],
+    registry: &rawr_runtime::host::Registry,
+    carrier: Option<&rawr_import_model::runner::manifest::Carrier>,
+    store: impl FnOnce() -> Option<PathBuf>,
+) -> (Vec<(String, Box<[ImmutableString]>)>, Sourced) {
     if called.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let Some(configuration) = program.configuration(store()) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let verbose = std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1");
     let mut found = Vec::<(String, Box<[ImmutableString]>)>::new();
@@ -1657,6 +1669,7 @@ pub(crate) fn first_used_types(
         registry,
         carrier,
         verbose,
+        sourced: std::cell::RefCell::default(),
     };
     // Each function the program calls, and in turn each of another module
     // of its crate that a body the compile runs from source calls, by the
@@ -1764,7 +1777,7 @@ pub(crate) fn first_used_types(
             }
         }
     }
-    found
+    (found, build.sourced.into_inner())
 }
 
 /// What [`first_used_types`] decides a type's first use against: the
@@ -1775,7 +1788,20 @@ struct Build<'b> {
     registry: &'b rawr_runtime::host::Registry,
     carrier: Option<&'b rawr_import_model::runner::manifest::Carrier>,
     verbose: bool,
+    /// Each type first used that the build holds natively, by its native
+    /// type's identity, with the program's path to the item the compile
+    /// runs from source in its place (`Sourced`).
+    sourced: std::cell::RefCell<Sourced>,
 }
+
+/// Each crate type a compile runs from source in place of the native type
+/// the build holds, by that native type's identity, with the program's
+/// path to the from-source item, as the `State` the build holds at
+/// `iced::widget::combo_box::State` is
+/// `__rawr_source_iced_widget::combo_box::State`: a program path that
+/// names the native type, by whichever path, names the from-source one
+/// (D1143.1, D1152.5).
+pub(crate) type Sourced = Vec<(rawr_runtime::host::type_def::Identity, Box<str>)>;
 
 impl Build<'_> {
     /// Whether `ty`, which the program's call of `path` reads, is first
@@ -1860,6 +1886,11 @@ impl Build<'_> {
             .type_paths(ty, &spelled, &ty.canonical.name)
             .into_iter()
             .find(|path| resident_type(path, self.registry));
+        let native = resident.as_deref().and_then(|resident| {
+            self.registry
+                .type_(&rawr_runtime::host::path::public(resident))
+                .map(|definition| definition.identity().clone())
+        });
         let why = match resident {
             None => "the running build holds no native type for it",
             Some(resident) if self.held_nowhere(ty, &resident) => {
@@ -1867,6 +1898,11 @@ impl Build<'_> {
             }
             Some(_) => return None,
         };
+        if let Some(native) = native {
+            self.sourced
+                .borrow_mut()
+                .push((native, at.clone().into_boxed_str()));
+        }
         if self.verbose {
             eprintln!(
                 "rawr: crate type {at} is first used by the program's call of {}, as {why}: from \

@@ -1097,6 +1097,17 @@ impl Tables {
         self.packages[package.index()].crate_source_route(path)
     }
 
+    /// The program's path to the item the compile runs from source in
+    /// place of the native type whose identity is `native`
+    /// (`Package::crate_source_sourced`).
+    pub(super) fn crate_source_sourced(
+        &self,
+        package: graph::Id,
+        native: &rawr_runtime::host::type_def::Identity,
+    ) -> Option<&str> {
+        self.packages[package.index()].crate_source_sourced(native)
+    }
+
     /// Whether the program module `module` of `package` holds only
     /// prepared bindings (`Package::crate_source_prepared`).
     pub(super) fn crate_source_prepared(&self, package: graph::Id, module: &str) -> bool {

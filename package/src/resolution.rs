@@ -4108,6 +4108,18 @@ impl<'a> Resolver<'a> {
                 self.reject_local_global(context, segments, path.span)?;
                 continue;
             }
+            // A crate type this compile runs from source in place of the
+            // native type the path names is that type, whichever path
+            // names it (D1143.1, D1152.5), as `combo_box::State<String>`
+            // after `use iced::widget::combo_box;` is the `State` that
+            // `combo_box(&self.fruits, ..)` lends.
+            if let Some(sourced) = self.sourced_type(context, segments)
+                && let Ok(Target::Type(target)) =
+                    self.resolve_path(context, &sourced, path.span, &mut BTreeSet::new())
+            {
+                types.insert(written.join("::").into(), target);
+                continue;
+            }
             if segments.len() < 2 || !self.is_script_path(context, segments) {
                 continue;
             }
@@ -4170,6 +4182,52 @@ impl<'a> Resolver<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The program's path to the from-source type the compile runs in
+    /// place of the native type `path` names in `context`, its first
+    /// segment read through the `use` that binds it there
+    /// (`Package::crate_source_sourced`).
+    fn sourced_type(
+        &self,
+        context: &Context,
+        path: &[ImmutableString],
+    ) -> Option<Vec<ImmutableString>> {
+        let (first, rest) = path.split_first()?;
+        let expanded = match self.through_alias(&context.address(first)) {
+            Some(alias) if !rest.is_empty() => {
+                alias.path.iter().chain(rest).cloned().collect::<Vec<_>>()
+            }
+            _ => path.to_vec(),
+        };
+        let qualified = rawr_resolve::std_reexport(&expanded.join("::"), self.host);
+        let Some(host::Entry::Type(definition)) = self.host.entry(&qualified) else {
+            return None;
+        };
+        let spelled = self
+            .tables
+            .crate_source_sourced(context.package, definition.identity())?
+            .split("::")
+            .map(ImmutableString::from)
+            .collect::<Vec<_>>();
+        let mapped = self.tables.crate_source_module(context.package, &spelled)?;
+        let [_, module, name] = mapped.as_slice() else {
+            return None;
+        };
+        let item = Address {
+            package: self.tables.package_name(context.package).into(),
+            modules: Box::new([module.clone()]),
+            name: name.clone(),
+        };
+        self.tables
+            .declaration(&item)
+            .is_some_and(|declaration| {
+                matches!(
+                    declaration.target,
+                    Target::Type(resolved::Target::Script { .. })
+                )
+            })
+            .then_some(mapped)
     }
 
     fn is_script_path(&self, context: &Context, path: &[ImmutableString]) -> bool {
