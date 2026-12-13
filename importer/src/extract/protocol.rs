@@ -408,10 +408,6 @@ pub(crate) enum Shape {
         ty: Type,
         value: Default<Const>,
     },
-    TypeConst {
-        ty: Type,
-        rhs: Default<Const>,
-    },
     Static {
         ty: Type,
         mutable: bool,
@@ -872,7 +868,7 @@ impl Population {
                     }
                 }
             }
-            Shape::Const { ty, value } | Shape::TypeConst { ty, rhs: value } => {
+            Shape::Const { ty, value } => {
                 self.type_node(ty);
                 if let Default::Present { value } = value {
                     self.constant(value);

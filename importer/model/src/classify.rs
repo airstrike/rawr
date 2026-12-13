@@ -10066,7 +10066,6 @@ impl<'graph> Context<'graph> {
             model::Kind::AssociatedType { .. } => {
                 Err(Failure::Reject(reject::Kind::AssociatedType))
             }
-            model::Kind::TypeConst { .. } => Err(Failure::Reject(reject::Kind::TypeConstant)),
             model::Kind::Sysroot { .. } => Err(Failure::Reject(reject::Kind::SysrootDefinition)),
             model::Kind::MacroRules { .. } => Err(Failure::Reject(reject::Kind::MacroRules)),
         };
@@ -19775,7 +19774,6 @@ fn selector(definition: &model::Definition) -> Result<rawr_identity::Selector, E
         Kind::Module
         | Kind::Union { .. }
         | Kind::Static { .. }
-        | Kind::TypeConst { .. }
         | Kind::TypeAlias { .. }
         | Kind::Trait { .. }
         | Kind::AssociatedType { .. }
@@ -20719,39 +20717,6 @@ mod tests {
             )
             .expect("wrong receiver remains a semantic miss")
             .is_none());
-    }
-
-    #[test]
-    fn type_constants_are_support_only_and_never_receive_runtime_selectors() {
-        use rawr_identity::Selector;
-
-        let id = crate::test_fixture::graph()
-            .definitions()
-            .next()
-            .expect("fixture identity exists")
-            .id()
-            .clone();
-        let definition = rawr_import_vocabulary::api::model::Definition::new(
-            id,
-            Box::from([Box::<str>::from("fixture"), Box::<str>::from("LENGTH")]),
-            rawr_import_vocabulary::api::model::Owner::Free,
-            rawr_import_vocabulary::api::model::Visibility::Public,
-            rawr_import_vocabulary::api::model::Kind::TypeConst {
-                ty: rawr_import_vocabulary::api::model::Type::Primitive("usize".into()),
-                rhs: rawr_import_vocabulary::api::model::Default::Present(
-                    rawr_import_vocabulary::api::model::Const::Literal {
-                        ty: "usize".into(),
-                        value: "4".into(),
-                    },
-                ),
-            },
-            rejection_span(),
-            rawr_import_vocabulary::api::model::Origin::Source,
-        );
-        assert_eq!(
-            super::selector(&definition).expect("support-only selector classification is total"),
-            Selector::Unavailable
-        );
     }
 
     /// futures' `spawn_obj(&self, future: FutureObj<'static, ()>)`: an
@@ -21758,16 +21723,6 @@ mod tests {
                     generics: empty.clone(),
                 },
                 Kind::AssociatedType,
-            ),
-            (
-                model::Kind::TypeConst {
-                    ty: model::Type::Primitive("usize".into()),
-                    rhs: model::Default::Present(model::Const::Literal {
-                        ty: "usize".into(),
-                        value: "4".into(),
-                    }),
-                },
-                Kind::TypeConstant,
             ),
             (
                 model::Kind::Sysroot {

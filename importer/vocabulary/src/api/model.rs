@@ -182,13 +182,6 @@ pub enum Kind {
         /// Explicit presence or absence of a constant value.
         value: Default<Const>,
     },
-    /// A compiler-authenticated type-level constant retained only as semantic support.
-    TypeConst {
-        /// The declared type of the type-level constant.
-        ty: Type,
-        /// Exact presence or absence of the type-system right-hand side.
-        rhs: Default<Const>,
-    },
     /// A static definition.
     Static {
         /// The exact compiler type.
@@ -889,10 +882,6 @@ impl Kind {
                     ty.retain(retained)?;
                     retain_default_const(value, retained)
                 }
-                Self::TypeConst { ty, rhs } => {
-                    ty.retain(retained)?;
-                    retain_default_const(rhs, retained)
-                }
                 Self::Static { ty, .. } => ty.retain(retained),
                 Self::TypeAlias { ty, generics } => {
                     ty.retain(retained)?;
@@ -1580,7 +1569,7 @@ impl Kind {
                     .for_each(|variant| variant.collect_references(references));
                 generics.collect_references(references);
             }
-            Self::Const { ty, value } | Self::TypeConst { ty, rhs: value } => {
+            Self::Const { ty, value } => {
                 ty.collect_references(references);
                 if let Default::Present(value) = value {
                     value.collect_references(references);

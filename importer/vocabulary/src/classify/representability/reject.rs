@@ -9,7 +9,6 @@ pub enum Kind {
     Static,
     Trait,
     AssociatedType,
-    TypeConstant,
     SysrootDefinition,
     UnsafeFunction,
     AsyncFunction,
@@ -100,7 +99,6 @@ impl Kind {
             Self::Static => "it is a `static`",
             Self::Trait => "it is a trait",
             Self::AssociatedType => "it is an associated type",
-            Self::TypeConstant => "it is a type-level constant",
             Self::SysrootDefinition => "it is a standard library definition",
             Self::UnsafeFunction => "it is an `unsafe` function",
             Self::AsyncFunction => "it is an `async` function",
@@ -236,7 +234,6 @@ mod tests {
             Kind::Static,
             Kind::Trait,
             Kind::AssociatedType,
-            Kind::TypeConstant,
             Kind::SysrootDefinition,
             Kind::UnsafeFunction,
             Kind::AsyncFunction,
@@ -282,7 +279,7 @@ mod tests {
             Kind::StdNotRun(crate::classify::std_binding::Unrun::Rc),
             Kind::StdNotRun(crate::classify::std_binding::Unrun::Other),
         ];
-        assert_eq!(kinds.len(), 50);
+        assert_eq!(kinds.len(), 49);
         let encoded = kinds
             .iter()
             .map(|kind| serde_json::to_string(kind).expect("rejection kind encodes"))

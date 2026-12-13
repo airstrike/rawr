@@ -5356,7 +5356,6 @@ fn definition(
     limits: &cargo::Limits,
     allocation: &mut Allocation,
 ) -> std::result::Result<model::Definition, ShapeFailure> {
-    validate_type_constant_evidence(&raw)?;
     let rejected_class = rejected_class(&raw.owner, &raw.shape);
     let id = shape_id(catalog, raw.id, allocation)?;
     let display_path = strings("definition display path", raw.display_path, allocation)?;
@@ -5437,39 +5436,6 @@ fn implementors(
     Ok(Some(model::Implementors::new(types, raw.blanket)))
 }
 
-fn validate_type_constant_evidence(
-    raw: &protocol::Definition,
-) -> std::result::Result<(), ShapeFailure> {
-    let protocol::Shape::TypeConst { rhs, .. } = &raw.shape else {
-        return Ok(());
-    };
-    if raw.id.namespace != protocol::Namespace::Value {
-        return Err(extraction("type-constant-namespace", raw.id.def_path_hash.as_str()).into());
-    }
-    let owner_is_type = match &raw.owner {
-        protocol::Owner::Free => true,
-        protocol::Owner::Definition { id } | protocol::Owner::Implementation { id } => {
-            id.namespace == protocol::Namespace::Type
-        }
-    };
-    if !owner_is_type {
-        return Err(extraction(
-            "type-constant-owner-namespace",
-            raw.id.def_path_hash.as_str(),
-        )
-        .into());
-    }
-    let value_presence_is_valid = match (&raw.owner, rhs) {
-        (protocol::Owner::Definition { .. }, _) => true,
-        (_, protocol::Default::Present { .. }) => true,
-        (_, protocol::Default::Absent) => false,
-    };
-    if !value_presence_is_valid {
-        return Err(extraction("type-constant-missing-rhs", raw.id.def_path_hash.as_str()).into());
-    }
-    Ok(())
-}
-
 fn rejected_class(owner: &protocol::Owner, shape: &protocol::Shape) -> model::RejectedClass {
     use model::{MethodReceiver, RejectedClass};
 
@@ -5481,7 +5447,6 @@ fn rejected_class(owner: &protocol::Owner, shape: &protocol::Shape) -> model::Re
                 RejectedClass::AssociatedConstant
             }
         },
-        protocol::Shape::TypeConst { .. } => RejectedClass::Unavailable,
         protocol::Shape::Function { signature, .. } => match &signature.receiver {
             protocol::Receiver::Value { .. } => RejectedClass::Method(MethodReceiver::Owned),
             protocol::Receiver::Reference { mutability, .. } => {
@@ -5582,10 +5547,6 @@ fn shape(
         protocol::Shape::Const { ty, value } => model::Kind::Const {
             ty: type_of(ty, catalog, limits, allocation)?,
             value: default_const(value, catalog, limits, allocation)?,
-        },
-        protocol::Shape::TypeConst { ty, rhs } => model::Kind::TypeConst {
-            ty: type_of(ty, catalog, limits, allocation)?,
-            rhs: default_const(rhs, catalog, limits, allocation)?,
         },
         protocol::Shape::Static {
             ty,
