@@ -10,7 +10,8 @@
 //! place of the nightly's ([`script`], D609.4). In a runner's build, where
 //! the driver is the workspace's wrapper, the compile of the runner's root
 //! records rustc's layout of each struct it binds a private field of
-//! ([`layout`], D1197.3); every other unit runs rustc itself.
+//! ([`layout`], D1197.3) and each static the floor's crates export
+//! ([`statics`], D1198.2); every other unit runs rustc itself.
 
 #[path = "wrapper/calls.rs"]
 mod calls;
@@ -22,6 +23,8 @@ mod layout;
 mod rule_c;
 #[path = "wrapper/script.rs"]
 mod script;
+#[path = "wrapper/statics.rs"]
+mod statics;
 #[path = "wrapper/used.rs"]
 mod used;
 #[path = "wrapper/walk.rs"]
@@ -214,7 +217,7 @@ struct Checked {
     /// The variable that names this unit's calls, when they are recorded.
     called: Option<String>,
     /// The file this unit's layouts go to, when they are recorded
-    /// (`layout`).
+    /// (`layout`); its exported statics go beside it (`statics`).
     laid_out: Option<PathBuf>,
     /// The build-script output the unit takes in place of the nightly's.
     script: Option<script::Replay>,
@@ -282,6 +285,11 @@ impl rustc_driver::Callbacks for Checked {
         {
             result = fs::write(file, layout::recorded(tcx))
                 .map_err(|error| format!("writing {}: {error}", file.display()));
+            if result.is_ok() {
+                let file = statics::file(file);
+                result = fs::write(&file, statics::recorded(tcx))
+                    .map_err(|error| format!("writing {}: {error}", file.display()));
+            }
         }
         if result.is_ok()
             && let Some(script) = &self.script

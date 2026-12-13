@@ -48,8 +48,15 @@ pub(crate) const UNITS_FILE: &str = "rawr-floor.units";
 pub(crate) const LAYOUT_FILE: &str = "rawr-floor.layout";
 /// The first column of [`LAYOUT_FILE`]'s header, with its format's version.
 const LAYOUT_HEADER: &str = "rawr.layout/v1";
+/// The file beside the runner that holds the statics its floor exports,
+/// which `rawr::place::exported::STATICS_FILE` reads (D1198.2).
+pub(crate) const STATICS_FILE: &str = "rawr-floor.statics";
+/// The first column of [`STATICS_FILE`]'s header, with its format's
+/// version.
+const STATICS_HEADER: &str = "rawr.statics/v1";
 /// The file in the runner's target directory the compile of its root
-/// writes its layout records to.
+/// writes its layout records to; its static records go beside it
+/// (`static_records`).
 const RECORDS: &str = "rawr-runner.layout";
 /// The variable that names the wrapper Cargo runs the workspace's own
 /// units through.
@@ -142,39 +149,29 @@ impl Floor {
         });
     }
 
-    /// Write [`LAYOUT_FILE`] into `destination` beside the floor whose
-    /// digest is `digest`: the header that names the digest, then the
-    /// records the runner's root's compile wrote, when the driver observed
-    /// it and it bound any field. A root fresh from an earlier build keeps
-    /// the records its compile wrote then, of the same types on the same
-    /// compiler.
-    fn join_layouts(&self, destination: &Path, digest: &str) -> Result<(), node::Error> {
+    /// Write [`LAYOUT_FILE`] and [`STATICS_FILE`] into `destination`
+    /// beside the floor whose digest is `digest`: each the header that
+    /// names the digest, then the records the runner's root's compile
+    /// wrote, when the driver observed it and it recorded any. A root fresh
+    /// from an earlier build keeps the records its compile wrote then, of
+    /// the same crates on the same compiler.
+    fn join_records(&self, destination: &Path, digest: &str) -> Result<(), node::Error> {
         let Some(observed) = &self.observed else {
             return Ok(());
         };
-        let records = match fs::read_to_string(&observed.records) {
-            Ok(records) => records,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(source) => {
-                return Err(node::Error::Io {
-                    operation: "read the layouts the runner's root recorded",
-                    path: observed.records.clone(),
-                    source,
-                });
-            }
-        };
-        if records.is_empty() {
-            return Ok(());
-        }
-        let file = destination.join(LAYOUT_FILE);
-        fs::write(&file, format!("{LAYOUT_HEADER}\t{digest}\n{records}")).map_err(|source| {
-            node::Error::Io {
-                operation: "write the runner's floor layouts",
-                path: file.clone(),
-                source,
-            }
-        })?;
-        crate::store::bundle::freeze_file(&file)
+        let statics = static_records(&observed.records);
+        join(
+            &observed.records,
+            &destination.join(LAYOUT_FILE),
+            LAYOUT_HEADER,
+            digest,
+        )?;
+        join(
+            &statics,
+            &destination.join(STATICS_FILE),
+            STATICS_HEADER,
+            digest,
+        )
     }
 
     /// Give the runner's Cargo build the floor's flags after the ones
@@ -286,7 +283,7 @@ impl Floor {
             source,
         })?;
         crate::store::bundle::freeze_file(&file)?;
-        self.join_layouts(destination, &digest)?;
+        self.join_records(destination, &digest)?;
         let file = destination.join(UNITS_FILE);
         fs::write(&file, self.units(messages, &copy)).map_err(|source| node::Error::Io {
             operation: "write the runner's floor units",
@@ -567,6 +564,37 @@ fn package_name(id: &str) -> &str {
     }
 }
 
+/// The file the root's compile writes its static records to, beside its
+/// layout records at `layouts`, as rawr's driver names it.
+fn static_records(layouts: &Path) -> std::path::PathBuf {
+    layouts.with_extension("statics")
+}
+
+/// Write `file` with the header `header` naming the floor's `digest`, then
+/// the records at `records`, when it holds any.
+fn join(records: &Path, file: &Path, header: &str, digest: &str) -> Result<(), node::Error> {
+    let text = match fs::read_to_string(records) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => {
+            return Err(node::Error::Io {
+                operation: "read the records the runner's root wrote",
+                path: records.to_path_buf(),
+                source,
+            });
+        }
+    };
+    if text.is_empty() {
+        return Ok(());
+    }
+    fs::write(file, format!("{header}\t{digest}\n{text}")).map_err(|source| node::Error::Io {
+        operation: "write the runner's floor records",
+        path: file.to_path_buf(),
+        source,
+    })?;
+    crate::store::bundle::freeze_file(file)
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
@@ -680,17 +708,46 @@ mod tests {
             std::path::Path::new(manifest),
             std::fs::canonicalize(&root).unwrap()
         );
-        floor.join_layouts(&destination, "digest-a").unwrap();
+        floor.join_records(&destination, "digest-a").unwrap();
         assert!(
             !destination.join(super::LAYOUT_FILE).exists(),
             "no records, no file"
         );
         let record = "type\tk\tk\tdep::T\t8\t8\tnone\nfield\tx\t0\t8\t8\t0\tu64\n";
         std::fs::write(records, record).unwrap();
-        floor.join_layouts(&destination, "digest-a").unwrap();
+        floor.join_records(&destination, "digest-a").unwrap();
         assert_eq!(
             std::fs::read_to_string(destination.join(super::LAYOUT_FILE)).unwrap(),
             format!("rawr.layout/v1\tdigest-a\n{record}")
+        );
+        assert!(!destination.join(super::STATICS_FILE).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The statics the root's compile recorded beside its layouts join the
+    /// floor's digest in their own file, one header over them (D1198.2).
+    #[test]
+    fn the_roots_static_records_join_under_the_floors_digest() {
+        let root = std::env::temp_dir().join(format!("rawr-floor-statics-{}", std::process::id()));
+        let destination = root.join("bundle");
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        std::fs::create_dir_all(&destination).unwrap();
+        let mut floor = floor();
+        floor.observe(std::path::PathBuf::from("/driver"), &root);
+        let layouts = std::fs::canonicalize(&root)
+            .unwrap()
+            .join("target")
+            .join(super::RECORDS);
+        let record = "function\t_RNvCs1_3dep4next\tdep::next\n";
+        std::fs::write(super::static_records(&layouts), record).unwrap();
+        floor.join_records(&destination, "digest-b").unwrap();
+        assert!(
+            !destination.join(super::LAYOUT_FILE).exists(),
+            "no layouts, no file"
+        );
+        assert_eq!(
+            std::fs::read_to_string(destination.join(super::STATICS_FILE)).unwrap(),
+            format!("rawr.statics/v1\tdigest-b\n{record}")
         );
         let _ = std::fs::remove_dir_all(&root);
     }
