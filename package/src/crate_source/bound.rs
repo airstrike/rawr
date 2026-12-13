@@ -135,19 +135,14 @@ const DERIVES: [(&str, &str, &str); 3] = [
     ),
 ];
 
-/// The provided members of std's comparison traits that a concrete impl
-/// gives its type without writing them, each with its trait and the
-/// member the impl writes, whose binding's signature the provided one
-/// takes with a `bool` output: log's `impl PartialOrd<LevelFilter> for
-/// Level` writes only `partial_cmp`, and `lvl <= STATIC_MAX_LEVEL` calls
-/// `le`.
-pub(crate) const PROVIDED: [(&str, &str, &str); 5] = [
-    ("PartialOrd", "partial_cmp", "lt"),
-    ("PartialOrd", "partial_cmp", "le"),
-    ("PartialOrd", "partial_cmp", "gt"),
-    ("PartialOrd", "partial_cmp", "ge"),
-    ("PartialEq", "eq", "ne"),
-];
+/// What starts the key of a member of a concrete trait impl that its
+/// trait provides and the impl doesn't write, before its `impl#N::name`:
+/// its one set holds the trait's declaration of it, keyed by nothing, then
+/// each of the trait's type parameters with its default, empty for none.
+/// log's `impl PartialOrd<LevelFilter> for Level` writes only
+/// `partial_cmp`, and `lvl <= STATIC_MAX_LEVEL` calls `le`, `fn le(&self,
+/// other: &Rhs) -> bool` with `Rhs = Self`.
+pub(crate) const PROVIDED: &str = "provided#";
 
 /// The names of the prelude, which a binding written in another module
 /// spells as the defining module does: rustc resolves them alike in both.
@@ -984,6 +979,19 @@ pub(crate) fn functions_left_out(
                 let at = impls - 1;
                 let member = |name: &str| wanted(&format!("impl#{at}::{name}"));
                 bound.methods(&tokens, item, &unnamed, &member, &format!("impl#{at}::"));
+                // Each member its trait provides that a record names
+                // ([`PROVIDED`]), with the trait's declaration of it.
+                let prefix = format!("{PROVIDED}impl#{at}::");
+                let declared = instances
+                    .iter()
+                    .filter_map(|(key, sets)| {
+                        let name = key.strip_prefix(&prefix)?;
+                        Some((name.to_owned(), sets.first()?.clone()))
+                    })
+                    .filter(|(name, _)| member(name))
+                    .collect::<Vec<_>>();
+                bound.key = format!("impl#{at}::");
+                bound.provided(&tokens, item, &unnamed, &declared);
                 // Its generic members at each set of their own arguments a
                 // recorded call fixes, as a generic impl's at its instance
                 // (D1131.2, D1157.2): `Limits::width` at `Length`.
@@ -1373,6 +1381,85 @@ pub(super) fn spelled(name: &str) -> String {
     } else {
         name.to_owned()
     }
+}
+
+/// The binding of the provided member `name` of the trait impl
+/// `qualified` for `ty`, at its trait's `declaration` with `arguments` for
+/// `Self` and the trait's parameters: `fn le(&self, other: &Rhs) -> bool`
+/// of `<Level as PartialOrd<LevelFilter>>` takes `&Level` and
+/// `&LevelFilter`. `None` for a declaration that names a lifetime or a
+/// projection through `Self`, or isn't a function's.
+fn provided_binding(
+    declaration: &str,
+    qualified: &str,
+    name: &str,
+    ty: &str,
+    arguments: &[(String, String)],
+) -> Option<Binding> {
+    if declaration.contains('\'') || declaration.contains("Self::") {
+        return None;
+    }
+    let declaration = declaration.split(" where ").next()?;
+    let open = declaration.find('(')?;
+    let mut depth = 0_usize;
+    let mut close = None;
+    for (at, byte) in declaration.bytes().enumerate().skip(open) {
+        match byte {
+            b'(' | b'[' | b'<' => depth += 1,
+            b'>' if at > 0 && declaration.as_bytes()[at - 1] == b'-' => {}
+            b')' | b']' | b'>' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    close = Some(at);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close?;
+    let mut parameters = Vec::new();
+    let mut called = Vec::new();
+    let mut receiver = None;
+    for (at, parameter) in entries(&declaration[open + 1..close])
+        .into_iter()
+        .enumerate()
+    {
+        let local = format!("__a{at}");
+        let written = match parameter.split_whitespace().collect::<Vec<_>>()[..] {
+            ["self"] | ["mut", "self"] => {
+                receiver = Some("");
+                ty.to_owned()
+            }
+            ["&self"] | ["&", "self"] => {
+                receiver = Some("&");
+                format!("&{ty}")
+            }
+            ["&mut", "self"] | ["&", "mut", "self"] => {
+                receiver = Some("&mut ");
+                format!("&mut {ty}")
+            }
+            _ => {
+                let (_, written) = parameter.split_once(':')?;
+                substituted(written.trim(), arguments)
+            }
+        };
+        parameters.push(format!("{local}: {written}"));
+        called.push(local);
+    }
+    let output = declaration[close + 1..]
+        .trim()
+        .strip_prefix("->")
+        .map_or_else(String::new, |output| substituted(output.trim(), arguments));
+    Some(Binding {
+        lifetimes: String::new(),
+        parameters,
+        output,
+        discarded: false,
+        path: format!("{qualified}::{name}"),
+        arguments: called,
+        receiver,
+    })
 }
 
 /// How an impl's method is called: through its owner, or its trait.
@@ -2312,50 +2399,80 @@ impl Bound<'_> {
                 }
             }
         }
-        if self.impl_lifetimes.is_none() {
-            self.provided(body, &owner, unnamed, wanted, key);
-        }
         self.impl_lifetimes = None;
     }
 
-    /// The binding of each of [`PROVIDED`]'s members that a comparison
-    /// impl in `body` doesn't write and `wanted` names: the call of the
-    /// provided member, at the signature of the member the impl writes,
-    /// with a `bool` output. log's `impl PartialOrd<LevelFilter> for
-    /// Level` binds `<Level as PartialOrd<LevelFilter>>::le`.
+    /// The binding of each of `declared`, a member of `item`, a concrete
+    /// trait impl, that its trait provides, with the trait's declaration of
+    /// it and the trait's parameters ([`PROVIDED`]): the call through the
+    /// trait, at the declaration with the impl's types for `Self` and the
+    /// trait's parameters, as rustc instantiates it. log's `impl
+    /// PartialOrd<LevelFilter> for Level` binds `<Level as
+    /// PartialOrd<LevelFilter>>::le`. A member the impl writes binds as its
+    /// own, and a declaration that names a lifetime or projects through
+    /// `Self` binds nothing.
     fn provided(
         &mut self,
-        body: &[(Token<'_>, usize)],
-        owner: &Owner,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
         unnamed: &dyn Fn(&str) -> bool,
-        wanted: &dyn Fn(&str) -> bool,
-        key: &str,
+        declared: &[(String, Vec<(String, String)>)],
     ) {
-        let Some(trait_name) = owner
-            .qualified
-            .as_deref()
-            .and_then(|qualified| qualified.strip_suffix('>'))
-            .and_then(|qualified| qualified.rsplit(" as ").next())
-            .and_then(|written| written.split('<').next())
-            .and_then(|path| path.rsplit("::").next())
+        if declared.is_empty() {
+            return;
+        }
+        let Some(owner) = self.impl_owner(tokens, item) else {
+            return;
+        };
+        let Some(qualified) = owner.qualified.clone() else {
+            return;
+        };
+        if unnamed(&owner.ty) || owner.drops() {
+            return;
+        }
+        // The trait's arguments as the impl writes them.
+        let Some(trait_written) = qualified
+            .strip_suffix('>')
+            .and_then(|qualified| qualified.split_once(" as "))
+            .map(|(_, written)| written.to_owned())
         else {
             return;
         };
+        let written = trait_written
+            .split_once('<')
+            .and_then(|(_, rest)| rest.strip_suffix('>'))
+            .map(|list| entries(list).into_iter().map(str::to_owned).collect())
+            .unwrap_or_else(Vec::new);
+        let body = &tokens[item.header.end + 1..item.end];
         let methods = polyglot::module_items(self.text, body);
-        for (_, through, provided) in PROVIDED.iter().filter(|(owner, ..)| *owner == trait_name) {
-            if !wanted(provided) || methods.iter().any(|method| method.name == Some(provided)) {
+        let key = self.key.clone();
+        for (name, set) in declared {
+            if methods
+                .iter()
+                .any(|method| method.name == Some(name.as_str()))
+            {
                 continue;
             }
-            let Some(method) = methods
-                .iter()
-                .find(|method| method.keyword == "fn" && method.name == Some(through))
+            let Some(((_, declaration), parameters)) = set.split_first() else {
+                continue;
+            };
+            // `Self` is the impl's type, and each trait parameter the
+            // impl's argument at its place, else its default.
+            let mut arguments = vec![("Self".to_owned(), owner.ty.clone())];
+            for (at, (parameter, default)) in parameters.iter().enumerate() {
+                let value = match written.get(at) {
+                    Some(value) => value.clone(),
+                    None if default == "Self" => owner.ty.clone(),
+                    None => break,
+                };
+                arguments.push((parameter.clone(), value));
+            }
+            if arguments.len() != parameters.len() + 1 {
+                continue;
+            }
+            let Some(binding) =
+                provided_binding(declaration, &qualified, name, &owner.ty, &arguments)
             else {
-                continue;
-            };
-            let Some(mut binding) = self.binding(body, method, Some(owner)) else {
-                continue;
-            };
-            let Some(path) = binding.path.strip_suffix(&format!("::{through}")) else {
                 continue;
             };
             if unnamed(&binding.parameters.join(", "))
@@ -2366,10 +2483,7 @@ impl Bound<'_> {
             {
                 continue;
             }
-            binding.path = format!("{path}::{provided}");
-            "bool".clone_into(&mut binding.output);
-            binding.discarded = false;
-            self.key = format!("{key}{provided}");
+            self.key = format!("{key}{name}");
             self.write(&binding);
         }
     }
@@ -3590,27 +3704,59 @@ mod tests {
         assert!(written.contains("&Surface<'static>"), "{written}");
     }
 
-    /// A comparison impl that writes only `partial_cmp` binds the provided
-    /// member its prepared set names through it, at its signature with a
-    /// `bool` output, as log's `impl PartialOrd<LevelFilter> for Level`
-    /// binds `le` for `lvl <= STATIC_MAX_LEVEL`; a demand reads it as
+    /// A trait impl binds a member its trait provides that its prepared
+    /// set names, through the trait, at the trait's declaration with the
+    /// impl's types: std's `PartialOrd::le`, as log's `impl
+    /// PartialOrd<LevelFilter> for Level` gives `lvl <= STATIC_MAX_LEVEL`,
+    /// and a crate trait's provided `lighter`. A demand reads them as
     /// `Level::le`. A provided member no set names binds nothing.
     #[test]
-    fn a_comparison_impls_provided_member_binds_through_its_written_one() {
+    fn a_trait_impls_provided_member_binds_through_its_trait() {
         let text = "pub enum Level { Warn }\npub enum Filter { Off }\n\
                     impl PartialOrd<Filter> for Level {\n    \
                         fn partial_cmp(&self, other: &Filter) -> Option<core::cmp::Ordering> { None }\n}\n\
-                    impl PartialEq<Filter> for Level { fn eq(&self, other: &Filter) -> bool { true } }\n";
-        let wanted = |name: &str| name == "impl#0::le";
-        let written = super::functions(text, &[], &wanted, &Default::default());
-        assert!(
-            written.contains(
-                "(__a0: &Level, __a1: &Filter) -> bool {\n    \
-                 <Level as PartialOrd<Filter>>::le(__a0, __a1)\n}"
+                    impl PartialEq<Filter> for Level { fn eq(&self, other: &Filter) -> bool { true } }\n\
+                    pub trait Shade { fn base(&self) -> u8; fn lighter(&self, by: u8) -> u8 { self.base() + by } }\n\
+                    impl Shade for Level { fn base(&self) -> u8 { 1 } }\n";
+        let wanted = |name: &str| matches!(name, "impl#0::le" | "impl#2::lighter");
+        let mut instances = super::Instances::new();
+        for (key, declaration, parameters) in [
+            (
+                "impl#0::le",
+                "fn le(&self, other: &Rhs) -> bool",
+                &[("Rhs", "Self")][..],
             ),
-            "{written}"
-        );
-        for unnamed in ["::lt(", "::ne(", "::partial_cmp("] {
+            (
+                "impl#0::lt",
+                "fn lt(&self, other: &Rhs) -> bool",
+                &[("Rhs", "Self")][..],
+            ),
+            (
+                "impl#2::lighter",
+                "fn lighter(&self, by: u8) -> u8",
+                &[][..],
+            ),
+        ] {
+            let set = std::iter::once((String::new(), declaration.to_owned()))
+                .chain(
+                    parameters
+                        .iter()
+                        .map(|(name, default)| ((*name).to_owned(), (*default).to_owned())),
+                )
+                .collect::<Vec<_>>();
+            instances
+                .entry(format!("{}{key}", super::PROVIDED))
+                .or_default()
+                .insert(set);
+        }
+        let written = super::functions(text, &[], &wanted, &instances);
+        for expected in [
+            "(__a0: &Level, __a1: &Filter) -> bool {\n    <Level as PartialOrd<Filter>>::le(__a0, __a1)\n}",
+            "(__a0: &Level, __a1: u8) -> u8 {\n    <Level as Shade>::lighter(__a0, __a1)\n}",
+        ] {
+            assert!(written.contains(expected), "{expected}\nin\n{written}");
+        }
+        for unnamed in ["::lt(", "::ne(", "::partial_cmp(", "::base("] {
             assert!(!written.contains(unnamed), "{unnamed}\nin\n{written}");
         }
         let members = super::impl_members(text, ["impl#0::le"].into_iter());

@@ -178,8 +178,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// Format 75 holds each concrete trait impl's member a recorded call of
 /// its trait's member names at the impl's types, a provided comparison
 /// through the member the impl writes (`Walk::called_trait_members`),
-/// and 76 none that lends a type at `'static` mutably (E0521).
-const FORMAT: u32 = 76;
+/// and 76 none that lends a type at `'static` mutably (E0521). Format 77
+/// binds any member a trait provides that a record names, at the trait's
+/// declaration of it (`bound::PROVIDED`).
+const FORMAT: u32 = 77;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -483,6 +485,14 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
             .entry(instanced.impl_.clone())
             .or_default()
             .insert(arguments);
+        // Each member the impl's trait provides that a record names, with
+        // the trait's declaration of it (`bound::PROVIDED`).
+        for (member, declared) in &instanced.provided {
+            impls
+                .entry(format!("{}{member}", super::bound::PROVIDED))
+                .or_default()
+                .insert(declared.clone());
+        }
         // Each generic member at each set of its own arguments, by its
         // `impl#N::name` and each argument's position (D1131.2).
         for (member, sets) in &instanced.generic {

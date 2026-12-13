@@ -63,6 +63,11 @@ pub(crate) struct Instanced {
     /// its explicit parameters first, then each argument-position `impl
     /// Trait`, as rustc orders them.
     pub(crate) generic: BTreeMap<String, BTreeSet<Vec<Fixed>>>,
+    /// Each member a recorded call names that the impl's trait provides
+    /// and the impl doesn't write, by its `impl#N::name`: the trait's
+    /// declaration of it, then each of the trait's type parameters with
+    /// its default, empty for none ([`crate::crate_source::bound::PROVIDED`]).
+    pub(crate) provided: BTreeMap<String, Vec<(String, String)>>,
 }
 
 /// A generic struct or enum at an instance the configuration fixes: the
@@ -429,15 +434,21 @@ impl Walk<'_> {
                     if header.self_type != Some(item) || header.blanket {
                         continue;
                     }
-                    let named = match header.trait_item {
+                    let traited = match header.trait_item {
                         Some(trait_item) => {
                             self.def_path(trait_item).as_deref() == Some(trait_path)
                         }
                         None => std_trait,
                     };
-                    if named
+                    let called = Called {
+                        trait_item: header.trait_item,
+                        trait_path,
+                        trait_name,
+                        member,
+                    };
+                    if traited
                         && let Some(instanced) =
-                            self.trait_member(header.id, trait_name, member, &self_type, &rest)
+                            self.trait_member(header.id, &called, &self_type, &rest)
                     {
                         found.push(instanced);
                     }
@@ -447,18 +458,21 @@ impl Walk<'_> {
         found
     }
 
-    /// `member` of `impl_`, a concrete impl of the trait `trait_name` for
-    /// `self_type`, when the impl's trait takes `rest` as its arguments: a
-    /// trait written with none takes its `Self` for each, as `PartialOrd`
-    /// is `PartialOrd<Self>`.
+    /// The member `called` names of `impl_`, a concrete impl of its trait
+    /// for `self_type`, when the impl's trait takes `rest` as its
+    /// arguments: a trait written with none takes its `Self` for each, as
+    /// `PartialOrd` is `PartialOrd<Self>`. A member the impl doesn't write
+    /// is held with the trait's declaration of it ([`Self::provided_declaration`]).
     fn trait_member(
         &self,
         impl_: ImplId,
-        trait_name: &str,
-        member: &str,
+        called: &Called<'_>,
         self_type: &Type,
         rest: &[Type],
     ) -> Option<Instanced> {
+        let Called {
+            trait_name, member, ..
+        } = *called;
         let package = self.crates.package(impl_.module.package);
         let module = &package.modules[impl_.module.module];
         let block = &module.impls[impl_.impl_];
@@ -470,12 +484,11 @@ impl Walk<'_> {
         let written = block.members.iter().any(|declared| {
             declared.kind == Kind::Fn && !declared.generic && declared.name == member
         });
-        let provided = crate::crate_source::bound::PROVIDED
-            .iter()
-            .any(|(owner, _, provided)| *owner == trait_name && *provided == member);
-        if !written && !provided {
-            return None;
-        }
+        let provided = if written {
+            None
+        } else {
+            Some(self.provided_declaration(called)?)
+        };
         let text = self.crates.text(impl_.module.package, &module.file)?;
         let header = text.get(block.header.clone())?;
         let tokens = polyglot::placed(header);
@@ -512,7 +525,88 @@ impl Walk<'_> {
             arguments: Vec::new(),
             members: BTreeSet::from([canonical.name.clone()]),
             generic: BTreeMap::new(),
+            provided: provided
+                .map(|declared| (canonical.name.clone(), declared))
+                .into_iter()
+                .collect(),
         })
+    }
+
+    /// The declaration of the member `called` names when its trait
+    /// provides it, then each of the trait's type parameters with its
+    /// default, empty for none: a crate trait's from its text, and std's
+    /// from rawr's table of std, as `core::cmp::PartialOrd::le` is `fn
+    /// le(&self, other: &Rhs) -> bool` with `Rhs = Self`. `None` for a
+    /// member the trait doesn't provide, or one with type parameters of
+    /// its own, which `generic_members` holds.
+    fn provided_declaration(&self, called: &Called<'_>) -> Option<Vec<(String, String)>> {
+        let (declaration, parameters) = match called.trait_item {
+            Some(trait_item) => {
+                let package = self.crates.package(trait_item.module.package);
+                let module = &package.modules[trait_item.module.module];
+                let declared = &module.items[trait_item.item];
+                let provided = declared.members.iter().find(|provided| {
+                    provided.kind == Kind::Fn
+                        && provided.provided
+                        && !provided.generic
+                        && provided.name == called.member
+                })?;
+                let text = self.crates.text(trait_item.module.package, &module.file)?;
+                let written = text.get(provided.bytes.start..provided.signature)?;
+                let declaration = written.get(written.find("fn ")?..)?.trim().to_owned();
+                let header = text.get(declared.bytes.start..declared.signature)?;
+                let tokens = polyglot::placed(header);
+                let defaults = parameter_list(header, &tokens, &declared.name).unwrap_or_default();
+                let defaults = defaults.into_iter().filter(|parameter| !parameter.lifetime);
+                let parameters = declared
+                    .parameters
+                    .iter()
+                    .cloned()
+                    .zip(defaults.map(|parameter| match parameter.default {
+                        Some(Written::Path(segments, arguments))
+                            if arguments.is_empty() && segments == ["Self"] =>
+                        {
+                            "Self".to_owned()
+                        }
+                        _ => String::new(),
+                    }))
+                    .collect::<Vec<_>>();
+                (declaration, parameters)
+            }
+            None => {
+                let provided = rawr_runtime::std_table::item(&format!(
+                    "{}::{}",
+                    called.trait_path, called.member
+                ))
+                .filter(rawr_runtime::std_table::Item::provided)?;
+                let parameters = rawr_runtime::std_table::item(called.trait_path)?
+                    .generics()
+                    .filter(|parameter| {
+                        parameter.kind == rawr_runtime::std_table::ParameterKind::Type
+                    })
+                    .map(|parameter| {
+                        (
+                            parameter.name.to_owned(),
+                            parameter.default.unwrap_or_default().to_owned(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                (provided.declaration().to_owned(), parameters)
+            }
+        };
+        // A member with type parameters of its own is no instance here.
+        let after = declaration.strip_prefix("fn ")?.trim_start();
+        let name_end = after
+            .find(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .unwrap_or(after.len());
+        if after[name_end..].trim_start().starts_with('<') {
+            return None;
+        }
+        Some(
+            std::iter::once((String::new(), declaration))
+                .chain(parameters)
+                .collect(),
+        )
     }
 
     /// Each inherent impl of a package the walk reads at each instance a
@@ -571,6 +665,7 @@ impl Walk<'_> {
                     arguments: block.parameters.iter().cloned().zip(own).collect(),
                     members: BTreeSet::new(),
                     generic: BTreeMap::new(),
+                    provided: BTreeMap::new(),
                 };
                 if declared.generic && !rest.is_empty() {
                     instanced
@@ -948,6 +1043,7 @@ impl Walk<'_> {
                 .collect(),
             members,
             generic: BTreeMap::new(),
+            provided: BTreeMap::new(),
         })
     }
 
@@ -1239,6 +1335,7 @@ impl Walk<'_> {
                 .collect(),
             members,
             generic,
+            provided: BTreeMap::new(),
         })
     }
 
@@ -1451,6 +1548,16 @@ fn impl_self(text: &str, tokens: &[(Token<'_>, usize)]) -> Option<(bool, Written
         }
     }
     Some((lifetimes, written(text, &tokens[start..end])))
+}
+
+/// A recorded call of a trait's member: the trait, when it is one of the
+/// graph's, its path as rustc writes it, its name, and the member's name.
+#[derive(Clone, Copy)]
+struct Called<'p> {
+    trait_item: Option<ItemId>,
+    trait_path: &'p str,
+    trait_name: &'p str,
+    member: &'p str,
 }
 
 /// The trait an impl's header `text`, whose tokens are `tokens`, writes,

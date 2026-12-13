@@ -952,6 +952,8 @@ fn a_recorded_operator_call_holds_the_impl_member_its_operands_pick() {
          impl PartialEq<Level> for Filter { fn eq(&self, other: &Level) -> bool { true } }\n\
          impl PartialOrd<Level> for Filter {\n    \
              fn partial_cmp(&self, other: &Level) -> Option<core::cmp::Ordering> { None }\n}\n\
+         pub trait Shade {\n    fn base(&self) -> u8;\n    fn lighter(&self, by: u8) -> u8 { self.base() + by }\n}\n\
+         impl Shade for Level { fn base(&self) -> u8 { 1 } }\n\
          pub fn enabled<T>(value: T) -> T {\n    let _ = Level::Trace <= Filter::Off;\n    value\n}\n",
     )
     .unwrap();
@@ -969,7 +971,9 @@ fn a_recorded_operator_call_holds_the_impl_member_its_operands_pick() {
         "levels::enabled@src/lib.rs:13:1\tcore::cmp::PartialOrd::le@src/cmp.rs:1:1\t\
          crate::Level, crate::Filter\t\t\n\
          levels::enabled@src/lib.rs:13:1\tcore::cmp::PartialOrd::lt@src/cmp.rs:1:1\t\
-         crate::Level, crate::Level\t\t\n",
+         crate::Level, crate::Level\t\t\n\
+         levels::enabled@src/lib.rs:13:1\tlevels::Shade::lighter@src/lib.rs:14:5\t\
+         crate::Level\t&crate::Level\t\n",
         levels,
         &mut typed,
     );
@@ -980,9 +984,48 @@ fn a_recorded_operator_call_holds_the_impl_member_its_operands_pick() {
         .iter()
         .filter(|instanced| instanced.arguments.is_empty() && instanced.generic.is_empty())
         .flat_map(|instanced| instanced.members.iter().cloned())
-        .filter(|member| member.ends_with("::le") || member.ends_with("::lt"))
+        .filter(|member| {
+            member.ends_with("::le") || member.ends_with("::lt") || member.ends_with("::lighter")
+        })
         .collect::<Vec<_>>();
-    assert_eq!(held, ["impl#1::le"], "{:?}", reach.instances);
+    assert_eq!(
+        held,
+        ["impl#1::le", "impl#4::lighter"],
+        "{:?}",
+        reach.instances
+    );
+    // Each is held with its trait's declaration of it: std's from rawr's
+    // table, a crate trait's from its text.
+    let declared = reach
+        .instances
+        .iter()
+        .flat_map(|instanced| instanced.provided.iter())
+        .map(|(member, declared)| (member.as_str(), declared.clone()))
+        .collect::<Vec<_>>();
+    let set = |declaration: &str, parameters: &[(&str, &str)]| {
+        std::iter::once((String::new(), declaration.to_owned()))
+            .chain(
+                parameters
+                    .iter()
+                    .map(|(name, default)| ((*name).to_owned(), (*default).to_owned())),
+            )
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        declared,
+        [
+            (
+                "impl#1::le",
+                set("fn le(&self, other: &Rhs) -> bool", &[("Rhs", "Self")])
+            ),
+            (
+                "impl#4::lighter",
+                set("fn lighter(&self, by: u8) -> u8", &[])
+            ),
+        ],
+        "{:?}",
+        reach.instances
+    );
 }
 
 /// A recorded call fixes a generic member where rustc writes an argument's
