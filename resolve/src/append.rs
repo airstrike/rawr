@@ -70,6 +70,10 @@ pub struct Piece {
     /// The types its fragments declare, each by the id the compile gave
     /// it, which no type of the program holds.
     pub declarations: Vec<type_def::Declaration>,
+    /// The `macro_rules!` macros of dependencies its bodies call that no
+    /// facade holds, each at the program's path to it, read from its
+    /// crate's source (`Program::source_macro`).
+    pub macros: Vec<host::item::Definition>,
 }
 
 /// Each of a program's items by its key, of its items before `through`,
@@ -141,13 +145,18 @@ impl Program {
             uses,
             fragments,
             declarations,
+            macros,
         } = piece;
         // Everything the program holds of the piece, which its stamp is
         // of: a later compile that joins it as it is keeps its stamp.
         let content = format!(
             "{source:?}|{}|{edition:?}|{namespace:?}|{lexical:?}|{placement:?}|{aliases:?}|\
-             {statements}|{uses:?}|{fragments:?}|{declarations:?}",
-            map.text()
+             {statements}|{uses:?}|{fragments:?}|{declarations:?}|{:?}",
+            map.text(),
+            macros
+                .iter()
+                .map(|definition| definition.path())
+                .collect::<Vec<_>>()
         );
         if source.index() != self.source.len() {
             return Err(LocatedError::primary(
@@ -199,6 +208,11 @@ impl Program {
         // as it was, as a resolved unit's does while its stamp holds: a
         // later round's interface, and a later save's that joins the same
         // piece, keeps what it read of it (#2698).
+        for definition in macros {
+            self.source_macros
+                .entry(definition.path().into())
+                .or_insert(definition);
+        }
         self.resolutions
             .insert(source, super::stamp::Stamp::of_piece(content));
         Ok(at)

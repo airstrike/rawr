@@ -357,19 +357,10 @@ impl Parser<'_> {
             }
             // A dependency's `macro_rules!` expands from its rules, as an
             // expression's call does (`parse_host_macro`).
-            let host = rawr_runtime::Shared::clone(&self.models.host);
-            if let Some(rules) = host
-                .overloads(&path)
-                .filter(|items| {
-                    !items
-                        .iter()
-                        .any(|item| item.kind() == rawr_runtime::host::item::Kind::IntrinsicMacro)
-                })
-                .and_then(|items| {
-                    items
-                        .iter()
-                        .find_map(rawr_runtime::host::item::Definition::macro_rules_source)
-                })
+            let definition = self.models.macro_rules(&path);
+            if let Some(rules) = definition
+                .as_ref()
+                .and_then(rawr_runtime::host::item::Definition::macro_rules_source)
             {
                 let path_span = self.take_path(taken);
                 let parsed = rules

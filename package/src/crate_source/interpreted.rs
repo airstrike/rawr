@@ -275,6 +275,29 @@ impl Index {
     }
 }
 
+impl Index {
+    /// The text of the `macro_rules!` macro at `path`, the program's path
+    /// to it, as rustc finds it: `#[macro_export]` puts a crate's macro at
+    /// its root, as `log::trace!`, which iced_widget's bodies call through
+    /// the program's hidden dependency `__rawr_source_log`. `None` when
+    /// no crate declares one there.
+    pub(crate) fn macro_rules(&self, path: &[ImmutableString]) -> Option<String> {
+        let path = path.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let configuration = self
+            .configuration
+            .get_or_init(|| self.program.configuration(indexes()))
+            .as_ref()?;
+        let found = configuration
+            .item(&path, Namespace::Macro)
+            .filter(|item| item.kind == super::index::package::Kind::Macro)?;
+        let text = configuration.text(&found)?;
+        let written = text.get(found.bytes.clone())?;
+        // The definition from its keyword, past its attributes.
+        let start = written.find("macro_rules")?;
+        Some(written[start..].to_owned())
+    }
+}
+
 /// The store of the crates' indexes the owner's checks keep, which the
 /// owner names as it spawns the runner. With none, a runner reads them
 /// from the crates' sources.

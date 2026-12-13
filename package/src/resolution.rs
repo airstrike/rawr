@@ -691,6 +691,7 @@ impl<'a> Resolver<'a> {
             slots,
             blocks,
         } = unit;
+        let macros = self.piece_macros(&context, &text);
         let lexical = parsed.imports().to_vec().into_boxed_slice();
         let placement = parsed.use_placement();
         let (map, items, _, statements) = parsed.into_parts();
@@ -744,7 +745,74 @@ impl<'a> Resolver<'a> {
             uses,
             fragments: functions,
             declarations,
+            macros,
         })
+    }
+
+    /// The `macro_rules!` macros of dependencies `text`, a piece in
+    /// `context`, calls through a crate path that no facade holds, each
+    /// read from its crate's source at the program's path to it, and in
+    /// turn each its rules call through `$crate`: `log::trace!` of
+    /// iced_widget's `scrollable`, through `__rawr_source_log`, brings
+    /// `log!`. A piece's bodies call them as rustc expands them.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    fn piece_macros(
+        &self,
+        context: &Context,
+        text: &str,
+    ) -> Vec<rawr_runtime::host::item::Definition> {
+        let Some(index) = &self.index else {
+            return Vec::new();
+        };
+        // Each call by its path, and whether the path is the program's
+        // already, as a `$crate` path read through its crate's root is.
+        let mut pending = macro_calls(text)
+            .into_iter()
+            .map(|path| (path, false))
+            .collect::<Vec<_>>();
+        let mut found = BTreeMap::<String, rawr_runtime::host::item::Definition>::new();
+        while let Some((path, spelled)) = pending.pop() {
+            let path = if spelled {
+                path
+            } else {
+                match self.crate_source_extern(context, &path) {
+                    Some(path) => path,
+                    None => continue,
+                }
+            };
+            let Some(root) = path.first().cloned() else {
+                continue;
+            };
+            let joined = path
+                .iter()
+                .map(ImmutableString::as_str)
+                .collect::<Vec<_>>()
+                .join("::");
+            let held = self
+                .host
+                .overloads(&joined)
+                .is_some_and(|items| items.iter().any(|item| item.kind().is_macro()));
+            if held || found.contains_key(&joined) {
+                continue;
+            }
+            let Some(rules) = index.macro_rules(&path) else {
+                continue;
+            };
+            for nested in macro_calls(&rules) {
+                if nested.first().is_some_and(|first| first == "$crate") {
+                    let nested = std::iter::once(root.clone())
+                        .chain(nested.into_iter().skip(1))
+                        .collect();
+                    pending.push((nested, true));
+                }
+            }
+            if let Ok(definition) =
+                rawr_runtime::host::item::Definition::macro_rules(joined.clone(), rules, root)
+            {
+                found.insert(joined, definition);
+            }
+        }
+        found.into_values().collect()
     }
 
     /// The resolver of `graph`, its units declared and their globs bound,
@@ -7405,9 +7473,77 @@ impl Failure {
     }
 }
 
+/// Each path `text` calls a macro by, `path!` followed by its group, with
+/// `$crate` as its own first segment: never `macro_rules!`, which defines
+/// one.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn macro_calls(text: &str) -> Vec<Vec<ImmutableString>> {
+    use rawr_resolve::project::polyglot::Token;
+    let tokens = rawr_resolve::project::polyglot::placed(text);
+    let mut calls = Vec::new();
+    for (at, (token, _)) in tokens.iter().enumerate() {
+        if *token != Token::Punct(b'!')
+            || !matches!(
+                tokens.get(at + 1),
+                Some((Token::Punct(b'(' | b'[' | b'{'), _))
+            )
+        {
+            continue;
+        }
+        // The path before the `!`, read backwards.
+        let mut path = Vec::new();
+        let mut cursor = at;
+        while let Some(before) = cursor.checked_sub(1)
+            && let Token::Ident(name, _) = tokens[before].0
+        {
+            cursor = before;
+            if name == "crate" && cursor >= 1 && tokens[cursor - 1].0 == Token::Punct(b'$') {
+                path.push(ImmutableString::from("$crate"));
+                break;
+            }
+            path.push(ImmutableString::from(name));
+            let separated = cursor >= 2
+                && tokens[cursor - 1].0 == Token::Punct(b':')
+                && tokens[cursor - 2].0 == Token::Punct(b':');
+            if !separated {
+                break;
+            }
+            cursor -= 2;
+        }
+        path.reverse();
+        if path.len() > 1 {
+            calls.push(path);
+        }
+    }
+    calls
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+
+    /// The macro calls a piece's text makes, by their paths, as
+    /// iced_widget's `log::trace!(..)`, and those a macro's rules make
+    /// through `$crate`, as log's `trace!` calls `$crate::log!`: never a
+    /// macro's definition, a lone name, or a `!` that negates.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_pieces_macro_calls_are_its_paths_before_a_bang_and_a_group() {
+        let calls = |text: &str| {
+            super::macro_calls(text)
+                .into_iter()
+                .map(|path| path.join("::"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            calls("fn f() { log::trace!(\"x\"); let a = !b; format!(\"y\"); }"),
+            ["log::trace"]
+        );
+        assert_eq!(
+            calls("macro_rules! trace { ($($a:tt)+) => { $crate::log!($crate::Level::Trace) }; }"),
+            ["$crate::log"]
+        );
+    }
 
     /// The program of the package `pair` whose `left` module's function
     /// has the body `left`, resolved by a check's tolerating pass lent

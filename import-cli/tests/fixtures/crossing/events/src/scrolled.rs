@@ -104,8 +104,10 @@ impl State {
         } else {
             "x"
         };
+        // A dependency's macro, as iced_widget's `log::trace!`.
+        let traced = parts::traced!("bar {}", self.bar.width);
         format!(
-            "scroller {}+{} at {cursor} {axis} bar {}",
+            "scroller {}+{} at {cursor} {axis} bar {} traced {traced}",
             self.segment.start, self.segment.length, self.bar.width
         )
     }

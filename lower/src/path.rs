@@ -324,6 +324,28 @@ impl<'a> Parser<'a> {
                 }
                 return self.parse_tokio_macro(name, first_span);
             }
+            // `log::trace!(..)` in a crate's body: a dependency's
+            // `macro_rules!` no facade holds, which its crate's source
+            // declares, expands from its rules (`Program::source_macro`).
+            #[cfg(feature = "rust-import")]
+            if matches!(self.peek(), Token::Bang) {
+                // A crate module's path, as its program module spells it
+                // through the program's hidden dependency on the crate.
+                let spelled = self
+                    .models
+                    .qualified_rust(Span::new(first_span.start(), path_end))
+                    .map(|spelled| spelled.join("::"));
+                let definition = [Some(full.clone()), spelled]
+                    .into_iter()
+                    .flatten()
+                    .filter(|path| self.models.host.overloads(path).is_none())
+                    .find_map(|path| self.models.source_macros.get(path.as_str()).cloned());
+                if let Some(definition) = definition
+                    && let Some(rules) = definition.macro_rules_source()
+                {
+                    return self.expand_macro_rules(rules, first_span);
+                }
+            }
             // `rust_decimal_macros::dec!(1.5)`: a dependency's macro Rawr has
             // no rules for, as a proc macro is, is rustc's to expand (#1125).
             #[cfg(feature = "rust-import")]
@@ -1405,6 +1427,20 @@ impl<'a> Parser<'a> {
                 self.pending_turbofish = None;
                 self.splice_tokens(tokens);
                 return self.parse_primary();
+            }
+            // `log::trace!(..)` as a crate module's program module spells
+            // it, `__rawr_source_log::trace`: a dependency's `macro_rules!`
+            // no facade holds, read from its crate's source.
+            #[cfg(feature = "rust-import")]
+            if matches!(self.peek(), Token::Bang)
+                && let Some(definition) = self
+                    .models
+                    .source_macros
+                    .get(format!("{owner}::{member}").as_str())
+                    .cloned()
+                && let Some(rules) = definition.macro_rules_source()
+            {
+                return self.expand_macro_rules(rules, member_span);
             }
             #[cfg(feature = "rust-import")]
             if let Some(error) =

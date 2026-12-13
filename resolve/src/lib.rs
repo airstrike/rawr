@@ -286,6 +286,12 @@ pub struct Program {
     /// (`append::Keyed`).
     #[cfg(feature = "rust-import")]
     keyed: append::Keyed,
+    /// A dependency's `macro_rules!` macros a piece's bodies call that no
+    /// facade holds, by the program's path to each, read from the crate's
+    /// source as rustc finds them: `#[macro_export]` puts one at its
+    /// crate's root, as `log::trace!` of iced_widget's `scrollable`.
+    #[cfg(feature = "rust-import")]
+    source_macros: BTreeMap<ImmutableString, rawr_runtime::host::item::Definition>,
 }
 
 #[derive(Clone)]
@@ -731,6 +737,25 @@ impl Program {
 
     /// Qualified expression paths into a `.rs` module, by path span,
     /// spelled through the app's crate name.
+    /// The `macro_rules!` macros of dependencies, by the program's path to
+    /// each, that a piece's bodies call and no facade holds
+    /// (`append::Piece::macros`).
+    #[cfg(feature = "rust-import")]
+    pub const fn source_macros(
+        &self,
+    ) -> &BTreeMap<ImmutableString, rawr_runtime::host::item::Definition> {
+        &self.source_macros
+    }
+
+    /// The `macro_rules!` macro of a dependency at `path` a piece's bodies
+    /// call that no facade holds ([`Self::source_macros`]).
+    #[cfg(feature = "rust-import")]
+    pub fn source_macro(&self, path: &str) -> Option<&rawr_runtime::host::item::MacroRules> {
+        self.source_macros
+            .get(path)
+            .and_then(rawr_runtime::host::item::Definition::macro_rules_source)
+    }
+
     pub const fn qualified_rust(
         &self,
     ) -> &BTreeMap<(program::source::Id, Span), Box<[ImmutableString]>> {
@@ -1196,6 +1221,8 @@ fn resolve_with_evidence_and_namespace(
         resolutions: BTreeMap::new(),
         #[cfg(feature = "rust-import")]
         keyed: append::Keyed::default(),
+        #[cfg(feature = "rust-import")]
+        source_macros: BTreeMap::new(),
     };
     validate_invocation_storage(&program).map_err(LocatedError::into_error)?;
     infinite::Layouts::of(&program)

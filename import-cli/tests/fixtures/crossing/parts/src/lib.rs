@@ -542,3 +542,30 @@ pub mod keyboard {
         KeyB,
     }
 }
+
+/// A traced line's length, as `log::trace!` traces one: a macro a crate's
+/// bodies call through the crate's name, which `#[macro_export]` puts at
+/// its root, and whose rules call another of the crate's macros and one of
+/// its functions through `$crate`.
+#[macro_export]
+macro_rules! traced {
+    ($($arg:tt)+) => {
+        $crate::__traced($crate::__joined!($($arg)+))
+    };
+}
+
+/// The line `traced!` writes, as `log`'s private `format_args!` helper.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __joined {
+    ($($arg:tt)+) => {
+        format!($($arg)+)
+    };
+}
+
+/// What `traced!` gives for `line`: its length.
+#[doc(hidden)]
+#[must_use]
+pub fn __traced(line: String) -> usize {
+    line.len()
+}

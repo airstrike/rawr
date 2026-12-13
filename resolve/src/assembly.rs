@@ -191,6 +191,8 @@ impl Program {
             resolutions,
             #[cfg(feature = "rust-import")]
             keyed: super::append::Keyed::default(),
+            #[cfg(feature = "rust-import")]
+            source_macros: BTreeMap::new(),
         };
         super::validate_invocation_storage(&program).map_err(Unfinished::Invalid)?;
         super::infinite::Layouts::of(&program)

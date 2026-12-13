@@ -4516,7 +4516,7 @@ fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
     );
     fs::write(&main, saved).unwrap();
     run.until_unless(
-        |line| line.contains(" view ") && line.contains("scroller 0+10 at 1 y bar 3"),
+        |line| line.contains(" view ") && line.contains("scroller 0+10 at 1 y bar 3 traced 5"),
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();

@@ -80,6 +80,12 @@ pub(super) struct Tables {
     pub(super) index_mut: BTreeMap<type_def::Id, (ImmutableString, String)>,
     pub(super) runtime: rawr_runtime::program::model::Model,
     pub(super) host: Shared<rawr_runtime::host::Registry>,
+    /// The `macro_rules!` macros of dependencies a piece's bodies call that
+    /// no facade holds, read from their crates' source
+    /// (`Program::source_macros`).
+    #[cfg(feature = "rust-import")]
+    pub(super) source_macros:
+        Shared<BTreeMap<ImmutableString, rawr_runtime::host::item::Definition>>,
     /// What the program may reach while it compiles: the files
     /// `include_str!` reads and the variables `env!` reads (D683.4).
     pub(super) access: rawr_runtime::Access,
@@ -1024,6 +1030,8 @@ impl Models {
             qualified_pattern_owners: program.qualified_pattern_owners().clone(),
             qualified_rust: program.qualified_rust().clone(),
             qualified_traits: program.qualified_traits().clone(),
+            #[cfg(feature = "rust-import")]
+            source_macros: Shared::new(program.source_macros().clone()),
             trait_names: program.trait_names().clone(),
             entry_crate: program.entry_crate().cloned(),
             #[cfg(feature = "rust-import")]
@@ -1225,6 +1233,10 @@ impl Models {
         tables.add(engine, program, instances);
         tables.add_sources(program);
         tables.instanced(instances);
+        #[cfg(feature = "rust-import")]
+        if program.source_macros().len() != tables.source_macros.len() {
+            tables.source_macros = Shared::new(program.source_macros().clone());
+        }
         #[cfg(any(test, feature = "test-fixtures"))]
         if CHECKED.get() {
             let runtime = rawr_resolve::model::mirroring(
@@ -1738,6 +1750,26 @@ impl Models {
             let _ = source;
             false
         }
+    }
+
+    /// The definition of the `macro_rules!` macro at `path`: a facade's,
+    /// else one a piece's bodies call that its crate's source declares
+    /// (`Program::source_macro`).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn macro_rules(&self, path: &str) -> Option<rawr_runtime::host::item::Definition> {
+        let held = self.host.overloads(path).and_then(|items| {
+            if items
+                .iter()
+                .any(|item| item.kind() == rawr_runtime::host::item::Kind::IntrinsicMacro)
+            {
+                return None;
+            }
+            items
+                .iter()
+                .find(|item| item.macro_rules_source().is_some())
+                .cloned()
+        });
+        held.or_else(|| self.source_macros.get(path).cloned())
     }
 
     /// Whether the crate type `key` is declared in the file of the source
