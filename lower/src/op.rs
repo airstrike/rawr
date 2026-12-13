@@ -532,6 +532,9 @@ pub(super) enum PreludeOp {
         allow(dead_code, reason = "only rawr-import binds a crate body's static")
     )]
     StaticBind,
+    /// Fail with `message`: a crate body's static that native code holds
+    /// and rawr can't reach, at its site (D1198.5): `refused(message)`.
+    StaticRefused,
 }
 
 impl PreludeOp {
@@ -687,6 +690,7 @@ impl PreludeOp {
             Self::StaticSettle => "static.settle",
             Self::StaticKeep => "static.keep",
             Self::StaticBind => "static.bind",
+            Self::StaticRefused => "static.refused",
         }
     }
 
@@ -1006,7 +1010,9 @@ impl PreludeOp {
             Self::Expect | Self::ExpectOk | Self::ExpectErr => {
                 vec![TypeId::of::<Dynamic>(), TypeId::of::<ImmutableString>()]
             }
-            Self::StaticValue | Self::StaticReserved => vec![TypeId::of::<ImmutableString>()],
+            Self::StaticValue | Self::StaticReserved | Self::StaticRefused => {
+                vec![TypeId::of::<ImmutableString>()]
+            }
             Self::StaticKeep | Self::StaticBind => {
                 vec![TypeId::of::<ImmutableString>(), TypeId::of::<Dynamic>()]
             }
@@ -1126,6 +1132,10 @@ impl PreludeOp {
             Self::StaticKeep => {
                 let key = args[0].clone_cast::<ImmutableString>();
                 return rawr_runtime::place::statics::slot(&key).keep(args[1].take());
+            }
+            Self::StaticRefused => {
+                let message = args[0].clone_cast::<ImmutableString>();
+                return Err(rawr_runtime::place::failure(message.as_str()));
             }
             Self::StaticBind => {
                 let key = args[0].clone_cast::<ImmutableString>();

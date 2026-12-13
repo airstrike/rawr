@@ -123,6 +123,7 @@ impl Parser<'_> {
         let group = self.fingerprint(&declarations);
         let mut initializers = Vec::with_capacity(declarations.len());
         let mut bound = Vec::new();
+        let mut refused = Vec::new();
         for (ordinal, declaration) in declarations.into_iter().enumerate() {
             self.splice_tokens(declaration.attributes);
             if !self.outer_attributes()? {
@@ -159,6 +160,10 @@ impl Parser<'_> {
             let symbol = matches!(ty, Ty::Host { .. })
                 .then(|| self.exported_static(&name, name_span))
                 .flatten();
+            let copied = symbol.is_some() || self.copied_static(&name, name_span, &ty, &value);
+            if !copied {
+                refused.push((name.clone(), span(keyword, name_span.end())));
+            }
             let kind = if let Some(symbol) = symbol {
                 bound.push(Bound {
                     name: name.clone(),
@@ -167,6 +172,11 @@ impl Parser<'_> {
                     ty: ty.clone(),
                     declaration: span(keyword, name_span.end()),
                 });
+                Kind::Native {
+                    key,
+                    progress: Progress::Written,
+                }
+            } else if !copied && matches!(ty, Ty::Host { .. }) {
                 Kind::Native {
                     key,
                     progress: Progress::Written,
@@ -190,6 +200,10 @@ impl Parser<'_> {
                 Kind::Interpreted { value, key }
             };
             self.block_statics.push(Declared { name, ty, kind });
+        }
+        // A refused static fails before anything of its block runs.
+        for (name, declaration) in refused {
+            self.refuse_static(&name, declaration);
         }
         // A bound static is in its slot before any initializer of the
         // block can name it.
@@ -242,17 +256,23 @@ impl Parser<'_> {
             if !is_static(&word) {
                 return Err(no_thread_local_rule(&word, keyword));
             }
-            let (name, _) = self.expect_name("thread-local key name")?;
+            let (name, name_span) = self.expect_name("thread-local key name")?;
             self.expect(Token::Colon, "':' after a thread-local key's name")?;
             let ty = self.parse_local_type()?;
             self.expect(Token::Equals, "'=' after a thread-local key's type")?;
             // `const { init }`: the block is the initializer.
-            if matches!(self.peek(), Token::Const) {
+            let constant = matches!(self.peek(), Token::Const);
+            if constant {
                 self.next();
             }
             let value = self.thread_local_value(&close)?;
             if !enabled {
                 continue;
+            }
+            // A crate body's thread-local is copied only when a copy can't
+            // be told from native code's, as a static is (D1198.5).
+            if self.crate_body() && !(constant && self.deeply_immutable(&ty, &mut Vec::new())) {
+                self.refuse_static(&name, span(keyword, name_span.end()));
             }
             self.wrote_place();
             let file = self.source_identity();
@@ -393,11 +413,124 @@ impl Parser<'_> {
         self.write_output(statement, declaration);
     }
 
+    /// Whether the static `name` written at `name_span`, of type `ty`, whose
+    /// initializer is `value`, may be copied: any static of the program's,
+    /// and a crate body's only when a copy can't be told from the one
+    /// native code holds (D1198.5). That is one no `UnsafeCell` is
+    /// reachable from, as the floor's record says, or as rawr sees of a
+    /// type it runs from source. Every static's initializer is constant.
+    fn copied_static(
+        &self,
+        name: &str,
+        name_span: Span,
+        ty: &Ty,
+        value: &[(Token, Position)],
+    ) -> bool {
+        if !self.crate_body() {
+            return true;
+        }
+        if let Some(deep) = self.recorded_immutable(name, name_span) {
+            return deep;
+        }
+        match ty {
+            Ty::Host { .. } => false,
+            _ => {
+                constant::plain_initializer(value.iter().map(|(token, _)| token))
+                    || self.deeply_immutable(ty, &mut Vec::new())
+            }
+        }
+    }
+
+    /// `refused(message)` at `declaration`: the crate body's static `name`
+    /// fails when its site first runs, naming itself and #2798, as native
+    /// code holds its one instance and rawr can't reach it (D1198.5).
+    fn refuse_static(&mut self, name: &str, declaration: Span) {
+        let message = format!(
+            "the static `{name}` of a crate body run from source is native code's, and rawr \
+             can't reach the one instance native code holds; a copy would count apart from it \
+             (#2798)"
+        );
+        let message = origin::Fragment::plain(format!("{message:?}"));
+        let mut statement = self.prelude_op(PreludeOp::StaticRefused, [message]);
+        statement.push_text(";");
+        self.write_output(statement, declaration);
+    }
+
+    /// Whether no interior mutability is reachable from a value of `ty`, so
+    /// a copy of it can't be told from the static native code holds by
+    /// what it holds (D1198.5): scalars, text, function pointers, and
+    /// shared references, sequences, tuples and the program's own types of
+    /// them. A cell, a lock, a counted pointer and a crate type rawr can't
+    /// see into count as mutable.
+    fn deeply_immutable(&self, ty: &Ty, visiting: &mut Vec<(type_def::Id, Box<[Ty]>)>) -> bool {
+        match self.inference.resolve(ty) {
+            Ty::Never
+            | Ty::Unit
+            | Ty::Bool
+            | Ty::Char
+            | Ty::Int(_)
+            | Ty::Float(_)
+            | Ty::String
+            | Ty::UnsizedStr
+            | Ty::Str
+            | Ty::Ordering
+            | Ty::Fn { .. }
+            | Ty::FnItem { .. } => true,
+            Ty::Reference {
+                mutable: false,
+                target: inner,
+            }
+            | Ty::Boxed(inner)
+            | Ty::Option(inner)
+            | Ty::Array { element: inner, .. } => self.deeply_immutable(&inner, visiting),
+            Ty::Result(ok, err) => {
+                self.deeply_immutable(&ok, visiting) && self.deeply_immutable(&err, visiting)
+            }
+            Ty::Tuple(members) => members
+                .iter()
+                .all(|member| self.deeply_immutable(member, visiting)),
+            Ty::Script(id, arguments) => {
+                let key = (id, arguments.clone());
+                if visiting.contains(&key) {
+                    return true;
+                }
+                visiting.push(key);
+                let immutable = self
+                    .field_types(id, &arguments)
+                    .iter()
+                    .all(|field| self.deeply_immutable(field, visiting));
+                visiting.pop();
+                immutable
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the source being lowered is a crate's own body run from
     /// source, whose statics native code may hold too.
     #[cfg(feature = "rust-import")]
     fn crate_body(&self) -> bool {
         self.models.crate_source()
+    }
+
+    /// Without rawr-import every body is the program's.
+    #[cfg(not(feature = "rust-import"))]
+    fn crate_body(&self) -> bool {
+        false
+    }
+
+    /// Whether the floor's record says the static `name` written at
+    /// `name_span` is deeply immutable, when it records exactly one there.
+    #[cfg(all(feature = "rust-import", unix, not(target_arch = "wasm32")))]
+    fn recorded_immutable(&self, name: &str, name_span: Span) -> Option<bool> {
+        self.exported_record(name, name_span)
+            .map(rawr_runtime::place::exported::Static::deeply_immutable)
+    }
+
+    /// No floor's record on this target.
+    #[cfg(not(all(feature = "rust-import", unix, not(target_arch = "wasm32"))))]
+    fn recorded_immutable(&self, _name: &str, _name_span: Span) -> Option<bool> {
+        None
     }
 
     /// No static binds without rawr-import.

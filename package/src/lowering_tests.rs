@@ -8,6 +8,8 @@ mod block_items;
 mod collected;
 mod comparison;
 mod copies;
+#[cfg(feature = "rust-import")]
+mod crate_statics;
 mod derive_shape;
 mod divergence;
 mod inference;
