@@ -1098,6 +1098,19 @@ fn a_mutable_reference_a_crate_method_returns_is_a_place() {
     assert!(stderr.contains("main.rs:7:"), "{stderr}");
 }
 
+/// A `&mut` a crate method returns, held by a local not declared `mut`,
+/// passed on as a function's first `&mut` argument beside another `&mut`,
+/// as iced's scrollable `on_scroll(scroll).perform(state, .., shell)` of
+/// `let state = tree.state.downcast_mut::<State>();` is: the place is
+/// reached through the reference, as rustc reborrows it, never refused as
+/// E0596. The output is `cargo run`'s.
+#[test]
+fn a_returned_mut_reference_is_lent_beside_another_mut_argument() {
+    let (rawr, cargo) = both_printed("painted_lent.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr, "1 Pixel([3, 4, 0, 0]) lent 1");
+}
+
 /// ferris's `*self.rotation.radians_mut() = self.rotation.radians() + ..`
 /// (#1945): an assignment's value reads the crate value before the method
 /// lends the place it writes, as rustc evaluates it. The output is `cargo
@@ -4619,6 +4632,56 @@ fn a_save_that_first_calls_a_helper_named_as_its_sibling_module_takes_effect() {
     fs::write(&main, saved).unwrap();
     run.until_unless(
         |line| line.contains(" view ") && line.contains("2 1@"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
+/// M1's combo save at its `helpers` piece, one import further: a save
+/// first calls a crate's generic helper whose module the crate root globs
+/// (`events::kitted`), and whose module writes `use crate::core;` and `use
+/// crate::core::graphics;` beside the root's `pub use parts as core;`, as
+/// iced_widget's `helpers` writes `use crate::core;` and `use
+/// crate::core::theme;` beside `pub use iced_renderer::core;`. The piece's
+/// `use crate::core;` binds the root's `core` itself, so the path through
+/// it goes on through the root's re-export, never back to that `use`, and
+/// the save takes effect.
+#[test]
+fn a_save_that_first_calls_a_helper_through_a_reexported_crates_module_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            text(events::labelled_key(3u8).as_str()),"),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("3 keys 2"),
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();

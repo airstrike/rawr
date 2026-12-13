@@ -37,6 +37,7 @@ pub mod image;
 pub mod instanced;
 pub mod keyed;
 pub mod keys;
+mod kitted;
 pub mod latched;
 pub mod launched;
 pub mod layered;
@@ -83,6 +84,7 @@ pub mod visits;
 pub mod walks;
 
 pub use helped::*;
+pub use kitted::*;
 pub use made::*;
 /// The crate its frames' colors come from, by std's name, as iced_widget
 /// re-exports iced_core as `core`.

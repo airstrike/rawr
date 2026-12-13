@@ -5950,11 +5950,20 @@ impl<'a> Resolver<'a> {
                 }
                 return None;
             }
-            let import = self
-                .through_alias(&module)
-                .or_else(|| self.tables.export(&module))
-                .or_else(|| self.tables.glob(&module))
-                .filter(|import| self.reaches(&import.reach, context))?;
+            // A piece's `use crate::core;` in the program module its crate
+            // module is globbed into, as iced_widget's `helpers` beside the
+            // root's `pub use iced_renderer::core;`, binds the name the
+            // root's re-export binds: it names its own address, so the path
+            // goes on through the re-export, as rustc reads it.
+            let import = [
+                self.through_alias(&module),
+                self.tables.export(&module),
+                self.tables.glob(&module),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|import| !self.names_itself(import, &module))
+            .filter(|import| self.reaches(&import.reach, context))?;
             if !active.insert(module.clone()) {
                 return None;
             }
@@ -5970,6 +5979,32 @@ impl<'a> Resolver<'a> {
             return Some(target);
         }
         None
+    }
+
+    /// Whether `import` names `address`, where it binds: `use
+    /// crate::core;` in a program module of a crate module globbed into
+    /// the crate's root, whose `core` the root's own `use` binds.
+    fn names_itself(&self, import: &Export, address: &Address) -> bool {
+        let Some((first, rest)) = import.path.split_first() else {
+            return false;
+        };
+        let Some(module) = import.context.namespace.modules().first() else {
+            return false;
+        };
+        if first != "crate" {
+            return false;
+        }
+        let package = import.context.package;
+        self.tables
+            .crate_source_path(package, module, 0, rest)
+            .and_then(|spelled| self.tables.crate_source_module(package, &spelled))
+            .is_some_and(|mapped| {
+                mapped.get(1..).is_some_and(|named| {
+                    named
+                        .iter()
+                        .eq(address.modules.iter().chain(std::iter::once(&address.name)))
+                })
+            })
     }
 
     fn validate_visibility(
