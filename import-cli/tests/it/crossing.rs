@@ -4049,6 +4049,24 @@ fn a_crate_modules_generic_code_that_names_its_private_static_fails_at_the_use()
     );
 }
 
+/// A crate's private method holds a static counter, as iced_core's
+/// `image::Id::unique` holds `NEXT_ID`. A save stamps the program's own
+/// type, so the crate's generic `Stamp::new` runs the method from source,
+/// and the crate's concrete `Stamp::plain` counts with it natively: both
+/// count with the crate's one static, so the numbers are cargo's, one
+/// sequence.
+#[test]
+#[ignore = "#2798: a crate static is copied"]
+fn a_crate_body_run_from_source_counts_with_the_crates_one_static() {
+    let root = lane(Some("numbered_before.rs"));
+    let saved = printed_then_saved(&root, "numbered.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        assert!(rawr.starts_with("ready "), "{rawr}");
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert!(saved.ends_with("1 2 3 4\n"), "{saved}");
+}
+
 /// A save to a running program that first calls a crate's generic helper
 /// whose module no seed opened, inside the crate's macro, as M1's edit1
 /// first calls iced's `container(..)` inside `column![..]`, grows what runs from source once and takes effect: its

@@ -44,6 +44,7 @@ pub mod marked;
 pub mod matched;
 pub mod named;
 pub mod nested;
+pub mod numbered;
 pub mod ordered;
 pub mod outline;
 pub mod paint;
