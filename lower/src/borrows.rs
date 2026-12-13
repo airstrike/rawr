@@ -2018,7 +2018,11 @@ impl Parser<'_> {
         if !known {
             self.flow()
                 .unmodeled("a borrow a call keeps that these facts do not follow", call);
-        } else if holds {
+        } else {
+            // A value that can hold no borrow holds none of its inputs',
+            // as `le`'s `bool` holds none of its `&self` operand's, though
+            // a crate macro's expansion spans the call and the operand
+            // alike, at the macro's call.
             self.flow().set_origins(call, origins);
         }
     }
