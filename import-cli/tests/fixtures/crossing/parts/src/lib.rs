@@ -549,52 +549,9 @@ pub mod keyboard {
 /// its functions through `$crate`.
 #[macro_export]
 macro_rules! traced {
-    ($($arg:tt)+) => {{
-        let lvl = $crate::Level::Trace;
-        if lvl <= $crate::STATIC_MAX_LEVEL && lvl <= $crate::max_level() {
-            $crate::__traced($crate::__joined!($($arg)+))
-        } else {
-            0
-        }
-    }};
-}
-
-/// A traced line's level, as `log::Level`, which compares with a filter
-/// of another type through `PartialOrd<LevelFilter>`, writing only
-/// `partial_cmp`, so `<=` is std's provided `le`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Level {
-    Error = 1,
-    Trace,
-}
-
-/// The levels a build traces, as `log::LevelFilter`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum LevelFilter {
-    Off,
-    Error,
-    Trace,
-}
-
-impl PartialEq<LevelFilter> for Level {
-    fn eq(&self, other: &LevelFilter) -> bool {
-        *self as usize == *other as usize
-    }
-}
-
-impl PartialOrd<LevelFilter> for Level {
-    fn partial_cmp(&self, other: &LevelFilter) -> Option<std::cmp::Ordering> {
-        Some((*self as usize).cmp(&(*other as usize)))
-    }
-}
-
-/// The most a build traces, as `log::STATIC_MAX_LEVEL`.
-pub const STATIC_MAX_LEVEL: LevelFilter = LevelFilter::Trace;
-
-/// The most a run traces, as `log::max_level`.
-#[must_use]
-pub fn max_level() -> LevelFilter {
-    LevelFilter::Trace
+    ($($arg:tt)+) => {
+        $crate::__traced($crate::__joined!($($arg)+))
+    };
 }
 
 /// The line `traced!` writes, through std's `format_args!` as the crate
