@@ -362,6 +362,32 @@ impl Slot {
         }
     }
 
+    /// Give the static `value`, the place of the static native code holds
+    /// that its site is bound to, or Rawr's handle to it (D1198.3):
+    /// nothing is copied, and no initializer runs.
+    ///
+    /// # Errors
+    ///
+    /// When the static is written already, or a sibling's initializer kept
+    /// its address before it was bound.
+    pub fn bind(&self, value: Dynamic) -> RawrResultOf<()> {
+        let mut state = self.state();
+        match &*state {
+            State::Reserved { memory: None } => {
+                *state = match super::get(&value) {
+                    Some(place) => State::Settled(place),
+                    None => State::Kept(value),
+                };
+                Ok(())
+            }
+            State::Reserved { memory: Some(_) } => Err(failure(
+                "a static native code holds was named by a sibling's initializer before its block \
+                 bound it",
+            )),
+            State::Settled(_) | State::Kept(_) => Err(failure("a static is written once")),
+        }
+    }
+
     /// Write the static's value, the native value `value` holds, which
     /// moves out of the runner's arena into the static's memory: the memory
     /// a sibling kept the address of, or a leaked allocation of its own.
@@ -454,6 +480,10 @@ pub fn lasting<T: 'static>(value: &Dynamic) -> Option<&'static T> {
 }
 
 fn lasting_place<T: 'static>(place: &Place) -> Option<&'static T> {
+    // A static native code holds, at its exported address (D1198.3).
+    if let Some(value) = super::native::exported_as::<T>(place) {
+        return Some(value);
+    }
     let pointer = *place.storage.lasting()?.downcast::<*const dyn Any>().ok()?;
     // SAFETY: lasting storage is a static's, which lives as long as the
     // program and is only read.

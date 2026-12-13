@@ -3681,6 +3681,7 @@ impl ExecutableOp {
             },
             Self::Sequence(constructor) => Self::Sequence(constructor.renewed(&schema)?),
             Self::CallableObject(coercion) => Self::CallableObject(coercion.renewed(&schema)?),
+            Self::ExportedStatic(read) => Self::ExportedStatic(read.renewed(&schema)?),
             Self::StandIn(_) | Self::BoxedCallable => self.clone(),
             Self::Witnessed(op) => Self::Witnessed(Box::new(super::op::WitnessedOp::new(
                 op.template.renewed(models)?,

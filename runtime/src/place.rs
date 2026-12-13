@@ -7,6 +7,8 @@
 
 mod callback;
 mod cycle;
+#[cfg(all(feature = "rust-import", unix, not(target_arch = "wasm32")))]
+pub mod exported;
 mod native;
 pub mod ownership;
 mod projection;
@@ -23,7 +25,10 @@ use crate::{Dynamic, RawrResult, RawrResultOf, Shared};
 use std::any::Any;
 use std::fmt;
 
-pub use native::{borrow, borrow_ref, field, lasting, lend, lend_ref, owned, reach, restore, take};
+pub use native::{
+    borrow, borrow_ref, exported, field, lasting, lend, lend_ref, owned, reach, restore, take,
+    Exported,
+};
 
 /// The ownership action selected by a checked extension expression.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -520,6 +525,13 @@ pub fn reach_as<T: 'static, R>(
     mutable: bool,
     visit: impl FnOnce(Access<'_, T>) -> RawrResultOf<R>,
 ) -> RawrResultOf<R> {
+    // A static native code holds is reached as its recorded type (D1198.3).
+    if let Some(value) = native::exported_as::<T>(place) {
+        if mutable {
+            return Err(failure("cannot borrow a static item as mutable (E0596)"));
+        }
+        return visit(Access::Shared(value));
+    }
     let mut visit = Some(visit);
     let mut result = None;
     let mismatch = || failure("the native operand has another concrete type");

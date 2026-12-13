@@ -78,6 +78,8 @@ mod error_object;
 #[cfg(feature = "rust-import")]
 mod exact;
 mod expand;
+#[cfg(feature = "rust-import")]
+mod exported_static;
 mod expr;
 mod fmt_write;
 mod format;

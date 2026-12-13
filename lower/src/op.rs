@@ -4,6 +4,8 @@
 #[cfg(feature = "rust-import")]
 use super::callable_object;
 use super::compare::{compare_value, Comparison, Shape};
+#[cfg(feature = "rust-import")]
+use super::exported_static;
 use super::format::{
     debug_value, debug_value_spec, pretty_debug, DebugLeaf, DebugSpec, FormatPart,
 };
@@ -50,6 +52,15 @@ pub(super) enum Op {
     #[cfg(feature = "rust-import")]
     CallableObject {
         call: Ty,
+        span: Span,
+    },
+    /// A crate body's static, of type `ty`, bound at the symbol rustc
+    /// exported it at from the floor (D1198.3): its place.
+    #[cfg(feature = "rust-import")]
+    ExportedStatic {
+        symbol: ImmutableString,
+        name: ImmutableString,
+        ty: Ty,
         span: Span,
     },
     /// A crate call's argument that may fill its parameter as the trait's
@@ -512,6 +523,15 @@ pub(super) enum PreludeOp {
     /// its first read, and give the value every read shares (#2519):
     /// `keep(key, value)`.
     StaticKeep,
+    /// Give the static `key` the place of the static native code holds,
+    /// which a crate body's static is bound to (D1198.3), before any read
+    /// of it or of a sibling: `bind(key, place)`. Nothing is copied and no
+    /// initializer runs.
+    #[cfg_attr(
+        not(feature = "rust-import"),
+        allow(dead_code, reason = "only rawr-import binds a crate body's static")
+    )]
+    StaticBind,
 }
 
 impl PreludeOp {
@@ -666,6 +686,7 @@ impl PreludeOp {
             Self::StaticReserved => "static.reserved",
             Self::StaticSettle => "static.settle",
             Self::StaticKeep => "static.keep",
+            Self::StaticBind => "static.bind",
         }
     }
 
@@ -986,7 +1007,9 @@ impl PreludeOp {
                 vec![TypeId::of::<Dynamic>(), TypeId::of::<ImmutableString>()]
             }
             Self::StaticValue | Self::StaticReserved => vec![TypeId::of::<ImmutableString>()],
-            Self::StaticKeep => vec![TypeId::of::<ImmutableString>(), TypeId::of::<Dynamic>()],
+            Self::StaticKeep | Self::StaticBind => {
+                vec![TypeId::of::<ImmutableString>(), TypeId::of::<Dynamic>()]
+            }
             Self::StaticSettle => vec![
                 TypeId::of::<ImmutableString>(),
                 TypeId::of::<Dynamic>(),
@@ -1103,6 +1126,11 @@ impl PreludeOp {
             Self::StaticKeep => {
                 let key = args[0].clone_cast::<ImmutableString>();
                 return rawr_runtime::place::statics::slot(&key).keep(args[1].take());
+            }
+            Self::StaticBind => {
+                let key = args[0].clone_cast::<ImmutableString>();
+                rawr_runtime::place::statics::slot(&key).bind(args[1].take())?;
+                return Ok(Dynamic::UNIT);
             }
             // An `Rc` or `Arc` coerced to a trait object's gives its value,
             // which native code puts behind its own pointer (#1304).
@@ -2260,6 +2288,8 @@ pub(super) enum ExecutableOp {
     #[cfg(feature = "rust-import")]
     CallableObject(callable_object::Coercion),
     #[cfg(feature = "rust-import")]
+    ExportedStatic(exported_static::Read),
+    #[cfg(feature = "rust-import")]
     StandIn(super::object_stand_in::Coercion),
     #[cfg(feature = "rust-import")]
     BoxedCallable,
@@ -2559,6 +2589,8 @@ impl ExecutableOp {
             #[cfg(feature = "rust-import")]
             Self::CallableObject(coercion) => coercion.dependencies(),
             #[cfg(feature = "rust-import")]
+            Self::ExportedStatic(read) => read.dependencies(),
+            #[cfg(feature = "rust-import")]
             Self::StandIn(_) | Self::BoxedCallable => BTreeSet::new(),
             Self::Witnessed(op) => op.placeholder.dependencies(),
             #[cfg(feature = "rust-import")]
@@ -2588,6 +2620,7 @@ impl ExecutableOp {
             Self::Imported { .. }
             | Self::Sequence(_)
             | Self::CallableObject(_)
+            | Self::ExportedStatic(_)
             | Self::StandIn(_)
             | Self::BoxedCallable => None,
             Self::Symbolic { .. }
@@ -2616,6 +2649,7 @@ impl ExecutableOp {
             #[cfg(feature = "rust-import")]
             Self::Sequence(_)
             | Self::CallableObject(_)
+            | Self::ExportedStatic(_)
             | Self::StandIn(_)
             | Self::BoxedCallable => None,
             Self::Intrinsic { proof } => Some(proof.runtime_requirement()),
@@ -2652,6 +2686,8 @@ impl ExecutableOp {
             Self::Sequence(constructor) => return constructor.name(),
             #[cfg(feature = "rust-import")]
             Self::CallableObject(coercion) => return coercion.name(),
+            #[cfg(feature = "rust-import")]
+            Self::ExportedStatic(read) => return read.name(),
             #[cfg(feature = "rust-import")]
             Self::StandIn(coercion) => return coercion.name(),
             #[cfg(feature = "rust-import")]
@@ -2726,6 +2762,8 @@ impl ExecutableOp {
             ],
             #[cfg(feature = "rust-import")]
             Self::CallableObject(_) => vec![TypeId::of::<Dynamic>()],
+            #[cfg(feature = "rust-import")]
+            Self::ExportedStatic(_) => Vec::new(),
             #[cfg(feature = "rust-import")]
             Self::StandIn(_) => vec![TypeId::of::<Dynamic>()],
             #[cfg(feature = "rust-import")]
@@ -2815,6 +2853,8 @@ impl ExecutableOp {
             Self::Sequence(constructor) => constructor.invoke(context.as_ref(), args),
             #[cfg(feature = "rust-import")]
             Self::CallableObject(coercion) => coercion.invoke(context.as_ref(), args),
+            #[cfg(feature = "rust-import")]
+            Self::ExportedStatic(read) => read.invoke(context.as_ref(), args),
             #[cfg(feature = "rust-import")]
             Self::StandIn(coercion) => coercion.invoke(args),
             #[cfg(feature = "rust-import")]

@@ -275,6 +275,19 @@ impl<'a> Parser<'a> {
                 ExecutableOp::Sequence(sequence::Constructor::checked(concrete.as_ref(), proof))
             }
             #[cfg(feature = "rust-import")]
+            Op::ExportedStatic {
+                symbol,
+                name,
+                ty,
+                span,
+            } => {
+                let ty = self.inference.resolve(&ty);
+                let proof = self
+                    .proven_type(&ty, "a static native code holds", span)
+                    .ok();
+                ExecutableOp::ExportedStatic(super::exported_static::Read::new(symbol, name, proof))
+            }
+            #[cfg(feature = "rust-import")]
             Op::StandIn(coercion) => ExecutableOp::StandIn(coercion),
             #[cfg(feature = "rust-import")]
             Op::BoxedCallable => ExecutableOp::BoxedCallable,

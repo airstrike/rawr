@@ -67,6 +67,16 @@ struct Initializer {
     value: Vec<(Token, Position)>,
 }
 
+/// A crate body's native static bound where native code holds it
+/// (D1198.3): its key, and the symbol the floor exported it at.
+struct Bound {
+    name: ImmutableString,
+    key: ImmutableString,
+    symbol: ImmutableString,
+    ty: Ty,
+    declaration: Span,
+}
+
 /// One declaration taken out of a block: its tokens from `static` through
 /// the `;`, and its attributes'.
 struct Declaration {
@@ -112,6 +122,7 @@ impl Parser<'_> {
         let declarations = self.take_block_statics();
         let group = self.fingerprint(&declarations);
         let mut initializers = Vec::with_capacity(declarations.len());
+        let mut bound = Vec::new();
         for (ordinal, declaration) in declarations.into_iter().enumerate() {
             self.splice_tokens(declaration.attributes);
             if !self.outer_attributes()? {
@@ -145,7 +156,22 @@ impl Parser<'_> {
             }
             let value = self.static_value()?;
             let key = self.static_key(name_span, keyword, ordinal, group);
-            let kind = if matches!(ty, Ty::Host { .. }) {
+            let symbol = matches!(ty, Ty::Host { .. })
+                .then(|| self.exported_static(&name, name_span))
+                .flatten();
+            let kind = if let Some(symbol) = symbol {
+                bound.push(Bound {
+                    name: name.clone(),
+                    key: key.clone(),
+                    symbol,
+                    ty: ty.clone(),
+                    declaration: span(keyword, name_span.end()),
+                });
+                Kind::Native {
+                    key,
+                    progress: Progress::Written,
+                }
+            } else if matches!(ty, Ty::Host { .. }) {
                 initializers.push(Initializer {
                     name: name.clone(),
                     key: key.clone(),
@@ -164,6 +190,11 @@ impl Parser<'_> {
                 Kind::Interpreted { value, key }
             };
             self.block_statics.push(Declared { name, ty, kind });
+        }
+        // A bound static is in its slot before any initializer of the
+        // block can name it.
+        for bound in bound {
+            self.bind_static(bound);
         }
         for initializer in initializers {
             let key = initializer.key.clone();
@@ -330,6 +361,113 @@ impl Parser<'_> {
         statement.push_text("; }");
         self.write_output(statement, declaration);
         Ok(())
+    }
+
+    /// `if reserved { bind(place) }` for the bound static `bound`: its slot
+    /// given the place of the static native code holds, the first time its
+    /// block runs. Its initializer never runs.
+    #[cfg(feature = "rust-import")]
+    fn bind_static(&mut self, bound: Bound) {
+        let Bound {
+            name,
+            key,
+            symbol,
+            ty,
+            declaration,
+        } = bound;
+        let place = self.push_op(Op::ExportedStatic {
+            symbol,
+            name,
+            ty,
+            span: declaration,
+        });
+        let place = self.op_call(&place, []);
+        let key = origin::Fragment::plain(format!("{key:?}"));
+        let reserved = self.prelude_op(PreludeOp::StaticReserved, [key.clone()]);
+        let bind = self.prelude_op(PreludeOp::StaticBind, [key, place]);
+        let mut statement = origin::Fragment::plain("if ");
+        statement.push(reserved);
+        statement.push_text(" { ");
+        statement.push(bind);
+        statement.push_text("; }");
+        self.write_output(statement, declaration);
+    }
+
+    /// Whether the source being lowered is a crate's own body run from
+    /// source, whose statics native code may hold too.
+    #[cfg(feature = "rust-import")]
+    fn crate_body(&self) -> bool {
+        self.models.crate_source()
+    }
+
+    /// No static binds without rawr-import.
+    #[cfg(not(feature = "rust-import"))]
+    fn bind_static(&mut self, bound: Bound) {
+        let Bound {
+            name,
+            key,
+            symbol,
+            ty,
+            declaration,
+        } = bound;
+        let _ = (name, key, symbol, ty, declaration);
+    }
+
+    /// The symbol the running floor exported the static `name` at, when the
+    /// source being lowered is a crate's own run from source and the
+    /// floor's record holds exactly one static written at `name_span`, one
+    /// that binds (D1198.3).
+    #[cfg(all(feature = "rust-import", unix, not(target_arch = "wasm32")))]
+    fn exported_static(&self, name: &str, name_span: Span) -> Option<ImmutableString> {
+        let found = self.exported_record(name, name_span)?;
+        found.binds().then(|| found.symbol().into())
+    }
+
+    /// The one static the running floor's record holds for the crate
+    /// body's static `name` written at `name_span`, when the source being
+    /// lowered is a crate's own run from source: by its file, the function
+    /// whose body declares it, its column and, where the body keeps its
+    /// file's lines, its line (`Exports::within`).
+    #[cfg(all(feature = "rust-import", unix, not(target_arch = "wasm32")))]
+    fn exported_record(
+        &self,
+        name: &str,
+        name_span: Span,
+    ) -> Option<&'static rawr_runtime::place::exported::Static> {
+        use rawr_runtime::place::exported;
+        if !self.crate_body() {
+            return None;
+        }
+        let exports = exported::Exports::running().ok()?;
+        let start = name_span.start();
+        let identity = self.source_identity();
+        // A piece's body is its function's text alone, at lines of its own.
+        let (file, line) = match identity.split_once('#') {
+            None => (identity.as_str(), Some(start.line()?)),
+            Some((file, _)) => (file, None),
+        };
+        // A member of a crate type's impl is held by a function named for
+        // its owner and itself (`naming::member`).
+        let callable = self.callable.as_ref()?.name();
+        let function = rawr_runtime::naming::member_of(callable)
+            .map_or(callable, |(_, member)| member)
+            .to_owned();
+        let found = exports.within(
+            std::path::Path::new(file),
+            &function,
+            (line, start.position()?),
+            name,
+        );
+        match found {
+            exported::Found::One(found) => Some(found),
+            exported::Found::None | exported::Found::Ambiguous => None,
+        }
+    }
+
+    /// No floor's statics bind on this target.
+    #[cfg(not(all(feature = "rust-import", unix, not(target_arch = "wasm32"))))]
+    fn exported_static(&self, _name: &str, _name_span: Span) -> Option<ImmutableString> {
+        None
     }
 
     /// The layout of the static `name`'s type `ty`, as the runner takes it:

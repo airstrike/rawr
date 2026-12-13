@@ -17,6 +17,9 @@
 
 mod any;
 mod atomic;
+
+#[cfg(all(feature = "rust-import", unix, not(target_arch = "wasm32")))]
+pub(crate) use atomic::exported;
 mod buffered;
 mod case;
 mod command;

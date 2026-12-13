@@ -2,7 +2,9 @@
 //! `AtomicBool`, each std's own atomic, and the `Ordering` their operations
 //! take. A Rawr value of an atomic is a handle to its one place, which every
 //! `&self` operation changes, so a static, a local and a borrow of either
-//! share the value as std's do.
+//! share the value as std's do. The place is one Rawr made, or a static
+//! native code holds, which a crate body run from source is bound to
+//! (D1198.3, [`exported`]).
 
 use std::sync::atomic::{
     AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicI8, AtomicIsize, AtomicU16, AtomicU32,
@@ -51,7 +53,75 @@ pub(super) const HELD: [Held; 12] = [
     }),
 ];
 
-/// The held atomic `A`, whose Rust value is an `Arc<A>`.
+/// A Rawr value of the atomic `A`: a handle to its one place.
+enum Handle<A: 'static> {
+    /// A place Rawr made, shared by each copy of the handle.
+    Made(Arc<A>),
+    /// A static native code holds (D1198.3).
+    #[cfg_attr(
+        not(all(feature = "rust-import", unix, not(target_arch = "wasm32"))),
+        allow(dead_code, reason = "only a runner on a floor binds a native static")
+    )]
+    Native(&'static A),
+}
+
+impl<A> Clone for Handle<A> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Made(atomic) => Self::Made(Arc::clone(atomic)),
+            Self::Native(atomic) => Self::Native(atomic),
+        }
+    }
+}
+
+/// A handle shows as its atomic does, as an `Arc` of it would.
+impl<A: std::fmt::Debug> std::fmt::Debug for Handle<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        A::fmt(self, f)
+    }
+}
+
+impl<A: Default> Default for Handle<A> {
+    fn default() -> Self {
+        Self::Made(Arc::default())
+    }
+}
+
+impl<A> std::ops::Deref for Handle<A> {
+    type Target = A;
+
+    fn deref(&self) -> &A {
+        match self {
+            Self::Made(atomic) => atomic,
+            Self::Native(atomic) => atomic,
+        }
+    }
+}
+
+/// Rawr's value of the static `exported` native code holds, when it is one
+/// of std's atomics: a handle to that static, so every operation changes
+/// the one native code counts with (D1198.3).
+#[cfg(all(feature = "rust-import", unix, not(target_arch = "wasm32")))]
+pub(crate) fn exported(exported: &crate::place::Exported) -> Option<Dynamic> {
+    fn native<A: Atomic>(exported: &crate::place::Exported) -> Option<Dynamic> {
+        exported
+            .get::<A>()
+            .map(|atomic| Dynamic::from(Handle::Native(atomic)))
+    }
+    native::<AtomicBool>(exported)
+        .or_else(|| native::<AtomicI8>(exported))
+        .or_else(|| native::<AtomicI16>(exported))
+        .or_else(|| native::<AtomicI32>(exported))
+        .or_else(|| native::<AtomicI64>(exported))
+        .or_else(|| native::<AtomicIsize>(exported))
+        .or_else(|| native::<AtomicU8>(exported))
+        .or_else(|| native::<AtomicU16>(exported))
+        .or_else(|| native::<AtomicU32>(exported))
+        .or_else(|| native::<AtomicU64>(exported))
+        .or_else(|| native::<AtomicUsize>(exported))
+}
+
+/// The held atomic `A`, whose Rust value is a [`Handle`].
 const fn held<A: Atomic>() -> Held {
     Held::Value(held::Value {
         std: A::STD,
@@ -76,7 +146,7 @@ fn register<A: Atomic>(
     capabilities: &[capability::Kind],
 ) -> Result<(), host::Error> {
     builder
-        .default_type::<Arc<A>>(path, parameters, capabilities)
+        .default_type::<Handle<A>>(path, parameters, capabilities)
         .map(drop)
 }
 
@@ -284,17 +354,17 @@ integers!(AtomicI8 AtomicI16 AtomicI32 AtomicI64 AtomicIsize AtomicU8 AtomicU16 
 
 /// Register `Debug` for each type.
 pub(crate) fn register_debug() {
-    crate::host::debug::register::<Arc<AtomicBool>>();
-    crate::host::debug::register::<Arc<AtomicI8>>();
-    crate::host::debug::register::<Arc<AtomicI16>>();
-    crate::host::debug::register::<Arc<AtomicI32>>();
-    crate::host::debug::register::<Arc<AtomicI64>>();
-    crate::host::debug::register::<Arc<AtomicIsize>>();
-    crate::host::debug::register::<Arc<AtomicU8>>();
-    crate::host::debug::register::<Arc<AtomicU16>>();
-    crate::host::debug::register::<Arc<AtomicU32>>();
-    crate::host::debug::register::<Arc<AtomicU64>>();
-    crate::host::debug::register::<Arc<AtomicUsize>>();
+    crate::host::debug::register::<Handle<AtomicBool>>();
+    crate::host::debug::register::<Handle<AtomicI8>>();
+    crate::host::debug::register::<Handle<AtomicI16>>();
+    crate::host::debug::register::<Handle<AtomicI32>>();
+    crate::host::debug::register::<Handle<AtomicI64>>();
+    crate::host::debug::register::<Handle<AtomicIsize>>();
+    crate::host::debug::register::<Handle<AtomicU8>>();
+    crate::host::debug::register::<Handle<AtomicU16>>();
+    crate::host::debug::register::<Handle<AtomicU32>>();
+    crate::host::debug::register::<Handle<AtomicU64>>();
+    crate::host::debug::register::<Handle<AtomicUsize>>();
     crate::host::debug::register::<Ordering>();
 }
 
@@ -303,10 +373,10 @@ fn error(message: impl Into<String>) -> Box<EvalAltResult> {
 }
 
 /// The atomic `value` is a handle to.
-fn atomic<A: Atomic>(value: &Dynamic) -> Result<Arc<A>, Box<EvalAltResult>> {
+fn atomic<A: Atomic>(value: &Dynamic) -> Result<Handle<A>, Box<EvalAltResult>> {
     value
-        .read_lock::<Arc<A>>()
-        .map(|atomic| Arc::clone(&atomic))
+        .read_lock::<Handle<A>>()
+        .map(|atomic| atomic.clone())
         .ok_or_else(|| {
             error(format!(
                 "expected `{}`, found `{}`",
@@ -353,15 +423,19 @@ fn bind_atomic<A: Atomic>(binds: &mut impl super::Bind) {
     let path = held::Value::facade(A::STD);
     let callbacks: [(&str, Callback); 9] = [
         ("new", |args| {
-            Ok(Dynamic::from(Arc::new(A::new(primitive::<A>(args[0])?))))
+            Ok(Dynamic::from(Handle::Made(Arc::new(A::new(
+                primitive::<A>(args[0])?,
+            )))))
         }),
-        ("default", |_| Ok(Dynamic::from(Arc::new(A::default())))),
+        ("default", |_| Ok(Dynamic::from(Handle::<A>::default()))),
         // `From<usize>`, and the `From<T> for T` every type has.
         ("from", |args| {
-            if args[0].is::<Arc<A>>() {
+            if args[0].is::<Handle<A>>() {
                 return Ok(args[0].clone());
             }
-            Ok(Dynamic::from(Arc::new(A::new(primitive::<A>(args[0])?))))
+            Ok(Dynamic::from(Handle::Made(Arc::new(A::new(
+                primitive::<A>(args[0])?,
+            )))))
         }),
         ("load", |args| {
             Ok(atomic::<A>(args[0])?.load(ordering(args[1])?).made())

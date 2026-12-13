@@ -221,6 +221,136 @@ pub fn lasting<P: Policy>(witness: &Witness, value: fn() -> &'static P::Value) -
     checked(Source::<P>::Static(value), witness, false).map(Dynamic::from)
 }
 
+/// A static native code holds, at the address `dlsym` gave at floor
+/// admission for the symbol rustc exported it at (D1198.3): the crate's
+/// one instance, which a body run from source reads where it is. It is
+/// never written and never moved out, and its initializer never runs
+/// again. Only a reader of the recorded type reaches it ([`Exported::get`]).
+#[derive(Clone)]
+pub struct Exported {
+    address: std::ptr::NonNull<u8>,
+    size: usize,
+    align: usize,
+    type_name: Box<str>,
+}
+
+// SAFETY: an `Exported` is the address of a static, which lives as long as
+// the program and is only ever read through `&'static T`; a static's type
+// is `Sync` (E0277), so sharing that reference between threads is sound.
+unsafe impl Send for Exported {}
+// SAFETY: as for `Send`.
+unsafe impl Sync for Exported {}
+
+impl Exported {
+    /// The static at `address`, of the type `type_name` spells, `size`
+    /// bytes long and aligned to `align`.
+    ///
+    /// # Safety
+    ///
+    /// `address` is where a static of that type lives for the rest of the
+    /// program, as the floor's build recorded it under the running floor's
+    /// digest and the loader found it, and nothing writes it but through
+    /// the type's own interior mutability.
+    #[must_use]
+    pub unsafe fn new(
+        address: std::ptr::NonNull<u8>,
+        size: usize,
+        align: usize,
+        type_name: &str,
+    ) -> Self {
+        Self {
+            address,
+            size,
+            align,
+            type_name: type_name.into(),
+        }
+    }
+
+    /// The static as a `T`, when `T` is the recorded type: its name, size
+    /// and alignment are the recorded ones, and the address is aligned for
+    /// it. `None` for any other `T`.
+    #[must_use]
+    pub fn get<T: 'static>(&self) -> Option<&'static T> {
+        let recorded = std::mem::size_of::<T>() == self.size
+            && std::mem::align_of::<T>() == self.align
+            && std::any::type_name::<T>() == &*self.type_name
+            && self.address.as_ptr().addr().is_multiple_of(self.align);
+        // SAFETY: the constructor's caller promised a static of the
+        // recorded type at the address for the program's life, read only
+        // as shared; `T` is that type by its name, size and alignment.
+        recorded.then(|| unsafe { self.address.cast::<T>().as_ref() })
+    }
+
+    /// The recorded type's name.
+    #[must_use]
+    pub fn type_name(&self) -> &str {
+        &self.type_name
+    }
+}
+
+impl Storage for Exported {
+    fn invoke(
+        &self,
+        _witness: &Witness,
+        _path: &[usize],
+        operation: Operation,
+        _arguments: &mut [Dynamic],
+        _rest: Option<&mut crate::scope::Rest<'_>>,
+    ) -> RawrResult {
+        Err(failure(format!(
+            "{operation:?} of a static native code holds is not supported in Rawr yet"
+        )))
+    }
+
+    fn reach(
+        &self,
+        _witness: &Witness,
+        _path: &[usize],
+        mutable: bool,
+        _visit: &mut dyn FnMut(Access<'_, dyn Any>) -> RawrResult,
+    ) -> RawrResult {
+        if mutable {
+            return Err(failure("cannot borrow a static item as mutable (E0596)"));
+        }
+        Err(failure(format!(
+            "a static of `{}` that native code holds is reached only as its own type",
+            self.type_name
+        )))
+    }
+
+    fn copies(&self, _path: &[usize]) -> bool {
+        false
+    }
+
+    fn lasting(&self) -> Option<Box<dyn Any>> {
+        Some(Box::new(self.clone()))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// The place of the static `exported`, whose type `witness` attests: read
+/// where it is, never written (D1198.3).
+pub fn exported(witness: &Witness, exported: Exported) -> RawrResult {
+    Ok(Dynamic::from(Place {
+        witness: witness.clone(),
+        storage: Shared::new(exported),
+        mutable: false,
+    }))
+}
+
+/// The static a place of an [`Exported`] static reaches, as a `T`; `None`
+/// for any other place, or another `T`.
+pub(super) fn exported_as<T: 'static>(place: &Place) -> Option<&'static T> {
+    place
+        .storage
+        .as_any()
+        .downcast_ref::<Exported>()
+        .and_then(Exported::get)
+}
+
 /// Transfer a native value into owned storage without changing its allocation.
 pub fn owned<P: Policy>(value: P::Value, witness: &Witness) -> RawrResult {
     checked(Source::<P>::Owned(P::Owner::store(value)?), witness, true).map(Dynamic::from)
