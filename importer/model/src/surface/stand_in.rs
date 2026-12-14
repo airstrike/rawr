@@ -16,7 +16,20 @@
 
 use std::collections::BTreeMap;
 
-use rawr_import_vocabulary::classify::representability::{self, convert, object, signature};
+use rawr_import_vocabulary::classify::representability::{
+    self, callable, convert, object, signature,
+};
+
+/// Where a stand-in fills a type argument of an instance
+/// ([`Traits::positions`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Filled {
+    /// The value the item takes by value at the parameter.
+    Value,
+    /// The output of the callable the item takes at its `input`, which a
+    /// program's function or closure fills (D1200.1).
+    Output { input: u32 },
+}
 
 /// The traits of a contract a stand-in implements: each one whose methods
 /// all cross (`Outputs::object`), with the supertraits its stand-in
@@ -47,18 +60,27 @@ impl Traits {
         Self(traits)
     }
 
-    /// Each type argument of `types`, an instance of the item `signature`
-    /// describes, that a stand-in could fill, by its position among the
-    /// type arguments, with the stand-in it would be: a parameter the item
-    /// takes by value in one input and names nowhere else, whose bounds
-    /// are one trait with a stand-in and that trait's supertraits, as
-    /// `Element::new(widget: impl Widget<M, T, R>)` and `Widget::boxed`'s
-    /// `Self` are. A type argument that is already an object is none.
+    /// Each type argument of `types`, an instance of `item`, that a
+    /// stand-in could fill, by its position among the type arguments, with
+    /// the stand-in it would be and where it fills it: a parameter whose
+    /// bounds are one trait with a stand-in and that trait's supertraits,
+    /// which the item takes by value in one input and names nowhere else,
+    /// as `Element::new(widget: impl Widget<M, T, R>)` and `Widget::boxed`'s
+    /// `Self` are, or which is the output of one of its callables and named
+    /// nowhere else, as the `W` iced's `application(.., view: impl
+    /// ViewFn<..>)` reads its view's `Fn(&State) -> W` as (D1200.1). A type
+    /// argument that is already an object is none.
     pub(crate) fn positions(
         &self,
-        signature: &signature::Signature,
+        item: &callable::Item,
         types: &[convert::Type],
-    ) -> Vec<(usize, convert::Type)> {
+    ) -> Vec<(usize, convert::Type, Filled)> {
+        let signature = item.signature();
+        let calls = item
+            .call()
+            .into_iter()
+            .chain(item.crossings())
+            .collect::<Vec<_>>();
         let given = |index: u32| {
             let position = type_position(signature, index)?;
             types.get(position).cloned()
@@ -74,10 +96,16 @@ impl Traits {
                 || types
                     .get(position)
                     .is_none_or(|ty| matches!(ty, convert::Type::Object(_)))
-                || !taken_once(signature, parameter.index())
             {
                 continue;
             }
+            let filled = if taken_once(signature, parameter.index()) {
+                Filled::Value
+            } else if let Some(input) = output_once(signature, &calls, parameter.index()) {
+                Filled::Output { input }
+            } else {
+                continue;
+            };
             let Some(relation) = self.bound(signature, parameter.index()) else {
                 continue;
             };
@@ -98,7 +126,7 @@ impl Traits {
                 arguments,
                 Vec::new(),
             );
-            found.push((position, convert::Type::Object(Box::new(made))));
+            found.push((position, convert::Type::Object(Box::new(made)), filled));
         }
         found
     }
@@ -317,6 +345,54 @@ fn taken_once(signature: &signature::Signature, index: u32) -> bool {
         .iter()
         .filter(|input| matches!(input, convert::Type::Parameter(named) if *named == index))
         .count();
+    by_value == 1 && named(signature.inputs().iter().chain([signature.output()]), index) == 1
+}
+
+/// The input of `signature` that takes the callable of `calls` whose
+/// output is the parameter `index`, when the item names that parameter
+/// nowhere else: not in an input, its output or another callable's inputs
+/// or output, so a stand-in filling it changes no other type the call
+/// names but an opaque output's capture, and the program's function or
+/// closure gives the stand-in (D1200.1). The callable is taken by value or borrowed, as a trait's
+/// `&self` over a callable `Self` is.
+fn output_once(
+    signature: &signature::Signature,
+    calls: &[&callable::Call],
+    index: u32,
+) -> Option<u32> {
+    let mut outputs = calls
+        .iter()
+        .filter(|call| matches!(call.output(), convert::Type::Parameter(named) if *named == index));
+    let call = outputs.next()?;
+    let types = signature.inputs().iter().chain([signature.output()]).chain(
+        calls
+            .iter()
+            .flat_map(|call| call.inputs().iter().chain([call.output()])),
+    );
+    // An opaque output captures every parameter, as `application(..)`'s
+    // `Application<impl Program<..>>` does, and the program knows it by
+    // its bounds alone, so a stand-in there changes no type it names.
+    let mut captured = Vec::new();
+    for opaque in signature.opaques() {
+        let definition = rawr_identity::Definition::authenticated(*opaque.definition());
+        arguments_of(signature.output(), definition, &mut captured);
+    }
+    let captured = named(captured.into_iter().flatten(), index);
+    if outputs.next().is_some() || named(types, index) != captured + 1 {
+        return None;
+    }
+    let input = signature.inputs().iter().position(|input| {
+        let input = match input {
+            convert::Type::Borrowed { ty, .. } => ty,
+            input => input,
+        };
+        matches!(input, convert::Type::Parameter(named) if *named == call.parameter())
+    })?;
+    u32::try_from(input).ok()
+}
+
+/// How many times `types` name the parameter `index`, at any depth.
+fn named<'t>(types: impl Iterator<Item = &'t convert::Type>, index: u32) -> usize {
     let named = std::cell::Cell::new(0_usize);
     let counted = |found: u32| {
         if found == index {
@@ -324,10 +400,10 @@ fn taken_once(signature: &signature::Signature, index: u32) -> bool {
         }
         Some(convert::Type::Parameter(found))
     };
-    for ty in signature.inputs().iter().chain([signature.output()]) {
+    for ty in types {
         let _ = ty.with_parameters(&counted);
     }
-    by_value == 1 && named.get() == 1
+    named.get()
 }
 
 #[cfg(test)]
@@ -415,16 +491,86 @@ mod tests {
         let traits = Traits(BTreeMap::from([(WIDGET, Box::default())]));
         let types = [nominal(1), nominal(2), nominal(3), nominal(4)];
         let element = nominal(5);
-        let found = traits.positions(&boxed(element), &types);
+        let found = traits.positions(&item(boxed(element)), &types);
+        assert_eq!(found, [(3, widget(), Filled::Value)]);
+        // An output that names the widget's type would change with it.
+        let named = boxed(convert::Type::Parameter(3));
+        assert!(traits.positions(&item(named), &types).is_empty());
+    }
+
+    /// An item of the signature, with no callable.
+    fn item(signature: signature::Signature) -> callable::Item {
+        callable::Item::new(signature, None, None, Box::default(), Box::default())
+    }
+
+    /// `Widget<M, T, R>`'s stand-in at the arguments `nominal(1..=3)`.
+    fn widget() -> convert::Type {
         let made = object::Object::new(
             rawr_identity::object::Pointer::StandIn,
             rawr_identity::Definition::authenticated(WIDGET),
             Box::new([nominal(1), nominal(2), nominal(3)]),
             Vec::new(),
         );
-        assert_eq!(found, [(3, convert::Type::Object(Box::new(made)))]);
-        // An output that names the widget's type would change with it.
-        let named = boxed(convert::Type::Parameter(3));
+        convert::Type::Object(Box::new(made))
+    }
+
+    /// `fn run<M, T, R, S, V: Fn(&S) -> W, W: Widget<M, T, R>>(view: V)
+    /// -> output`, as iced's `application` reads its `view: impl
+    /// ViewFn<..>` by the trait's blanket impl over callables.
+    fn viewed(output: convert::Type, opaques: Box<[signature::Opaque]>) -> callable::Item {
+        let parameters = ["M", "T", "R", "S", "V", "W"]
+            .into_iter()
+            .zip(0..)
+            .map(|(name, index)| {
+                signature::Parameter::new(index, name.into(), signature::Kind::Type)
+            })
+            .collect();
+        let bound = signature::Relation::new(
+            5,
+            Box::new([
+                convert::Type::Parameter(0),
+                convert::Type::Parameter(1),
+                convert::Type::Parameter(2),
+            ]),
+            Box::default(),
+        )
+        .of_trait(WIDGET);
+        let signature =
+            signature::Signature::new(parameters, Box::new([convert::Type::Parameter(4)]), output)
+                .with_relations(Box::new([bound]))
+                .with_opaques(opaques);
+        let state = convert::Type::Borrowed {
+            mutable: false,
+            ty: Box::new(convert::Type::Parameter(3)),
+        };
+        let call = callable::Call::new(4, Box::new([state]), convert::Type::Parameter(5));
+        item(signature).with_call(Some(call))
+    }
+
+    /// The output of a callable the program's view fills is held at its
+    /// trait's stand-in (D1200.1), and is none where the item names it
+    /// again but in an opaque output's capture.
+    #[test]
+    fn a_views_output_is_anticipated_at_the_traits_stand_in() {
+        let traits = Traits(BTreeMap::from([(WIDGET, Box::default())]));
+        let types = [1, 2, 3, 4, 5, 6].map(nominal);
+        let found = traits.positions(&viewed(convert::Type::Unit, Box::default()), &types);
+        assert_eq!(found, [(5, widget(), Filled::Output { input: 0 })]);
+        let named = viewed(convert::Type::Parameter(5), Box::default());
         assert!(traits.positions(&named, &types).is_empty());
+        // An opaque output captures it, which the program knows by its
+        // bounds alone.
+        let opaque = convert::Type::Nominal {
+            definition: rawr_identity::Definition::authenticated([10; 32]),
+            arguments: (0..6).map(convert::Type::Parameter).collect(),
+        };
+        let captured = Box::new([signature::Opaque::new(
+            [10; 32],
+            Box::default(),
+            Box::default(),
+            None,
+        )]);
+        let found = traits.positions(&viewed(opaque, captured), &types);
+        assert_eq!(found, [(5, widget(), Filled::Output { input: 0 })]);
     }
 }

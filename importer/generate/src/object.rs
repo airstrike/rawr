@@ -890,6 +890,14 @@ impl<W: {principal} + 'static> {hidden} for W {{
     Ok(text)
 }
 
+/// Whether `ty` is a stand-in that holds native values by rows, whose
+/// conversion from a `Dynamic` takes the native value out of the arena
+/// ([`render_owned`]), as a slot's output at a callable's stand-in does
+/// (D1200.1).
+pub(super) fn holds_rows(ty: &convert::Type) -> bool {
+    matches!(ty, convert::Type::Object(object) if object.pointer() == Pointer::StandIn && rows(object))
+}
+
 /// Whether the stand-in for `object` holds native values by rows.
 fn rows(object: &Object) -> bool {
     let Some(dynamic) = object_type(&object.behind(Pointer::Boxed)) else {

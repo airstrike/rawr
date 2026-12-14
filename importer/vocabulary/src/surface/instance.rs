@@ -869,6 +869,43 @@ impl Arguments {
             impls: self.impls.clone(),
         })
     }
+
+    /// This instance with the type argument at `position`, the output of
+    /// the callable it passes at the input `input`, filled by a trait's
+    /// stand-in, `stand_in`, its predicates not yet proven (D1200.1): the
+    /// program's function or closure there gives its value as the stand-in.
+    /// `None` unless a script function's slot or a script closure fills
+    /// that input, or where the instance passes a crate function or an
+    /// event mapper, whose output a stand-in doesn't change.
+    pub fn output_standing_in(
+        &self,
+        position: usize,
+        stand_in: convert::Type,
+        input: u32,
+    ) -> Option<Self> {
+        // A script function's slot at the input, or else the script
+        // closure the item's one callable takes.
+        let script = match self.slots.iter().find(|slot| slot.position() == input) {
+            Some(slot) => !slot.is_native(),
+            None => self.callable.is_some(),
+        };
+        if !script || !self.functions.is_empty() || !self.mappers.is_empty() {
+            return None;
+        }
+        let mut types = self.types.clone();
+        *types.get_mut(position)? = stand_in;
+        Some(Self {
+            types,
+            constants: self.constants.clone(),
+            binders: self.binders.clone(),
+            callable: self.callable,
+            functions: Box::default(),
+            mappers: Box::default(),
+            predicates: Box::default(),
+            slots: self.slots.clone(),
+            impls: self.impls.clone(),
+        })
+    }
 }
 
 impl FunctionItem {

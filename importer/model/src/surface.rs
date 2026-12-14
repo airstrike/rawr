@@ -1101,9 +1101,14 @@ impl<'contract, B> Compiler<'contract, B> {
         };
         self.stand_ins
             .get_or_init(|| stand_in::Traits::of(self.contract))
-            .positions(item.signature(), instance.types())
+            .positions(item, instance.types())
             .into_iter()
-            .filter_map(|(position, stand_in)| instance.standing_in(position, stand_in))
+            .filter_map(|(position, stand_in, filled)| match filled {
+                stand_in::Filled::Value => instance.standing_in(position, stand_in),
+                stand_in::Filled::Output { input } => {
+                    instance.output_standing_in(position, stand_in, input)
+                }
+            })
             .collect()
     }
 

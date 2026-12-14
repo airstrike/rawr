@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        582,
+        583,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -23114,7 +23114,8 @@ fn render_slot(
                     concrete_type(&returned).ok_or_else(|| drift("a slot's output"))?,
                 )
             };
-            let native_output = witness.is_some() || holds_native(&returned);
+            let native_output =
+                witness.is_some() || holds_native(&returned) || object::holds_rows(&returned);
             let deferred = if deferred {
                 let names = (0..inputs.len())
                     .map(|position| format!("input_{position},"))
