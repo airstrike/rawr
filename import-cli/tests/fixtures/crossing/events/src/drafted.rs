@@ -237,3 +237,59 @@ impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Th
 fn changed_at<R: Renderer, Message>() -> String {
     Draft::<R>::new("draft", "kept").changed::<Message>()
 }
+
+/// Where a draft copies its text to, as iced_core's `clipboard::Kind`: a
+/// crate's concrete enum marked `#[non_exhaustive]`, whose derives the
+/// floor binds, so the running build holds it natively. Its own crate
+/// builds and matches its variants freely; other crates build them too and
+/// match them with a wildcard arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Copied {
+    Standard,
+    Primary,
+}
+
+impl<R: Renderer> Draft<R> {
+    /// Its text and where a copy of it goes, as iced_core's
+    /// `Input::update` builds `clipboard::Kind::Standard` to read the
+    /// clipboard: a body of the enum's crate builds a variant and matches
+    /// it with no wildcard arm.
+    pub fn copied(&self, primary: bool) -> String {
+        let kind = if primary {
+            Copied::Primary
+        } else {
+            Copied::Standard
+        };
+        let to = match kind {
+            Copied::Standard => "standard",
+            Copied::Primary => "primary",
+        };
+        format!("{} copied to {to}", self.text)
+    }
+}
+
+/// A widget that shows where a draft at the renderer that draws it copies
+/// to, labelled by `T`, as iced_widget's `ComboBox` reaches
+/// `Input::update` through its private state: a first use at the
+/// program's types runs from source, and so does the draft's `copied`,
+/// which no compiled body calls.
+pub struct Copying<T>(pub T);
+
+impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Theme, R>
+    for Copying<T>
+{
+    fn labels(&self, labels: &mut Vec<String>) {
+        labels.push(format!("{} {}", self.0, copied_at::<R>()));
+    }
+
+    fn press(&self, _label: &str) -> Option<Message> {
+        None
+    }
+}
+
+/// Where a draft at `R` copies to: no trait impl's body calls `copied`,
+/// so the program's adapters hold no call of it.
+fn copied_at<R: Renderer>() -> String {
+    Draft::<R>::new("draft", "kept").copied(true)
+}

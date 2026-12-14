@@ -783,6 +783,26 @@ pub(super) fn default_coverage_rows(rows: &[Vec<Pattern>]) -> Vec<Vec<Pattern>> 
 }
 
 impl<'a> Parser<'a> {
+    /// Whether a match covers a value of a crate type of `shape` only by a
+    /// wildcard: a `#[non_exhaustive]` enum's, outside its crate. A crate's
+    /// own code run from source matches its enum's variants alone, as
+    /// iced_core's own bodies may match `clipboard::Kind`: rustc checked
+    /// the crate's matches when it compiled the crate (D1197.2), as it
+    /// checked the private fields `names_field` lets it name.
+    pub(super) fn wildcard_only(&self, shape: &rawr_runtime::host::type_def::Shape) -> bool {
+        #[cfg(feature = "rust-import")]
+        let crate_source = self.models.crate_source();
+        #[cfg(not(feature = "rust-import"))]
+        let crate_source = false;
+        matches!(
+            shape,
+            rawr_runtime::host::type_def::Shape::Enum {
+                non_exhaustive: true,
+                ..
+            }
+        ) && !crate_source
+    }
+
     /// rustc's E0005 when `syntax`, whose coverage is `coverage`, on `ty`
     /// misses some of its values, with the patterns of the values it
     /// misses: an integer's or a `char`'s ranges, as a `match` names them,
@@ -1100,15 +1120,16 @@ impl<'a> Parser<'a> {
             // run time (`host_coverage`), so their types are not needed.
             // A `#[non_exhaustive]` enum has values outside its variants, so
             // it is covered as a type whose values aren't told apart: by a
-            // wildcard alone, its witness `_`.
+            // wildcard alone, its witness `_` (`wildcard_only`).
             Ty::Host { proof, .. } => {
-                let rawr_runtime::host::type_def::Shape::Enum {
-                    variants,
-                    non_exhaustive: false,
-                } = proof.definition.shape()
+                let rawr_runtime::host::type_def::Shape::Enum { variants, .. } =
+                    proof.definition.shape()
                 else {
                     return None;
                 };
+                if self.wildcard_only(proof.definition.shape()) {
+                    return None;
+                }
                 let identity = type_def::Identity::Host(proof.definition.identity().clone());
                 let owner = host_type_name(&proof.definition, &self.models);
                 return Some(
@@ -1443,15 +1464,7 @@ impl<'a> Parser<'a> {
         let Some(constructors) = self.column_constructors(&types[0], heads) else {
             let tails = self.coverage_witnesses(&types[1..], &default_coverage_rows(rows), false);
             let head = match without_references(&self.inference.resolve(&types[0])) {
-                Ty::Host { proof, .. }
-                    if matches!(
-                        proof.definition.shape(),
-                        rawr_runtime::host::type_def::Shape::Enum {
-                            non_exhaustive: true,
-                            ..
-                        }
-                    ) =>
-                {
+                Ty::Host { proof, .. } if self.wildcard_only(proof.definition.shape()) => {
                     Witness::Sealed(host_type_name(&proof.definition, &self.models).into())
                 }
                 _ => Witness::Wildcard,
@@ -1724,7 +1737,8 @@ impl<'a> Parser<'a> {
     /// by the fields the patterns name, a tuple, `Option`'s and `Result`'s
     /// variants, and a `bool`'s, an integer's or a `char`'s values its
     /// literals and ranges split. `None` for any other type, or a
-    /// `#[non_exhaustive]` enum, whose values only a wildcard covers.
+    /// `#[non_exhaustive]` enum, whose values only a wildcard covers
+    /// (`wildcard_only`).
     fn row_splits(
         &mut self,
         ty: &Ty,
@@ -1740,10 +1754,9 @@ impl<'a> Parser<'a> {
         };
         Ok(Some(match &column {
             Ty::Host { proof, arguments } => match proof.definition.shape() {
-                rawr_runtime::host::type_def::Shape::Enum {
-                    variants,
-                    non_exhaustive: false,
-                } => {
+                shape @ rawr_runtime::host::type_def::Shape::Enum { variants, .. }
+                    if !self.wildcard_only(shape) =>
+                {
                     let definition = proof.definition.clone();
                     let owner = proof.owner.clone();
                     let owner_name = host_type_name(&definition, &self.models);

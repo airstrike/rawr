@@ -1566,13 +1566,11 @@ impl<'a> Parser<'a> {
             .collect::<Vec<_>>();
         self.note_fn_branches(span(match_span.start(), end), &valued);
         // A `#[non_exhaustive]` crate enum has values outside its crate's
-        // variants, which only an arm matching anything covers.
+        // variants, which only an arm matching anything covers, but in its
+        // crate's own code (`wildcard_only`).
         let sealed = matches!(
             &subject_ty,
-            Ty::Host { proof, .. } if matches!(
-                proof.definition.shape(),
-                rawr_runtime::host::type_def::Shape::Enum { non_exhaustive: true, .. }
-            )
+            Ty::Host { proof, .. } if self.wildcard_only(proof.definition.shape())
         );
         if !exhaustive
             && (sealed

@@ -2207,8 +2207,10 @@ impl Bound<'_> {
     /// lenders too. With `only`, the one member it names, or a struct's
     /// literal when that is empty. A member in `refused` is bound no more,
     /// nor one whose type `unnamed` finds a name in, nor anything of a
-    /// type with a lifetime or a `#[non_exhaustive]` one. The type is
-    /// written at `path`, where the build binds it.
+    /// type with a lifetime, nor what only the type's crate may write, the
+    /// literal of a `#[non_exhaustive]` struct or the value of a
+    /// `#[non_exhaustive]` variant. The type is written at `path`, where
+    /// the build binds it.
     fn structure(
         &mut self,
         tokens: &[(Token<'_>, usize)],
@@ -2269,7 +2271,16 @@ impl Bound<'_> {
             return;
         }
         self.classed |= classed;
-        if self.text[item.bytes.clone()].contains("non_exhaustive") {
+        // A `#[non_exhaustive]` enum's variants are any crate's to build,
+        // and to match with a wildcard arm, as iced_core's
+        // `clipboard::Kind::Standard` that its from-source `Input::update`
+        // builds; a `#[non_exhaustive]` struct's fields are any crate's to
+        // borrow. Its literal is its crate's alone, and the runner is
+        // another crate.
+        let marked = tokens
+            .get(item.header.start)
+            .is_some_and(|&(_, at)| self.text[item.bytes.start..at].contains("non_exhaustive"));
+        if marked && matches!(shape.form, Form::Struct(_)) && only == Some("") {
             return;
         }
         // A lifetime parameter of the type is the binding's own, as rustc
@@ -2382,6 +2393,7 @@ impl Bound<'_> {
             Form::Enum(variants) => {
                 for variant in variants {
                     if only.is_some_and(|only| !only.is_empty() && only != variant.name)
+                        || variant.non_exhaustive
                         || refused.contains(&variant.name.as_str())
                         || !variant.fields.iter().all(|field| usable(&field.ty))
                     {
@@ -3145,11 +3157,13 @@ struct Field {
     ty: String,
 }
 
-/// A variant: its name, its fields, and whether they are named.
+/// A variant: its name, its fields, whether they are named, and whether
+/// it is `#[non_exhaustive]`, which only its crate may build.
 struct Variant {
     name: String,
     fields: Vec<Field>,
     record: bool,
+    non_exhaustive: bool,
 }
 
 impl Shape {
@@ -3259,7 +3273,9 @@ impl Field {
 impl Variant {
     /// The variant `range` of `text` writes.
     fn of(text: &str, range: Range<usize>) -> Option<Self> {
-        let written = without_attributes(&text[range.clone()]);
+        let whole = &text[range.clone()];
+        let written = without_attributes(whole);
+        let non_exhaustive = whole[..whole.len() - written.len()].contains("non_exhaustive");
         let end = written
             .find(|character: char| !(character.is_alphanumeric() || character == '_'))
             .unwrap_or(written.len());
@@ -3299,6 +3315,7 @@ impl Variant {
             name,
             fields,
             record,
+            non_exhaustive,
         })
     }
 }
