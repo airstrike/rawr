@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        591,
+        592,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -26089,16 +26089,17 @@ fn render_take(
         // An `Arc<dyn Fn(A..) -> B + Send + Sync>`, or an `Rc` of one, as
         // iced_core's `Waker { wake }` literal takes: the program's
         // callable rawr's pointer holds, as the callable stand-in, made
-        // the crate's pointer (D1197.3, D1131.2).
+        // the crate's pointer (D1197.3, D1131.2), or the crate's own
+        // pointer native code gave, which rawr holds as itself.
         ty if let Some((pointer, inputs, returned)) = counted_callable(ty) => {
             let boxed = boxed_callable_spelled(inputs, returned)
                 .ok_or_else(|| request::drift("a counted callable's input or output"))?;
             let rust = counted_callable_type(ty)
                 .ok_or_else(|| request::drift("a counted callable's input or output"))?;
-            let made = render_boxed_closure(inputs, returned, &boxed, "callable")?;
+            let made = render_boxed_closure(inputs, returned, &boxed, "pointee")?;
             return writeln!(
                 output,
-                "    let argument_{local}: {rust} = {{ let value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); let (callable, _, _) = __rawr_runtime::crossing::pointee(&value).ok_or(Error::TypeMismatch)?; let boxed: {boxed} = {made}?; {pointer}::from(boxed) }};"
+                "    let argument_{local}: {rust} = {{ let value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); match value.clone().try_cast_result::<NativeHandle>() {{ Ok(handle) => arguments.arena.take::<{rust}>(handle)?, Err(_) => {{ let (pointee, _, _) = __rawr_runtime::crossing::pointee(&value).ok_or(Error::TypeMismatch)?; let boxed: {boxed} = {made}?; {pointer}::from(boxed) }} }} }};"
             )
             .map_err(request::unwritable);
         }
@@ -27102,6 +27103,18 @@ fn render_to_dynamic(
                     "give_shared::<{pointer}<{element}>>(arguments.arena, {value}, |{pointee}| {converted})"
                 )
             }
+        }
+        // The crate's own `Rc` or `Arc` of a closure or a trait object, held
+        // as itself, as read_fonts' `FontTableFunction` holds `Arc<dyn
+        // Fn(Tag) -> ..>`: no sized value is there to point at.
+        ty if counted_callable(ty).is_some()
+            || counted_element(ty)
+                .is_some_and(|(_, element)| matches!(element, convert::Type::Object(_))) =>
+        {
+            write!(
+                output,
+                "insert_native!(arguments.arena, {value}).map(Dynamic::from)"
+            )
         }
         // The crate's own `Rc` or `Arc`, as rawr's pointer whose value is in
         // it: nothing is copied (#775).
@@ -36115,6 +36128,70 @@ mod tests {
             "{taken}"
         );
         assert!(taken.contains("std::sync::Arc::from(boxed)"), "{taken}");
+        assert!(
+            taken.contains(
+                "Ok(handle) => arguments.arena.take::<std::sync::Arc<dyn Fn() -> () + Send + Sync>>(handle)?"
+            ),
+            "{taken}"
+        );
+    }
+
+    /// An `Arc<dyn Fn(Tag) -> u8 + Send + Sync>` field whose closure takes
+    /// a crate value, as read_fonts' `FontTableFunction` keeps, is taken
+    /// as the pointer native code gave, which rawr holds as itself, or as
+    /// the program's callable, whose input is attested by the witnesses
+    /// of the value rawr's pointer holds.
+    #[test]
+    fn a_counted_callable_of_a_crate_input_is_taken_by_its_pointees_witnesses() {
+        let tag = rawr_identity::Definition::authenticated([9; 32]);
+        super::TYPE_PATHS.with_borrow_mut(|paths| {
+            paths.insert(*tag.as_bytes(), "fonts::Tag".to_owned());
+        });
+        let counted = Type::Nominal {
+            definition: rawr_import_vocabulary::surface::identity::counted(true),
+            arguments: Box::new([Type::Nominal {
+                definition: rawr_import_vocabulary::surface::identity::callable(),
+                arguments: Box::new([
+                    Type::Nominal {
+                        definition: tag,
+                        arguments: Box::default(),
+                    },
+                    Type::Builtin(Builtin::U8),
+                ]),
+            }]),
+        };
+        let mut taken = Vec::new();
+        super::render_take(0, 0, &counted, &mut taken).expect("an `Arc<dyn Fn(Tag)>` renders");
+        super::TYPE_PATHS.with_borrow_mut(std::collections::BTreeMap::clear);
+        let taken = String::from_utf8(taken).expect("rendered text");
+        assert!(
+            taken.contains(
+                "Ok(handle) => arguments.arena.take::<std::sync::Arc<dyn Fn(fonts::Tag) -> u8 + Send + Sync>>(handle)?"
+            ),
+            "{taken}"
+        );
+        assert!(taken.contains("Coerced::witnesses(&pointee, 1)"), "{taken}");
+    }
+
+    /// An `Arc<dyn Fn(u8) -> u8 + Send + Sync>` native code gives, as the
+    /// field read_fonts' `FontTableFunction` keeps, is held as itself: no
+    /// sized value is there for rawr's pointer to point at.
+    #[test]
+    fn a_counted_callable_native_code_gives_is_held_as_itself() {
+        let counted = Type::Nominal {
+            definition: rawr_import_vocabulary::surface::identity::counted(true),
+            arguments: Box::new([Type::Nominal {
+                definition: rawr_import_vocabulary::surface::identity::callable(),
+                arguments: Box::new([Type::Builtin(Builtin::U8), Type::Builtin(Builtin::U8)]),
+            }]),
+        };
+        let mut given = String::new();
+        super::render_to_dynamic(&counted, "value", 0, &mut given)
+            .expect("an `Arc<dyn Fn(u8) -> u8>` renders");
+        assert_eq!(
+            given,
+            "insert_native!(arguments.arena, value).map(Dynamic::from)"
+        );
     }
 
     /// A tuple substitution names its members, as `MinHeap::<(u64,
