@@ -224,8 +224,11 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// calls `Input::new` at the program's renderer (`Walk::held_fields`).
 /// Format 94 holds the rows a function makes at a generic parameter of
 /// its own that nothing bounds at the class, as iced_core's
-/// `Input::update<Message>` matches `editor::Update<Message>`.
-const FORMAT: u32 = 94;
+/// `Input::update<Message>` matches `editor::Update<Message>`. Format 95
+/// drops the refusals a set kept from checks that refused each derived
+/// `PartialEq` binding, and with it its type's variant rows, as iced_core's
+/// `clipboard::Kind`.
+const FORMAT: u32 = 95;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
