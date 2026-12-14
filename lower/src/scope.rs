@@ -107,6 +107,21 @@ pub(super) type ArrayElements = (
 /// whether it opens a region a program function's call makes its crate
 /// values in (`region_call`), which a value made from them later in the
 /// statement holds where no flow of the program's sees it.
+/// The receiver of a method call whose arguments are being parsed, which
+/// ran a call in its statement (`frame_effects`): a scope frame an
+/// argument opens ahead of the statement binds the receiver ahead of it,
+/// so the receiver runs first, as rustc evaluates it (`scoped_call`).
+pub(super) struct PendingReceiver {
+    /// Where the receiver starts and ends in the source.
+    pub(super) span: Span,
+    /// The statement's frames' depth it is in (`frames.len()`).
+    pub(super) depth: usize,
+    /// What the receiver's value is written as.
+    pub(super) source: origin::Fragment,
+    /// The local a frame bound it to, once one did.
+    pub(super) bound: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct Frame {
     pub(super) outer: origin::Fragment,

@@ -674,16 +674,6 @@ impl<'a> Parser<'a> {
         self.calls_noted += 1;
     }
 
-    /// Leaves the call starting at `at` out of `frame_effects`: a method
-    /// of rawr's own that runs nothing a scope frame could see, as
-    /// `Option::as_ref` gives its receiver, may run after the frames its
-    /// statement opens later, as rustc's order of them is unobservable.
-    pub(super) fn unnote_call(&mut self, at: Position) {
-        for (_, effects) in &mut self.frame_effects {
-            effects.retain(|(noted, _)| *noted != at);
-        }
-    }
-
     /// What `take` gives, with the calls among the tokens it reads left
     /// out of `frame_effects`: tokens taken to be parsed later are noted
     /// as they are parsed, where they run.

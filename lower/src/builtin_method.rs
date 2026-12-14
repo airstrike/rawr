@@ -963,14 +963,6 @@ impl<'a> Parser<'a> {
         let (mut arguments, end) =
             self.parse_std_arguments(&owner, &member, "`Option` method arguments")?;
         self.builtin_enum_receiver(&mut value, None, &member, &arguments, member_span)?;
-        // `self.secure.as_ref().unwrap_or(&self.editor)`: a test or a
-        // borrow of the option runs nothing, so the frame its call's
-        // argument opens ahead of the statement may open before it.
-        if arguments.is_empty()
-            && matches!(member.as_str(), "as_ref" | "as_mut" | "is_some" | "is_none")
-        {
-            self.unnote_call(member_span.start());
-        }
         let expression = span(value.span.start(), end);
         let arity = |expected: usize, arguments: &[ParsedExpr]| {
             if arguments.len() == expected {

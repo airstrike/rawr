@@ -100,6 +100,23 @@ impl<R: Renderer> Input<R> {
         format!("{label} {}", editor.text())
     }
 
+    /// `label`, how many editors it asked, and the text of its secure
+    /// editor when that holds any, or its plain one's: the receiver chain
+    /// runs a closure before the argument borrows a sibling field, so the
+    /// chain runs first, as rustc evaluates it.
+    pub fn asked<T: Display>(&self, label: T) -> String {
+        let mut asked = 0;
+        let editor = self
+            .secure
+            .as_ref()
+            .filter(|secure| {
+                asked += 1;
+                !secure.text().is_empty()
+            })
+            .unwrap_or(&self.editor);
+        format!("{label} {asked} {}", editor.text())
+    }
+
     /// `label` written at the end of its secure editor's text, or its
     /// plain one's, through the payload of the private `Option` field
     /// lent mutably where it is.

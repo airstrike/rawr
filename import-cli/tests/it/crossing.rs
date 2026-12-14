@@ -4814,7 +4814,8 @@ fn a_save_that_reads_a_private_field_of_a_projected_type_takes_effect() {
 /// an input native code made, shared and then mutably, beside a borrow
 /// of a sibling field in the same statement. The payload is lent where
 /// it is, never copied (D1197.3, D1193.1), so native code reads the
-/// write back.
+/// write back. A receiver chain that runs a closure before the sibling's
+/// borrow runs first, as rustc evaluates it.
 #[test]
 fn a_save_that_borrows_a_private_option_field_in_place_takes_effect() {
     let tinted = "text(\"tinted\"),";
@@ -4840,6 +4841,12 @@ fn a_save_that_borrows_a_private_option_field_in_place_takes_effect() {
     fs::write(&main, text.replace(secret, hidden)).unwrap();
     run.until_unless(
         |line| line.contains(" view ") && line.contains("3 ****"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    let asked = "text(events::secured::input().asked(5u8).as_str()),";
+    fs::write(&main, text.replace(secret, asked)).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("5 1 ****"),
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     let typed = "text({ let mut input = events::secured::input(); input.typed(4u8); \

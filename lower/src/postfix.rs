@@ -341,9 +341,79 @@ pub(super) fn inherent_not_yet(parser: &Parser<'_>, error: Error) -> Error {
     error
 }
 
-pub(super) fn parse_postfix_steps<'a>(
+pub(super) fn parse_postfix_steps(
+    parser: &mut Parser<'_>,
+    value: ParsedExpr,
+) -> Result<ParsedExpr, Error> {
+    let receivers = parser.pending_receivers.len();
+    let parsed = postfix_steps(parser, value, receivers);
+    parser.pending_receivers.truncate(receivers);
+    parsed
+}
+
+/// `value`, the value of the method call whose receiver the step before
+/// noted (`note_receiver`), with that receiver written as the local a
+/// frame bound it to, where one did: the frame ran it first.
+fn settle_receiver(
+    parser: &mut Parser<'_>,
+    value: &mut ParsedExpr,
+    base: usize,
+) -> Result<(), Error> {
+    if parser.pending_receivers.len() <= base {
+        return Ok(());
+    }
+    let Some(receiver) = parser.pending_receivers.pop() else {
+        return Ok(());
+    };
+    let Some(bound) = receiver.bound else {
+        return Ok(());
+    };
+    let written = receiver.source.as_str();
+    if value.source.replace(written, &bound) || value.prelude.replace(written, &bound) {
+        return Ok(());
+    }
+    // The call wrote its receiver otherwise: it would run twice.
+    Err(Error::UnsupportedNominalSyntax {
+        construct: rawr_resolve::Unsupported::said(
+            "a receiver that runs a call, of a method call whose argument borrows a local, \
+             is not supported in Rawr yet",
+        ),
+        source: receiver.span,
+    })
+}
+
+/// Notes `value` as the receiver of the method call whose arguments the
+/// next tokens are, when a call ran in it, in the statement: a frame an
+/// argument opens then binds it ahead of the frame (`scoped_call`). A
+/// place, or a value with a prelude or drop glue, isn't noted.
+fn note_receiver(parser: &mut Parser<'_>, value: &ParsedExpr) {
+    if !matches!(parser.peek(), Token::LeftParen)
+        || value.lvalue.is_some()
+        || !value.prelude.is_empty()
+        || parser.frames.is_empty()
+    {
+        return;
+    }
+    let (start, end) = (value.span.start(), value.span.end());
+    let ran = parser
+        .frame_effects
+        .last()
+        .is_some_and(|(_, effects)| effects.iter().any(|(at, _)| (start..=end).contains(at)));
+    if !ran || parser.drop_use(&value.ty) != drops::DropUse::None {
+        return;
+    }
+    parser.pending_receivers.push(scope::PendingReceiver {
+        span: value.span,
+        depth: parser.frames.len(),
+        source: value.source.clone(),
+        bound: None,
+    });
+}
+
+fn postfix_steps<'a>(
     parser: &mut Parser<'a>,
     mut value: ParsedExpr,
+    receivers: usize,
 ) -> Result<ParsedExpr, Error> {
     // `b.clone()` on a `Box<T>` clones the box: the type to give back.
     let mut rebox: Option<Ty> = None;
@@ -354,6 +424,7 @@ pub(super) fn parse_postfix_steps<'a>(
     // Whether the last step read a field or an element.
     let mut projected = false;
     loop {
+        settle_receiver(parser, &mut value, receivers)?;
         if let Some(boxed) = rebox.take() {
             value.ty = boxed;
         }
@@ -511,6 +582,11 @@ pub(super) fn parse_postfix_steps<'a>(
         // (`path_method_call`) keeps its turbofish.
         if let Some(turbofish) = parser.spliced_turbofish.remove(&member_span.start()) {
             parser.pending_turbofish = Some(turbofish);
+        }
+        // `x.f().g(&self.field)`: a frame `g`'s argument opens binds
+        // `x.f()` ahead of it, so it runs first.
+        if parser.pending_receivers.len() == receivers {
+            note_receiver(parser, &value);
         }
         // A method call borrows its place; a field is a place below it.
         // A turbofish the call reads itself (`collect::<Vec<_>>()`)
@@ -2356,6 +2432,7 @@ pub(super) fn parse_postfix_steps<'a>(
         }
     }
 
+    settle_receiver(parser, &mut value, receivers)?;
     if let Some(boxed) = rebox {
         value.ty = boxed;
     }

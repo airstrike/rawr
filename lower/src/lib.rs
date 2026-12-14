@@ -788,6 +788,10 @@ struct Parser<'a> {
     /// a frame in one element is preceded by the calls of the elements
     /// before it, which are bound ahead of the frame in their order.
     frame_arrays: Vec<FrameArray>,
+    /// The receivers of the method calls whose arguments are being parsed,
+    /// innermost last, that ran a call in their statement: a frame an
+    /// argument opens binds one ahead of it (`PendingReceiver`).
+    pending_receivers: Vec<scope::PendingReceiver>,
     /// For each `(` open, where the call it starts begins, if it is one.
     call_parens: Vec<Option<Position>>,
     /// Where the last token was, if a `(` after it calls something, and
@@ -1443,6 +1447,7 @@ impl<'a> Parser<'a> {
             frame_effects: Vec::new(),
             calls_noted: 0,
             frame_arrays: Vec::new(),
+            pending_receivers: Vec::new(),
             call_parens: Vec::new(),
             callee: None,
             temporaries: 0,

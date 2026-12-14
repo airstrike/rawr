@@ -3189,6 +3189,11 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+        }
+        // `x.f().g(&self.field)`: the receiver whose call ran is bound
+        // ahead of the frame, so it runs first, as rustc evaluates it.
+        self.bind_receiver_ahead(start);
+        if let Some((statement, effects)) = self.frame_effects.last() {
             if let Some(&(earlier, _)) = effects.first() {
                 let line = statement.line().unwrap_or_default();
                 return Err(Error::UnsupportedNominalSyntax {
@@ -3246,6 +3251,44 @@ impl<'a> Parser<'a> {
             ty: value.ty.clone(),
         });
         Ok(value.retain_origin())
+    }
+
+    /// Binds the receiver of the innermost method call whose argument is
+    /// being parsed ahead of the statement, in a frame of its own, when
+    /// every call or assignment the statement ran before `start` ran in it
+    /// (`PendingReceiver`): the frame an argument opens after it then
+    /// runs after the receiver, as rustc's order is, whatever the receiver
+    /// does. Those calls are then ahead of the frame.
+    fn bind_receiver_ahead(&mut self, start: Position) {
+        let depth = self.frames.len();
+        let Some((_, effects)) = self.frame_effects.last() else {
+            return;
+        };
+        if effects.is_empty() {
+            return;
+        }
+        let Some(index) = self.pending_receivers.iter().rposition(|receiver| {
+            let within = receiver.span.start()..=receiver.span.end();
+            receiver.depth == depth
+                && receiver.bound.is_none()
+                && receiver.span.end() < start
+                && effects.iter().all(|(at, _)| within.contains(at))
+        }) else {
+            return;
+        };
+        let bound = self.temporary("receiver");
+        let receiver = &mut self.pending_receivers[index];
+        let mut frame = Frame::default();
+        frame.inner.push_text(format!("let {bound} = "));
+        frame.inner.push(receiver.source.clone());
+        frame.inner.push_text("; ");
+        receiver.bound = Some(bound.to_string());
+        if let Some(frames) = self.frames.last_mut() {
+            frames.push(frame);
+        }
+        if let Some((_, effects)) = self.frame_effects.last_mut() {
+            effects.clear();
+        }
     }
 
     pub(super) fn consume_imported_value(
