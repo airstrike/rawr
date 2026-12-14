@@ -41,6 +41,20 @@ impl Parser<'_> {
             }
     }
 
+    /// Whether the local `name` holds where its referent is, as a `&mut`
+    /// local given new borrows does, or one bound to a native guard's
+    /// output of a script value, which holds the reference rooted at its
+    /// holder's handle (D1199.4): a part below it is reached from what it
+    /// holds, in any frame, and a binding not declared `mut` reborrows it,
+    /// as rustc reborrows a `&mut`.
+    fn holder_root(&self, name: &str) -> bool {
+        self.bindings.get(name).is_some_and(|local| {
+            self.reborrow_selectors
+                .get(name)
+                .is_some_and(|(declaration, _)| *declaration == local.declaration)
+        })
+    }
+
     /// The `&mut` local given new borrows that `place` reaches, by name.
     fn selector_of(&self, binding: &str, place: &origin::Fragment) -> bool {
         place
@@ -87,9 +101,10 @@ impl Parser<'_> {
     /// What a `&mut` local given new borrows holds for the field or
     /// element `lvalue` below the local `root`: the part's path, its
     /// indexes read once, here. `None` for a part of anything but a whole
-    /// local of the body, or one through a borrow guard.
+    /// local of the body or a local holding where its referent is, or one
+    /// through a borrow guard.
     fn part_source(&mut self, root: &str, lvalue: &Lvalue) -> Option<(String, bool)> {
-        if !self.reborrow_root(root) {
+        if !self.reborrow_root(root) && !self.holder_root(root) {
             return None;
         }
         let located = self.place_located(lvalue)?;

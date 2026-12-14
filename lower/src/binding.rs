@@ -499,6 +499,37 @@ impl<'a> Parser<'a> {
         if self.mutable_call_fns.contains(&value.span) {
             self.mutable_call_fns.insert(name_span);
         }
+        // `let internal = tree.state.downcast_mut::<Internal<..>>();` of a
+        // script value native storage holds: `internal` holds the reference
+        // rooted at the handle its holder keeps it by, which a borrow stored
+        // in a value and a closure's capture reach as rustc reborrows it,
+        // past the frame that made them (D1199.1, D1199.4).
+        if let Some(borrow) = self.last_cell_borrow.take_if(|borrow| {
+            borrow.span == value.span
+                && annotation.is_none()
+                && borrow.native
+                && borrow.mutable
+                && matches!(self.inference.resolve(&borrow.inner), Ty::Script(..))
+        }) {
+            self.entry_aliases.remove(&name);
+            self.bound_value(&name, name_span, &value, value_start);
+            let lent = self.prelude_op(PreludeOp::CellLend, [borrow.borrow]);
+            let mut rendered = origin::Fragment::plain(format!("let {name} = "));
+            rendered.push(lent);
+            rendered.push_text(";");
+            let rendered = self.with_field_entries(pending, rendered);
+            self.write_output(rendered, span(start, value.span.end()));
+            let ty = Ty::Reference {
+                mutable: true,
+                target: Box::new(borrow.inner),
+            };
+            self.select_local(name, name_span, ty, mutable);
+            self.last_type = Ty::Unit;
+            self.last_expression = None;
+            return self
+                .consume_binding_terminator(start, let_keyword)
+                .map(|_| ());
+        }
         // `let v = cell.borrow_mut();`: the borrow lasts for `v`'s block.
         if let Some(borrow) = self.last_cell_borrow.take()
             && borrow.span == value.span

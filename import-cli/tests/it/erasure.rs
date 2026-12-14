@@ -639,3 +639,96 @@ fn main() {
          Arena NativeHandle Started Clone\nAdapter { arguments: 2 }\n",
     );
 }
+
+/// A `&mut` into a script value that native storage holds, as iced's
+/// combo_box keeps `&mut internal.hovered_option` of the state
+/// `tree.state.downcast_mut::<Internal<..>>()` lends, is a reference rooted
+/// at the holder's own handle (D1199): a write through it after the frame
+/// that made it returned, and one through a closure that captured the
+/// binding, reach the one value, which a later downcast through the native
+/// holder reads, sibling fields read and written beside it, one lent to a
+/// function whose callback writes another (D1199.5), and its type's own
+/// `Clone`, which prints, never runs, nor where a statement reads or
+/// changes the value through the guard alone (D1199.2).
+#[test]
+fn a_borrow_into_a_script_value_native_storage_holds_reaches_it_in_place() {
+    runs(
+        "
+struct Internal {
+    hovered: Option<usize>,
+    version: u64,
+    selected: Option<usize>,
+    options: Vec<usize>,
+    total: usize,
+}
+
+impl Clone for Internal {
+    fn clone(&self) -> Self {
+        println!(\"cloned\");
+        Internal {
+            hovered: self.hovered,
+            version: self.version,
+            selected: self.selected,
+            options: self.options.clone(),
+            total: self.total,
+        }
+    }
+}
+
+fn each(options: &mut Vec<usize>, mut visit: impl FnMut(usize)) {
+    for option in options.iter_mut() {
+        *option += 1;
+        visit(*option);
+    }
+}
+
+struct Menu<'a> {
+    hovered: &'a mut Option<usize>,
+    on_selected: Box<dyn FnMut(usize) + 'a>,
+}
+
+impl Menu<'_> {
+    fn hover(&mut self, option: usize) {
+        *self.hovered = Some(option);
+        (self.on_selected)(option);
+    }
+}
+
+fn menu(state: &mut natives::State) -> Menu<'_> {
+    let internal = state.downcast_mut::<Internal>();
+    internal.version += 1;
+    each(&mut internal.options, |option| internal.total += option);
+    let mut menu = Menu {
+        hovered: &mut internal.hovered,
+        on_selected: Box::new(|option| {
+            internal.selected = Some(option * 10);
+        }),
+    };
+    menu.hover(1);
+    menu
+}
+
+fn main() {
+    let mut state = natives::State::new(Internal {
+        hovered: None,
+        version: 0,
+        selected: None,
+        options: vec![1, 2],
+        total: 0,
+    });
+    state.downcast_mut::<Internal>().total += 10;
+    let total = state.downcast_mut::<Internal>().total;
+    println!(\"{total}\");
+    let mut later = menu(&mut state);
+    later.hover(2);
+    drop(later);
+    let internal = state.downcast_mut::<Internal>();
+    println!(
+        \"{:?} {} {:?} {:?} {}\",
+        internal.hovered, internal.version, internal.selected, internal.options, internal.total
+    );
+}
+",
+        "10\nSome(2) 1 Some(20) [2, 3] 15\n",
+    );
+}

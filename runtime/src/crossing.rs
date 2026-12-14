@@ -173,6 +173,23 @@ impl Proxy {
         crate::types::nominal::roots::hold(&self.value);
     }
 
+    /// Store `value` where a borrow of the value reaches it, as a store
+    /// through a native borrow guard of a script value does (D1199.2): the
+    /// value's own handle stored back changes nothing, and any other value
+    /// is written into that handle in place. Every reference rooted at the
+    /// handle still reaches the value, since the handle is never replaced.
+    pub fn store(&mut self, value: Dynamic) {
+        #[cfg(debug_assertions)]
+        let held = self.value.clone();
+        self.restore(value);
+        #[cfg(debug_assertions)]
+        assert!(
+            shares(&held, &self.value),
+            "rawr: a script value native storage holds keeps its own handle, which \
+             references into it are rooted at"
+        );
+    }
+
     /// The strings native values borrow from the value while it is lent
     /// shared.
     #[must_use]

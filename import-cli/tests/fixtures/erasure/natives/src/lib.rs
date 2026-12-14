@@ -729,3 +729,19 @@ impl Fonts {
         self.fonts.iter().map(|font| font.len()).sum()
     }
 }
+
+/// A widget's state of any type, in the shape of iced_core's `tree::State`:
+/// a box of `dyn Any` that lends its value back by its type.
+pub struct State(Box<dyn Any>);
+
+impl State {
+    /// `state`, held boxed.
+    pub fn new<T: 'static>(state: T) -> Self {
+        Self(Box::new(state))
+    }
+
+    /// The value held, as a `T`.
+    pub fn downcast_mut<T: 'static>(&mut self) -> &mut T {
+        self.0.downcast_mut().expect("the state's type")
+    }
+}

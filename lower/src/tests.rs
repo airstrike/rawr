@@ -2168,6 +2168,66 @@ fn a_crate_mut_method_below_a_mut_binding_in_a_closure_reaches_it_through_the_re
         .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
 }
 
+/// A `&mut` into a program value that native storage holds, as iced_widget's
+/// combo_box stores `&mut internal.hovered_option` in the `Menu` it gives
+/// iced, and captures `internal` in the closure beside it, after `let
+/// internal = tree.state.downcast_mut::<Internal<..>>()` whose guard lends
+/// it: `internal` holds the reference rooted at the holder's handle, so the
+/// stored borrow and the capture reach the value from it (D1199.4), where
+/// rawr refused "storing a `&mut` borrow of this place in a value".
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_borrow_below_a_guard_of_a_program_value_is_stored_and_captured() {
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(imported_facade())
+        .expect("symbolic imported facade installs");
+    // `State::downcast_mut::<T>(&mut self) -> &mut T`, the guard a lent
+    // `&mut T` is, as iced_core's `tree::State` has it.
+    let mut builder = facade::Builder::new("tree", facade::Abi::new(1).unwrap()).unwrap();
+    builder
+        .imported_type(
+            "State",
+            host::type_def::import::Identity::new([0x92; 32]),
+            &[],
+            Box::default(),
+            Box::default(),
+            Shared::new(host::type_def::Shape::Opaque),
+            &mut host::TestImportAllocation::default(),
+        )
+        .unwrap();
+    let mut downcast = signature::Builder::new();
+    downcast.type_parameter("T", &[]).unwrap();
+    downcast.output(type_ref::Type::parameter("T").unwrap());
+    builder
+        .item(
+            item::Definition::method(
+                "State::downcast_mut",
+                receiver::Mode::Mutable,
+                downcast.finish(),
+            )
+            .unwrap()
+            .imported(rawr_identity::Selector::Unavailable)
+            .guarded(Some(item::Guard::Mutable)),
+        )
+        .unwrap();
+    engine
+        .register_host_facade(builder.finish().unwrap())
+        .expect("tree facade installs");
+    let source = "use tree::State;\n\
+                  struct Internal { hovered: Option<usize>, selected: Option<usize> }\n\
+                  struct Menu<'a> {\n    hovered: &'a mut Option<usize>,\n    \
+                  on_selected: Box<dyn FnMut(usize) + 'a>,\n}\n\
+                  fn menu(state: &mut State) -> Menu<'_> {\n    \
+                  let internal = state.downcast_mut::<Internal>();\n    \
+                  Menu {\n        hovered: &mut internal.hovered,\n        \
+                  on_selected: Box::new(|option| {\n            \
+                  internal.selected = Some(option);\n        }),\n    }\n}\n0\n";
+    let program = imported_program(&engine, source);
+    symbolic_imported(&engine, program)
+        .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
+}
+
 /// A body's text keeps each of its characters at its line and column, its
 /// lines before it newlines alone and nothing after its last line, so a
 /// source's bodies' texts are as long as the bodies, not as the source

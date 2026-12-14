@@ -36,6 +36,8 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
                 PreludeOp::CellGet => place.get(),
                 PreludeOp::CellSet => place.set(args[1].take()).map(|_| Dynamic::UNIT),
                 PreludeOp::CellRelease => Ok(Dynamic::UNIT),
+                // The path `[handle]` a stored `&mut` holds (D1113.1).
+                PreludeOp::CellLend => place.lend().map(|handle| Dynamic::from_array(vec![handle])),
                 _ => Err(invariant("a borrow guard's place is read and stored only")),
             };
         }

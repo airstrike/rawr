@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        576,
+        577,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -12155,7 +12155,7 @@ fn {adapter}(arguments: &mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error> {{
                 let value = read()?;
                 store(apply(value)?)
             }}
-            Access::Reach(_) => Err(runtime_error(Error::TypeMismatch)),
+            Access::Reach(_) | Access::Lend => Err(runtime_error(Error::TypeMismatch)),
         }}
     }});
     Ok(Dynamic::from(place))
@@ -20903,7 +20903,7 @@ fn render_scoped_guard(
             render_yoked_place(
                 &target,
                 optional,
-                inputs,
+                Lender::of(signature, path),
                 "end.held()",
                 &|body| {
                     format!(
@@ -20929,13 +20929,53 @@ fn yoked_guard(call: &str, optional: bool) -> String {
     }
 }
 
+/// What a method lends its guard output through, which decides whether a
+/// borrow of a script target may outlive the access that made it
+/// (D1199.5).
+#[derive(Clone, Copy)]
+enum Through<'a> {
+    /// The reference it lends, `&mut T`, whose end does nothing.
+    Reference,
+    /// A guard type, as `RefMut` and `MutexGuard`, whose drop releases the
+    /// borrow, of the method at the path.
+    Guard(&'a str),
+}
+
+/// The method whose guard output a yoke keeps, as its place sees it.
+#[derive(Clone, Copy)]
+struct Lender<'a> {
+    /// How many inputs it takes, which a stored value's local follows.
+    inputs: usize,
+    /// What it lends its output through.
+    through: Through<'a>,
+}
+
+impl<'a> Lender<'a> {
+    /// The method at `path`, of `signature`.
+    fn of(
+        signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
+        path: &'a str,
+    ) -> Self {
+        Self {
+            inputs: signature.inputs().len(),
+            through: if signature.lent_output() {
+                Through::Reference
+            } else {
+                Through::Guard(path)
+            },
+        }
+    }
+}
+
 /// The place of a guard a yoke keeps, as `render_guard` gives it, after
 /// `let end = ..;`: `held` is whether the yoke keeps one, and `with(body)`
 /// the expression that runs `body` on its target, `guard`, giving
 /// `Result<_, Error>`. A read copies the target, a store assigns it, and an
 /// update (`op=`, D554.7(f)) reads, has the script change the copy and
-/// stores the result. An `optional` guard gives `None` when the method
-/// gave none, and `Some` of the place otherwise. It returns from the
+/// stores the result. A script target the runner's class holds is read as
+/// its handle and stored into it instead (D1199.2), and the `lender`'s
+/// guard says whether a borrow of it may outlive the access. An `optional` guard gives
+/// `None` when the method gave none, and `Some` of the place otherwise. It returns from the
 /// adapter. `arena` is the arena expression of a yoke the arena keeps
 /// (`YokeEnd`): a target that is the borrowed value itself, which can't be
 /// copied or whose guard a later reborrow ended, is read as the value's own
@@ -20943,13 +20983,14 @@ fn yoked_guard(call: &str, optional: bool) -> String {
 fn render_yoked_place(
     target: &convert::Type,
     optional: bool,
-    inputs: usize,
+    lender: Lender<'_>,
     held: &str,
     with: &dyn Fn(&str) -> String,
     arena: Option<&str>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let encoding = request::unwritable;
+    let Lender { inputs, through } = lender;
     let element = if optional {
         let convert::Type::Option(element) = target else {
             return Err(request::drift("an optional borrow's output is no option"));
@@ -20958,18 +20999,36 @@ fn render_yoked_place(
     } else {
         target
     };
+    // A script value native storage holds, as the class in iced's
+    // `tree::State`, is reached through the holder's own shared handle
+    // (D1199.2): a read lends the handle, and a store writes into it in
+    // place, so a reference rooted at the handle reaches the one value. No
+    // access copies it, runs its type's `Clone` or puts a new handle in its
+    // wrapper's place. A mirror holds the value as native code has it,
+    // with no handle, and is read and stored as a native target is.
+    let script = matches!(element, convert::Type::Script { .. }) && !mirrored(element);
     let copy = copy_macro(element);
-    let mut given = Vec::new();
-    render_give(element, "output", &mut given)?;
-    let given = String::from_utf8(given).map_err(request::unwritable)?;
+    let given = if script {
+        "    Ok(output)\n".to_owned()
+    } else {
+        let mut given = Vec::new();
+        render_give(element, "output", &mut given)?;
+        String::from_utf8(given).map_err(request::unwritable)?
+    };
     // A read is attested as the guard's call's output is.
     let give = format!(
         "let read: Result<Dynamic, Error> = {{\n{given}}};\nread.and_then(|value| attest_read(&mut *arguments.arena, value, &witness))"
     );
     // The stored value is the local after the inputs.
-    let mut take = Vec::new();
-    render_take(inputs, 0, element, &mut take)?;
-    let take = String::from_utf8(take).map_err(request::unwritable)?;
+    let take = if script {
+        format!(
+            "    let argument_{inputs} = (**arguments.values.get_mut(0).ok_or(Error::MissingArgument)?).take();\n"
+        )
+    } else {
+        let mut take = Vec::new();
+        render_take(inputs, 0, element, &mut take)?;
+        String::from_utf8(take).map_err(request::unwritable)?
+    };
     let (witness, placed) = if optional {
         writeln!(
             output,
@@ -20983,8 +21042,17 @@ fn render_yoked_place(
     } else {
         ("output_witness()", "Dynamic::from(place)")
     };
-    let read = with(&format!("{copy}!(&*guard)"));
-    let store = with(&format!("*guard = argument_{inputs}"));
+    let (read, store) = if script {
+        (
+            with("Ok::<Dynamic, Error>(guard.0.lend_mut())"),
+            with(&format!("guard.0.store(argument_{inputs})")),
+        )
+    } else {
+        (
+            with(&format!("{copy}!(&*guard)")),
+            with(&format!("*guard = argument_{inputs}")),
+        )
+    };
     // A place below the target, as a variant's field, reaches it where the
     // guard holds it (`Access::Reach`): a target of a `'static` type alone
     // is reached as `dyn Any`.
@@ -21005,6 +21073,22 @@ fn render_yoked_place(
         "let _ = visit;
             Err(runtime_error(Error::TypeMismatch))"
             .to_owned()
+    };
+    // A borrow kept past the access is rooted at a script target's handle
+    // (`Access::Lend`). A guard type's borrow ends where its drop releases
+    // it, which a kept borrow would outlive, so it is refused naming the
+    // method; a native target has no handle.
+    let lent = match through {
+        Through::Reference if script => "reach(None)".to_owned(),
+        Through::Guard(method) if script => format!(
+            "Err(runtime_error(Error::Value({:?}.to_owned())))",
+            format!(
+                "a borrow of an interpreted value kept past its statement through the guard `{method}` gives, whose drop releases it: not supported in Rawr yet"
+            )
+        ),
+        Through::Reference | Through::Guard(_) => {
+            "Err(runtime_error(Error::TypeMismatch))".to_owned()
+        }
     };
     // Whether the guard targets the borrowed value itself is known where
     // the method gives it: a later reborrow of the value ends this guard,
@@ -21050,6 +21134,7 @@ fn render_yoked_place(
             Access::Reach(visit) => {{
             {reached}
             }}
+            Access::Lend => {lent},
         }}
     }});
     return Ok({placed});"
@@ -21411,7 +21496,7 @@ fn render_guard(
             render_yoked_place(
                 &target,
                 optional,
-                inputs,
+                Lender::of(signature, path),
                 "end.held(&*arguments.arena)",
                 &|body| format!("end.with(&*arguments.arena, |guard| {body})"),
                 Some("&*arguments.arena"),

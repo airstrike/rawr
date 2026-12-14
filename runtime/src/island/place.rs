@@ -16,7 +16,7 @@ use crate::{Dynamic, EvalAltResult};
 
 /// What an access through a place does.
 pub enum Access<'a> {
-    /// A copy of the target.
+    /// A copy of the target, or the handle a script target is held by.
     Read,
     /// The value put in the target's place.
     Store(Dynamic),
@@ -28,6 +28,10 @@ pub enum Access<'a> {
     /// place: no copy of the target is made. A guard whose target is no
     /// `'static` type refuses it.
     Reach(&'a mut dyn FnMut(&mut dyn Any) -> Result<(), Box<EvalAltResult>>),
+    /// The shared handle a script target is held by, which a borrow kept
+    /// past the access is rooted at (D1199.1). A native target, which has
+    /// no handle, and one behind a guard whose drop does work refuse it.
+    Lend,
 }
 
 /// The generated runner's access to the target.
@@ -45,7 +49,8 @@ impl Place {
         Self(crate::Shared::new(access))
     }
 
-    /// A copy of the target.
+    /// A copy of the target, or the handle of a script target, which a
+    /// guard's read lends and never copies (D1199.2).
     pub fn get(&self) -> Result<Dynamic, Box<EvalAltResult>> {
         (self.0)(Access::Read)
     }
@@ -62,6 +67,13 @@ impl Place {
         apply: &mut dyn FnMut(Dynamic) -> Result<Dynamic, Box<EvalAltResult>>,
     ) -> Result<Dynamic, Box<EvalAltResult>> {
         (self.0)(Access::Update(apply))
+    }
+
+    /// The shared handle of a script target, which a borrow of it kept
+    /// past this access holds ([`Access::Lend`]): the value itself, never a
+    /// copy, as a value read ([`get`](Self::get)) may be.
+    pub fn lend(&self) -> Result<Dynamic, Box<EvalAltResult>> {
+        (self.0)(Access::Lend)
     }
 
     /// `visit` of the target where the guard holds it, through one call of

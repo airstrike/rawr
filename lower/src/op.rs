@@ -339,6 +339,10 @@ pub(super) enum PreludeOp {
     CellRelease,
     CellReplace,
     CellClone,
+    /// The reference a native borrow guard's place gives of a script
+    /// target, rooted at the handle its holder keeps it by (D1199.1): what
+    /// a local bound to the guard's output holds.
+    CellLend,
     /// `cell.update(place, rhs, apply)`: a borrow guard's place given
     /// `apply(value, rhs)` of its value, through one call of the guard's
     /// method, as rustc's `*state.write() += rhs` is (D554.7(f)).
@@ -618,6 +622,7 @@ impl PreludeOp {
             Self::CellRelease => "cell.release",
             Self::CellReplace => "cell.replace",
             Self::CellClone => "cell.clone",
+            Self::CellLend => "cell.lend",
             Self::CellUpdate => "cell.update",
             Self::CountedNew => "counted.new",
             Self::CountedGet => "counted.get",
@@ -767,6 +772,7 @@ impl PreludeOp {
             | Self::CellGet
             | Self::CellRelease
             | Self::CellClone
+            | Self::CellLend
             | Self::CountedNew
             | Self::CountedGet
             | Self::CountedStrong
@@ -1591,7 +1597,8 @@ impl PreludeOp {
             | Self::CellSet
             | Self::CellRelease
             | Self::CellReplace
-            | Self::CellClone => return cell::invoke(self, args),
+            | Self::CellClone
+            | Self::CellLend => return cell::invoke(self, args),
             Self::ErrorNew | Self::ErrorText | Self::ErrorSource => {
                 return error_object::invoke(self, args);
             }
