@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        587,
+        588,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -19629,6 +19629,20 @@ fn render_scoped_input(
         let returned = substituted(signature.output(), signature, substitutions)?;
         render_to_dynamic(&returned, "output", 0, &mut converted)?;
         converted
+    };
+    // What the call changed of a `&mut` array it took goes back after its
+    // value, as the arena's call gives it (#913), on every branch: the
+    // trait's method over its `Self` at a region's `Column` changes the
+    // `&mut Vec<String>` it takes as it does at an arena's `Text` (D1113).
+    // The copies are the region closure's own (`RegionArguments`), so they
+    // go back in it.
+    let copied = copied_back(signature, substitutions)?;
+    let converted = if copied.is_empty() {
+        converted
+    } else {
+        format!(
+            "{{ let given = ({converted})?; Ok::<Dynamic, Error>(Dynamic::from_array(vec![given{copied}])) }}"
+        )
     };
     // A native call made on a value a region holds lends the arena to the
     // program's code it calls back, as a call on an arena value does.
