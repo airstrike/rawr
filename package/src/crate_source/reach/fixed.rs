@@ -141,6 +141,26 @@ pub(crate) struct HeldCall {
     pub(crate) positions: Vec<usize>,
 }
 
+/// A field of a crate's generic type that a method of one of its inherent
+/// impls touches, where a trait impl's body calls a member of that impl
+/// at arguments its trait's arguments name ([`HeldCall`]): the program's
+/// adapters hold the row wherever they hold the call (D1159.3, D1157.2).
+/// iced_widget's `Widget for TextInput` calls `Input::new` at its
+/// `Renderer`, so a start holding `Widget`'s stand-in at the program's
+/// renderer holds `Input`'s `secure` there, which `Input::update` borrows.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct HeldField {
+    /// The trait the caller's impl implements.
+    pub(crate) trait_: Canonical,
+    /// The type whose field it is.
+    pub(crate) owner: Canonical,
+    /// The field's name.
+    pub(crate) field: String,
+    /// For each of the type's arguments, the index of the trait's
+    /// argument it is.
+    pub(crate) positions: Vec<usize>,
+}
+
 /// One recorded call by its caller, as a crate's cell of calls holds it:
 /// the caller's crate by its package's index, the caller's and the
 /// callee's paths, and the callee's generic arguments as the caller's
@@ -1082,6 +1102,110 @@ impl Walk<'_> {
                 member: member.to_owned(),
                 positions,
             });
+        }
+        found
+    }
+
+    /// Each field `touches` reads, lends or sets in a method of an
+    /// inherent impl that a call of `called` the program's adapters hold
+    /// ([`Walk::held_calls`]) is a member of, at the impl's parameters
+    /// ([`HeldField`]): the rows those adapters hold beside the call.
+    pub(super) fn held_fields(
+        &self,
+        within: &BTreeSet<usize>,
+        called: &[CalledBy],
+        touches: &[(usize, Touch)],
+    ) -> BTreeSet<HeldField> {
+        // Each impl a held call is a member of, with its trait and, for
+        // each of the impl's parameters, the trait's argument it is.
+        let mut held = BTreeMap::<ImplId, BTreeSet<(ItemId, Vec<usize>)>>::new();
+        for (_, caller, callee, arguments) in called {
+            let arguments = arguments
+                .iter()
+                .filter(|argument| !argument.starts_with('\''))
+                .collect::<Vec<_>>();
+            if arguments.is_empty() || !arguments.iter().all(|argument| parameter(argument)) {
+                continue;
+            }
+            let Some((callee_impl, _)) = self.inherent_member_in(within, callee) else {
+                continue;
+            };
+            let Some((trait_item, named)) = self.caller_trait(within, caller) else {
+                continue;
+            };
+            let block = &self.crates.package(callee_impl.module.package).modules
+                [callee_impl.module.module]
+                .impls[callee_impl.impl_];
+            // The impl's own parameters come first in the callee's.
+            let Some(positions) = arguments
+                .get(..block.parameters.len())
+                .and_then(|arguments| {
+                    arguments
+                        .iter()
+                        .map(|argument| named.iter().position(|name| name == argument.as_str()))
+                        .collect::<Option<Vec<_>>>()
+                })
+            else {
+                continue;
+            };
+            held.entry(callee_impl)
+                .or_default()
+                .insert((trait_item, positions));
+        }
+        let mut found = BTreeSet::new();
+        for (_, touch) in touches {
+            if touch.kind != "field" || touch.arguments.is_empty() {
+                continue;
+            }
+            let Some((impl_, _)) = self.inherent_member_in(within, &touch.caller) else {
+                continue;
+            };
+            let Some(traits) = held.get(&impl_) else {
+                continue;
+            };
+            let Some(item) = self.declared_at(within, &touch.ty) else {
+                continue;
+            };
+            let block = &self.crates.package(impl_.module.package).modules[impl_.module.module]
+                .impls[impl_.impl_];
+            if block
+                .self_path
+                .as_ref()
+                .and_then(|path| path.last())
+                .map(String::as_str)
+                != touch.ty.rsplit("::").next()
+            {
+                continue;
+            }
+            // Each of the type's arguments, as the impl's parameter it is.
+            let Some(at) = touch
+                .arguments
+                .iter()
+                .map(|argument| {
+                    block
+                        .parameters
+                        .iter()
+                        .position(|parameter| parameter == argument)
+                })
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            for (trait_item, positions) in traits {
+                let Some(positions) = at
+                    .iter()
+                    .map(|at| positions.get(*at).copied())
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                found.insert(HeldField {
+                    trait_: self.crates.canonical(*trait_item),
+                    owner: self.crates.canonical(item),
+                    field: touch.member.clone(),
+                    positions,
+                });
+            }
         }
         found
     }

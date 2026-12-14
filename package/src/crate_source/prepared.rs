@@ -218,8 +218,11 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// parameters at each instance the floor holds that impl at, as the
 /// private `secure` iced_core's `Input::update` borrows. Format 92 binds
 /// none of those of a type with a lifetime parameter, as iced_core's
-/// `Span<'a, Link>`, which a row names at no lifetime.
-const FORMAT: u32 = 92;
+/// `Span<'a, Link>`, which a row names at no lifetime. Format 93 holds
+/// each field the methods of a held call's impl touch beside the call,
+/// as `Input::update` borrows `secure` where iced_widget's `TextInput`
+/// calls `Input::new` at the program's renderer (`Walk::held_fields`).
+const FORMAT: u32 = 93;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -589,6 +592,27 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
             prepared
                 .held_calls
                 .insert((trait_, owner, held.member, held.positions));
+        }
+    }
+    // Each field a method of a held call's impl touches, which those
+    // adapters hold beside the call (D1159.3), written `.` and its name.
+    for held in Reach::held_fields(&crates, &within, &by_caller, &touches) {
+        let at = |canonical| {
+            bound_at(
+                &crates,
+                &roots,
+                &direct,
+                canonical,
+                super::index::package::Namespace::Type,
+            )
+        };
+        if let (Some(trait_), Some(owner)) = (at(&held.trait_), at(&held.owner)) {
+            prepared.held_calls.insert((
+                trait_,
+                owner,
+                format!("{FIELD}{}", held.field),
+                held.positions,
+            ));
         }
     }
     let mut fixed_touches = Reach::touched(&crates, &within, &touches);
@@ -1897,6 +1921,11 @@ const SOURCED: char = '*';
 /// argument each of its type arguments is, apart by tabs
 /// (`Prepared::held_calls`).
 const HELD: char = '#';
+
+/// What starts a held call's member where it is a field the callee's
+/// impl's methods touch, which the program's adapters hold beside the
+/// call (`reach::fixed::HeldField`, D1159.3): no member's name starts so.
+pub(crate) const FIELD: char = '.';
 
 /// The prepared set a file holds ([`written`]).
 fn read(text: &str) -> Prepared {

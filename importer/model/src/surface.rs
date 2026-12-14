@@ -411,10 +411,21 @@ pub struct HeldCall {
     pub trait_identity: [u8; 32],
     /// The identity of the callee's impl's type.
     pub owner: [u8; 32],
-    /// The callee's name.
-    pub member: Box<str>,
+    /// What it holds of the callee's type.
+    pub member: HeldMember,
     /// For each of the callee's type arguments, the trait's argument it is.
     pub positions: Box<[usize]>,
+}
+
+/// What a [`HeldCall`] holds of its callee's type.
+#[derive(Clone, Debug)]
+pub enum HeldMember {
+    /// The inherent member the body calls, by name.
+    Call(Box<str>),
+    /// A field the methods of the callee's impl touch, by name, a row
+    /// held beside the call (D1159.3, D1157.2): iced_core's `Input::update`
+    /// borrows `secure` where iced_widget's `TextInput` calls `Input::new`.
+    Field(Box<str>),
 }
 
 /// A classified outcome of a contract and a selector it takes, as only
@@ -1183,13 +1194,14 @@ impl<'contract, B> Compiler<'contract, B> {
         ));
     }
 
-    /// Each of [`Compiler::hold_calls`]'s calls, as the member it names and
-    /// its type arguments, at each instance of its trait that a stand-in
+    /// Each of [`Compiler::hold_calls`]'s calls, as the outcome and selector
+    /// of what it holds and its type arguments, at each instance of its trait that a stand-in
     /// of the program's entries or of what they anticipate takes.
     fn held_members(
         &self,
     ) -> Vec<(
         crate::classify::Outcome<'contract>,
+        rawr_identity::Selector,
         Box<[rawr_import_vocabulary::classify::representability::convert::Type]>,
     )> {
         use rawr_import_vocabulary::classify::representability::convert;
@@ -1214,20 +1226,52 @@ impl<'contract, B> Compiler<'contract, B> {
             }) else {
                 continue;
             };
-            let members = owner
-                .implementations()
-                .flat_map(|implementation| implementation.associated())
-                .filter(|member| {
-                    member.trait_of().is_none()
-                        && member.name() == &*held.member
-                        && matches!(
-                            member.representability(),
-                            Representability::FunctionItem(_) | Representability::Invocation(_)
-                        )
-                })
-                .collect::<Vec<_>>();
-            let [member] = members[..] else {
-                continue;
+            let (outcome, selector) = match &held.member {
+                HeldMember::Call(name) => {
+                    let members = owner
+                        .implementations()
+                        .flat_map(|implementation| implementation.associated())
+                        .filter(|member| {
+                            member.trait_of().is_none()
+                                && member.name() == &**name
+                                && matches!(
+                                    member.representability(),
+                                    Representability::FunctionItem(_)
+                                        | Representability::Invocation(_)
+                                )
+                        })
+                        .collect::<Vec<_>>();
+                    let [member] = members[..] else {
+                        continue;
+                    };
+                    (member, member.identity().selector().clone())
+                }
+                // A field is the struct's own, public or private, by its
+                // place in the struct's shape.
+                HeldMember::Field(name) => {
+                    let Representability::Struct(plan) = owner.representability() else {
+                        continue;
+                    };
+                    let Some(declared) = plan
+                        .shape()
+                        .iter()
+                        .find(|declared| declared.name() == &**name)
+                    else {
+                        continue;
+                    };
+                    let selector = rawr_identity::Selector::StructField(rawr_identity::Field::new(
+                        declared.index(),
+                        name.clone(),
+                    ));
+                    // One rawr holds no value of has no row.
+                    if !owner
+                        .representability()
+                        .contains_selector(owner.identity().selector(), &selector)
+                    {
+                        continue;
+                    }
+                    (owner, selector)
+                }
             };
             for (trait_identity, arguments) in &instances {
                 if *trait_identity != held.trait_identity {
@@ -1241,7 +1285,7 @@ impl<'contract, B> Compiler<'contract, B> {
                 else {
                     continue;
                 };
-                found.push((member, types));
+                found.push((outcome, selector.clone(), types));
             }
         }
         found
@@ -1320,8 +1364,7 @@ impl<'contract, B> Compiler<'contract, B> {
         // (D1157.2, D1159.1).
         if !self.held.is_empty() {
             let before = self.anticipated.len();
-            for (outcome, types) in self.held_members() {
-                let selector = outcome.identity().selector().clone();
+            for (outcome, selector, types) in self.held_members() {
                 self.anticipate(
                     outcome,
                     &selector,

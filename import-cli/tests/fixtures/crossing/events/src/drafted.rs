@@ -55,6 +55,13 @@ impl<R: Renderer> Draft<R> {
         let note = self.note.as_ref().unwrap_or(&self.text);
         format!("{label} {}{note}", R::mark())
     }
+
+    /// `label` and its note, or its text where it keeps none: a body
+    /// generic over `T` that borrows a private field and nothing of `R`.
+    pub fn kept<T: Display>(&self, label: T) -> String {
+        let note = self.note.as_ref().unwrap_or(&self.text);
+        format!("{label} {note}")
+    }
 }
 
 /// A span of borrowed text with a link, as iced_core's `text::Span<'a,
@@ -98,4 +105,53 @@ pub fn shown<T: Display>(label: T) -> String {
 /// calls `noted`, which no compiled body calls.
 pub fn noted<T: Display>(label: T) -> String {
     Draft::<Shaped>::new("draft", "kept").noted(label)
+}
+
+/// The crate's renderer drafts too, marking notes with `%`.
+impl Renderer for crate::widgets::Renderer {
+    fn mark() -> char {
+        '%'
+    }
+}
+
+/// A widget that shows a draft at the renderer that draws it, as
+/// iced_widget's `TextInput` holds `Input<Renderer>` and calls its `new`
+/// and `layout` in its `Widget` impl: the program's adapters hold those
+/// calls at each renderer the start holds a widget at (D1159.1), and so
+/// the draft there.
+pub struct Drafting;
+
+impl<Message, Theme, R: Renderer> crate::widgets::Widget<Message, Theme, R> for Drafting {
+    fn labels(&self, labels: &mut Vec<String>) {
+        labels.push(Draft::<R>::new("drafting", "kept").text());
+    }
+
+    fn press(&self, _label: &str) -> Option<Message> {
+        None
+    }
+}
+
+/// A widget that shows a draft's note at the renderer that draws it,
+/// labelled by `T`, as iced_widget's `ComboBox<T, ..>` reaches
+/// `Input::update` through its private state: a first use at the
+/// program's types runs from source, and so does the helper it calls,
+/// which makes a draft by the `new` the build holds and borrows a private
+/// field no compiled body touched.
+pub struct Noting<T>(pub T);
+
+impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Theme, R>
+    for Noting<T>
+{
+    fn labels(&self, labels: &mut Vec<String>) {
+        labels.push(noted_at::<R>(self.0.to_string()));
+    }
+
+    fn press(&self, _label: &str) -> Option<Message> {
+        None
+    }
+}
+
+/// The note of a draft at `R`, labelled `label`.
+fn noted_at<R: Renderer>(label: String) -> String {
+    Draft::<R>::new("draft", "kept").kept(label)
 }

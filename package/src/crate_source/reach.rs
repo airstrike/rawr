@@ -252,6 +252,18 @@ impl Reach {
         Walk::new(crates, Follow::Generic).held_calls(within, called)
     }
 
+    /// Each field a method of an inherent impl touches whose member a call
+    /// of `called` the program's adapters hold is ([`fixed::HeldField`],
+    /// D1159.3).
+    pub(crate) fn held_fields(
+        crates: &Crates,
+        within: &BTreeSet<usize>,
+        called: &[fixed::CalledBy],
+        touches: &[(usize, fixed::Touch)],
+    ) -> BTreeSet<fixed::HeldField> {
+        Walk::new(crates, Follow::Generic).held_fields(within, called, touches)
+    }
+
     /// What the generic items of the packages the program's direct
     /// dependencies make nameable reach through every body that may run
     /// from source, in any package: D1121.5's linked set, a function of

@@ -1255,10 +1255,16 @@ impl super::Compiler<'_> {
                     .identity()
                     .imported()?
                     .as_bytes();
+                // A field the callee's impl touches is written `.` and
+                // its name (`crate_source::prepared::FIELD`, D1159.3).
+                let member = match member.strip_prefix(crate::crate_source::prepared::FIELD) {
+                    Some(field) => rawr_import_model::surface::HeldMember::Field(field.into()),
+                    None => rawr_import_model::surface::HeldMember::Call(member.clone()),
+                };
                 Some(rawr_import_model::surface::HeldCall {
                     trait_identity,
                     owner,
-                    member: member.clone(),
+                    member,
                     positions: positions.clone(),
                 })
             })
