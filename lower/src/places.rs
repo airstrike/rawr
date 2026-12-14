@@ -579,8 +579,16 @@ impl Parser<'_> {
                 return Err(self.unsupported("a mutable loop over a value that is not a place"));
             }
         };
+        // A `&mut` binding's type is its inference's, as a value a call
+        // gives it is known once the call is read: iced's `let state =
+        // tree.state.downcast_mut::<Internal<..>>();` then
+        // `state.editor.input.layout(..)`.
         let mutable = self.bindings.get(&owner).is_some_and(|binding| {
-            binding.mutable || matches!(binding.ty, Ty::Reference { mutable: true, .. })
+            binding.mutable
+                || matches!(
+                    self.inference.resolve(&binding.ty),
+                    Ty::Reference { mutable: true, .. }
+                )
         });
         if !mutable {
             self.require_mutable_binding(&owner, value.span)?;
@@ -887,7 +895,11 @@ impl Parser<'_> {
         };
         let owner = lvalue.binding().clone();
         let writable = self.bindings.get(&owner).is_some_and(|binding| {
-            binding.mutable || matches!(binding.ty, Ty::Reference { mutable: true, .. })
+            binding.mutable
+                || matches!(
+                    self.inference.resolve(&binding.ty),
+                    Ty::Reference { mutable: true, .. }
+                )
         });
         if mutable && !writable {
             self.require_mutable_binding(&owner, value.span)?;

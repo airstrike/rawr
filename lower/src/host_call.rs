@@ -2301,13 +2301,17 @@ impl<'a> Parser<'a> {
         // `animation.go_mut(..)` of a facade value in a place: a local is
         // changed where it is. Any other place is changed through a copy,
         // which is stored back, as a script `&mut self` method's receiver is.
+        // A place below a `&mut` binding is reached through it without
+        // `mut`, as iced's `state.editor.input.layout(..)` of `let state =
+        // tree.state.downcast_mut::<Internal<..>>();` is
+        // (`require_mutable_place`).
         if mutable
             && (definition.identity().imported().is_none() || through_guard)
             && !scoped
             && self.host_witnesses.is_empty()
             && let Some(lvalue) = receiver.lvalue.clone()
         {
-            self.require_mutable_binding(lvalue.binding(), member_span)?;
+            self.require_mutable_place(&lvalue, member_span)?;
             if let Some(mut source) = in_place(&receiver) {
                 let (mut prelude, operands) = self.private_operands(&helper, arguments);
                 source.push_text(format!(".{helper}("));
