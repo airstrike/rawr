@@ -28,9 +28,22 @@ impl<'a> Parser<'a> {
             Some(Lvalue::Place { binding, .. }) => Some(binding.clone()),
             _ => None,
         };
+        // A place below a `&mut` binding not declared `mut` is reached
+        // through it, as rustc reborrows, in a closure too: iced's
+        // `internal.editor.input.overwrite("")` in the closure combo_box
+        // gives `Menu::new`, after `let internal =
+        // tree.state.downcast_mut::<Internal<..>>()`.
         if let Some(root) = root {
             return match self.mutation_binding(root.as_str()) {
-                Some(binding) if binding.mutable => Ok(()),
+                Some(binding)
+                    if binding.mutable
+                        || matches!(
+                            self.inference.resolve(&binding.ty),
+                            Ty::Reference { mutable: true, .. }
+                        ) =>
+                {
+                    Ok(())
+                }
                 Some(binding) => Err(match &binding.kind {
                     BindingKind::Receiver { .. } => self.receiver_borrow(
                         &binding.ty,

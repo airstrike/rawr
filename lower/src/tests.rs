@@ -2112,6 +2112,62 @@ fn an_or_pattern_whose_alternatives_differ_beside_crate_values_tests_them_togeth
     assert!(error.to_string().contains("binds names"), "{error}");
 }
 
+/// A crate's `&mut self` method on a place below a `&mut` binding not
+/// declared `mut` reaches it through the reference, in a closure too, as
+/// iced_widget's combo_box calls `internal.editor.input.overwrite("")` in
+/// the closure it gives `Menu::new`, after `let internal =
+/// tree.state.downcast_mut::<Internal<..>>()`.
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_crate_mut_method_below_a_mut_binding_in_a_closure_reaches_it_through_the_reference() {
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(imported_facade())
+        .expect("symbolic imported facade installs");
+    // `State::downcast_mut::<T>(&mut self) -> &mut T`, as iced_core's
+    // `tree::State` has it.
+    let mut builder = facade::Builder::new("tree", facade::Abi::new(1).unwrap()).unwrap();
+    builder
+        .imported_type(
+            "State",
+            host::type_def::import::Identity::new([0x91; 32]),
+            &[],
+            Box::default(),
+            Box::default(),
+            Shared::new(host::type_def::Shape::Opaque),
+            &mut host::TestImportAllocation::default(),
+        )
+        .unwrap();
+    let mut downcast = signature::Builder::new();
+    downcast.type_parameter("T", &[]).unwrap();
+    downcast.output(type_ref::Type::reference(
+        true,
+        type_ref::Type::parameter("T").unwrap(),
+    ));
+    builder
+        .item(
+            item::Definition::method(
+                "State::downcast_mut",
+                receiver::Mode::Mutable,
+                downcast.finish(),
+            )
+            .unwrap()
+            .imported(rawr_identity::Selector::Unavailable),
+        )
+        .unwrap();
+    engine
+        .register_host_facade(builder.finish().unwrap())
+        .expect("tree facade installs");
+    let source = "use imported::Pair;\nuse tree::State;\nstruct Holder { pair: Pair }\n\
+                  fn bump(state: &mut State) {\n    \
+                  let held = state.downcast_mut::<Holder>();\n    \
+                  let mut touch = || {\n        held.pair.mutable();\n    };\n    \
+                  touch();\n}\n0\n";
+    let program = imported_program(&engine, source);
+    symbolic_imported(&engine, program)
+        .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
+}
+
 /// A body's text keeps each of its characters at its line and column, its
 /// lines before it newlines alone and nothing after its last line, so a
 /// source's bodies' texts are as long as the bodies, not as the source
