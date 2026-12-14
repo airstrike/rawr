@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        586,
+        587,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -11842,10 +11842,13 @@ fn copy_field(ty: &convert::Type) -> bool {
 }
 
 /// Whether reading a struct's field of type `ty` leaves the struct whole:
-/// a Copy field, or one Rawr holds as its own value (`plain_value`). The
-/// runner's `shared_field` and the compiler's field read agree with it.
+/// a Copy field, or one Rawr holds as its own value (`plain_value`), or a
+/// `Cow<str>`, whose text the read copies out, as iced_core's
+/// `editor::Line<'a>::text`. The runner's `shared_field` and the
+/// compiler's field read agree with it: both hold a `Cow<str>` as Rawr's
+/// string.
 fn shared_field(ty: &convert::Type) -> bool {
-    copy_field(ty) || plain_value(ty)
+    copy_field(ty) || plain_value(ty) || *ty == convert::Type::Builtin(convert::Builtin::Text)
 }
 
 /// Whether `ty` holds no native value: a number, `bool`, `char`, `String`
@@ -34053,6 +34056,15 @@ fn raw_path(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A `Cow<str>` field reads leaving its struct whole, as iced_core's
+    /// `editor::Line<'a>::text`, as the runner reads the `String` it holds
+    /// the field as: the runner's row and the bridge's agree.
+    #[test]
+    fn a_cow_str_field_reads_shared() {
+        let text = super::convert::Type::Builtin(super::convert::Builtin::Text);
+        assert!(super::shared_field(&text));
+    }
+
     /// A variant's test is one call of the runtime's one body, which reads
     /// the value where the copying matcher reads it, in a place, lent or in
     /// the arena, and gives `Some(())` or `None` as the test it replaces
