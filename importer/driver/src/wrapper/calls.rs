@@ -21,9 +21,11 @@
 //! caller kind type arguments member`, where `type` is the struct's or
 //! enum's definition as `callee` is, `arguments` its generic arguments
 //! written in the body's own parameters, and `member` the field's or
-//! variant's name. A body run from source that touches a type the runner
-//! holds natively needs that type's structural rows, which only code
-//! compiled for the type has.
+//! variant's name. A struct literal's `..base` is a `field` touch of each
+//! field the literal doesn't name, which it reads out of `base`. A body
+//! run from source that touches a type the runner holds natively needs
+//! that type's structural rows, which only code compiled for the type
+//! has.
 //!
 //! An `identity` touch, with no member, is a concrete type whose `TypeId`
 //! a body's call at concrete arguments observes through its closure
@@ -280,7 +282,7 @@ impl<'tcx> Calls<'tcx, '_> {
                     self.touch_type("field", ty, field.name.as_str());
                 }
             }
-            rustc_hir::ExprKind::Struct(qpath, ..) => {
+            rustc_hir::ExprKind::Struct(qpath, fields, tail) => {
                 let Some(ty) = self.results.node_type_opt(expr.hir_id) else {
                     return;
                 };
@@ -290,6 +292,23 @@ impl<'tcx> Calls<'tcx, '_> {
                         self.touch_type("variant", ty, name.as_str());
                     }
                     _ => self.touch_type("construct", ty, ""),
+                }
+                // `..base` reads each field the literal doesn't name out
+                // of `base`, as iced_widget's `core::Text { content,
+                // align_y, ..arrow }` reads `arrow.bounds` and the rest.
+                if let rustc_hir::StructTailExpr::Base(_) = tail
+                    && let ty::Adt(adt, _) = ty.kind()
+                    && adt.is_struct()
+                {
+                    let named = fields
+                        .iter()
+                        .filter_map(|field| self.results.opt_field_index(field.hir_id))
+                        .collect::<BTreeSet<_>>();
+                    for (at, field) in adt.non_enum_variant().fields.iter_enumerated() {
+                        if !named.contains(&at) {
+                            self.touch_type("field", ty, field.name.as_str());
+                        }
+                    }
                 }
             }
             // A tuple variant's or struct's constructor, or a unit

@@ -4554,8 +4554,12 @@ fn a_save_that_imports_a_container_the_base_never_named_takes_effect() {
 /// borrows, and its `Overlay` impl is for the theme's class, which only
 /// the trait's `Theme` names, as iced's `AutoScrollIcon`'s is. Its
 /// element's arguments are inferred from the `Vec` it is collected into,
-/// so the icon's members are found once the body's types are known. The save takes effect in place, with
-/// nothing rebuilt (D1186 (d), D1143.1).
+/// so the icon's members are found once the body's types are known. The
+/// icon writes a crate's caption with `..` from another, which reads
+/// fields the body names nowhere else, as iced's `AutoScrollIcon::draw`
+/// writes `core::Text { .., ..arrow }`, so the record names those reads
+/// (D1157.1). The save takes effect in place, with nothing rebuilt (D1186
+/// (d), D1143.1).
 #[test]
 fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
     let text = CROSSING.read("variants/via_boxed.rs");
@@ -4583,7 +4587,7 @@ fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
         |line| {
             line.contains(" view ")
                 && line.contains("scroller 0+10 at 1 y bar 3 traced 5")
-                && line.contains("icon 0 ^ of 40 >27.")
+                && line.contains("icon 0 ^ of 40 >27. up")
         },
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );

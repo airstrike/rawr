@@ -25,8 +25,9 @@ use crate::crate_source::located;
 /// own profile flags, as its package overrides set them. Format 5 holds,
 /// in a cell of calls, each touch of a type's structure (D1157.1). Format 8
 /// holds the touches and literal calls of a concrete body no other crate reaches,
-/// which runs from its source (D1197.2, #2810).
-pub(crate) const FORMAT: u32 = 8;
+/// which runs from its source (D1197.2, #2810). Format 9 holds each field
+/// a struct literal's `..base` reads.
+pub(crate) const FORMAT: u32 = 9;
 
 /// The name a cell's file of the package at `package` in `graph` starts
 /// with: its package's name, in the characters a file name keeps.

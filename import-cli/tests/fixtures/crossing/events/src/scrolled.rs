@@ -98,6 +98,26 @@ pub mod overlay {
     }
 }
 
+/// Text at a size, in the shape of iced_core's `Text<Content = String>`:
+/// a struct generic over its content, which a default fixes.
+pub mod caption {
+    /// Where a caption sits on its line, as iced_core's
+    /// `alignment::Vertical`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Align {
+        Top,
+        Center,
+    }
+
+    /// A caption of `content`, as iced_core's `Text`.
+    pub struct Caption<Content = String> {
+        pub content: Content,
+        pub size: u16,
+        pub align: Align,
+        pub wide: bool,
+    }
+}
+
 /// The classes a theme gives a scroller, as iced's `scrollable::Catalog`.
 pub trait Catalog {
     /// A scroller's class.
@@ -146,15 +166,32 @@ where
     Theme: Catalog,
 {
     fn describe(&self) -> String {
+        // A literal of a crate's generic struct at the instance its
+        // default fixes, and one that takes the rest from it, as iced's
+        // `AutoScrollIcon::draw` writes `core::Text { content, align_y,
+        // ..arrow }`: `..arrow` reads `size` and `wide`, which the body
+        // touches nowhere else.
+        let arrow = caption::Caption {
+            content: String::new(),
+            size: 12,
+            align: caption::Align::Center,
+            wide: false,
+        };
+        let up = caption::Caption {
+            content: "up".to_owned(),
+            align: caption::Align::Top,
+            ..arrow
+        };
         format!(
-            "icon {} {} of {} {}{}{}{}",
+            "icon {} {} of {} {}{}{}{} {}",
             self.offset,
             Theme::mark(self.class),
             Self::SIZE,
             mark_of::<crate::widgets::open::Renderer>(),
             shade_of::<relay::lamp::Lamp<relay::lamp::Wick>>(),
             shade_of::<relay::Torch>(),
-            dot_of::<crate::widgets::open::Renderer>()
+            dot_of::<crate::widgets::open::Renderer>(),
+            up.content
         )
     }
 }

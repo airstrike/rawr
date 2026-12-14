@@ -188,8 +188,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// `'static` mutably, as iced_wgpu's `configure_surface` takes `&mut
 /// wgpu::Surface<'static>`, which the adapter writes at `'static`. Format
 /// 82 binds a touched literal of a struct with a lifetime parameter, as
-/// iced_core's `input::Layout<'a>`, at that lifetime.
-const FORMAT: u32 = 82;
+/// iced_core's `input::Layout<'a>`, at that lifetime. Format 83 binds
+/// each field a struct literal's `..base` reads, as iced_widget's
+/// `core::Text { .., ..arrow }` reads `Text<String>`'s.
+const FORMAT: u32 = 83;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
