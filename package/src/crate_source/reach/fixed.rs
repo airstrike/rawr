@@ -519,16 +519,16 @@ impl Walk<'_> {
                 let Some(first) = arguments.next() else {
                     continue;
                 };
+                // A provided member, as `Iterator::map` of a closure or
+                // `Iterator::take`, may run from its trait's body, which
+                // calls the members the impl writes.
+                if let Some(self_type @ Type::Item(..)) = self.recorded(root, first) {
+                    found.extend(self.provided_through(&self_type, trait_path, member));
+                }
                 let Some(rest) = arguments
                     .map(|argument| self.recorded(root, argument))
                     .collect::<Option<Vec<_>>>()
                 else {
-                    // A provided member at arguments no record fixes, as
-                    // `Iterator::map` of a closure, runs from its trait's
-                    // body, which calls the members the impl writes.
-                    if let Some(self_type @ Type::Item(..)) = self.recorded(root, first) {
-                        found.extend(self.provided_through(&self_type, trait_path, member));
-                    }
                     continue;
                 };
                 // A `Self` that is an associated type of the caller's
@@ -1335,9 +1335,9 @@ impl Walk<'_> {
     /// `within` at fixed arguments: each argument written in the body's
     /// own crate, read from its root, and the type's own defaults filling
     /// the rest. A touch at a body's own parameter or a program's type
-    /// fixes no instance, but a touch of a field, a variant, a match or a
-    /// construction at a parameter alone that nothing bounds fixes the
-    /// class there ([`Fixed::Class`]), as iced_widget's private
+    /// fixes no instance, but a touch of a field, a variant or a match at
+    /// a parameter alone that nothing bounds fixes the class there
+    /// ([`Fixed::Class`]), as iced_widget's private
     /// `Action::perform` matches `Action<Message>` at the program's
     /// `Message` (D1157.2).
     pub(super) fn touched(
@@ -1363,10 +1363,8 @@ impl Walk<'_> {
                 .filter(|argument| !argument.starts_with('\''))
                 .map(|argument| match self.recorded(root, argument) {
                     Some(ty) => Some(self.canonical_type(&ty)),
-                    None if matches!(
-                        touch.kind.as_str(),
-                        "field" | "match" | "variant" | "construct"
-                    ) && parameter(argument)
+                    None if matches!(touch.kind.as_str(), "field" | "match" | "variant")
+                        && parameter(argument)
                         && self.unbounded(within, touch, argument) =>
                     {
                         Some(Fixed::Class)

@@ -206,8 +206,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// primitive the trait's crate implements it for, as iced_core calls
 /// unicode_segmentation's `graphemes` at `str`, and a provided member at a
 /// concrete type through the members its impl writes, as `Iterator::map`
-/// steps `next`.
-const FORMAT: u32 = 87;
+/// steps `next`. Format 88 binds no struct's public field at the class,
+/// which the generator reads as a copy where the class isn't `Copy`, as
+/// euclid's `Rect<T, U>::origin`, and fixes the class at no construction.
+const FORMAT: u32 = 88;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

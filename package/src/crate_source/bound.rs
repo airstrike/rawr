@@ -2210,12 +2210,19 @@ impl Bound<'_> {
         if only.is_some() && !item.generic && !(only == Some("") && left_to_literal) {
             return;
         }
-        // A public member's row at the class, as iced_widget's
+        // An enum's variant at the class, as iced_widget's
         // `Action<__RawrClassed>::None` that its private `perform` matches
         // at the program's `Message`, binds as any instance's: the walk
         // gives the class only a parameter no bound of the touching impl
         // constrains, which the type's own bounds would (D1157.2, D1159.3).
-        self.classed |= arguments.iter().any(|(_, ty)| ty == CLASS);
+        // A struct's public field there is no binding yet: the generator
+        // reads it as a copy where its type is `Copy` at a `Copy` argument,
+        // which the class isn't, as euclid's `Rect<T, U>::origin`.
+        let classed = arguments.iter().any(|(_, ty)| ty == CLASS);
+        if classed && matches!(shape.form, Form::Struct(_)) {
+            return;
+        }
+        self.classed |= classed;
         if self.text[item.bytes.clone()].contains("non_exhaustive") {
             return;
         }
@@ -3684,6 +3691,39 @@ mod tests {
             bound.contains(&format!("struct {};", super::CLASS)),
             "{bound}"
         );
+    }
+
+    /// An enum's variant a private generic body makes or matches at the
+    /// runner's class binds there, as iced_widget's `Action<Message>` that
+    /// its private `perform` matches at the program's `Message`; a
+    /// struct's public field there binds nothing, as euclid's
+    /// `Rect<T, U>::origin`, which the generator would read as a copy
+    /// (D1157.2, D1159.3).
+    #[test]
+    fn a_variant_at_the_class_binds_and_a_public_field_there_does_not() {
+        let text = "pub enum Action<Message> { None, Custom(Message) }\n\
+                    pub struct Rect<T> { pub origin: T }\n";
+        let mut instances = super::Instances::new();
+        for (name, member) in [("Action", "None"), ("Action", "Custom"), ("Rect", "origin")] {
+            let parameter = if name == "Action" { "Message" } else { "T" };
+            instances
+                .entry(format!("{}{name}", super::TOUCH))
+                .or_default()
+                .insert(
+                    [(super::MEMBER, member), (parameter, super::CLASS)]
+                        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                        .to_vec(),
+                );
+        }
+        let bound = super::functions(text, &[], &|_| false, &instances);
+        for expected in [
+            "() -> Action<__RawrClassed> {\n    Action::None\n}",
+            "(__a0: __RawrClassed) -> Action<__RawrClassed> {\n    Action::Custom(__a0)\n}",
+            "\nstruct __RawrClassed;\n",
+        ] {
+            assert!(bound.contains(expected), "{expected}\n{bound}");
+        }
+        assert!(!bound.contains("Rect<__RawrClassed>"), "{bound}");
     }
 
     /// A literal a crate body writes of a struct with a lifetime
