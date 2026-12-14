@@ -454,6 +454,18 @@ impl<'a> Parser<'a> {
                 Ok(value) => return Ok(value),
                 Err(receiver) => receiver,
             };
+            // A member the impl writes itself, which the build holds no
+            // native item of, runs from the impl's source (D1197.2), as
+            // iced's `placeholder.into_fragment()` of a `&str` does.
+            let receiver = match self.pathless_impl_member(
+                receiver,
+                Some(trait_path),
+                &member,
+                member_span,
+            )? {
+                Ok(value) => return Ok(value),
+                Err(receiver) => receiver,
+            };
             drop(receiver);
             let error = Error::UnknownMember {
                 owner: trait_path.clone(),

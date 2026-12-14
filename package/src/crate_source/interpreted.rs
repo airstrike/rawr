@@ -637,12 +637,19 @@ impl<'a> Boundary<'a> {
         }
         let text = configuration.module_text(&item)?;
         let held = Held::new(program_module.path(), self.registry);
+        let aliases = aliases(&text);
+        let earlier_aliases = declared_aliases(program, &declaring);
         let needs = |sibling: Named<'_>| {
             let at = program_module.item(sibling.name);
             match sibling.kind {
                 Sibling::Function => {
                     !holds_value(&at, self.registry)
                         && !declares_function(program, &declaring, sibling.name)
+                }
+                // An alias is the piece's as its module writes it, as a
+                // function's piece holds it (`Boundary::piece`).
+                Sibling::Type if aliases.contains_key(sibling.name) => {
+                    !earlier_aliases.contains(sibling.name)
                 }
                 Sibling::Type => {
                     !held.type_(sibling.name, || {
@@ -689,7 +696,12 @@ impl<'a> Boundary<'a> {
                 let declares = prelude
                     .functions
                     .iter()
-                    .chain(&prelude.types)
+                    .chain(
+                        prelude
+                            .types
+                            .iter()
+                            .filter(|name| !aliases.contains_key(**name)),
+                    )
                     .copied()
                     .collect::<BTreeSet<_>>();
                 let identity = format!("{}#mod {child} names", item.file.display());
@@ -720,9 +732,22 @@ impl<'a> Boundary<'a> {
         let declares = closure
             .functions
             .iter()
-            .chain(&closure.types)
+            .chain(
+                closure
+                    .types
+                    .iter()
+                    .filter(|name| !aliases.contains_key(**name)),
+            )
             .copied()
             .collect();
+        let mut written = held.piece(&text, program_module.path(), &declares);
+        for (alias, bytes) in &aliases {
+            if closure.types.contains(alias.as_str()) {
+                written.push('\n');
+                written.push_str(&text[bytes.clone()]);
+                written.push('\n');
+            }
+        }
         self.build(
             pieces,
             crate::source::Id::from_index(program.source().len()),
@@ -730,7 +755,7 @@ impl<'a> Boundary<'a> {
                 module: declaring,
                 path: module_path,
                 identity: format!("{}#{}", item.file.display(), name),
-                text: held.piece(&text, program_module.path(), &declares),
+                text: written,
             },
             Some(path.join("::").into()),
         )
@@ -911,6 +936,33 @@ impl<'a> Boundary<'a> {
         held.is_some()
     }
 
+    /// The member of a trait's impl for a type no path names that `path`,
+    /// a lowering's `naming::impl_member` path, selects, with the
+    /// program's path to it over its stand-in owner: its trait's module's
+    /// path, then the owner and the member (D1197.2).
+    fn impl_member(&self, path: &str) -> Option<(super::fetch::ImplMember, Vec<String>)> {
+        let (self_type, trait_path, member) = rawr_runtime::naming::impl_member_of(path)?;
+        let trait_path = trait_path.split("::").map(String::from).collect::<Vec<_>>();
+        let found = self
+            .configuration()?
+            .impl_member(&trait_path, self_type, member);
+        if rawr_resolve::miss::verbose() {
+            match &found {
+                Some(found) => eprintln!(
+                    "rawr: `{path}` runs from its impl's source, over `{}`",
+                    found.owner
+                ),
+                None => eprintln!("rawr: `{path}` selects no one impl of its trait's crate"),
+            }
+        }
+        let found = found?;
+        let (_, module) = trait_path.split_last()?;
+        let mut segments = module.to_vec();
+        segments.push(found.owner.clone());
+        segments.push(member.to_owned());
+        Some((found, segments))
+    }
+
     /// The crate function or member of an inherent impl `path` names, from
     /// the program's root, when it runs from source: what a piece declares.
     fn source_item(&self, path: &[String], namespace: Namespace) -> Option<Rc<Fetched>> {
@@ -948,11 +1000,26 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         if let Some(known) = self.declarations.borrow().get(path) {
             return known.clone();
         }
-        let segments = path.split("::").map(String::from).collect::<Vec<_>>();
-        let declared = self
-            .source_item(&segments, Namespace::Value)
-            .filter(|item| !self.held_member(item, &segments))
-            .and_then(|item| self.declaration(&item, &segments));
+        let declared = match self.impl_member(path) {
+            Some((found, segments)) => {
+                let program = self
+                    .configuration()?
+                    .program_module(&found.fetched, &segments);
+                let (name, _) = segments.split_last()?;
+                Some(rawr_lower::Declared::Method {
+                    owner: rawr_runtime::host::path::public(&program.item(&found.owner))
+                        .as_ref()
+                        .into(),
+                    name: name.as_str().into(),
+                })
+            }
+            None => {
+                let segments = path.split("::").map(String::from).collect::<Vec<_>>();
+                self.source_item(&segments, Namespace::Value)
+                    .filter(|item| !self.held_member(item, &segments))
+                    .and_then(|item| self.declaration(&item, &segments))
+            }
+        };
         self.declarations
             .borrow_mut()
             .insert(path.into(), declared.clone());
@@ -960,7 +1027,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
     }
 
     fn result_types(&self, path: &str) -> Vec<ImmutableString> {
-        if self.pieces.is_none() {
+        if self.pieces.is_none() || rawr_runtime::naming::impl_member_of(path).is_some() {
             return Vec::new();
         }
         let path = path.split("::").map(String::from).collect::<Vec<_>>();
@@ -1042,6 +1109,11 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                         namespace(&using.selector),
                         super::template::batch::Typed::of(using),
                     ),
+                    rawr_lower::Need::Path(path)
+                        if rawr_runtime::naming::impl_member_of(path).is_some() =>
+                    {
+                        return None;
+                    }
                     rawr_lower::Need::Path(path) => (
                         path.split("::").map(String::from).collect(),
                         Namespace::Value,
@@ -1085,15 +1157,25 @@ impl rawr_lower::Sourcing for Boundary<'_> {
     ) -> Option<rawr_resolve::append::Piece> {
         self.more.set(false);
         let pieces = self.pieces?;
+        // A member of a trait's impl for a type no path names is a function
+        // over the impl's stand-in owner (`Configuration::impl_member`).
+        let pathless = match need {
+            rawr_lower::Need::Path(path) => self.impl_member(path),
+            _ => None,
+        };
         let (path, namespace) = match need {
             rawr_lower::Need::Type(path) => return self.type_piece(pieces, path, program),
+            _ if pathless.is_some() => (pathless.as_ref()?.1.clone(), Namespace::Value),
             rawr_lower::Need::Use(using) => (item_path(using), namespace(&using.selector)),
             rawr_lower::Need::Path(path) => (
                 path.split("::").map(String::from).collect(),
                 Namespace::Value,
             ),
         };
-        let item = self.source_item(&path, namespace)?;
+        let item = match &pathless {
+            Some((found, _)) => Rc::new(found.fetched.clone()),
+            None => self.source_item(&path, namespace)?,
+        };
         let configuration = self.configuration()?;
         let program_module = configuration.program_module(&item, &path);
         let declaring = program_module.name();
@@ -1127,7 +1209,12 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         let member = match item.impl_ {
             Some(_) => {
                 let (name, owner) = path.split_last()?;
-                let member = super::member::Member::of(&text, owner.last()?, name);
+                let member = match &pathless {
+                    Some((found, _)) => {
+                        super::member::Member::of_impl(&text, &found.impl_bytes, &found.owner, name)
+                    }
+                    None => super::member::Member::of(&text, owner.last()?, name),
+                };
                 if member.is_none() && rawr_resolve::miss::verbose() {
                     eprintln!(
                         "rawr: `{}` runs from source, but no one inherent impl of its module \
@@ -1147,6 +1234,8 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         // program's once the compile's load opened it, as a first use found
         // from its signatures opens it (`first_used_types`, D1187.5).
         let held = Held::new(program_module.path(), self.registry);
+        let aliases = aliases(&text);
+        let earlier_aliases = declared_aliases(program, &declaring);
         let needs = |name: &str, kind: Sibling| {
             let at = program_module.item(name);
             match kind {
@@ -1154,6 +1243,12 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                     !holds_value(&at, self.registry)
                         && !declares_function(program, &declaring, name)
                 }
+                // An alias is no type the build holds (D1156.1): the piece
+                // holds it as its module writes it, so a body from source
+                // reads its target as rustc does, never the build's
+                // crossing of it, as iced_core's `Fragment<'a>` is a
+                // `Cow<'a, str>` to `IntoFragment`'s impls.
+                Sibling::Type if aliases.contains_key(name) => !earlier_aliases.contains(name),
                 Sibling::Type => {
                     !held.type_(name, || {
                         resident_type(&at, self.registry)
@@ -1211,9 +1306,17 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                 closure.functions.iter().map(String::as_str),
             );
         }
+        // An alias of the module the build holds nowhere names a type and
+        // declares none, as iced_core's `type Fragment<'a> = Cow<'a, str>`:
+        // the piece holds it as its module writes it, after the module's
+        // text, and its target's names are the closure's too.
+        let (declared_aliases, types): (Vec<_>, Vec<_>) = closure
+            .types
+            .iter()
+            .partition(|name| aliases.contains_key(name.as_str()));
         // A type of the module the build holds nowhere is no piece's: the
         // use stays as the round found it (D1187.5).
-        if let Some(name) = closure.types.first() {
+        if let Some(name) = types.first() {
             if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
                 eprintln!(
                     "rawr: `{}` names `{name}`, a type of its module the running build \
@@ -1225,6 +1328,13 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         }
         let functions = closure.functions.iter().map(String::as_str).collect();
         let mut piece = held.piece(&text, program_module.path(), &functions);
+        for alias in declared_aliases {
+            if let Some(bytes) = aliases.get(alias.as_str()) {
+                piece.push('\n');
+                piece.push_str(&text[bytes.clone()]);
+                piece.push('\n');
+            }
+        }
         if let Some(member) = member {
             piece.push('\n');
             piece.push_str(&member.function);
@@ -1597,6 +1707,42 @@ pub(crate) fn declares_function(program: &rawr_resolve::Program, module: &str, n
 
 /// Whether `program` declares the type `name` in the program module
 /// `module`, as a module its load opened does.
+/// The name of each type alias a source of the program module `module`,
+/// an earlier piece's, declares, which a later piece of the module sees
+/// and may not declare again. An alias the module imports through its
+/// glob is no declaration of its own.
+fn declared_aliases(program: &rawr_resolve::Program, module: &str) -> BTreeSet<String> {
+    program
+        .scripts()
+        .iter()
+        .filter(
+            |script| matches!(script.namespace().modules(), [declared] if **declared == *module),
+        )
+        .flat_map(|script| {
+            aliases(program.source().text_at(script.source()))
+                .into_keys()
+                .filter(|name| {
+                    program
+                        .aliases()
+                        .contains_key(&(script.source(), ImmutableString::from(name.as_str())))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// The bytes of each type alias the crate module file `text` declares, by
+/// its name.
+fn aliases(text: &str) -> BTreeMap<String, std::ops::Range<usize>> {
+    use rawr_resolve::project::polyglot::{module_items, placed};
+    let tokens = placed(text);
+    module_items(text, &tokens)
+        .into_iter()
+        .filter(|item| item.keyword == "type")
+        .filter_map(|item| Some((item.name?.to_owned(), item.bytes)))
+        .collect()
+}
+
 fn declares_type(program: &rawr_resolve::Program, module: &str, name: &str) -> bool {
     declares(program, module, name, |kind| {
         matches!(

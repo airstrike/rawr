@@ -89,6 +89,8 @@ mod gather;
 mod generics;
 mod host_call;
 mod host_signature;
+#[cfg(feature = "rust-import")]
+mod impl_member;
 mod imported;
 mod inference;
 mod instance;

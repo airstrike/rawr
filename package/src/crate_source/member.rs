@@ -62,6 +62,47 @@ impl Member {
     }
 }
 
+impl Member {
+    /// The member `name` of the trait impl whose bytes in the crate module
+    /// file `text` are `impl_bytes`, for a type no path names, written as
+    /// a function over the impl's self type named for `owner`, the
+    /// impl's parameters the function's too, as rustc instantiates a
+    /// member of `impl<'a> IntoFragment<'a> for &'a str` at its self
+    /// type (D1197.2). `None` when the impl writes no such member.
+    pub(crate) fn of_impl(
+        text: &str,
+        impl_bytes: &Range<usize>,
+        owner: &str,
+        name: &str,
+    ) -> Option<Self> {
+        let tokens = placed(text);
+        let item = module_items(text, &tokens).into_iter().find(|item| {
+            item.keyword == "impl"
+                && (item.bytes.contains(&impl_bytes.start)
+                    || impl_bytes.contains(&item.bytes.start))
+        })?;
+        if item.header.end >= item.end {
+            return None;
+        }
+        let header = Header::of_trait_impl(text, &tokens, &item.header)?;
+        let body = &tokens[item.header.end + 1..item.end];
+        let method = module_items(text, body)
+            .into_iter()
+            .find(|method| method.keyword == "fn" && method.name == Some(name))?;
+        let function = template(
+            text,
+            body,
+            (&method.header, method.end),
+            &header,
+            &rawr_runtime::naming::member(owner, name),
+        )?;
+        Some(Self {
+            function,
+            bytes: method.bytes,
+        })
+    }
+}
+
 /// What an inherent impl's header says, as a member's function takes it
 /// over: the impl's parameters, its owner as it writes it, and its
 /// where-clause.
@@ -114,6 +155,45 @@ impl<'t> Header<'t> {
             lifetimes,
             parameters,
             owner: text[header.get(after)?.1..owner_end].trim(),
+            wheres: where_at.map_or("", |at| text[at + "where".len()..open].trim()),
+        })
+    }
+}
+
+impl<'t> Header<'t> {
+    /// The header of the trait impl whose header tokens are `range` of
+    /// `tokens`, in `text`, its owner the self type its `for` names:
+    /// `None` for an inherent impl.
+    fn of_trait_impl(
+        text: &'t str,
+        tokens: &[(Token<'_>, usize)],
+        range: &Range<usize>,
+    ) -> Option<Self> {
+        let header = &tokens[range.clone()];
+        let open = tokens.get(range.end)?.1;
+        let (generics, after) = match header.first() {
+            Some((Token::Punct(b'<'), at)) => {
+                let close = closing(header, 0)?;
+                (&text[at + 1..header[close].1], close + 1)
+            }
+            _ => ("", 0),
+        };
+        let start = header.get(after)?.1;
+        let written = &text[start..open];
+        let owner = super::impl_member::self_type_bytes(written)?;
+        let where_at = header[after..]
+            .iter()
+            .find(|(token, at)| {
+                matches!(token, Token::Ident("where", _)) && *at >= start + owner.end
+            })
+            .map(|(_, at)| *at);
+        let (lifetimes, parameters) = split(generics)
+            .into_iter()
+            .partition(|parameter| parameter.starts_with('\''));
+        Some(Self {
+            lifetimes,
+            parameters,
+            owner: written[owner].trim(),
             wheres: where_at.map_or("", |at| text[at + "where".len()..open].trim()),
         })
     }
@@ -237,6 +317,48 @@ mod tests {
             capture.function,
             "pub fn __rawr_member__Shell__capture<'a, U, M: Clone>(__rawr_receiver: &mut Shell<'a, M>, \
              value: U) -> &mut Shell<'a, M> where M: Send { __rawr_receiver.status = 1; __rawr_receiver }"
+        );
+    }
+
+    /// A member of a trait's impl for a type no path names is a function
+    /// over the impl's self type, named for its stand-in owner, the impl's
+    /// lifetimes and parameters the function's (D1197.2).
+    #[test]
+    fn a_trait_impls_member_is_a_function_over_its_self_type() {
+        let text = "pub trait IntoHint<'a> { fn into_hint(self) -> Hint<'a>; }\n\
+                    impl<'a> IntoHint<'a> for &'a str {\n\
+                    fn into_hint(self) -> Hint<'a> { Cow::Borrowed(self) }\n\
+                    }\n\
+                    impl<'a, T: Copy> IntoHint<'a> for (T, T) where T: Display {\n\
+                    fn into_hint(self) -> Hint<'a> { let pair: Self = self; Cow::Owned(format!(\"{}\", pair.0)) }\n\
+                    }\n";
+        let at = |needle: &str| {
+            let start = text.find(needle).expect("an impl");
+            start..start + needle.len()
+        };
+        let text_impl = super::Member::of_impl(
+            text,
+            &at("impl<'a> IntoHint<'a> for &'a str"),
+            "IntoHint_impl0",
+            "into_hint",
+        )
+        .expect("a member of the impl for `&str`");
+        assert_eq!(
+            text_impl.function,
+            "pub fn __rawr_member__IntoHint_impl0__into_hint<'a>(__rawr_receiver: &'a str) -> Hint<'a> \
+             { Cow::Borrowed(__rawr_receiver) }"
+        );
+        let pair = super::Member::of_impl(
+            text,
+            &at("impl<'a, T: Copy>"),
+            "IntoHint_impl1",
+            "into_hint",
+        )
+        .expect("a member of the impl for a pair");
+        assert_eq!(
+            pair.function,
+            "pub fn __rawr_member__IntoHint_impl1__into_hint<'a, T: Copy>(__rawr_receiver: (T, T)) -> Hint<'a> \
+             where T: Display { let pair: (T, T) = __rawr_receiver; Cow::Owned(format!(\"{}\", pair.0)) }"
         );
     }
 

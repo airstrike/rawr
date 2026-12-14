@@ -105,6 +105,30 @@ pub fn member_of(name: &str) -> Option<(&str, &str)> {
     name.strip_prefix(MEMBER)?.split_once("__")
 }
 
+/// The path a lowering keeps for the member `member` of the impl of the
+/// crate trait at `trait_path` for `self_type`, a type no path names, as
+/// `<&str as iced_core::text::IntoFragment>::into_fragment`: Rust's
+/// qualified path, which the reveal reads back (`impl_member_of`) to find
+/// the impl by the trait's identity and its self type.
+pub fn impl_member(self_type: &str, trait_path: &str, member: &str) -> String {
+    format!("<{self_type} as {trait_path}>::{member}")
+}
+
+/// The self type, the trait's path and the member an [`impl_member`] path
+/// names, when it is one.
+pub fn impl_member_of(path: &str) -> Option<(&str, &str, &str)> {
+    let (qualified, member) = path.strip_prefix('<')?.rsplit_once(">::")?;
+    let (self_type, trait_path) = qualified.rsplit_once(" as ")?;
+    Some((self_type, trait_path, member))
+}
+
+/// The owner a piece declares the member of a trait's impl for a type no
+/// path names over (`member`): the trait's name and the impl's place
+/// among its module's impls, as `IntoFragment_impl4`.
+pub fn impl_owner(trait_name: &str, place: usize) -> String {
+    format!("{trait_name}_impl{place}")
+}
+
 /// Whether the function `name` of the program module at `modules` binds a
 /// crate-source module's concrete item (`bound`).
 #[cfg(feature = "rust-import")]

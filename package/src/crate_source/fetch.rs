@@ -37,6 +37,19 @@ pub(crate) struct Fetched {
     pub(crate) bytes: Range<usize>,
 }
 
+/// The member of a trait's impl for a type no path names that a call
+/// selects ([`Configuration::impl_member`]).
+#[derive(Clone, Debug)]
+pub(crate) struct ImplMember {
+    /// The member, named over `owner` in its impl's module.
+    pub(crate) fetched: Fetched,
+    /// The stand-in owner a piece declares it over
+    /// (`rawr_runtime::naming::impl_owner`).
+    pub(crate) owner: String,
+    /// Its impl's bytes in the file's text.
+    pub(crate) impl_bytes: Range<usize>,
+}
+
 /// The program's path to the program module that holds a crate module's
 /// items, the one path a load that opens the module, a piece of it, the
 /// verdict's declarations and the running build's registry name it by
@@ -403,6 +416,77 @@ impl Configuration {
                     .collect::<Vec<_>>()
             })
             .collect()
+    }
+
+    /// The member `name` of the impl of the trait at `trait_path`, from
+    /// the program's root, for `self_type`, a type no path names that a
+    /// call fixes, as `&str` of iced_core's `impl<'a> IntoFragment<'a> for
+    /// &'a str` (D1197.2): the one impl of the trait's crate whose self
+    /// type selects it ([`super::impl_member::Shape`]). Rust's orphan rule
+    /// puts such an impl of a foreign self type in the trait's crate. A
+    /// member the impl leaves to the trait is the trait's provided one,
+    /// which `provided` writes.
+    pub(crate) fn impl_member(
+        &self,
+        trait_path: &[String],
+        self_type: &str,
+        name: &str,
+    ) -> Option<ImplMember> {
+        use super::impl_member::{self_type_bytes, Shape};
+        let Some(Resolved::Item(trait_item)) =
+            self.crates
+                .resolve(self.crates.program_root()?, trait_path, Namespace::Type)
+        else {
+            return None;
+        };
+        if self.crates.item_kind(trait_item) != Kind::Trait
+            || self.crates.is_program(trait_item.module.package)
+        {
+            return None;
+        }
+        let ty = Shape::of(self_type, &[])?;
+        let package = self.crates.package(trait_item.module.package);
+        let headers = self.crates.headers(trait_item.module.package);
+        let mut found = headers
+            .iter()
+            .filter(|header| header.trait_item == Some(trait_item) && header.self_type.is_none())
+            .filter(|header| {
+                let module = &package.modules[header.id.module.module];
+                let block = &module.impls[header.id.impl_];
+                let Some(text) = self.crates.text(header.id.module.package, &module.file) else {
+                    return false;
+                };
+                let written = &text[block.header.clone()];
+                self_type_bytes(written)
+                    .and_then(|bytes| Shape::of(&written[bytes], &block.parameters))
+                    .is_some_and(|written| written.selects(&ty))
+            });
+        let (Some(header), None) = (found.next(), found.next()) else {
+            return None;
+        };
+        let module = &package.modules[header.id.module.module];
+        let block = &module.impls[header.id.impl_];
+        let member = block
+            .members
+            .iter()
+            .find(|member| member.kind == Kind::Fn && member.name == name)?;
+        let trait_name = self.crates.canonical(trait_item).name;
+        let owner = rawr_runtime::naming::impl_owner(&trait_name, header.id.impl_);
+        let mut canonical = self.crates.member_canonical(header.id, name);
+        canonical.name = format!("{owner}::{name}");
+        Some(ImplMember {
+            fetched: Fetched {
+                canonical,
+                kind: Kind::Fn,
+                from_source: true,
+                module: header.id.module,
+                impl_: Some(header.id),
+                file: module.file.clone(),
+                bytes: member.bytes.clone(),
+            },
+            owner,
+            impl_bytes: block.bytes.clone(),
+        })
     }
 
     fn find(&self, path: &[String], namespace: Namespace) -> Option<Fetched> {

@@ -33,6 +33,7 @@ pub mod grid;
 pub mod handed;
 pub mod held;
 mod helped;
+pub mod hinted;
 pub mod image;
 pub mod instanced;
 pub mod keyed;

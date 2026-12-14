@@ -214,6 +214,28 @@ impl<'a> Parser<'a> {
             self.borrowed_host_callable(value, false)?;
             source = self.inference.resolve(&value.ty);
         }
+        // A crate body's `Cow<str>` where the build crosses a crate's
+        // `Cow<'a, str>` as rawr's string, copied out (D558), as iced's
+        // `ComboBox::new` keeps `placeholder.into_fragment()` in its
+        // `text::Fragment<'a>` field: the `Cow`'s text, and a string where
+        // the crate's own `Cow` is taken, owned. rustc compiled the body,
+        // so only rawr's crossing of the alias meets one with the other.
+        #[cfg(feature = "rust-import")]
+        if self.models.crate_source() {
+            let text = |ty: &Ty| matches!(ty, Ty::Cow(borrowed) if **borrowed == Ty::UnsizedStr);
+            let op = match (&target, &source) {
+                (Ty::String, cow) if text(cow) => Some((PreludeOp::CowValue, Ty::String)),
+                (cow, Ty::String) if text(cow) => Some((PreludeOp::CowOwned, cow.clone())),
+                _ => None,
+            };
+            if let Some((op, ty)) = op {
+                value.source = self.prelude_op(op, [value.rendered_source()]);
+                value.prelude = origin::Fragment::default();
+                value.lvalue = None;
+                value.ty = ty;
+                source = self.inference.resolve(&value.ty);
+            }
+        }
         // std's range where an iterator is taken (`-> impl Iterator`,
         // `Box<dyn Iterator>`): the iterator over its items, as the range
         // is its own `Iterator`. A box is its value at runtime.

@@ -963,6 +963,26 @@ pub(super) fn parse_postfix_steps<'a>(
                 .std_receivers
                 .insert(member_span.start(), parser.inference.resolve(&value.ty));
         }
+        // A crate trait's member the body's bound gives a value whose
+        // type no path names, a tuple, a slice, an array, a reference or a
+        // primitive, where std gives the type no method of the name and
+        // the crate's native members above gave none: the impl's own
+        // body, from its source (D1197.2).
+        #[cfg(feature = "rust-import")]
+        if !(builtin.is_text()
+            || matches!(&builtin, Ty::Reference { target, .. }
+                if target.is_text() || **target == Ty::UnsizedStr))
+            && std_method::inherent(without_references(&builtin), &member).is_none()
+            && rawr_runtime::std_table::trait_functions(&member).is_empty()
+        {
+            match parser.pathless_impl_member(value, None, &member, member_span)? {
+                Ok(called) => {
+                    value = called;
+                    continue;
+                }
+                Err(back) => value = back,
+            }
+        }
         // A field of a std type that has none, as `o.x` of an `Option`:
         // rustc's E0609, naming the value's type as it is. A method's
         // name is another error, rustc's E0615.
@@ -1930,6 +1950,27 @@ pub(super) fn parse_postfix_steps<'a>(
         {
             value = parser.parse_text_member(value, &trait_path, member, member_span)?;
             continue;
+        }
+        // A crate trait's member the body's bound gives a value whose
+        // type no path names, where the type has no method of the name
+        // and the build holds no native item of it: the impl's own body,
+        // from its source (D1197.2), as iced's `combo_box` turns its
+        // `impl IntoFragment` placeholder into a fragment.
+        // Rawr's string's comes after the native trait members above; any
+        // other type's comes after `std_receivers` above.
+        #[cfg(feature = "rust-import")]
+        if (builtin.is_text()
+            || matches!(&builtin, Ty::Reference { target, .. }
+                if target.is_text() || **target == Ty::UnsizedStr))
+            && !is_string_method(&member)
+        {
+            match parser.pathless_impl_member(value, None, &member, member_span)? {
+                Ok(called) => {
+                    value = called;
+                    continue;
+                }
+                Err(back) => value = back,
+            }
         }
         if builtin.is_text()
             || matches!(&builtin, Ty::Reference { target, .. }
