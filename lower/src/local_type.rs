@@ -231,7 +231,7 @@ impl<'a> Parser<'a> {
             let base = self.parse_local_type()?;
             let written = if matches!(self.peek(), Token::As) {
                 self.next();
-                Some(self.expect_name("trait in a qualified type path")?)
+                Some(self.qualified_type_trait()?)
             } else {
                 None
             };
@@ -240,16 +240,16 @@ impl<'a> Parser<'a> {
             let (member, member_span) = self.expect_qualified_name()?;
             #[cfg(feature = "rust-import")]
             {
-                let native = written
-                    .as_ref()
-                    .and_then(|(name, span)| self.native_trait(name, name, *span));
+                let native = written.as_ref().and_then(|written| {
+                    self.native_trait(&written.first, &written.path, written.span)
+                });
                 if (written.is_none() || native.is_some())
                     && let Some(ty) = self.crate_projection(&base, native.as_deref(), &member)
                 {
                     return Ok(ty);
                 }
             }
-            let written = written.map(|(name, _)| name);
+            let written = written.map(|written| written.name);
             let trait_name = self.projection_trait(&base, written, &member, member_span)?;
             return Ok(self
                 .inference
@@ -1252,6 +1252,37 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The trait a qualified type path names after its `as`, by one
+    /// segment or a path, as `<Flags as core::ops::BitOr>::Output` names
+    /// std's `BitOr`: rustc reads either.
+    fn qualified_type_trait(&mut self) -> Result<WrittenTrait, Error> {
+        let (first, first_span) = self.expect_name("trait in a qualified type path")?;
+        let (mut name, mut last_span) = (first.clone(), first_span);
+        let mut path = first.to_string();
+        while matches!(self.peek(), Token::DoubleColon)
+            && matches!(self.peek_second(), Token::Identifier(_))
+        {
+            self.next();
+            (name, last_span) = self.expect_name("trait in a qualified type path")?;
+            path.push_str("::");
+            path.push_str(&name);
+        }
+        let span = Span::new(first_span.start(), text_end(last_span.start(), &name));
+        // `<C as home::Shape>`: a crate trait through its module, by the
+        // name it is known by.
+        if path.contains("::")
+            && let Some(known) = self.models.qualified_trait(span)
+        {
+            name = known.clone();
+        }
+        Ok(WrittenTrait {
+            first,
+            path,
+            name,
+            span,
+        })
+    }
+
     /// The full path of the native trait a trait object names as `written`
     /// (from `first`, at `span`), when it is one: `dyn crate::page::Page`,
     /// `dyn page::Page` after `use crate::page;` or `dyn Page` after `use
@@ -2097,4 +2128,19 @@ fn inner_item(inner: Ty) -> Ty {
         Ty::Iter(item, _, _) => *item,
         inner => Ty::Projection(Box::new(inner), "Iterator".into(), "Item".into()),
     }
+}
+
+/// The trait a qualified type path names after its `as`
+/// (`qualified_type_trait`).
+#[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+struct WrittenTrait {
+    /// The path's first segment.
+    first: ImmutableString,
+    /// The path as written, `core::ops::BitOr`.
+    path: String,
+    /// The trait's name: the path's last segment, or the name a crate
+    /// trait through its module is known by.
+    name: ImmutableString,
+    /// Where the path is written.
+    span: Span,
 }

@@ -675,3 +675,26 @@ fn language_rust_meaning_a_float_signum_is_rusts() {
     );
     assert_eq!(value, "-1 1 1 -1");
 }
+
+/// A qualified type path names its trait by a path as well as by its name,
+/// as `<Flags as core::ops::BitOr>::Output`, which rustc reads as std's
+/// `BitOr`'s `Output` of the type's impl.
+#[test]
+fn language_rust_meaning_a_qualified_type_path_names_its_trait_by_a_path() {
+    let value = text(
+        r#"
+        #[derive(Clone, Copy, Debug)]
+        struct Flags(u32);
+        impl core::ops::BitOr for Flags {
+            type Output = Flags;
+            fn bitor(self, other: Flags) -> Flags {
+                Flags(self.0 | other.0)
+            }
+        }
+        let joined: <Flags as core::ops::BitOr>::Output = Flags(1) | Flags(2);
+        let more: <Flags as std::ops::BitOr>::Output = joined | Flags(4);
+        format!("{:?} {:?}", joined, more)
+    "#,
+    );
+    assert_eq!(value, "Flags(3) Flags(7)");
+}
