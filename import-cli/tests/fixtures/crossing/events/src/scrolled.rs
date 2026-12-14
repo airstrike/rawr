@@ -147,12 +147,13 @@ where
 {
     fn describe(&self) -> String {
         format!(
-            "icon {} {} of {} {}{}",
+            "icon {} {} of {} {}{}{}",
             self.offset,
             Theme::mark(self.class),
             Self::SIZE,
             mark_of::<crate::widgets::open::Renderer>(),
-            shade_of::<relay::lamp::Lamp<relay::lamp::Wick>>()
+            shade_of::<relay::lamp::Lamp<relay::lamp::Wick>>(),
+            shade_of::<relay::Torch>()
         )
     }
 }

@@ -6,3 +6,10 @@ pub use parts as core;
 /// A lamp over a wick, in a module file of its own, as iced_renderer's
 /// `fallback` is.
 pub mod lamp;
+
+/// A torch, whose impl of parts's `Shaded` is at the crate's root.
+pub struct Torch;
+
+impl core::shade::Shaded for Torch {
+    const SHADE: u8 = 7;
+}

@@ -475,8 +475,8 @@ impl Crates {
     }
 
     /// The path a runner names `module` by when it is a module file of its
-    /// own: its crate's library name, then its path in the crate. `None`
-    /// for a crate's root and an inline module, whose file holds its
+    /// own, a crate's root among them: its crate's library name, then its
+    /// path in the crate. `None` for an inline module, whose file holds its
     /// parent's imports too, and for the program's own modules.
     pub(crate) fn own_file_path(&self, module: ModuleId) -> Option<Vec<String>> {
         if self.is_program(module.package) {
@@ -484,8 +484,9 @@ impl Crates {
         }
         let package = self.package(module.package);
         let own = &package.modules[module.module];
-        let parent = &package.modules[own.parent?];
-        if own.file == parent.file {
+        if let Some(parent) = own.parent
+            && own.file == package.modules[parent].file
+        {
             return None;
         }
         let (library, _) = self.graph.library(module.package)?;
