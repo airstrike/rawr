@@ -500,6 +500,27 @@ impl<'a> Boundary<'a> {
 
     fn decide(&self, asked: &Asked) -> Decision {
         let Asked { using, impls } = asked;
+        // The native type a program callable's output crosses as its
+        // bound's stand-in where the running build holds no row of it, as
+        // a save's view that first gives a scroller: a crate type with a
+        // source form runs from source with its impls, and its value
+        // crosses as the stand-in's program value (D1152.5, D1200.2).
+        if using.stand_in_row {
+            let held = match (&self.coverage, &using.types[..]) {
+                (verdict::Coverage::Carrier(carrier), [stand_in, hidden]) => {
+                    carrier.holds_row(stand_in, hidden)
+                }
+                _ => true,
+            };
+            return Decision {
+                stand_ins: if held {
+                    Vec::new()
+                } else {
+                    stood_in(using, &[1], self.registry)
+                },
+                ..Decision::default()
+            };
+        }
         let crossing = |_: &ImportedUse| impls.clone();
         let resident = |using: &ImportedUse| resident(using, self.registry);
         let build = verdict::Build::new(self.coverage, &crossing, &resident);
