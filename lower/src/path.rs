@@ -643,6 +643,31 @@ impl<'a> Parser<'a> {
         {
             return Ok(value);
         }
+        // `relay::listed::Listed::new(..)`, a crate type's associated
+        // function named in full, which the verdict runs from source: the
+        // function over its owner a piece declares for it, or the method of
+        // the type a piece declares with its impls, as the binding route
+        // lowers `Listed::new(..)` after `use relay::listed::Listed;`
+        // (D1143.1, D1187.3).
+        #[cfg(feature = "rust-import")]
+        if let Some(function) = self.sourced_member(owner_span.start()) {
+            let name = function.definition.name.text.clone();
+            if !matches!(self.peek(), Token::LeftParen | Token::Unit) {
+                let written = segments
+                    .iter()
+                    .cloned()
+                    .chain([(member.clone(), member_span)])
+                    .collect::<Vec<_>>();
+                return self.path_call_value(&function, &written);
+            }
+            self.member_turbofish(&function);
+            return self.parse_script_call(name, Some(function), member_span);
+        }
+        #[cfg(feature = "rust-import")]
+        if let Some(function) = self.sourced_owned(owner_span.start()) {
+            let ty = impl_self_ty(&function, &BTreeMap::new());
+            return self.parse_owner_function(ty, function, owner_span, member, member_span);
+        }
         if let Some(function) = self.models.qualified_function(path_span).cloned() {
             if function.definition.body.constant {
                 return Ok(self.constant_use(&function, path_span));

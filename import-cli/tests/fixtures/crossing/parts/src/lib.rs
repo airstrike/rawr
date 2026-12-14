@@ -424,6 +424,19 @@ pub mod widget {
             /// A mark's class.
             type Class<'a>;
         }
+
+        /// How a text trims what doesn't fit, as iced_core's
+        /// `text::Ellipsis`, which iced_widget's `overlay::menu` names
+        /// through iced_renderer's re-export of iced_graphics', which
+        /// re-exports iced_core.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub enum Trimming {
+            /// It shows no mark.
+            #[default]
+            Cut,
+            /// It ends in a mark.
+            Marked,
+        }
     }
 
     /// A widget whose messages `F` turns, as iced_core's `widget::Map`,

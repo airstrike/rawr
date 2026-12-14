@@ -368,33 +368,6 @@ fn lined_at<R: Renderer>() -> String {
     Draft::<R>::new("draft", "kept").lined()
 }
 
-/// A menu of a draft's options, as iced_widget's `overlay::menu::Menu`: a
-/// crate's public generic struct whose fields are private, among them a
-/// borrowed closure, and whose `new` writes its literal. No body the
-/// running build compiled makes one, so the build holds it nowhere.
-pub struct Listed<'a, T> {
-    option: &'a T,
-    format: &'a dyn Fn(&T) -> String,
-    width: usize,
-}
-
-impl<'a, T> Listed<'a, T> {
-    /// A menu of `option`, shown by `format`, as iced_widget's
-    /// `Menu::new`.
-    pub fn new(option: &'a T, format: &'a dyn Fn(&T) -> String) -> Self {
-        Listed {
-            option,
-            format,
-            width: 2,
-        }
-    }
-
-    /// Its option, shown at its width.
-    pub fn shown(&self) -> String {
-        format!("{:>1$}", (self.format)(self.option), self.width)
-    }
-}
-
 /// A widget that shows a menu of its label, as iced_widget's `ComboBox`
 /// builds its `Menu` in `overlay`: a first use at the program's types runs
 /// from source, and so does the menu's `new`, whose literal the build
@@ -415,8 +388,9 @@ impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Th
 
 /// A menu of `option`, as `ComboBox::overlay` builds its menu at its own
 /// `T`: no trait impl's body builds the menu, and no body builds it at a
-/// written type, so the program's adapters hold no call of it.
+/// written type, so the program's adapters hold no call of it. The call
+/// names `new` by its full path into another crate's module.
 fn listed_at<T: Display>(option: &T) -> String {
     let format = |option: &T| format!("#{option}");
-    Listed::new(option, &format).shown()
+    relay::listed::Listed::new(option, &format).shown()
 }

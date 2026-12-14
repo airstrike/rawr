@@ -5327,6 +5327,9 @@ fn a_save_that_reads_a_field_of_a_crate_struct_with_a_lifetime_takes_effect() {
 /// nowhere, so no native value of it exists to lay it out by. The type
 /// runs from source from birth, as a first-used type does (D1152.5,
 /// D1156.1), and the save takes effect in place, with nothing rebuilt.
+/// The struct is another crate's, and the body names its `new` by its
+/// full path, which lowers to the piece's function as the call through a
+/// `use` of the type does (D1143.1).
 #[test]
 fn a_save_that_builds_a_crate_struct_the_build_holds_nowhere_takes_effect() {
     let tinted = "text(\"tinted\"),";
