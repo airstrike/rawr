@@ -418,6 +418,20 @@ impl Configuration {
             .collect()
     }
 
+    /// What `path` names from the program's root, through a crate a macro
+    /// or a hidden program module names, as `__rawr_source_iced_core::text`.
+    fn resolve(&self, path: &[String], namespace: Namespace) -> Option<Resolved> {
+        let through = self
+            .crates
+            .macro_crate(path)
+            .or_else(|| self.crates.hidden_crate(path));
+        let (from, path) = match through {
+            Some(found) => found,
+            None => (self.crates.program_root()?, path),
+        };
+        self.crates.resolve(from, path, namespace)
+    }
+
     /// The member `name` of the impl of the trait at `trait_path`, from
     /// the program's root, for `self_type`, a type no path names that a
     /// call fixes, as `&str` of iced_core's `impl<'a> IntoFragment<'a> for
@@ -433,10 +447,7 @@ impl Configuration {
         name: &str,
     ) -> Option<ImplMember> {
         use super::impl_member::{self_type_bytes, Shape};
-        let Some(Resolved::Item(trait_item)) =
-            self.crates
-                .resolve(self.crates.program_root()?, trait_path, Namespace::Type)
-        else {
+        let Some(Resolved::Item(trait_item)) = self.resolve(trait_path, Namespace::Type) else {
             return None;
         };
         if self.crates.item_kind(trait_item) != Kind::Trait
@@ -490,15 +501,7 @@ impl Configuration {
     }
 
     fn find(&self, path: &[String], namespace: Namespace) -> Option<Fetched> {
-        let through = self
-            .crates
-            .macro_crate(path)
-            .or_else(|| self.crates.hidden_crate(path));
-        let (from, path) = match through {
-            Some(found) => found,
-            None => (self.crates.program_root()?, path),
-        };
-        match self.crates.resolve(from, path, namespace)? {
+        match self.resolve(path, namespace)? {
             Resolved::Module(_) => None,
             Resolved::Item(item) => self.of_item(item),
             Resolved::Member(owner, member) => self.of_member(owner, &member),
