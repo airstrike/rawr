@@ -252,8 +252,9 @@ impl<'a> Parser<'a> {
             return None;
         }
         let at = member_span.start();
-        // A place (`a`, `a.b`, `v[i].c`) stays one, so a `&mut self`
-        // method changes it; any other receiver is parenthesised.
+        // A place (`a`, `self`, `a.b`, `v[i].c`) stays one, so a `&mut
+        // self` method changes it, as iced_widget's `State::snap_to(self,
+        // ..)` passes a `&mut self` on; any other receiver is parenthesised.
         let mut depth = 0_usize;
         let plain = receiver.iter().all(|(token, _)| match token {
             Token::LeftBracket => {
@@ -267,7 +268,7 @@ impl<'a> Parser<'a> {
             _ if depth > 0 => true,
             token => matches!(
                 token,
-                Token::Identifier(_) | Token::Period | Token::IntegerConstant(_)
+                Token::Identifier(_) | Token::SelfValue | Token::Period | Token::IntegerConstant(_)
             ),
         });
         // What follows the receiver takes its last position, so each span

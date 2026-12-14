@@ -619,3 +619,36 @@ fn language_rust_meaning_str_split_takes_a_char_predicate() {
         "[\"red\", \"apple\", \"pie\"] [\"a\", \"b\", \"\", \"c\"]"
     );
 }
+
+/// A trait impl's `&mut self` method passes its `self`, a `&mut`
+/// reference, to an inherent method of the same name by its type's path,
+/// as rustc reborrows it, as iced_widget's `impl operation::Scrollable for
+/// State` calls `State::snap_to(self, ..)`.
+#[test]
+fn language_rust_meaning_a_mut_self_passes_itself_to_a_path_call() {
+    let value = text(
+        r#"
+        struct State {
+            offset: i64,
+        }
+        impl State {
+            fn snap_to(&mut self, by: i64) {
+                self.offset += by;
+            }
+        }
+        trait Scrollable {
+            fn snap_to(&mut self, by: i64);
+        }
+        impl Scrollable for State {
+            fn snap_to(&mut self, by: i64) {
+                State::snap_to(self, by);
+                State::snap_to(self, 1);
+            }
+        }
+        let mut state = State { offset: 1 };
+        Scrollable::snap_to(&mut state, 2);
+        format!("{}", state.offset)
+    "#,
+    );
+    assert_eq!(value, "4");
+}
