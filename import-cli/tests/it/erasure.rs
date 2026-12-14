@@ -649,7 +649,8 @@ fn main() {
 /// holder reads, sibling fields read and written beside it, one lent to a
 /// function whose callback writes another (D1199.5), and its type's own
 /// `Clone`, which prints, never runs, nor where a statement reads or
-/// changes the value through the guard alone (D1199.2).
+/// changes the value through the guard alone (D1199.2), nor where a shared
+/// borrow of it reads it (D1199.1).
 #[test]
 fn a_borrow_into_a_script_value_native_storage_holds_reaches_it_in_place() {
     runs(
@@ -722,6 +723,8 @@ fn main() {
     let mut later = menu(&mut state);
     later.hover(2);
     drop(later);
+    let shown = state.downcast_ref::<Internal>();
+    println!(\"{} {:?}\", shown.total, shown.options);
     let internal = state.downcast_mut::<Internal>();
     println!(
         \"{:?} {} {:?} {:?} {}\",
@@ -729,6 +732,6 @@ fn main() {
     );
 }
 ",
-        "10\nSome(2) 1 Some(20) [2, 3] 15\n",
+        "10\n15 [2, 3]\nSome(2) 1 Some(20) [2, 3] 15\n",
     );
 }

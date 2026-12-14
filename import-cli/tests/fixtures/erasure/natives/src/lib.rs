@@ -740,6 +740,11 @@ impl State {
         Self(Box::new(state))
     }
 
+    /// The value held, as a `T`, borrowed shared.
+    pub fn downcast_ref<T: 'static>(&self) -> &T {
+        self.0.downcast_ref().expect("the state's type")
+    }
+
     /// The value held, as a `T`.
     pub fn downcast_mut<T: 'static>(&mut self) -> &mut T {
         self.0.downcast_mut().expect("the state's type")

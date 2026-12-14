@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        577,
+        578,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -917,6 +917,17 @@ macro_rules! field_copy {
             .native_clone()
             .and_then(|clone| $crate::__rawr_runner::copied(field, Some(clone)).ok())
     }};
+}
+
+/// The handle of the program value a shared borrow guard dereferences to,
+/// which the runner's class holds (D1199.1): the value itself, lent, never
+/// a copy, so its type's own `Clone` never runs.
+#[allow(unused_macros)]
+#[macro_export]
+macro_rules! guard_lend {
+    ($target:expr) => {
+        Ok::<Dynamic, Error>(($target).0.lend())
+    };
 }
 
 /// A copy of what a borrow guard dereferences to, made inside the call that
@@ -20865,9 +20876,9 @@ fn render_scoped_guard(
         // reference's own `Deref`, which gives the receiver, not its target.
         Guard::Shared => {
             let method = format!("(*receiver).{call}");
-            let copy = copy_macro(&target);
+            let copy = shared_macro(&target);
             let mut give = Vec::new();
-            render_give(&target, "output", &mut give)?;
+            render_shared_give(&target, "output", &mut give)?;
             let give = String::from_utf8(give).map_err(request::unwritable)?;
             writeln!(
                 output,
@@ -21305,7 +21316,7 @@ fn render_guard(
         )
         .map_err(encoding)?;
     }
-    let copy = copy_macro(&target);
+    let copy = shared_macro(&target);
     // The method's inputs, given as they were taken: it is called once.
     let inputs = signature.inputs().len();
     let mut taken = Vec::new();
@@ -21418,7 +21429,7 @@ fn render_guard(
             name = plan.name()
         )
         .map_err(encoding)?;
-        render_give(&target, "output", output)?;
+        render_shared_give(&target, "output", output)?;
         writeln!(
             output,
             "    }};
@@ -21430,7 +21441,7 @@ fn render_guard(
             name = plan.name()
         )
         .map_err(encoding)?;
-        render_give(&target, "output", output)?;
+        render_shared_give(&target, "output", output)?;
         writeln!(output, "    }};\n    }}").map_err(encoding)?;
     }
     writeln!(
@@ -21445,7 +21456,7 @@ fn render_guard(
             output
                 .write_all(format!("{copy}!(&*guard) }})??;\n").as_bytes())
                 .map_err(encoding)?;
-            render_give(&target, "output", output)
+            render_shared_give(&target, "output", output)
         }
         // `Some` of a copy of the target, or `None`.
         Guard::OptionShared => {
@@ -21457,7 +21468,7 @@ fn render_guard(
                         .as_bytes(),
                 )
                 .map_err(encoding)?;
-            render_give(&target, "output", output)
+            render_shared_give(&target, "output", output)
         }
         // The method is called once: its guard is kept with the receiver's
         // value (`Arena::yoke`), and each access of the place reaches it
@@ -27254,6 +27265,49 @@ fn is_duration(ty: &convert::Type) -> bool {
 /// The macro that copies a borrowed output of type `target`, or the
 /// `Some` it holds: a std value's owned form (`std_copy`), or the target's
 /// `Clone` (`guard_copy`).
+/// The macro a shared guard's read of `target` goes through: a program
+/// value the runner's class holds is lent by its handle (D1199.1), and any
+/// other target is copied (`copy_macro`).
+fn shared_macro(target: &convert::Type) -> &'static str {
+    if lent_script(target) {
+        "guard_lend"
+    } else {
+        copy_macro(target)
+    }
+}
+
+/// Whether `target`, or the element of an `Option<T>` one, is a program
+/// value the runner's class holds by a shared handle (D1199.1): not a
+/// mirror, which holds it as native code has it (#1249).
+fn lent_script(target: &convert::Type) -> bool {
+    let element = match target {
+        convert::Type::Option(element) => element,
+        target => target,
+    };
+    matches!(element, convert::Type::Script { .. }) && !mirrored(element)
+}
+
+/// `value`, a shared guard's read of `target` (`shared_macro`), given back
+/// to script code: a lent handle is the value itself, in `Some` for an
+/// `Option<&T>`, and anything else is given as `render_give` gives it.
+fn render_shared_give(
+    target: &convert::Type,
+    value: &str,
+    output: &mut Vec<u8>,
+) -> Result<(), request::Error> {
+    if !lent_script(target) {
+        return render_give(target, value, output);
+    }
+    let given = if matches!(target, convert::Type::Option(_)) {
+        format!(
+            "Ok(match {value} {{ Some(value) => __rawr_runtime::option::some(value), None => __rawr_runtime::option::none() }})"
+        )
+    } else {
+        format!("Ok({value})")
+    };
+    writeln!(output, "    {given}").map_err(request::unwritable)
+}
+
 fn copy_macro(target: &convert::Type) -> &'static str {
     let target = match target {
         convert::Type::Option(element) => element,
