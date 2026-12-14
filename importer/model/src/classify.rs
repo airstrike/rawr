@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 383;
+const CLASSIFIER_VERSION: u32 = 384;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -12493,6 +12493,8 @@ impl<'graph> Context<'graph> {
                 // the call, as a late-bound one's does, and rustc proves
                 // the bound at the type the call gives (#593).
                 None
+            } else if let Some(kept) = receiver_kept_texts(signature) {
+                return self.function_form(&kept, generics, opens_copies, borrows_receiver, values);
             } else {
                 return Err(representability::reject::Kind::LifetimeOrConstGeneric.into());
             }
@@ -18250,6 +18252,91 @@ fn objects_at(
         && matches!(&**ty, model::Type::Slice(element) if object(element, &is_option)))
 }
 
+/// `signature` with each `&'a str` input at `'static`, where `'a` is a
+/// lifetime of its impl that its borrowed receiver's type names, as log's
+/// `impl<'a> RecordBuilder<'a>` gives `target(&mut self, target: &'a str)
+/// -> &mut RecordBuilder<'a>`: the receiver keeps the text for its type's
+/// lifetime, and a value Rawr holds is held at `'static` (D558.2, .6), so
+/// the text is pinned for the runner's life, as any `&'static str` input
+/// is (D694). `None` when no input borrows text at such a lifetime.
+fn receiver_kept_texts(signature: &model::Signature) -> Option<model::Signature> {
+    fn early(ty: &model::Type, found: &mut Vec<model::Lifetime>) {
+        let mut argument = |argument: &model::Argument| match argument {
+            model::Argument::Type(ty) => early(ty, found),
+            model::Argument::Lifetime(lifetime @ model::Lifetime::Early { .. }) => {
+                found.push(lifetime.clone());
+            }
+            model::Argument::Lifetime(_) | model::Argument::Const(_) => {}
+        };
+        match ty {
+            model::Type::Definition { arguments, .. } => arguments.iter().for_each(&mut argument),
+            model::Type::Tuple(types) => types.iter().for_each(|ty| early(ty, found)),
+            _ => {}
+        }
+    }
+    fn lasting(ty: &model::Type, kept: &[model::Lifetime], changed: &mut bool) -> model::Type {
+        match ty {
+            model::Type::Reference {
+                lifetime,
+                mutability,
+                ty: target,
+            } if is_str_reference(ty) && kept.contains(lifetime) => {
+                *changed = true;
+                model::Type::Reference {
+                    lifetime: model::Lifetime::Static,
+                    mutability: *mutability,
+                    ty: target.clone(),
+                }
+            }
+            model::Type::Definition { id, arguments } => model::Type::Definition {
+                id: id.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| match argument {
+                        model::Argument::Type(ty) => {
+                            model::Argument::Type(lasting(ty, kept, changed))
+                        }
+                        argument => argument.clone(),
+                    })
+                    .collect(),
+            },
+            ty => ty.clone(),
+        }
+    }
+    let model::Receiver::Reference {
+        lifetime: model::Lifetime::Late { .. },
+        ty: receiver,
+        ..
+    } = signature.receiver()
+    else {
+        return None;
+    };
+    let mut kept = Vec::new();
+    early(receiver, &mut kept);
+    if kept.is_empty() {
+        return None;
+    }
+    let mut changed = false;
+    let inputs = signature
+        .inputs()
+        .map(|input| lasting(input, &kept, &mut changed))
+        .collect();
+    changed.then(|| {
+        model::Signature::new(
+            signature.safety(),
+            signature.const_function(),
+            signature.async_function(),
+            signature.abi().into(),
+            signature.variadic(),
+            signature.binders().cloned().collect(),
+            signature.receiver().clone(),
+            inputs,
+            signature.output().clone(),
+        )
+        .with_guard(signature.guard().cloned())
+    })
+}
+
 /// Whether `ty` is a `&'r str` at `lifetime`, which a frame's output keeps
 /// as the program's text, pinned where the output is (#1503).
 fn text_at(ty: &model::Type, lifetime: &model::Lifetime) -> bool {
@@ -21922,6 +22009,77 @@ mod tests {
         });
         assert_eq!(
             rejection(context.function(&by_value, &empty)),
+            Kind::LifetimeOrConstGeneric
+        );
+    }
+
+    /// log's `impl<'a> RecordBuilder<'a>` gives `target(&mut self, target:
+    /// &'a str) -> &mut RecordBuilder<'a>`: the receiver keeps the text at
+    /// its type's lifetime, which a held value has at `'static`, so the text
+    /// is taken pinned as a `&'static str` is. Text at an early lifetime the
+    /// receiver's type doesn't name stays refused.
+    #[test]
+    fn text_a_borrowed_receiver_keeps_at_its_types_lifetime_is_lasting() {
+        use rawr_import_vocabulary::api::model;
+        use rawr_import_vocabulary::classify::representability::reject::Kind;
+
+        let graph = crate::test_fixture::graph();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
+        let shared = graph.share();
+        let context = super::Context::new(&shared, super::Authority::production(&limits))
+            .expect("fixture context is bounded");
+        let id = graph
+            .definitions()
+            .next()
+            .expect("fixture retains a definition")
+            .id()
+            .clone();
+        let binder = model::Binder::new(id.clone(), 0, 0, "'r".into());
+        let early = model::Lifetime::Early {
+            owner: id.clone(),
+            index: 0,
+        };
+        let builder = |lifetime: &model::Lifetime| model::Type::Definition {
+            id: id.clone(),
+            arguments: Box::from([model::Argument::Lifetime(lifetime.clone())]),
+        };
+        let borrowed = |ty| model::Type::Reference {
+            lifetime: model::Lifetime::Late {
+                binder: binder.clone(),
+                index: 0,
+            },
+            mutability: model::Mutability::Mutable,
+            ty: Box::new(ty),
+        };
+        let text = model::Type::Reference {
+            lifetime: early.clone(),
+            mutability: model::Mutability::Shared,
+            ty: Box::new(model::Type::Primitive("str".into())),
+        };
+        let target = |receiver: model::Type| {
+            model::Signature::new(
+                model::Safety::Safe,
+                false,
+                false,
+                "\"Rust\"".into(),
+                false,
+                Box::from([binder.clone()]),
+                model::Receiver::Reference {
+                    lifetime: model::Lifetime::Late {
+                        binder: binder.clone(),
+                        index: 0,
+                    },
+                    mutability: model::Mutability::Mutable,
+                    ty: receiver,
+                },
+                Box::from([text.clone()]),
+                borrowed(builder(&early)),
+            )
+        };
+        let empty = model::Generics::new(Box::default(), Box::default());
+        assert!(context.function(&target(builder(&early)), &empty).is_ok());
+        assert_eq!(
+            rejection(context.function(&target(builder(&model::Lifetime::Static)), &empty)),
             Kind::LifetimeOrConstGeneric
         );
     }
