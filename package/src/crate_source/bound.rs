@@ -148,6 +148,14 @@ pub(crate) const TRAITED: &str = "trait#";
 /// The key of the trait's path in a [`TRAITED`] set.
 pub(crate) const TRAIT: &str = ".trait";
 
+/// What starts the key of a recorded call of a member of a concrete type's
+/// own impl at a type no source the crate index reads declares, as one a
+/// `macro_rules!` writes, before `Ty::member` (`reach::fixed::Traited`):
+/// its set holds the member's declaration, keyed by nothing, as the impl
+/// beside the macro writes it. The module binds `Ty::member`, as iced_core's
+/// `bitflags!`-written `Modifiers` binds `Modifiers::shift`.
+pub(crate) const INHERENT: &str = "inherent#";
+
 /// What starts the key of a member of a concrete trait impl that its
 /// trait provides and the impl doesn't write, before its `impl#N::name`:
 /// its one set holds the trait's declaration of it, keyed by nothing, then
@@ -1056,6 +1064,25 @@ pub(crate) fn functions_left_out(
             bound.traited(name, member, set);
         }
     }
+    // Each recorded call of a member of a type's own impl at a type no item
+    // of the module's text declares, by the type from the record alone.
+    for (key, sets) in instances {
+        let Some((name, member)) = key
+            .strip_prefix(INHERENT)
+            .and_then(|rest| rest.split_once("::"))
+        else {
+            continue;
+        };
+        if !wanted(key) {
+            continue;
+        }
+        for set in sets {
+            if let [(_, declaration)] = &set[..] {
+                let arguments = [("Self".to_owned(), name.to_owned())];
+                bound.recorded(name, name, member, declaration, &arguments);
+            }
+        }
+    }
     for derived in imported {
         derived.name.clone_into(&mut bound.key);
         bound.derives(derived);
@@ -1121,10 +1148,14 @@ pub(crate) fn impl_members<'a>(text: &str, prepared: impl Iterator<Item = &'a st
         })
         .collect::<Vec<_>>();
     let prepared = prepared.collect::<Vec<_>>();
-    // A recorded trait call at a type no item declares, `Ty::member`.
+    // A recorded trait or inherent call at a type no item declares,
+    // `Ty::member`.
     let traited = prepared
         .iter()
-        .filter_map(|name| name.strip_prefix(TRAITED))
+        .filter_map(|name| {
+            name.strip_prefix(TRAITED)
+                .or_else(|| name.strip_prefix(INHERENT))
+        })
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let mut members = prepared
@@ -2688,7 +2719,21 @@ impl Bound<'_> {
             _ => trait_.as_str(),
         };
         let qualified = format!("<{name} as {trait_}>");
-        let Some(binding) = provided_binding(declaration, &qualified, member, name, &arguments)
+        self.recorded(name, &qualified, member, declaration, &arguments);
+    }
+
+    /// The binding of `qualified::member`, a recorded call at the type
+    /// `name` its `declaration` declares with `arguments` filling its
+    /// parameters, `Self` among them ([`TRAITED`], [`INHERENT`]).
+    fn recorded(
+        &mut self,
+        name: &str,
+        qualified: &str,
+        member: &str,
+        declaration: &str,
+        arguments: &[(String, String)],
+    ) {
+        let Some(binding) = provided_binding(declaration, qualified, member, name, arguments)
         else {
             return;
         };
@@ -3885,6 +3930,28 @@ mod tests {
             [format!("{}Modifiers::default", super::TRAITED).as_str()].into_iter(),
         );
         assert_eq!(members, ["Modifiers::default"]);
+    }
+
+    /// A recorded call of a member of the type's own impl at a type a
+    /// `macro_rules!` writes, as iced_core's `Modifiers::shift` beside its
+    /// `bitflags!`, binds by the type from the record alone, in a module
+    /// that re-exports the type, whose text writes neither (D1157.2).
+    #[test]
+    fn an_inherent_call_at_a_type_a_macro_writes_binds_by_the_type() {
+        let text = "mod modifiers;\npub use modifiers::Modifiers;\n";
+        let mut instances = super::Instances::new();
+        let entry = format!("{}Modifiers::shift", super::INHERENT);
+        instances
+            .entry(entry.clone())
+            .or_default()
+            .insert(vec![(String::new(), "fn shift(self) -> bool".to_owned())]);
+        let bound = super::functions(text, &[], &|_| true, &instances);
+        assert!(
+            bound.contains("(__a0: Modifiers) -> bool {\n    Modifiers::shift(__a0)"),
+            "{bound}"
+        );
+        let members = super::impl_members(text, [entry.as_str()].into_iter());
+        assert_eq!(members, ["Modifiers::shift"]);
     }
 
     /// A trait impl of a type with a lifetime parameter binds each method

@@ -229,8 +229,11 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// `PartialEq` binding, and with it its type's variant rows, as iced_core's
 /// `clipboard::Kind`. Format 96 holds a `#[non_exhaustive]` enum's
 /// variant rows, as `clipboard::Kind`'s. Format 97 holds a struct's
-/// field borrows at its own lifetimes, as `editor::Line<'a>`'s.
-const FORMAT: u32 = 97;
+/// field borrows at its own lifetimes, as `editor::Line<'a>`'s. Format
+/// 98 binds a recorded call of a member of the type's own impl at a type
+/// no item of the crate index declares (`bound::INHERENT`), as
+/// `bitflags!`'s `Modifiers::shift`.
+const FORMAT: u32 = 98;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -717,14 +720,37 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
                     .collect(),
             );
     }
-    // Each recorded call of a trait's member at a concrete type no item of
-    // the crate index declares, as one a `macro_rules!` writes, bound
-    // through the trait in the module rustc puts the type in (D1157.2).
+    // Each recorded call of a trait's member, or of the type's own, at a
+    // concrete type no item of the crate index declares, as one a
+    // `macro_rules!` writes, bound through the trait or by the type in a
+    // module that names the type (D1157.2).
     for traited in Reach::traited(&crates, &within, &touches) {
         let Some(key) = module_key(traited.package, &traited.module) else {
             continue;
         };
-        let trait_ = match &traited.trait_ {
+        // A member of the type's own impl, by the type alone.
+        let Some(trait_) = &traited.trait_ else {
+            let entry = format!(
+                "{}{}::{}",
+                super::bound::INHERENT,
+                traited.name,
+                traited.member
+            );
+            prepared
+                .modules
+                .entry(key.clone())
+                .or_default()
+                .insert(entry.clone());
+            prepared
+                .instances
+                .entry(key)
+                .or_default()
+                .entry(entry)
+                .or_default()
+                .insert(traited.declared);
+            continue;
+        };
+        let trait_ = match trait_ {
             Ok(canonical) => bound_at(
                 &crates,
                 &roots,

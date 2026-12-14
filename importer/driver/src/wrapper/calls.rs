@@ -24,7 +24,9 @@
 //! variant's name. A struct literal's `..base` is a `field` touch of each
 //! field the literal doesn't name, which it reads out of `base`. A `trait`
 //! touch is a call of a trait's member at a concrete type, its member the
-//! trait's path and the member's name. A body
+//! trait's path and the member's name. An `inherent` touch is a call of
+//! a concrete type's own member that takes no generic argument, its
+//! member the member's name. A body
 //! run from source that touches a type the runner holds natively needs
 //! that type's structural rows, which only code compiled for the type
 //! has.
@@ -187,6 +189,7 @@ impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
         self.touched(expr);
         if let Some((callee, args, _)) = call {
             self.trait_called(callee, args);
+            self.inherent_called(callee);
         }
         let call = call.filter(|(callee, ..)| {
             !self.structural || matches!(self.tcx.def_kind(*callee), DefKind::Ctor(..))
@@ -295,6 +298,31 @@ impl<'tcx> Calls<'tcx, '_> {
                 self.tcx.item_name(callee)
             );
             self.touch("trait", adt.did(), adt_args, &member);
+        }
+    }
+
+    /// The `inherent` touch of a call of a member of a concrete struct's or
+    /// enum's own impl that takes no generic argument, as iced_widget's
+    /// `State::update` calls `keyboard::Modifiers::shift`: its member is
+    /// the member's name, so the floor binds the call from the record
+    /// alone, where no source the crate index reads writes the type, as one
+    /// a `macro_rules!` defines. A concrete body's call is recorded too, as
+    /// a body no other crate reaches runs from its source (D1197.2).
+    fn inherent_called(&mut self, callee: DefId) {
+        let tcx = self.tcx;
+        if !matches!(tcx.def_kind(callee), DefKind::AssocFn)
+            || tcx.generics_of(callee).requires_monomorphization(tcx)
+        {
+            return;
+        }
+        let parent = tcx.parent(callee);
+        if !matches!(tcx.def_kind(parent), DefKind::Impl { of_trait: false }) {
+            return;
+        }
+        let self_type = tcx.type_of(parent).instantiate_identity().skip_norm_wip();
+        if let ty::Adt(adt, adt_args) = *crate::compat::kind(self_type) {
+            let member = tcx.item_name(callee);
+            self.touch("inherent", adt.did(), adt_args, member.as_str());
         }
     }
 

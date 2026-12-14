@@ -46,6 +46,16 @@ pub fn probed_with(each: &mut dyn FnMut(&mut dyn Probe)) -> Vec<String> {
 /// Where a probed list is, private, as iced_widget's `scrollable::State`.
 struct Offset(u16);
 
+impl Offset {
+    /// Whether shift is held, as iced_widget's private `State::update`
+    /// reads `keyboard_modifiers.shift()` of a type a macro writes, which
+    /// the running build holds. A concrete body no other crate reaches,
+    /// so it runs from source with its caller.
+    fn shifted(&self) -> bool {
+        crate::keys::unmodified().shift()
+    }
+}
+
 impl Scrolled for Offset {
     fn scroll_by(&mut self, by: u16) {
         self.0 += by;
@@ -68,7 +78,12 @@ impl<T: Copy + Into<u16>, Message, Theme, Renderer> crate::widgets::Widget<Messa
     fn labels(&self, labels: &mut Vec<String>) {
         let mut state = Offset(self.0.into());
         let notes = probed_with(&mut |probe: &mut dyn Probe| probe.scrollable("list", &mut state));
-        labels.push(format!("probed {} {}", notes.join(" "), state.offset()));
+        let shifted = state.shifted();
+        labels.push(format!(
+            "probed {} {} {shifted}",
+            notes.join(" "),
+            state.offset()
+        ));
     }
 
     fn press(&self, _label: &str) -> Option<Message> {

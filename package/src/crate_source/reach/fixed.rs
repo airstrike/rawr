@@ -99,20 +99,23 @@ pub(crate) struct Touched {
     pub(crate) member: String,
 }
 
-/// A recorded call of a trait's member at a concrete type no source the
-/// crate index reads declares, as one a `macro_rules!` writes: iced_core's
-/// `bitflags!` writes `Modifiers`, whose derived `Default` iced_widget's
-/// scrollable calls. The floor binds `<Modifiers as Default>::default`
-/// through the trait from the record alone (D1157.2), in a module that
-/// re-exports the type by name, else the one rustc's path puts it in, so
-/// a body run from source finds it.
+/// A recorded call of a trait's member, or of the type's own member, at a
+/// concrete type no source the crate index reads declares, as one a
+/// `macro_rules!` writes: iced_core's `bitflags!` writes `Modifiers`,
+/// whose derived `Default` and plain `impl Modifiers { fn shift }`
+/// iced_widget's scrollable calls. The floor binds `<Modifiers as
+/// Default>::default` through the trait, and `Modifiers::shift` by the
+/// type, from the record alone (D1157.2), in a module that re-exports the
+/// type by name, else the one rustc's path puts it in, so a body run from
+/// source finds it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Traited {
     pub(crate) package: usize,
     pub(crate) module: Vec<String>,
     pub(crate) name: String,
-    /// The trait: a crate's by its item, std's by its path.
-    pub(crate) trait_: Result<Canonical, String>,
+    /// The trait: a crate's by its item, std's by its path; `None` for a
+    /// member of an inherent impl of the type, beside it in its module.
+    pub(crate) trait_: Option<Result<Canonical, String>>,
     pub(crate) member: String,
     /// The member's declaration, keyed by nothing, then each of the
     /// trait's type parameters with its default, as
@@ -1558,8 +1561,8 @@ impl Walk<'_> {
     ) -> BTreeSet<Touched> {
         let mut found = BTreeSet::new();
         for (caller, touch) in touches {
-            // A trait's call touches no structure ([`Self::traited`]).
-            if touch.kind == "trait" {
+            // A call touches no structure ([`Self::traited`]).
+            if matches!(touch.kind.as_str(), "trait" | "inherent") {
                 continue;
             }
             let Some(item) = self.declared_at(within, &touch.ty) else {
@@ -1703,9 +1706,10 @@ impl Walk<'_> {
         found
     }
 
-    /// Each `trait` touch of `touches` ([`Traited`]): a call of a trait's
-    /// member at a concrete type of a package of `within` that no item of
-    /// the crate index declares, in a module the index holds.
+    /// Each `trait` or `inherent` touch of `touches` ([`Traited`]): a call
+    /// of a trait's member, or of the type's own, at a concrete type of a
+    /// package of `within` that no item of the crate index declares, in a
+    /// module the index holds.
     pub(super) fn traited(
         &self,
         within: &BTreeSet<usize>,
@@ -1713,7 +1717,7 @@ impl Walk<'_> {
     ) -> BTreeSet<Traited> {
         let mut found = BTreeSet::new();
         for (_, touch) in touches {
-            if touch.kind != "trait"
+            if !matches!(touch.kind.as_str(), "trait" | "inherent")
                 || !touch.arguments.is_empty()
                 || self.declared_at(within, &touch.ty).is_some()
             {
@@ -1774,6 +1778,19 @@ impl Walk<'_> {
                 })
                 .map_or(home.module, |index| index);
             let module = indexed.modules[at].path.clone();
+            if touch.kind == "inherent" {
+                if let Some(declared) = self.inherent_declaration(home, name, &touch.member) {
+                    found.insert(Traited {
+                        package,
+                        module,
+                        name: (*name).to_owned(),
+                        trait_: None,
+                        member: touch.member.clone(),
+                        declared,
+                    });
+                }
+                continue;
+            }
             let Some((trait_path, member)) = touch.member.rsplit_once("::") else {
                 continue;
             };
@@ -1806,14 +1823,63 @@ impl Walk<'_> {
                 package,
                 module,
                 name: (*name).to_owned(),
-                trait_: trait_item
-                    .map(|item| self.crates.canonical(item))
-                    .ok_or_else(|| trait_path.to_owned()),
+                trait_: Some(
+                    trait_item
+                        .map(|item| self.crates.canonical(item))
+                        .ok_or_else(|| trait_path.to_owned()),
+                ),
                 member: member.to_owned(),
                 declared,
             });
         }
         found
+    }
+
+    /// The declaration of `member`, a public function with no type
+    /// parameter of the type `name`'s own impl that `home` writes, as
+    /// iced_core's `impl Modifiers { pub fn shift(self) -> bool }` beside
+    /// the `bitflags!` that writes `Modifiers`, keyed by nothing, as a
+    /// [`Traited`] set holds it.
+    fn inherent_declaration(
+        &self,
+        home: ModuleId,
+        name: &str,
+        member: &str,
+    ) -> Option<Vec<(String, String)>> {
+        let module = &self.crates.package(home.package).modules[home.module];
+        let declared = module
+            .impls
+            .iter()
+            .filter(|block| {
+                block.trait_path.is_none()
+                    && !block.generic
+                    && block
+                        .self_path
+                        .as_ref()
+                        .and_then(|path| path.last())
+                        .is_some_and(|last| last == name)
+            })
+            .flat_map(|block| &block.members)
+            .find(|declared| {
+                declared.kind == Kind::Fn
+                    && declared.public
+                    && !declared.generic
+                    && declared.name == member
+            })?;
+        let text = self.crates.text(home.package, &module.file)?;
+        // Its signature with its doc comments and attributes left out, whose
+        // text may say `fn ` too.
+        let written = text
+            .get(declared.bytes.start..declared.signature)?
+            .lines()
+            .filter(|line| {
+                let line = line.trim_start();
+                !line.starts_with("//") && !line.starts_with("#[")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let declaration = written.get(written.find("fn ")?..)?.trim().to_owned();
+        Some(vec![(String::new(), declaration)])
     }
 
     /// Whether `touch`'s caller, a method of the type it touches, of a

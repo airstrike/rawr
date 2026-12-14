@@ -27,8 +27,10 @@ use crate::crate_source::located;
 /// holds the touches and literal calls of a concrete body no other crate reaches,
 /// which runs from its source (D1197.2, #2810). Format 9 holds each field
 /// a struct literal's `..base` reads, and 10 each call of a trait's
-/// member at a concrete type (`trait`).
-pub(crate) const FORMAT: u32 = 10;
+/// member at a concrete type (`trait`). Format 11 holds each call of a
+/// concrete type's own member that takes no generic argument
+/// (`inherent`), a concrete body's too.
+pub(crate) const FORMAT: u32 = 11;
 
 /// The name a cell's file of the package at `package` in `graph` starts
 /// with: its package's name, in the characters a file name keeps.

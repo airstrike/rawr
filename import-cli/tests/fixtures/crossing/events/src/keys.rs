@@ -108,6 +108,15 @@ mod modifiers {
         #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
         Modifiers
     }
+
+    impl Modifiers {
+        /// Whether the shift key is held, written beside the macro's
+        /// output, as iced_core's `Modifiers::shift` is beside its
+        /// `bitflags!`.
+        pub fn shift(self) -> bool {
+            self.bits & 1 != 0
+        }
+    }
 }
 
 pub use modifiers::Modifiers;

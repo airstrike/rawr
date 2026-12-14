@@ -6914,7 +6914,10 @@ fn a_crate_traits_object_lent_mutably_takes_the_programs_calls() {
 /// (D1152.5), so the running build holds the method at no instance of the
 /// state; the state crosses as `Scrolled`'s stand-in instead (D1156.2),
 /// lent mutably, and the native probe's moves of it are the widget's
-/// (D1113). The save takes effect in place, with nothing rebuilt.
+/// (D1113). The state's private `shifted` then calls `Modifiers::shift`
+/// of the `impl` beside the macro that writes `Modifiers`, as
+/// `State::update` does, which the running build binds from rustc's
+/// record (D1157.2). The save takes effect in place, with nothing rebuilt.
 #[test]
 fn a_save_that_lends_a_crate_objects_method_its_own_state_as_another_object_takes_effect() {
     let tinted = "text(\"tinted\"),";
@@ -6942,7 +6945,7 @@ fn a_save_that_lends_a_crate_objects_method_its_own_state_as_another_object_take
     )
     .unwrap();
     run.until_unless(
-        |line| line.contains(" view ") && line.contains("probed list@3 list@5 5"),
+        |line| line.contains(" view ") && line.contains("probed list@3 list@5 5 false"),
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();
