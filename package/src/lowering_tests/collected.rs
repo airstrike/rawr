@@ -1320,3 +1320,56 @@ fn a_consumer_binding_of_a_lending_iterator_over_a_mut_slice_uses_it() {
         assert!(paths.contains(&path), "{paths:?}");
     }
 }
+
+/// A method call's turbofish names the method's own parameters, as rustc
+/// takes them: the receiver's type arguments give its type's, as
+/// iced_widget's combo_box calls `input.update::<Message>(..)` on iced_core's
+/// `Input<R>`, whose `update<Message>` declares `R` too.
+#[test]
+fn a_method_turbofish_names_only_the_methods_own_parameters() {
+    use rawr_identity::ownership::Receiver;
+    let input = host::type_def::import::Identity::new([0x81; 32]);
+    let mut builder = facade::Builder::new("shapes", facade::Abi::new(1).unwrap()).unwrap();
+    builder
+        .imported_type(
+            "Input",
+            input,
+            &[],
+            Box::from(["R".into()]),
+            Box::from([None]),
+            Shared::new(host::type_def::Shape::Opaque),
+            &mut host::TestImportAllocation::default(),
+        )
+        .unwrap();
+    let mut update = signature::Builder::new();
+    update.type_parameter("R", &[]).unwrap();
+    update.type_parameter("Message", &[]).unwrap();
+    update
+        .parameter(type_ref::Type::parameter("Message").unwrap())
+        .output(type_ref::Type::parameter("Message").unwrap());
+    builder
+        .item(
+            item::Definition::method(
+                "Input::update",
+                rawr_runtime::receiver::Mode::Mutable,
+                update.finish(),
+            )
+            .unwrap()
+            .imported(rawr_identity::Selector::Method {
+                item: rawr_identity::Definition::authenticated([0x82; 32]),
+                receiver: Receiver::Mutable,
+            })
+            .receiving(Box::from(["R".into()])),
+        )
+        .unwrap();
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(builder.finish().unwrap())
+        .unwrap();
+    let (_, collected) = parity(
+        &engine,
+        "use shapes::Input;
+         pub fn run(input: &mut Input<i64>) -> u8 { input.update::<u8>(7) }",
+    );
+    used(&collected.uses, "shapes::Input::update");
+}

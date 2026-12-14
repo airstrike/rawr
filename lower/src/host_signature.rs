@@ -779,10 +779,21 @@ impl<'a> Parser<'a> {
     ) -> Result<InstantiatedHostSignature, Error> {
         let mut parameters = BTreeMap::<ImmutableString, Ty>::new();
         if let Some(types) = self.host_turbofish.clone() {
-            let names = item
+            #[cfg_attr(not(feature = "rust-import"), allow(unused_mut))]
+            let mut names = item
                 .signature()
                 .declared_type_parameters()
                 .collect::<Vec<_>>();
+            // `value.method::<T>(..)` names the method's own parameters,
+            // as rustc takes them: the receiver's type arguments give its
+            // type's, as `R` of iced_core's `Input<R>` in
+            // `input.update::<Message>(..)`.
+            #[cfg(feature = "rust-import")]
+            if receiver.is_some()
+                && let Some(owned) = item.receiver_parameters()
+            {
+                names.retain(|name| !owned.contains(name));
+            }
             if names.len() != types.len() {
                 return Err(Error::InvalidTypeArguments {
                     ty: item.path().into(),
