@@ -193,7 +193,12 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// `core::Text { .., ..arrow }` reads `Text<String>`'s. Format 84 binds a
 /// recorded trait call at a type no item of the crate index declares,
 /// through the trait (`bound::TRAITED`), as `bitflags!`'s `Modifiers`.
-const FORMAT: u32 = 84;
+/// Format 85 binds a recorded trait call whose `Self` is an associated
+/// type of the caller's parameter at each concrete type an impl gives it,
+/// as iced_core's `Input<R>::update` calls `Editor::cursor` at `<R as
+/// text::Renderer>::Editor`, which iced_wgpu's renderer gives as
+/// iced_graphics' `text::Editor` (`Walk::called_trait_members`).
+const FORMAT: u32 = 85;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

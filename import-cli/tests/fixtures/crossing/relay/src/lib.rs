@@ -3,6 +3,10 @@
 
 pub use parts as core;
 
+/// The editor and renderer of `parts`' input traits, as iced_graphics'
+/// and iced_wgpu's.
+pub mod edited;
+
 /// A lamp over a wick, in a module file of its own, as iced_renderer's
 /// `fallback` is.
 pub mod lamp;

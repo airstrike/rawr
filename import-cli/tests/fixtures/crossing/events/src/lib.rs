@@ -23,6 +23,7 @@ pub mod custom;
 pub mod defaulted;
 pub mod diverging;
 mod edges;
+pub mod edited;
 pub mod elevated;
 pub mod fed;
 pub mod flags;

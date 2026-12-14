@@ -338,6 +338,32 @@ fn parameter(argument: &str) -> bool {
     )
 }
 
+/// The parameter, the trait's path and the name of `argument`, a type a
+/// recorded row writes, when it is an associated type of a parameter
+/// alone, `<R as crate::text::Renderer>::Editor`, of a trait written with
+/// no arguments.
+fn projection(argument: &str) -> Option<(&str, &str, &str)> {
+    let (qualified, name) = argument.strip_prefix('<')?.rsplit_once(">::")?;
+    let (base, trait_path) = qualified.split_once(" as ")?;
+    let plain = |text: &str| {
+        !text.is_empty()
+            && text
+                .split("::")
+                .all(|segment| segment.chars().all(|c| c.is_alphanumeric() || c == '_'))
+    };
+    (parameter(base) && plain(trait_path) && plain(name) && !name.contains("::"))
+        .then_some((base, trait_path, name))
+}
+
+/// Whether the output of `declaration`, a function's as written, names a
+/// lifetime, a borrow or an opaque type, each of which may borrow its
+/// inputs: `fn line(&self, index: usize) -> Option<Line<'_>>`.
+fn borrowed_output(declaration: &str) -> bool {
+    declaration
+        .rsplit_once("->")
+        .is_some_and(|(_, output)| output.contains(['\'', '&']) || output.contains("impl "))
+}
+
 /// A type as written: a path with its arguments, or anything else.
 #[derive(Debug)]
 enum Written {
@@ -456,6 +482,9 @@ impl Walk<'_> {
     /// under resident types, as log's `lvl <= STATIC_MAX_LEVEL` in
     /// iced_widget's `scrollable` calls `<Level as
     /// PartialOrd<LevelFilter>>::le`, whose impl writes only `partial_cmp`.
+    /// A call whose `Self` is an associated type of its caller's parameter
+    /// names the member at each concrete type an impl gives that type
+    /// ([`Self::projected_values`]).
     /// A member the impl doesn't write is held only where its binding can
     /// call it through one the impl does
     /// ([`crate::crate_source::bound::PROVIDED`]).
@@ -464,6 +493,9 @@ impl Walk<'_> {
         let Some(typed) = self.typed.as_ref() else {
             return found;
         };
+        // Each associated type a `Self` writes, by its caller's package,
+        // with the concrete types it is ([`Self::projected_values`]).
+        let mut projected = BTreeMap::<(usize, &str), Vec<Type>>::new();
         for (callee, calls) in typed {
             // A trait's member is a path through the trait, never through
             // an impl (`{impl#N}`) or a function's own items.
@@ -481,45 +513,168 @@ impl Walk<'_> {
                 .any(|krate| trait_path.starts_with(&format!("{krate}::")));
             for (caller, arguments) in calls {
                 let root = self.crates.root_of(*caller);
-                let mut fixed = arguments
+                let mut arguments = arguments
                     .iter()
-                    .filter(|argument| !argument.starts_with('\''))
-                    .map(|argument| self.recorded(root, argument));
-                let Some(Some(self_type)) = fixed.next() else {
+                    .filter(|argument| !argument.starts_with('\''));
+                let Some(first) = arguments.next() else {
                     continue;
                 };
-                let Some(rest) = fixed.collect::<Option<Vec<_>>>() else {
+                let Some(rest) = arguments
+                    .map(|argument| self.recorded(root, argument))
+                    .collect::<Option<Vec<_>>>()
+                else {
                     continue;
                 };
-                let Type::Item(item, own) = &self_type else {
-                    continue;
+                // A `Self` that is an associated type of the caller's
+                // parameter, as iced_core's `Input<R>::update` calls
+                // `Editor::cursor` at `<R as text::Renderer>::Editor`, is
+                // each concrete type an impl of that trait gives it, which
+                // the configuration fixes, as iced_wgpu's renderer gives
+                // iced_graphics' `text::Editor` (D1158.2). Such a type may
+                // be declared in a crate the walk doesn't read: the record
+                // names its member all the same.
+                let (selves, projected_self) = match self.recorded(root, first) {
+                    Some(self_type) => (vec![self_type], false),
+                    None => (
+                        projected
+                            .entry((*caller, first.as_str()))
+                            .or_insert_with(|| self.projected_values(*caller, first))
+                            .clone(),
+                        true,
+                    ),
                 };
-                let item = *item;
-                if !own.is_empty() || !self.reads(item.module.package) {
-                    continue;
-                }
-                for header in self.crates.headers(item.module.package).iter() {
-                    if header.self_type != Some(item) || header.blanket {
+                for self_type in selves {
+                    let Type::Item(item, own) = &self_type else {
+                        continue;
+                    };
+                    let item = *item;
+                    if !own.is_empty() || !(projected_self || self.reads(item.module.package)) {
                         continue;
                     }
-                    let traited = match header.trait_item {
-                        Some(trait_item) => {
-                            self.def_path(trait_item).as_deref() == Some(trait_path)
+                    for header in self.crates.headers(item.module.package).iter() {
+                        if header.self_type != Some(item) || header.blanket {
+                            continue;
                         }
-                        None => std_trait,
-                    };
-                    let called = Called {
-                        trait_item: header.trait_item,
-                        trait_path,
-                        trait_name,
-                        member,
-                    };
-                    if traited
-                        && let Some(instanced) =
-                            self.trait_member(header.id, &called, &self_type, &rest)
-                    {
-                        found.push(instanced);
+                        let traited = match header.trait_item {
+                            Some(trait_item) => {
+                                self.def_path(trait_item).as_deref() == Some(trait_path)
+                            }
+                            None => std_trait,
+                        };
+                        let called = Called {
+                            trait_item: header.trait_item,
+                            trait_path,
+                            trait_name,
+                            member,
+                        };
+                        // At a type only an associated type names, a member
+                        // the impl writes whose output borrows none of its
+                        // inputs: the adapter can't lend an output such as
+                        // `Editor::line`'s `Line<'_>` through its trait yet,
+                        // nor run a provided body such as `Editor::text`'s,
+                        // which calls `lines`, from source there.
+                        let written = || {
+                            let package = self.crates.package(header.id.module.package);
+                            package.modules[header.id.module.module].impls[header.id.impl_]
+                                .members
+                                .iter()
+                                .any(|declared| {
+                                    declared.kind == Kind::Fn && declared.name == member
+                                })
+                        };
+                        let lendable = !projected_self
+                            || (written()
+                                && self
+                                    .declaration(&called, false)
+                                    .is_some_and(|declared| !borrowed_output(&declared[0].1)));
+                        if traited
+                            && lendable
+                            && let Some(instanced) =
+                                self.trait_member(header.id, &called, &self_type, &rest)
+                        {
+                            found.push(instanced);
+                        }
                     }
+                }
+            }
+        }
+        found
+    }
+
+    /// The package at `package` and each package that depends on it, at
+    /// any depth: the ones whose impls may implement its traits.
+    fn dependents(&self, package: usize) -> BTreeSet<usize> {
+        let graph = self.crates.graph();
+        let indices = graph
+            .package_ids()
+            .filter_map(|id| graph.index_of(id))
+            .collect::<Vec<_>>();
+        let mut found = BTreeSet::from([package]);
+        let mut grown = true;
+        while grown {
+            grown = false;
+            for &index in &indices {
+                if !found.contains(&index)
+                    && graph
+                        .dependencies_of(index)
+                        .any(|(_, dependency)| found.contains(&dependency))
+                {
+                    found.insert(index);
+                    grown = true;
+                }
+            }
+        }
+        found
+    }
+
+    /// Each concrete type an impl gives the associated type `argument`
+    /// writes of a caller's parameter, `<R as
+    /// crate::text::Renderer>::Editor`, its trait read as the caller's
+    /// package `caller` writes it: of each impl of the trait, in its crate
+    /// or one that depends on it, whose value of it names no parameter, as
+    /// iced_wgpu's `type Editor = Editor` names iced_graphics'
+    /// `text::Editor`. An impl whose value is another associated type, as
+    /// iced's fallback renderer's `type Editor = A::Editor`, gives one of
+    /// these.
+    fn projected_values(&self, caller: usize, argument: &str) -> Vec<Type> {
+        let mut found = Vec::new();
+        let Some((_, trait_path, name)) = projection(argument) else {
+            return found;
+        };
+        let within = self.within.clone().unwrap_or_default();
+        let Some(trait_item) = self.recorded_trait(&within, caller, trait_path) else {
+            return found;
+        };
+        for index in self.dependents(trait_item.module.package) {
+            for header in self.crates.headers(index).iter() {
+                if header.trait_item != Some(trait_item) {
+                    continue;
+                }
+                let module = &self.crates.package(index).modules[header.id.module.module];
+                let block = &module.impls[header.id.impl_];
+                let Some(member) = block
+                    .members
+                    .iter()
+                    .find(|member| member.kind == Kind::Type && member.name == name)
+                else {
+                    continue;
+                };
+                let Some(declared) = self
+                    .crates
+                    .text(index, &module.file)
+                    .and_then(|text| text.get(member.bytes.clone()).map(str::to_owned))
+                else {
+                    continue;
+                };
+                let Some((_, value)) = declared.split_once('=') else {
+                    continue;
+                };
+                let value = value.trim().trim_end_matches(';').trim();
+                let tokens = polyglot::placed(value);
+                if let Some(ty) = self.resolved(header.id.module, &written(value, &tokens), DEPTH)
+                    && !found.contains(&ty)
+                {
+                    found.push(ty);
                 }
             }
         }
@@ -898,6 +1053,42 @@ impl Walk<'_> {
             })
             .collect();
         Some((trait_item, named))
+    }
+
+    /// The trait `path` names, as a recorded row of the package `caller`
+    /// writes it: from the package's root (`crate::text::Renderer`), else
+    /// from its crate's root, a package of `within` or a dependency of
+    /// `caller` (`parts::edited::Renderer`).
+    fn recorded_trait(
+        &self,
+        within: &BTreeSet<usize>,
+        caller: usize,
+        path: &str,
+    ) -> Option<ItemId> {
+        let segments = path.split("::").map(str::to_owned).collect::<Vec<_>>();
+        if let Some(Resolved::Item(item)) = self.crates.resolve(
+            self.crates.root_of(caller),
+            &segments,
+            crate::crate_source::index::package::Namespace::Type,
+        ) {
+            let package = self.crates.package(item.module.package);
+            let declared = &package.modules[item.module.module].items[item.item];
+            return (declared.kind == Kind::Trait).then_some(item);
+        }
+        let krate = segments.first()?;
+        let package = within
+            .iter()
+            .copied()
+            .find(|index| {
+                self.crates
+                    .graph()
+                    .library(*index)
+                    .is_some_and(|(library, _)| library == krate)
+            })
+            .or_else(|| self.crates.graph().dependency_named(caller, krate))?;
+        self.declared_as(&BTreeSet::from([package]), path, |kind| {
+            *kind == Kind::Trait
+        })
     }
 
     /// The inherent impl and member a recorded callee's path names, as
