@@ -4996,6 +4996,34 @@ fn language_ord_helpers() {
     assert!(error.contains("min > max. min = 4, max = 1"), "{error}");
 }
 
+/// A qualified `PartialEq` or `PartialOrd` call takes each side as the
+/// `&Self` it is, a reference local as well as a borrow written in place,
+/// as a derive's binding `<Kind as PartialEq>::eq(__a0, __a1)` writes it.
+#[test]
+fn language_qualified_comparisons_take_references_as_written() {
+    let value = run_string(
+        r#"
+        #[derive(Clone, Copy, PartialEq, PartialOrd)]
+        enum Spin { A, B }
+        struct Own(u8);
+        impl PartialEq for Own { fn eq(&self, other: &Own) -> bool { self.0 == other.0 } }
+        fn same(a: &Spin, b: &Spin) -> bool { <Spin as PartialEq>::eq(a, b) }
+        fn bare(a: &Spin, b: &Spin) -> bool { PartialEq::eq(a, b) }
+        fn less(a: &Spin, b: &Spin) -> bool { <Spin as PartialOrd>::lt(a, b) }
+        fn own(a: &Own, b: &Own) -> bool { <Own as PartialEq>::eq(a, b) }
+        pub fn run() -> String {
+            format!(
+                "{} {} {} {} {}",
+                same(&Spin::A, &Spin::A), bare(&Spin::A, &Spin::B), less(&Spin::A, &Spin::B),
+                own(&Own(1), &Own(1)), <Spin as PartialEq>::eq(&Spin::B, &Spin::A)
+            )
+        }
+        run()
+    "#,
+    );
+    assert_eq!(value, "true false true true false");
+}
+
 #[test]
 fn language_ord_supertrait_and_qualified_std_calls() {
     // `T: Ord` has `PartialOrd`'s `partial_cmp`; a qualified std call

@@ -582,7 +582,8 @@ impl<'a> Parser<'a> {
                 tokens.extend(right);
                 tokens.push((Token::RightParen, close));
             }
-            // `PartialEq::eq(&a, &b)` is `a == b`.
+            // `PartialEq::eq(&a, &b)` is `a == b`, and `PartialEq::eq(a, b)`
+            // of two references is `*a == *b`: each argument is a `&Self`.
             ("PartialEq" | "PartialOrd", _) => {
                 let (left, right) = split_first_argument(arguments);
                 let (right, extra) = split_first_argument(right);
@@ -598,13 +599,13 @@ impl<'a> Parser<'a> {
                     _ => Token::GreaterThanEqualsTo,
                 };
                 tokens.push((Token::LeftParen, start));
-                tokens.extend(without_reference(left));
+                tokens.extend(referent(left));
                 tokens.extend([
                     (Token::RightParen, close),
                     (operator, close),
                     (Token::LeftParen, close),
                 ]);
-                tokens.extend(without_reference(right));
+                tokens.extend(referent(right));
                 tokens.extend([(Token::RightParen, close), (Token::RightParen, close)]);
             }
             // `FromStr::from_str(s)` is `s.parse()`, which is std's own
@@ -774,10 +775,13 @@ impl<'a> Parser<'a> {
                 kind: BindingKind::Local,
             },
         );
-        let mut tokens = vec![
-            (Token::LeftParen, start),
-            (Token::Identifier(Box::new(name.as_str().into())), start),
-        ];
+        // A `&self` function takes the value lent, as Rust's call lends
+        // it: `<P as PartialEq>::eq(a, b)` is `PartialEq::eq(&self, b)`.
+        let mut tokens = vec![(Token::LeftParen, start)];
+        if let Some(Some("&self")) = self.std_receiver(trait_name, member) {
+            tokens.push((Token::Ampersand, start));
+        }
+        tokens.push((Token::Identifier(Box::new(name.as_str().into())), start));
         if !rest.is_empty() {
             tokens.push((Token::Comma, close));
             tokens.extend(rest);
@@ -2679,6 +2683,21 @@ impl<'a> Parser<'a> {
 /// trait `trait_name`'s function `member`, with holes for its operands:
 /// `Add::add` is `(__rawr_left + __rawr_right)`, `Neg::neg` is
 /// `(-__rawr_left)`. An assigning operator's function has none.
+/// What the reference `tokens` write points to: the place a `&` borrows,
+/// written without it, and else the reference dereferenced.
+fn referent(tokens: Vec<(Token, Position)>) -> Vec<(Token, Position)> {
+    if matches!(tokens.first(), Some((Token::Ampersand, _))) {
+        return without_reference(tokens);
+    }
+    let Some(&(_, at)) = tokens.first() else {
+        return tokens;
+    };
+    let mut dereferenced = vec![(Token::LeftParen, at), (Token::Multiply, at)];
+    dereferenced.extend(tokens);
+    dereferenced.push((Token::RightParen, at));
+    dereferenced
+}
+
 fn operator_template(trait_name: &str, member: &str) -> Option<String> {
     let (symbol, ..) = rawr_resolve::OPERATOR_TRAITS
         .iter()
