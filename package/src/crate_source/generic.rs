@@ -739,8 +739,15 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(Asked<'_>) -> bool) -> 
                 from_source(item) && item.name.is_some_and(|name| reached(Asked::Item(name)))
             }
             // A module's static that from-source code reads, or that the
-            // items kept here name, is kept after them (`statics`).
+            // items kept here name, is kept after them (`statics`), and so
+            // is a private const, which no binding reaches: iced_widget's
+            // `State::rail_page_step` reads `RAIL_PAGE_STEP_FRACTION`, a
+            // const its crate's source gives (D1197.2, D1198).
             "static" => {
+                statics.push(item);
+                false
+            }
+            "const" if !super::bound::public(&tokens, item) => {
                 statics.push(item);
                 false
             }
@@ -873,10 +880,15 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(Asked<'_>) -> bool) -> 
                 })
         })
     };
-    let named = statics
+    // A kept static or const may name another, so each round keeps what
+    // the items kept so far name, and the rounds stop at one that keeps
+    // nothing new.
+    let mut statics = statics
         .into_iter()
         .filter(|item| !unkept_type(item))
-        .filter(|item| {
+        .collect::<Vec<_>>();
+    loop {
+        let (named, rest) = statics.into_iter().partition::<Vec<_>, _>(|item| {
             item.name.is_some_and(|name| {
                 reached(Asked::Item(name))
                     || tokens.iter().any(|(token, at)| {
@@ -885,10 +897,15 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(Asked<'_>) -> bool) -> 
                             && generic.kept.iter().any(|kept| kept.contains(at))
                     })
             })
-        })
-        .map(|item| item.bytes.clone())
-        .collect::<Vec<_>>();
-    generic.kept.extend(named);
+        });
+        statics = rest;
+        if named.is_empty() {
+            break;
+        }
+        generic
+            .kept
+            .extend(named.into_iter().map(|item| item.bytes.clone()));
+    }
     generic
 }
 
@@ -1493,6 +1510,45 @@ mod tests {
                 "",
                 "",
                 "pub fn shade<T>(value: T) { SHADED; }",
+            ]
+        );
+    }
+
+    /// A module's private const that a kept item names is kept with it, as
+    /// is one only a kept const names, as iced_widget's
+    /// `State::rail_page_step` reads `RAIL_PAGE_STEP_FRACTION`; one no kept
+    /// item names goes, and so does a public one, which its binding gives
+    /// (D1197.2, D1198).
+    #[test]
+    fn a_private_const_a_kept_item_names_is_kept() {
+        let text = "const BASE: f32 = 0.5;\n\
+                    const FRACTION: f32 = BASE + 0.375;\n\
+                    const UNUSED: f32 = 1.0;\n\
+                    pub const SHOWN: f32 = 2.0;\n\
+                    pub fn step<T>(value: T, viewport: f32) -> f32 { viewport * FRACTION * SHOWN }\n";
+        let generic = super::text(
+            text,
+            (None::<&[&str]>, &[]),
+            super::Bindings::Left,
+            &[],
+            &|asked| matches!(asked, super::Asked::Item("step")),
+            &|_| false,
+            &Default::default(),
+        )
+        .0;
+        let lines = generic
+            .lines()
+            .take(5)
+            .map(str::trim_end)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            [
+                "const BASE: f32 = 0.5;",
+                "const FRACTION: f32 = BASE + 0.375;",
+                "",
+                "",
+                "pub fn step<T>(value: T, viewport: f32) -> f32 { viewport * FRACTION * SHOWN }",
             ]
         );
     }
