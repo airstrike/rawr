@@ -2402,6 +2402,11 @@ pub(super) struct IntrinsicOperation {
     /// shared borrow fills with the object itself.
     #[cfg(feature = "rust-import")]
     pub(super) coerced: Box<[ImmutableString]>,
+    /// How many program values the call takes `&mut` as a trait's
+    /// stand-in, each given back after its value among its copies, where
+    /// the program passed one (`object_stand_in`).
+    #[cfg(feature = "rust-import")]
+    pub(super) lent: u8,
 }
 
 #[cfg(feature = "rust-import")]

@@ -64,6 +64,7 @@ pub mod pixels;
 pub mod plane;
 pub mod pointers;
 pub mod posted;
+pub mod probes;
 pub mod pumped;
 pub mod rack;
 pub mod relayed;

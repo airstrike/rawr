@@ -6906,6 +6906,59 @@ fn a_crate_traits_object_lent_mutably_takes_the_programs_calls() {
     );
 }
 
+/// M1's scroll save at iced_widget's `Scrollable::operate`, which calls
+/// `operation.scrollable(.., state)` on the `&mut dyn Operation` native
+/// code lends it, with its own private `State`: a save first uses a crate
+/// widget whose `labels` hands its private state to the native probe's
+/// method as `&mut dyn Scrolled`. The widget and its state run from source
+/// (D1152.5), so the running build holds the method at no instance of the
+/// state; the state crosses as `Scrolled`'s stand-in instead (D1156.2),
+/// lent mutably, and the native probe's moves of it are the widget's
+/// (D1113). The save takes effect in place, with nothing rebuilt.
+#[test]
+fn a_save_that_lends_a_crate_objects_method_its_own_state_as_another_object_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let text = CROSSING.read("variants/via_boxed.rs");
+    assert!(text.contains(tinted), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    fs::write(
+        &main,
+        text.replace(
+            tinted,
+            &format!("{tinted}\n            events::probes::Probing(1u8),"),
+        ),
+    )
+    .unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("probed list@3 list@5 5"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// A crate's generic impl of its trait for `&str`, which the crate
 /// compiles, at the program's string: the opened `Tallied<S>` impl runs
 /// from source at `S = &str` and calls the string's `label(&mut self)` and

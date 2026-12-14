@@ -138,6 +138,8 @@ impl<'a> Parser<'a> {
                     output,
                     span,
                     stand_ins,
+                    #[cfg(feature = "rust-import")]
+                    lent,
                     ..
                 } = *operation;
                 // Only a crate's item fills a parameter with a stand-in.
@@ -182,13 +184,16 @@ impl<'a> Parser<'a> {
                 let item_path = item.path();
                 let output = self.proven_type(&output, &item_path, span)?;
                 // A host call gives back each `&mut` array and string it
-                // copies in after its value (`copied_places`).
-                let copies = operands
+                // copies in after its value (`copied_places`), and each
+                // program value it takes `&mut` as a trait's stand-in.
+                let copies: u8 = operands
                     .iter()
                     .filter(|(ty, _, receiver)| !receiver && copied_input(&self.inference, ty))
                     .count()
                     .try_into()
                     .unwrap_or(u8::MAX);
+                #[cfg(feature = "rust-import")]
+                let copies = copies.saturating_add(lent);
                 #[cfg(feature = "rust-import")]
                 let instance = self.imported_instance_key(
                     &item,

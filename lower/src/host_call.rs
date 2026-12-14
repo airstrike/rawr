@@ -83,6 +83,8 @@ impl<'a> Parser<'a> {
                 stand_ins: Box::default(),
                 #[cfg(feature = "rust-import")]
                 coerced: Box::default(),
+                #[cfg(feature = "rust-import")]
+                lent: 0,
             }),
         }))
     }

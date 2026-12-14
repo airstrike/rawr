@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        590,
+        591,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -17461,7 +17461,8 @@ fn render_adapter_steps(
                             let copied = copied_back(signature, substitutions)?;
                             writeln!(
                                 output,
-                                "    let _ = receiver_given;\n    let receiver_copy = Dynamic::from(ImmutableString::from(receiver_place));\n    let given = (|| -> Result<Dynamic, Error> {{\n{given}    }})()?;\n    let given = attest_read(arguments.arena, given, &output_witness())?;\n    Ok(Dynamic::from_array(vec![given, receiver_copy{copied}]))"
+                                "    let _ = receiver_given;\n    let receiver_copy = Dynamic::from(ImmutableString::from(receiver_place));\n    let given = (|| -> Result<Dynamic, Error> {{\n{given}    }})()?;\n    let given = attest_read(arguments.arena, given, &output_witness())?;\n    Ok({})",
+                                copied.given("given, receiver_copy")
                             )
                             .map_err(request::unwritable)?;
                         }
@@ -19435,7 +19436,7 @@ fn render_scoped_receiver(
                 "Ok::<Dynamic, Error>(Dynamic::from(region.{}))",
                 family.call(family::Reach::Insert, "output")
             ),
-            String::new(),
+            Copied(Vec::new()),
         ),
         None => {
             let _region = InRegion::enter();
@@ -19507,7 +19508,8 @@ fn render_scoped_receiver(
             converted
         } else {
             format!(
-                "{{ let given = ({converted})?; Ok::<Dynamic, Error>(Dynamic::from_array(vec![given{copied}])) }}"
+                "{{ let given = ({converted})?; Ok::<Dynamic, Error>({}) }}",
+                copied.given("given")
             )
         };
         return writeln!(
@@ -19528,7 +19530,7 @@ fn render_scoped_receiver(
     } else {
         (
             "let given =",
-            format!("?;\n        return Ok(Dynamic::from_array(vec![given{copied}]))"),
+            format!("?;\n        return Ok({})", copied.given("given")),
         )
     };
     // A native call made on a value a region holds lends the arena to the
@@ -19712,7 +19714,8 @@ fn render_scoped_input(
         converted
     } else {
         format!(
-            "{{ let given = ({converted})?; Ok::<Dynamic, Error>(Dynamic::from_array(vec![given{copied}])) }}"
+            "{{ let given = ({converted})?; Ok::<Dynamic, Error>({}) }}",
+            copied.given("given")
         )
     };
     // A native call made on a value a region holds lends the arena to the
@@ -27951,49 +27954,140 @@ fn render_give_with(
     let given = String::from_utf8(given).map_err(request::unwritable)?;
     writeln!(
         output,
-        "    let given = (|| -> Result<Dynamic, Error> {{\n{given}    }})()?;\n    let given = attest_read(arguments.arena, given, &output_witness())?;\n    Ok(Dynamic::from_array(vec![given{copied}]))"
+        "    let given = (|| -> Result<Dynamic, Error> {{\n{given}    }})()?;\n    let given = attest_read(arguments.arena, given, &output_witness())?;\n    Ok({})",
+        copied.given("given")
     )
     .map_err(request::unwritable)
 }
 
-/// What goes back to the program after a call's value, `, ..` of each
-/// `&mut` array the call took and changed (D558 slice 2) and each program
-/// value it took `&mut` through its proxy (#1008), in order: empty when
-/// the call gives its value alone.
+/// What goes back to the program after a call's value: each `&mut` array
+/// the call took and changed (D558 slice 2), each program value it took
+/// `&mut` through its proxy (#1008), and each program value a `&mut dyn
+/// Trait` input took as the trait's stand-in, in order.
+struct Copied(Vec<Back>);
+
+/// One value [`Copied`] gives back.
+enum Back {
+    /// An expression of the value, which may end in `?`.
+    Always(String),
+    /// The program value the `&mut dyn Trait` input at the position took
+    /// as the trait's stand-in, given back only where it took one, as the
+    /// program wrote it back only where it passed one
+    /// (`object::render_lent_mutable`).
+    Lent(usize),
+}
+
+impl Copied {
+    /// Whether the call gives its value alone.
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The `Dynamic` that goes back: `first`, the call's value and what
+    /// goes back before the copies, then each copy, as an array; the
+    /// value alone where `first` is one value and nothing else goes back.
+    fn given(&self, first: &str) -> String {
+        if !self.0.iter().any(|back| matches!(back, Back::Lent(_))) {
+            let copied = self
+                .0
+                .iter()
+                .map(|back| match back {
+                    Back::Always(value) => format!(", {value}"),
+                    Back::Lent(_) => String::new(),
+                })
+                .collect::<String>();
+            return format!("Dynamic::from_array(vec![{first}{copied}])");
+        }
+        let pushed = self
+            .0
+            .iter()
+            .map(|back| match back {
+                Back::Always(value) => format!(" given.push({value});"),
+                Back::Lent(position) => format!(
+                    " if let Some(lent) = argument_{position}_lent {{ given.push(lent.flatten()); }}"
+                ),
+            })
+            .collect::<String>();
+        format!(
+            "{{ let mut given = vec![{first}];{pushed} if given.len() == 1 {{ given.swap_remove(0) }} else {{ Dynamic::from_array(given) }} }}"
+        )
+    }
+}
+
+/// Whether `input` is a `&mut dyn Trait` input read as its own parameter
+/// (`signature::object_input_name`), not an object the call takes as it
+/// is, as a trait object's method takes its receiver.
+fn object_input(
+    signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
+    input: &convert::Type,
+) -> bool {
+    use rawr_import_vocabulary::classify::representability::signature;
+    let convert::Type::Borrowed { mutable: true, ty } = input else {
+        return false;
+    };
+    let convert::Type::Parameter(index) = **ty else {
+        return false;
+    };
+    signature
+        .parameters()
+        .iter()
+        .any(|parameter| parameter.index() == index && signature::is_object_input(parameter.name()))
+}
+
+/// What goes back to the program after a call's value ([`Copied`]).
 fn copied_back(
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
-) -> Result<String, request::Error> {
+) -> Result<Copied, request::Error> {
     let mut copies = copied_inputs(signature);
     // A program value lent `&mut` where a generic call takes `&mut T` moves
     // into the call through its proxy and goes back after the call's value,
     // with what native code changed in it (#1008).
+    let mut lent = Vec::new();
     for (position, input) in signature.inputs().iter().enumerate() {
-        if let convert::Type::Borrowed { mutable: true, ty } =
-            substituted(input, signature, substitutions)?
-            && matches!(*ty, convert::Type::Script { .. })
-            && !copies.iter().any(|(copied, _)| *copied == position)
-        {
-            copies.push((position, *ty));
+        match substituted(input, signature, substitutions)? {
+            convert::Type::Borrowed { mutable: true, ty }
+                if matches!(*ty, convert::Type::Script { .. })
+                    && !copies.iter().any(|(copied, _)| *copied == position) =>
+            {
+                copies.push((position, *ty));
+            }
+            // So does one a `&mut dyn Trait` input takes as the trait's
+            // stand-in, as iced's `Operation::scrollable` takes a
+            // scrollable's own state (D1113).
+            convert::Type::Object(object)
+                if object_input(signature, input) && object::lends_stand_in(&object)? =>
+            {
+                lent.push(position);
+            }
+            _ => {}
         }
     }
-    copies.sort_by_key(|(position, _)| *position);
-    let mut copied = String::new();
+    let mut backs = Vec::with_capacity(copies.len() + lent.len());
     for (position, element) in &copies {
         if matches!(element, convert::Type::Script { .. }) {
-            copied.push_str(&format!(
-                ", give_held(arguments.arena, argument_{position}_proxy)"
+            backs.push((
+                *position,
+                Back::Always(format!(
+                    "give_held(arguments.arena, argument_{position}_proxy)"
+                )),
             ));
             continue;
         }
         let converted = given_back(*position, element, !LENT_ARGUMENTS.get())?;
-        if LENT_ARGUMENTS.get() && place::available(element) {
-            copied.push_str(&format!(", match argument_{position}_copy {{ Some(argument_{position}_copy) => ({converted})?, None => argument_{position}_place }}"));
+        let value = if LENT_ARGUMENTS.get() && place::available(element) {
+            format!("match argument_{position}_copy {{ Some(argument_{position}_copy) => ({converted})?, None => argument_{position}_place }}")
         } else {
-            copied.push_str(&format!(", ({converted})?"));
-        }
+            format!("({converted})?")
+        };
+        backs.push((*position, Back::Always(value)));
     }
-    Ok(copied)
+    backs.extend(
+        lent.into_iter()
+            .map(|position| (position, Back::Lent(position))),
+    );
+    backs.sort_by_key(|(position, _)| *position);
+    Ok(Copied(backs.into_iter().map(|(_, back)| back).collect()))
 }
 
 /// What goes back to the program of the `&mut String` or `&mut Vec<T>` at

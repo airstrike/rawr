@@ -8,8 +8,11 @@
 //! trait's object does (`crossing::Object`). A parameter only a shared
 //! borrow takes, as `&dyn Trait` read as `&impl Trait` is, is the trait's
 //! object itself, lent for the call, and so is a trait's `Self` in a
-//! method over it. A declared `&S` with `S: Trait` is `Sized`, so the
-//! object can't fill it, and it keeps its program type.
+//! method over it. A `&mut dyn Trait` input's is the object lent mutably,
+//! as iced's `Operation::scrollable` takes a scrollable's own state, and
+//! what the call changes is the program's value. A declared `&S` with
+//! `S: Trait` is `Sized`, so the object can't fill it, and it keeps its
+//! program type.
 //!
 //! Which impl members the value calls is known only once the body's types
 //! are: each argument passes through an op that [`Parser::finish_stand_ins`]
@@ -18,6 +21,7 @@
 use super::op::{IntrinsicOperation, Op};
 use super::ty::{Auto, Ty};
 use super::{invariant, ParsedExpr, Parser};
+use rawr_import_vocabulary::classify::representability::signature;
 use rawr_resolve::Error;
 use rawr_runtime::func::FnCallArgs;
 use rawr_runtime::host::type_ref::Shape;
@@ -37,9 +41,23 @@ pub(super) struct Pending {
     parameter: (ImmutableString, Ty),
     /// The trait the parameter is bounded by, at its arguments.
     bound: (ImmutableString, Box<[Ty]>),
-    /// Whether the call takes the value itself, not a shared borrow of it.
-    owned: bool,
+    /// How the call takes the value.
+    taken: Taken,
     span: Span,
+}
+
+/// How a crate call takes a value that may fill its parameter as the
+/// trait's stand-in.
+#[derive(Clone, Copy)]
+enum Taken {
+    /// By value, as `Element::new(widget: impl Widget<..>)` takes it.
+    Owned,
+    /// By a shared borrow, as a `&dyn Trait` input read as `&impl Trait`.
+    Shared,
+    /// By a `&mut` borrow, as iced's `Operation::scrollable` takes its
+    /// `state: &mut dyn Scrollable`: the object is lent mutably for the
+    /// call, and what the call changes is the program's value (D1113).
+    Mutable,
 }
 
 /// A value of the program's type coerced to a native trait's object whose
@@ -138,7 +156,8 @@ impl Coercion {
 impl Parser<'_> {
     /// Each of `arguments` the call of `item` may pass as its trait's
     /// stand-in, passed through an op of its own: one whose parameter only
-    /// it fills, by value or shared borrow, which no output names, and
+    /// it fills, by value, by shared borrow or as a `&mut dyn Trait`
+    /// input's object, which no output names, and
     /// whose one bound is a crate trait the runner has a stand-in for. A
     /// value whose type is already known not to be the program's is left
     /// as it is. Each is that argument's index and its [`Pending`], whose
@@ -171,14 +190,13 @@ impl Parser<'_> {
             .collect::<BTreeMap<_, _>>();
         let self_member = rawr_import_vocabulary::surface::member::declared(&item_path);
         let may_be_unsized = |name: &str| {
-            use rawr_import_vocabulary::classify::representability::signature;
             signature::is_object_input(name)
                 || self_member && *name == *signature::argument_impl_name(0)
         };
         let mut pending = Vec::new();
         for (position, declared) in signature.parameters().iter().enumerate() {
-            let (name, owned) = match declared.shape() {
-                Shape::Parameter(name) => (name.to_string(), true),
+            let (name, taken) = match declared.shape() {
+                Shape::Parameter(name) => (name.to_string(), Taken::Owned),
                 // Only a parameter that may be unsized may be the object:
                 // a borrowed object input's own, or a trait's `Self` in a
                 // method over it. A declared `&S` is `Sized`.
@@ -187,7 +205,18 @@ impl Parser<'_> {
                     target,
                 } => match target.shape() {
                     Shape::Parameter(name) if may_be_unsized(&name.to_string()) => {
-                        (name.to_string(), false)
+                        (name.to_string(), Taken::Shared)
+                    }
+                    _ => continue,
+                },
+                // A `&mut dyn Trait` input's own, as iced's
+                // `Operation::scrollable` takes `&mut dyn Scrollable`.
+                Shape::Reference {
+                    mutable: true,
+                    target,
+                } => match target.shape() {
+                    Shape::Parameter(name) if signature::is_object_input(&name.to_string()) => {
+                        (name.to_string(), Taken::Mutable)
                     }
                     _ => continue,
                 },
@@ -223,10 +252,18 @@ impl Parser<'_> {
                 continue;
             };
             let filled = self.inference.resolve(&argument.ty);
-            if !matches!(
-                super::without_references(&filled),
-                Ty::Script(..) | Ty::Infer(_)
-            ) {
+            // A value lent `&mut` goes back to the program after the call
+            // only where its type was the program's when the call was
+            // read (`op::moved_input`), so a value still to be inferred
+            // stays as it is.
+            let known = match taken {
+                Taken::Mutable => matches!(super::without_references(&filled), Ty::Script(..)),
+                Taken::Owned | Taken::Shared => matches!(
+                    super::without_references(&filled),
+                    Ty::Script(..) | Ty::Infer(_)
+                ),
+            };
+            if !known {
                 skipped(|| {
                     (
                         item_path.to_string(),
@@ -267,7 +304,7 @@ impl Parser<'_> {
                     operand: 0,
                     parameter: (name.into(), ty),
                     bound: (trait_name, trait_arguments.into_boxed_slice()),
-                    owned,
+                    taken,
                     span: argument.span,
                 },
             ));
@@ -411,7 +448,7 @@ impl Parser<'_> {
                 operand,
                 parameter: (parameter, ty),
                 bound: (trait_name, arguments),
-                owned,
+                taken,
                 span,
             } = pending;
             let ty = self.inference.resolve(&ty);
@@ -468,6 +505,7 @@ impl Parser<'_> {
                 operands,
                 stand_ins,
                 coerced,
+                lent,
                 ..
             } = &mut **operation;
             if let Some((_, required, _)) = requirements
@@ -477,19 +515,21 @@ impl Parser<'_> {
                 *required = object.clone();
             }
             if let Some((given, ..)) = operands.get_mut(operand) {
-                *given = if owned {
-                    Ty::Boxed(Box::new(object))
-                } else {
-                    Ty::Reference {
-                        mutable: false,
+                *given = match taken {
+                    Taken::Owned => Ty::Boxed(Box::new(object)),
+                    Taken::Shared | Taken::Mutable => Ty::Reference {
+                        mutable: matches!(taken, Taken::Mutable),
                         target: Box::new(object),
-                    }
+                    },
                 };
             }
             let mut named = std::mem::take(coerced).into_vec();
             named.push(parameter.clone());
             *coerced = named.into_boxed_slice();
-            if owned {
+            if matches!(taken, Taken::Mutable) {
+                *lent = lent.saturating_add(1);
+            }
+            if matches!(taken, Taken::Owned) {
                 let mut named = std::mem::take(stand_ins).into_vec();
                 named.push(parameter);
                 *stand_ins = named.into_boxed_slice();

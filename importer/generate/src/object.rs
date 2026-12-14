@@ -1458,6 +1458,13 @@ pub(super) fn render_lent_input(
     .map_err(request::unwritable)
 }
 
+/// Whether `object` is a `&mut dyn Trait` input a program's value fills
+/// as the trait's stand-in, which goes back to the program after the
+/// call ([`render_lent_mutable`]).
+pub(super) fn lends_stand_in(object: &Object) -> Result<bool, request::Error> {
+    Ok(object.pointer() == Pointer::Mutable && stand_in(object)?.is_some())
+}
+
 /// The statements that make `argument_{local}`, the `&mut dyn Trait`
 /// input `object` of the call's argument `index`: the object native code
 /// lent the script closure that makes the call, reached around the
@@ -1474,11 +1481,19 @@ fn render_lent_mutable(
     let unwritten = || request::drift("a trait object's type");
     let rust = rust_type(object).ok_or_else(unwritten)?;
     let boxed = rust_type(&object.behind(Pointer::Boxed)).ok_or_else(unwritten)?;
-    let arms = match stand_in(object)? {
-        Some(name) => format!(
-            "{PROGRAM:?} => {{ argument_{local}_made = Box::new({name}::program(__rawr_runtime::crossing::Object::new(inner))); &mut *argument_{local}_made }}, "
+    // The program's value goes back after the call, with what native
+    // code changed in it, through the handle its stand-in holds
+    // (`Copied`).
+    let (arms, lent_value) = match stand_in(object)? {
+        Some(name) => (
+            format!(
+                "{PROGRAM:?} => {{ let object = __rawr_runtime::crossing::Object::new(inner); argument_{local}_lent = Some(object.lend()); argument_{local}_made = Box::new({name}::program(object)); &mut *argument_{local}_made }}, "
+            ),
+            format!(
+                "\n    #[allow(unused_variables, unused_mut)]\n    let mut argument_{local}_lent: Option<Dynamic> = None;"
+            ),
         ),
-        None => String::new(),
+        None => (String::new(), String::new()),
     };
     let lent = if super::lent_object_at(index) {
         format!("object_{index}")
@@ -1491,7 +1506,7 @@ fn render_lent_mutable(
     #[allow(unused_variables, unused_mut)]
     let mut argument_{local}_made: {boxed};
     #[allow(unused_variables, unused_mut)]
-    let mut argument_{local}_held: PlaceHeld<{boxed}>;
+    let mut argument_{local}_held: PlaceHeld<{boxed}>;{lent_value}
     let argument_{local}: {rust} = match (__rawr_runtime::object::Coerced::of(&argument_{local}_value), {lent}) {{
         (Some((inner, tag)), _) => match tag.as_str() {{ {arms}_ => return Err(Error::TypeMismatch) }},
         (None, Some(object)) => object,
