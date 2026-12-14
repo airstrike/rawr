@@ -1681,12 +1681,29 @@ impl<'t> Closure<'t> {
                 pending.extend(declared(name));
             }
         }
+        // A generic parameter names no sibling where it is in scope, as
+        // the `Renderer` of iced's `impl<.., Renderer> Widget<..,
+        // Renderer>` is no alias `Renderer` of its module. A word after
+        // `::` is a path's, never a parameter.
+        let parameters = parameter_scopes(text, &tokens);
+        let parameter = |index: usize, word: &str, at: usize| {
+            let in_path = index > 0 && tokens[index - 1].0 == Token::Punct(b':');
+            !in_path
+                && parameters
+                    .iter()
+                    .any(|(name, scope)| *name == word && scope.contains(&at))
+        };
         let mut read = Vec::new();
         while let Some(body) = pending.pop() {
-            let words = tokens.iter().filter_map(|(token, at)| match token {
-                Token::Ident(word, _) if body.contains(at) => Some(*word),
-                _ => None,
-            });
+            let words = tokens
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (token, at))| match token {
+                    Token::Ident(word, _) if body.contains(at) && !parameter(index, word, *at) => {
+                        Some(*word)
+                    }
+                    _ => None,
+                });
             for word in words {
                 if functions.contains(word) || types.contains(word) || modules.contains(word) {
                     continue;
@@ -1794,6 +1811,113 @@ impl<'t> Closure<'t> {
         }
         paths.into_iter().collect()
     }
+}
+
+/// Each type or const parameter `tokens`, the tokens of `text`, declare,
+/// with the bytes it is in scope over: from its item's parameter list, of
+/// an `impl<..>` or of a `fn`, `struct`, `enum`, `union`, `trait` or
+/// `type` after its name, through the item's last token.
+fn parameter_scopes<'t>(
+    text: &str,
+    tokens: &[(rawr_resolve::project::polyglot::Token<'t>, usize)],
+) -> Vec<(&'t str, std::ops::Range<usize>)> {
+    use rawr_resolve::project::polyglot::Token;
+    let arrow = |index: usize| index > 0 && tokens[index - 1].0 == Token::Punct(b'-');
+    let mut scopes = Vec::new();
+    for (index, (token, _)) in tokens.iter().enumerate() {
+        let open = match (token, tokens.get(index + 1), tokens.get(index + 2)) {
+            (Token::Ident("impl", _), Some((Token::Punct(b'<'), _)), _) => index + 1,
+            (
+                Token::Ident("fn" | "struct" | "enum" | "union" | "trait" | "type", _),
+                Some((Token::Ident(..), _)),
+                Some((Token::Punct(b'<'), _)),
+            ) => index + 2,
+            _ => continue,
+        };
+        // The parameters, each the first word after `<` or a `,` at the
+        // list's own depth that is no lifetime, past a `const`.
+        let mut names = Vec::new();
+        let mut depth = 0_usize;
+        let mut start = false;
+        let mut close = open;
+        for (at, (token, byte)) in tokens.iter().enumerate().skip(open) {
+            match *token {
+                Token::Punct(b'<' | b'(' | b'[' | b'{') => {
+                    depth += 1;
+                    start = depth == 1;
+                }
+                Token::Punct(b'>') if !arrow(at) => depth = depth.saturating_sub(1),
+                Token::Punct(b')' | b']' | b'}') => depth = depth.saturating_sub(1),
+                Token::Punct(b',') if depth == 1 => start = true,
+                Token::Ident("const", _) if depth == 1 && start => {}
+                Token::Ident(word, _) if depth == 1 && start => {
+                    let lifetime = byte
+                        .checked_sub(1)
+                        .is_some_and(|before| text.as_bytes()[before] == b'\'');
+                    if !lifetime {
+                        names.push(word);
+                    }
+                    start = false;
+                }
+                _ => start = false,
+            }
+            if depth == 0 {
+                close = at;
+                break;
+            }
+        }
+        if names.is_empty() {
+            continue;
+        }
+        // The item ends at its first `;` outside brackets, or at the `}`
+        // that closes its first brace.
+        let mut depth = 0_usize;
+        let mut end = None;
+        for (at, (token, _)) in tokens.iter().enumerate().skip(close + 1) {
+            match token {
+                Token::Punct(b'(' | b'[' | b'<') => depth += 1,
+                Token::Punct(b'>') if arrow(at) => {}
+                Token::Punct(b')' | b']' | b'>') => depth = depth.saturating_sub(1),
+                Token::Punct(b';') if depth == 0 => {
+                    end = Some(at);
+                    break;
+                }
+                Token::Punct(b'{') if depth == 0 => {
+                    end = matching_brace(tokens, at);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else {
+            continue;
+        };
+        let scope = tokens[open].1..tokens[end].1 + 1;
+        scopes.extend(names.into_iter().map(|name| (name, scope.clone())));
+    }
+    scopes
+}
+
+/// The index of the `}` that closes the `{` at `open` in `tokens`.
+fn matching_brace(
+    tokens: &[(rawr_resolve::project::polyglot::Token<'_>, usize)],
+    open: usize,
+) -> Option<usize> {
+    use rawr_resolve::project::polyglot::Token;
+    let mut depth = 0_usize;
+    for (at, (token, _)) in tokens.iter().enumerate().skip(open) {
+        match token {
+            Token::Punct(b'{') => depth += 1,
+            Token::Punct(b'}') => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The bytes of the body of the module `child` that `text`, a crate

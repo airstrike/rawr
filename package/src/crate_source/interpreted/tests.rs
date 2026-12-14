@@ -612,6 +612,37 @@ fn a_type_s_piece_holds_what_its_held_types_name() {
     );
 }
 
+/// A generic parameter is no sibling of its name where it is in scope:
+/// iced_widget's `Container` implements `Widget<.., Renderer>` at its
+/// own `Renderer`, so its piece holds no alias `Renderer` of the module,
+/// nor the private module the alias names. A path's `Renderer` is the
+/// alias.
+#[test]
+fn a_generic_parameter_names_no_sibling_in_its_scope() {
+    let text = "mod backend { pub struct Gpu; }\n\
+                pub type Renderer = Wrap<backend::Gpu>;\n\
+                pub struct Wrap<B>(B);\n\
+                pub struct Framer<W> { content: W }\n\
+                impl<W, Renderer> Show<Renderer> for Framer<W> {\n    \
+                    fn show(&self) { draw::<Renderer>(); }\n}\n\
+                pub fn framed<Renderer>() -> self::Renderer { todo!() }\n";
+    let closure = super::Closure::of(text, super::Root::Type("Framer"), |_| true);
+    assert_eq!(
+        closure.types.iter().copied().collect::<Vec<_>>(),
+        ["Framer"]
+    );
+    assert!(closure.modules.is_empty());
+    let closure = super::Closure::of(text, super::Root::Function("framed"), |_| true);
+    assert_eq!(
+        closure.types.iter().copied().collect::<Vec<_>>(),
+        ["Renderer", "Wrap"]
+    );
+    assert_eq!(
+        closure.modules.iter().copied().collect::<Vec<_>>(),
+        ["backend"]
+    );
+}
+
 /// A crate type the build holds where an ancestor re-exports it, as
 /// iced_core's root holds `Size` through `pub use size::Size;`, is no
 /// first use of a call that names it (D1156.1, D1187.5): the save never
