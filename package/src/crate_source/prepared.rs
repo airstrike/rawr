@@ -216,8 +216,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// source, as unicode_segmentation's impl for `str` that iced_core calls.
 /// Format 91 binds the fields an inherent method touches at its impl's
 /// parameters at each instance the floor holds that impl at, as the
-/// private `secure` iced_core's `Input::update` borrows.
-const FORMAT: u32 = 91;
+/// private `secure` iced_core's `Input::update` borrows. Format 92 binds
+/// none of those of a type with a lifetime parameter, as iced_core's
+/// `Span<'a, Link>`, which a row names at no lifetime.
+const FORMAT: u32 = 92;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

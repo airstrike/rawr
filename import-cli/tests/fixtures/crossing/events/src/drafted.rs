@@ -57,12 +57,37 @@ impl<R: Renderer> Draft<R> {
     }
 }
 
-/// `label` and the text of a draft the crate holds at `Shaped`: a body
-/// generic over `T` that calls the draft's `new` and `text` there, so the
-/// running build holds the draft at `Shaped`.
+/// A span of borrowed text with a link, as iced_core's `text::Span<'a,
+/// Link = ()>`: a type with a lifetime parameter whose methods touch its
+/// fields.
+pub struct Linked<'a, Link = ()> {
+    text: &'a str,
+    link: Option<Link>,
+}
+
+impl<'a, Link> Linked<'a, Link> {
+    /// A span of `text` with no link.
+    pub fn new(text: &'a str) -> Self {
+        Self { text, link: None }
+    }
+
+    /// Its text, and whether it links.
+    pub fn text(&self) -> String {
+        format!(
+            "{}{}",
+            self.text,
+            if self.link.is_some() { "@" } else { "" }
+        )
+    }
+}
+
+/// `label`, the text of a draft the crate holds at `Shaped` and of a span
+/// at no link: a body generic over `T` that calls the draft's `new` and
+/// `text` there, and the span's, so the running build holds both there.
 pub fn shown<T: Display>(label: T) -> String {
     let draft = Draft::<Shaped>::new("draft", "kept");
-    format!("{label} {}", draft.text())
+    let span = Linked::<()>::new("span");
+    format!("{label} {} {}", draft.text(), span.text())
 }
 
 /// `label` and the note of a draft at `Shaped`, as iced_widget's

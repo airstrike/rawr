@@ -1448,14 +1448,17 @@ impl Walk<'_> {
             };
             let declared = &self.crates.package(item.module.package).modules[item.module.module]
                 .items[item.item];
-            let written = touch
+            // A type with a lifetime parameter, as iced_core's `Span<'a,
+            // Link>`, binds no row: the row names it at no lifetime.
+            if touch
                 .arguments
                 .iter()
-                .filter(|argument| !argument.starts_with('\''))
-                .collect::<Vec<_>>();
-            if written.len() != declared.parameters.len() {
+                .any(|argument| argument.starts_with('\''))
+                || touch.arguments.len() != declared.parameters.len()
+            {
                 continue;
             }
+            let written = touch.arguments.iter().collect::<Vec<_>>();
             let type_canonical = self.crates.canonical(item);
             for instanced in instances.iter().filter(|instanced| {
                 instanced.package == impl_.module.package
