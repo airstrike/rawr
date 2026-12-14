@@ -199,12 +199,15 @@ where
         labels.push(State::new(self.offset).label());
         let class = Theme::default();
         // The element's arguments are the collection's, as iced's
-        // `Scrollable::overlay` chains its icon into the `Vec` it gives.
+        // `Scrollable::overlay` chains its icon, an `Option`, after its
+        // content's overlays into the `Vec` it gives.
         let icon = Some(overlay::Element::new(Box::new(Icon {
             offset: self.offset,
             class: &class,
         })));
-        let icons: Vec<overlay::Element<'_, Message, Theme, Renderer>> = icon.into_iter().collect();
+        let overlays: Vec<overlay::Element<'_, Message, Theme, Renderer>> = Vec::new();
+        let icons: Vec<overlay::Element<'_, Message, Theme, Renderer>> =
+            overlays.into_iter().chain(icon).collect();
         for icon in &icons {
             labels.push(icon.describe());
         }
