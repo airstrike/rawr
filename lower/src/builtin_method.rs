@@ -647,6 +647,29 @@ impl<'a> Parser<'a> {
             ("to_uppercase", []) => (receiver.surrounded("", ".to_upper()"), Ty::String),
             ("chars", []) => return Ok(self.chars_iterator(&value, end)),
             // Iterators over the string's pieces, as `&str`s.
+            // A char predicate splits where it holds, as iced's combo_box
+            // splits its query with `|c: char| !c.is_ascii_alphanumeric()`.
+            ("split", [predicate]) if matches!(argument_type, Some(Ty::Fn { .. })) => {
+                let expected = Ty::Fn {
+                    inputs: Box::new([Ty::Char]),
+                    output: Box::new(Ty::Bool),
+                };
+                let mut predicate = predicate.clone();
+                self.coerce_expr(&expected, &mut predicate)?;
+                let pieces = self.prelude_op(
+                    PreludeOp::StrSplit,
+                    [value.rendered_source(), predicate.rendered_source()],
+                );
+                let pieces = self.operator_expr(
+                    pieces,
+                    Ty::Array {
+                        element: Box::new(Ty::Str),
+                        kind: sequence::Kind::Vec,
+                    },
+                    expression,
+                );
+                return Ok(self.array_iterator(&pieces, Ty::Str, end));
+            }
             ("lines" | "split_whitespace", []) | ("split", [_])
                 if member.as_str() != "split"
                     || matches!(argument_type, Some(Ty::String | Ty::Str | Ty::Char)) =>

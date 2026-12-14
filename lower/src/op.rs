@@ -1672,6 +1672,14 @@ impl PreludeOp {
                 let pieces: rawr_runtime::Array = match self {
                     Self::StrLines => text.lines().map(piece).collect(),
                     Self::StrSplitWhitespace => text.split_whitespace().map(piece).collect(),
+                    _ if args[1].is_fnptr() => {
+                        let context = context.ok_or_else(|| {
+                            invariant("`str::split` of a predicate runs outside a call")
+                        })?;
+                        rawr_runtime::place::text::split_with(context, args[1].take(), &text)?
+                            .into_iter()
+                            .collect()
+                    }
                     _ => match args[1].as_char() {
                         Ok(pattern) => text.split(pattern).map(piece).collect(),
                         Err(_) => {

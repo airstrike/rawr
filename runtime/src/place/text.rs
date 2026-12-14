@@ -45,6 +45,30 @@ pub fn retain_with(
     super::callback::within(context, || retain_in_context(callback, run))
 }
 
+/// The pieces `str::split` gives of `text` with the char predicate
+/// `callback`, called with the active script callback context, as iced's
+/// combo_box splits its query with `|c: char| !c.is_ascii_alphanumeric()`.
+pub fn split_with(
+    context: &crate::NativeCallContext<'_>,
+    callback: Dynamic,
+    text: &str,
+) -> RawrResultOf<Vec<Dynamic>> {
+    super::callback::within(context, || {
+        let callable = super::callback::Callable::new(callback)?;
+        super::callback::run(|abort| {
+            text.split(|letter: char| {
+                abort.value(callable.call(&mut [letter.into()]).and_then(|value| {
+                    value
+                        .as_bool()
+                        .map_err(|_| failure("str::split's predicate did not return bool"))
+                }))
+            })
+            .map(|piece| Dynamic::from(ImmutableString::from(piece)))
+            .collect()
+        })
+    })
+}
+
 fn retain_in_context(
     callback: Dynamic,
     run: impl FnOnce(&mut dyn FnMut(char) -> bool),
