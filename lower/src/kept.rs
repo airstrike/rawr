@@ -2034,14 +2034,16 @@ impl Pass {
 /// `first`, its body's first, so a body a save moves by whole lines
 /// writes the same (D1167.2).
 fn write_sourced(digest: &mut Sha256, sourced: &BodySourced, first: Option<u16>) {
-    for (at, declaration) in sourced {
+    for (at, declarations) in sourced {
         let line = at
             .line()
             .map(|line| line.saturating_sub(first.map_or(0, usize::from)));
-        framed(
-            digest,
-            &format!("{line:?}|{:?}|{declaration:?}", at.position()),
-        );
+        for declaration in declarations {
+            framed(
+                digest,
+                &format!("{line:?}|{:?}|{declaration:?}", at.position()),
+            );
+        }
     }
 }
 

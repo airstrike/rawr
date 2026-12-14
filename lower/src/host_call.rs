@@ -353,10 +353,10 @@ impl<'a> Parser<'a> {
         // one place: the declaration kept there is this call's only when it
         // declares the item this call names.
         #[cfg(feature = "rust-import")]
-        if let Some(function) = self.sourced_call(name_span.start()).filter(|function| {
-            items.first().is_none_or(|item| {
-                item.path().rsplit("::").next() == Some(function.definition.name.text.as_str())
-            })
+        if let Some(function) = items.first().and_then(|item| {
+            let path = item.path();
+            let name = path.rsplit("::").next()?;
+            self.sourced_call_of(name_span.start(), name)
         }) {
             let name = function.definition.name.text.clone();
             return self.parse_script_call(name, Some(function), name_span);
@@ -872,14 +872,43 @@ impl<'a> Parser<'a> {
     }
 
     /// The declaration the call kept at `at` lowers to (`sourced_at`): the
-    /// reveal's reading's own (`Parser::sourced`), else the lowered body's
-    /// in the instance tables (`Instances::sourced`).
+    /// first of those kept there (`sourced_declarations`).
     #[cfg(feature = "rust-import")]
     fn sourced_declaration(&self, at: rawr_runtime::Position) -> Option<&rawr_runtime::item::Key> {
-        self.sourced.get(&at).or_else(|| {
-            let caller = self.callable.as_ref()?;
-            self.models.instances.sourced.get(caller)?.get(&at)
-        })
+        self.sourced_declarations(at).first()
+    }
+
+    /// The declarations the calls kept at `at` lower to (`sourced_at`):
+    /// the reveal's reading's own (`Parser::sourced`), else the lowered
+    /// body's in the instance tables (`Instances::sourced`). Several calls
+    /// of one crate macro's expansion share its place.
+    #[cfg(feature = "rust-import")]
+    fn sourced_declarations(&self, at: rawr_runtime::Position) -> &[rawr_runtime::item::Key] {
+        self.sourced
+            .get(&at)
+            .or_else(|| {
+                let caller = self.callable.as_ref()?;
+                self.models.instances.sourced.get(caller)?.get(&at)
+            })
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The program's declaration the call of the crate function `name`
+    /// that starts at `at` lowers to, when the verdict runs it from source:
+    /// the one kept there of that name, as a crate macro's expansion keeps
+    /// one for each of its calls at the macro's place. A native call
+    /// beside a from-source call there finds none.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn sourced_call_of(
+        &self,
+        at: rawr_runtime::Position,
+        name: &str,
+    ) -> Option<super::models::ScriptFunction> {
+        self.sourced_declarations(at)
+            .iter()
+            .find(|declaration| declaration.name() == name)
+            .and_then(|declaration| self.models.function_by_key(declaration))
+            .cloned()
     }
 
     /// The crate function a bare call of `function` names, when

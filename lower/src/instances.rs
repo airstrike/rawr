@@ -109,9 +109,13 @@ pub struct Instances {
 pub type Sourced = BTreeMap<rawr_runtime::item::Key, BodySourced>;
 
 /// One body's calls the verdict runs from source: by where each starts,
-/// the declaration it lowers to.
+/// the declaration each lowers to. A crate macro's expansion stands
+/// wholly at the macro's place, so several calls may start at one place,
+/// as log's `trace!` calls `max_level()` and `__private_api::log(..)`:
+/// each keeps its own declaration there, which the call finds by the item
+/// it names (`Parser::sourced_call_of`).
 #[cfg(feature = "rust-import")]
-pub type BodySourced = BTreeMap<rawr_runtime::Position, rawr_runtime::item::Key>;
+pub type BodySourced = BTreeMap<rawr_runtime::Position, Vec<rawr_runtime::item::Key>>;
 
 /// The opened templates read for demand (`Instances::demanded`): each by
 /// its key and, for each fixed parameter, its name and its type's.

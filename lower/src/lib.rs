@@ -966,7 +966,7 @@ struct Parser<'a> {
     /// to (`Instances::sourced`, D1186.2). A lowering reads its body's in
     /// the instance tables.
     #[cfg(feature = "rust-import")]
-    sourced: BTreeMap<rawr_runtime::Position, rawr_runtime::item::Key>,
+    sourced: BTreeMap<rawr_runtime::Position, Vec<rawr_runtime::item::Key>>,
     /// Each call of a crate function no facade holds that a reveal's
     /// reading met with nothing declared for it, by where it starts, with
     /// the function's path (`Import::CrateSource`).

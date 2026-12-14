@@ -2863,17 +2863,19 @@ impl<'s> Deciding<'s> {
         // instance: its call lowers to its piece's declaration, or the
         // round appends its piece (D1186.2, D1187.3).
         for (at, path) in crate_sources {
-            if sourced.contains_key(at) {
-                continue;
-            }
             let Some(place) = self.sourcing.declared(path) else {
                 continue;
             };
             let declared = self.declared.get_or_insert_with(|| Declared::all(program));
             match declared.get(&place) {
+                // Each call at a place keeps its own declaration there, as
+                // two calls of one crate macro's expansion do.
                 Some(key) => {
-                    sourced.insert(*at, key.clone());
-                    added = true;
+                    let kept = sourced.entry(*at).or_default();
+                    if !kept.contains(key) {
+                        kept.push(key.clone());
+                        added = true;
+                    }
                 }
                 None => {
                     // The type its result first uses joins before it
@@ -2886,9 +2888,6 @@ impl<'s> Deciding<'s> {
         }
         for using in natives {
             let at = sourced_at(&using.selector, using.span.start(), using.span.end());
-            if sourced.contains_key(&at) {
-                continue;
-            }
             let programs = self.programs.get_or_insert_with(|| Programs::of(program));
             // An impl the reveal can't make yet crosses with no use.
             let impls = self
@@ -2913,8 +2912,11 @@ impl<'s> Deciding<'s> {
             // round, and the round appends its piece (D1187.3).
             match declared.get(&place) {
                 Some(key) => {
-                    sourced.insert(at, key.clone());
-                    added = true;
+                    let kept = sourced.entry(at).or_default();
+                    if !kept.contains(key) {
+                        kept.push(key.clone());
+                        added = true;
+                    }
                 }
                 None => {
                     self.needs.insert(Need::Use(Box::new(using.clone())));

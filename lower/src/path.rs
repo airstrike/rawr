@@ -1998,7 +1998,7 @@ impl<'a> Parser<'a> {
             return None;
         }
         let at = owner_span.start();
-        if let Some(function) = self.sourced_call(at) {
+        if let Some(function) = self.sourced_call_of(at, member) {
             self.pending_turbofish = None;
             let name = function.definition.name.text.clone();
             return Some(self.parse_script_call(name, Some(function), member_span));

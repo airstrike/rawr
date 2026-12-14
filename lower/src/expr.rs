@@ -2490,7 +2490,10 @@ impl<'a> Parser<'a> {
                 if binding.target == item::Import::CrateSource {
                     // The piece the reveal appended for it (D1187.3).
                     #[cfg(feature = "rust-import")]
-                    if let Some(function) = self.sourced_call(name_span.start()) {
+                    if let Some(function) = self.sourced_call_of(
+                        name_span.start(),
+                        binding.qualified.rsplit("::").next().unwrap_or(&name),
+                    ) {
                         let name = function.definition.name.text.clone();
                         return self.parse_script_call(name, Some(function), name_span);
                     }
@@ -2526,7 +2529,10 @@ impl<'a> Parser<'a> {
                     // reveal decides it (D1186.2, D1187.3).
                     #[cfg(feature = "rust-import")]
                     if items.iter().all(|item| item.kind().is_macro()) {
-                        if let Some(function) = self.sourced_call(name_span.start()) {
+                        if let Some(function) = self.sourced_call_of(
+                            name_span.start(),
+                            binding.qualified.rsplit("::").next().unwrap_or(&name),
+                        ) {
                             let name = function.definition.name.text.clone();
                             return self.parse_script_call(name, Some(function), name_span);
                         }

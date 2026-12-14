@@ -1677,13 +1677,14 @@ fn an_import_of_a_from_source_function_beside_a_crate_macro_binds_both() {
     assert_eq!(fresh, saved);
 }
 
-/// A crate macro whose expansion calls a native function and a function
-/// that runs from source, as log's `trace!` calls the native
+/// A crate macro whose expansion calls a native function and two
+/// functions that run from source, as log's `trace!` calls the native
 /// `max_level()` and the from-source `__private_api::log(..)`: every
 /// token of the expansion stands at the macro's place, so each call is
-/// told apart by the item it names, and the native call stays the native
-/// item, never the from-source declaration kept at that place (it took
-/// `log`'s and was refused, E0061).
+/// told apart by the item it names. The native call stays the native
+/// item, never a from-source declaration kept at that place (it took
+/// `log`'s and was refused, E0061), and each from-source call keeps its
+/// own declaration there.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_macros_native_call_beside_a_from_source_call_stays_native() {
@@ -1697,15 +1698,16 @@ fn a_macros_native_call_beside_a_from_source_call_stays_native() {
         &shapes,
         format!(
             "{twice}pub fn stay<T>(value: T) -> T {{ value }}\n\
+             pub fn once<T>(value: T) -> T {{ value }}\n\
              #[macro_export]\n\
-             macro_rules! traced {{ ($value:expr) => {{ $crate::shapes::twice($crate::shapes::stay($value)) }}; }}\n\
+             macro_rules! traced {{ ($value:expr) => {{ $crate::shapes::twice($crate::shapes::once($crate::shapes::stay($value))) }}; }}\n\
              pub fn thrice<T: Clone>(value: T) -> (T, T) {{ traced!(value) }}\n"
         ),
     )
     .unwrap();
     let macros = [(
         "shapes::traced",
-        "macro_rules! traced { ($value:expr) => { $crate::shapes::twice($crate::shapes::stay($value)) }; }",
+        "macro_rules! traced { ($value:expr) => { $crate::shapes::twice($crate::shapes::once($crate::shapes::stay($value))) }; }",
     )];
     let owner = || {
         Owner::new(
@@ -1720,8 +1722,9 @@ fn a_macros_native_call_beside_a_from_source_call_stays_native() {
         "`stay` is the native item: {program}"
     );
     assert!(
-        program.contains("__rawr_crate__parts__shapes::twice"),
-        "`twice` runs from source: {program}"
+        program.contains("__rawr_crate__parts__shapes::twice")
+            && program.contains("__rawr_crate__parts__shapes::once"),
+        "`twice` and `once` each run from source: {program}"
     );
 }
 
