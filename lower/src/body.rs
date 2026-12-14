@@ -789,7 +789,24 @@ impl<'a> Parser<'a> {
         {
             return Err(error);
         }
-        let kept = if native_key.is_some() {
+        // A module's static a crate body declares is the crate's one
+        // instance, or refused (D1198.3-5).
+        let module = if written || native_key.is_some() {
+            None
+        } else {
+            self.module_static(definition)
+        };
+        let bound = match module {
+            Some(block_static::ModuleStatic::Bound { symbol, ty }) => {
+                Some(self.bound_module_static(definition, symbol, ty))
+            }
+            Some(block_static::ModuleStatic::Refused) => {
+                self.refuse_module_static(definition);
+                None
+            }
+            None => None,
+        };
+        let kept = if native_key.is_some() || bound.is_some() {
             None
         } else if written {
             self.written_static_key(definition, false)
@@ -800,7 +817,13 @@ impl<'a> Parser<'a> {
             let tokens: Vec<Token> = self.input.clone().map(|(token, _)| token).collect();
             self.item_key(definition, &tokens)
         });
-        if let Some(key) = &native_key {
+        if let Some(read) = bound.clone() {
+            while !matches!(self.peek(), Token::EOF) {
+                self.next();
+            }
+            self.output.push(read);
+            self.output.push_text("\n");
+        } else if let Some(key) = &native_key {
             while !matches!(self.peek(), Token::EOF) {
                 self.next();
             }
@@ -820,7 +843,7 @@ impl<'a> Parser<'a> {
             return Err(self.unsupported("tokens after a function body"));
         }
 
-        if native_key.is_none() {
+        if native_key.is_none() && bound.is_none() {
             #[cfg(feature = "rust-import")]
             self.settle_collected_tail(definition.output.as_ref());
             let expected = self.tail_expected(definition.output.as_ref());

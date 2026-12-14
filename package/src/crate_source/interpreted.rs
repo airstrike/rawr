@@ -1349,7 +1349,8 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                     needs(
                         name,
                         match kind {
-                            super::template::SiblingKind::Function => Sibling::Function,
+                            super::template::SiblingKind::Function
+                            | super::template::SiblingKind::Static => Sibling::Function,
                             super::template::SiblingKind::Type => Sibling::Type,
                         },
                     )
@@ -1694,7 +1695,9 @@ impl<'t> Closure<'t> {
                     .iter()
                     .filter(|item| item.name == Some(word))
                     .find_map(|item| match item.keyword {
-                        "fn" => Some(Sibling::Function),
+                        // A module's static is a value the piece declares
+                        // as it does a function (D1198.3).
+                        "fn" | "static" => Some(Sibling::Function),
                         "struct" | "enum" | "union" | "type" => Some(Sibling::Type),
                         "mod" if tokens[item.end].0 == Token::Punct(b'}') => Some(Sibling::Module),
                         _ => None,

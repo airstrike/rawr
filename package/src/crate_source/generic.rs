@@ -737,6 +737,10 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(Asked<'_>) -> bool) -> 
             "fn" | "struct" | "enum" | "union" | "type" => {
                 from_source(item) && item.name.is_some_and(|name| reached(Asked::Item(name)))
             }
+            // A module's static that from-source code reads: its reads
+            // bind to the crate's one instance where rustc exported it
+            // (D1198.3), as the lowering decides.
+            "static" => item.name.is_some_and(|name| reached(Asked::Item(name))),
             // A crate trait's generic impl for a type that is not one of
             // this module's generic types, as `impl<M> Diffed<M> for
             // Label`: the program runs it from source at its own arguments.

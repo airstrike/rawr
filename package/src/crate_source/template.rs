@@ -41,7 +41,7 @@ pub(crate) mod tests;
 /// key: a cell of another format is read as no cell. Format 1 kept each
 /// fragment's text and lived under `templates`, which rawr's home now
 /// retires whole.
-pub(crate) const FORMAT: u32 = 2;
+pub(crate) const FORMAT: u32 = 3;
 
 /// The store under rawr's home that keeps the cells, by crate name and
 /// cell key, as `<name>-<key>.templates`.
@@ -114,6 +114,9 @@ pub(crate) enum SiblingKind {
     Function,
     /// A struct, enum, union or type alias.
     Type,
+    /// A module's static, whose reads bind to the crate's one instance
+    /// (D1198.3).
+    Static,
 }
 
 /// A path a fragment writes.
@@ -414,6 +417,7 @@ fn fragment(
             .find_map(|item| match item.keyword {
                 "fn" => Some(SiblingKind::Function),
                 "struct" | "enum" | "union" | "type" => Some(SiblingKind::Type),
+                "static" => Some(SiblingKind::Static),
                 _ => None,
             });
         if let Some(kind) = kind {

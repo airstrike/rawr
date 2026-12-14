@@ -337,6 +337,39 @@ impl Exports {
         }
     }
 
+    /// The exported static `name` a module declares in `file`, outside any
+    /// function's body, its name at `column`, and on `line` when the
+    /// source's lines are its file's, as iced_widget's `combo_box` declares
+    /// `VERSION` (D1198.3).
+    #[must_use]
+    pub fn module(
+        &self,
+        file: &Path,
+        (line, column): (Option<usize>, usize),
+        name: &str,
+    ) -> Found<'_> {
+        let canonical = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+        let written = |recorded: &Path| {
+            recorded == canonical || (file.is_relative() && recorded.ends_with(file))
+        };
+        let mut named = self
+            .by_site
+            .iter()
+            .filter(|(site, _)| {
+                written(&site.file)
+                    && site.column == column
+                    && line.is_none_or(|line| site.line == line)
+            })
+            .flat_map(|(_, indices)| indices)
+            .map(|&index| &self.statics[index])
+            .filter(|found| &*found.name == name && found.within.is_none());
+        match (named.next(), named.next()) {
+            (None, _) => Found::None,
+            (Some(found), None) => Found::One(found),
+            (Some(_), Some(_)) => Found::Ambiguous,
+        }
+    }
+
     /// Rawr's value of the static at `symbol`, whose type `witness`
     /// attests: a handle to it where Rawr holds its type as std's own, as
     /// an atomic's, and its native place otherwise.

@@ -77,6 +77,7 @@ pub mod staged;
 pub mod steered;
 pub mod stock;
 pub mod styled;
+pub mod ticked;
 pub mod tint;
 pub mod tinted;
 pub mod tuned;

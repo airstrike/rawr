@@ -4104,6 +4104,24 @@ fn a_crate_body_run_from_source_counts_with_the_crates_one_static() {
     assert!(saved.ends_with("1 2 3 4\n"), "{saved}");
 }
 
+/// A crate module's private static counts the crate's ticks, as
+/// iced_widget's `combo_box` counts its states' versions in `VERSION`. A
+/// save ticks the program's own type, so the crate's generic `tick` runs
+/// from source, and the crate's concrete `tick_plain` and `count` use the
+/// static natively: both count with the crate's one static, bound at the
+/// symbol rustc exported (D1198.3), so the numbers are cargo's, one
+/// sequence.
+#[test]
+fn a_crate_body_run_from_source_counts_with_its_modules_one_static() {
+    let root = lane(Some("counted_static_before.rs"));
+    let saved = printed_then_saved(&root, "counted_static.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        assert!(rawr.starts_with("ready "), "{rawr}");
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert!(saved.ends_with("1 calm#2 3 calm#4 4\n"), "{saved}");
+}
+
 /// A save to a running program that first calls a crate's generic helper
 /// whose module no seed opened, inside the crate's macro, as M1's edit1
 /// first calls iced's `container(..)` inside `column![..]`, grows what runs from source once and takes effect: its

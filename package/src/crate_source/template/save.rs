@@ -87,6 +87,10 @@ impl Save {
                         pending.push(sibling.name.clone());
                     }
                     SiblingKind::Type => types.push(sibling.name.clone()),
+                    // A static's declaration is the piece's, with no row.
+                    SiblingKind::Static => {
+                        functions.insert(sibling.name.clone());
+                    }
                 }
             }
         }

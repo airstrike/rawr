@@ -19,6 +19,15 @@
 use super::*;
 use std::hash::{Hash, Hasher};
 
+/// What a module's static a crate body declares is to its reads
+/// ([`Parser::module_static`]).
+pub(super) enum ModuleStatic {
+    /// The crate's one instance, at the symbol rustc exported.
+    Bound { symbol: ImmutableString, ty: Ty },
+    /// Native code's, with no record to reach it by (#2798).
+    Refused,
+}
+
 /// A static the blocks being parsed declare, as its name reads.
 pub(super) struct Declared {
     name: ImmutableString,
@@ -441,6 +450,76 @@ impl Parser<'_> {
         }
     }
 
+    /// What a module's static that a crate body run from source declares
+    /// is to its reads (D1198.3–5): the crate's one instance at the symbol
+    /// rustc exported from the floor, or a refusal where the record holds
+    /// none and a copy could be told from it. `None` for a copy, which any
+    /// other static is, as the program's statics are.
+    pub(super) fn module_static(&self, definition: &item::Function) -> Option<ModuleStatic> {
+        if !self.crate_body() || !definition.body.static_item {
+            return None;
+        }
+        let name = definition.name.text.as_str();
+        let span = definition.name.span;
+        let ty = definition.output.as_ref().map(Ty::from_resolved)?;
+        if matches!(ty, Ty::Host { .. })
+            && let Some(symbol) = self.exported_static(name, span)
+        {
+            return Some(ModuleStatic::Bound { symbol, ty });
+        }
+        let value = self.input.clone().collect::<Vec<_>>();
+        (!self.copied_static(name, span, &ty, &value)).then_some(ModuleStatic::Refused)
+    }
+
+    /// The read of the module's static `definition` bound at `symbol`, of
+    /// type `ty`: its first read takes the place native code holds, and
+    /// every read shares it. Its initializer never runs (D1198.3).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn bound_module_static(
+        &mut self,
+        definition: &item::Function,
+        symbol: ImmutableString,
+        ty: Ty,
+    ) -> origin::Fragment {
+        let tokens = self
+            .input
+            .clone()
+            .map(|(token, _)| token)
+            .collect::<Vec<_>>();
+        let key = format!(
+            "{}{}",
+            rawr_runtime::place::statics::KEPT,
+            self.item_key(definition, &tokens)
+        );
+        let place = self.push_op(Op::ExportedStatic {
+            symbol,
+            name: definition.name.text.clone(),
+            ty,
+            span: definition.name.span,
+        });
+        let place = self.op_call(&place, []);
+        self.kept_static(&key, place)
+    }
+
+    /// No static binds without rawr-import, where every body is the
+    /// program's ([`Parser::crate_body`]).
+    #[cfg(not(feature = "rust-import"))]
+    pub(super) fn bound_module_static(
+        &mut self,
+        definition: &item::Function,
+        symbol: ImmutableString,
+        ty: Ty,
+    ) -> origin::Fragment {
+        let _ = (definition, symbol, ty);
+        origin::Fragment::default()
+    }
+
+    /// The refusal of the module's static `definition`, which fails when a
+    /// read first reaches it (D1198.5).
+    pub(super) fn refuse_module_static(&mut self, definition: &item::Function) {
+        self.refuse_static(&definition.name.text, definition.name.span);
+    }
+
     /// `refused(message)` at `declaration`: the crate body's static `name`
     /// fails when its site first runs, naming itself and #2798, as native
     /// code holds its one instance and rawr can't reach it (D1198.5).
@@ -579,18 +658,24 @@ impl Parser<'_> {
             None => (identity.as_str(), Some(start.line()?)),
             Some((file, _)) => (file, None),
         };
-        // A member of a crate type's impl is held by a function named for
-        // its owner and itself (`naming::member`).
+        // A module's static is the item being lowered, outside any
+        // function's body.
         let callable = self.callable.as_ref()?.name();
-        let function = rawr_runtime::naming::member_of(callable)
-            .map_or(callable, |(_, member)| member)
-            .to_owned();
-        let found = exports.within(
-            std::path::Path::new(file),
-            &function,
-            (line, start.position()?),
-            name,
-        );
+        let found = if callable == name {
+            exports.module(std::path::Path::new(file), (line, start.position()?), name)
+        } else {
+            // A member of a crate type's impl is held by a function named
+            // for its owner and itself (`naming::member`).
+            let function = rawr_runtime::naming::member_of(callable)
+                .map_or(callable, |(_, member)| member)
+                .to_owned();
+            exports.within(
+                std::path::Path::new(file),
+                &function,
+                (line, start.position()?),
+                name,
+            )
+        };
         match found {
             exported::Found::One(found) => Some(found),
             exported::Found::None | exported::Found::Ambiguous => None,
