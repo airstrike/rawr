@@ -132,6 +132,11 @@ struct Icon<'a, Class> {
     class: &'a Class,
 }
 
+/// The icon's size at any class, as iced's `AutoScrollIcon::SIZE`.
+impl<Class> Icon<'_, Class> {
+    const SIZE: u16 = 40;
+}
+
 /// For the theme's class, which only the trait's `Theme` names, as iced's
 /// `impl Overlay<Message, Theme, Renderer> for AutoScrollIcon<'_,
 /// Theme::Class<'_>>`.
@@ -141,7 +146,12 @@ where
     Theme: Catalog,
 {
     fn describe(&self) -> String {
-        format!("icon {} {}", self.offset, Theme::mark(self.class))
+        format!(
+            "icon {} {} of {}",
+            self.offset,
+            Theme::mark(self.class),
+            Self::SIZE
+        )
     }
 }
 

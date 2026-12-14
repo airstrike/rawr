@@ -739,6 +739,21 @@ impl<'a> Parser<'a> {
             }
             _ => qualified_model,
         };
+        // `Self::NAME` and `Self::f(..)` name the impl's Self type with its
+        // arguments, as rustc's `Self` does, so a generic impl's item fixes
+        // them: iced's `Self::SIZE` of `impl<Class> AutoScrollIcon<'_,
+        // Class>`, read in the `Overlay` impl for `AutoScrollIcon<'_,
+        // Theme::Class<'_>>`, is at the theme's class.
+        if owner.as_str() == "Self"
+            && let Some(model) = &qualified_model
+            && let Some(self_ty @ Ty::Script(id, arguments)) = &self.self_ty
+            && *id == model.definition().id()
+            && !arguments.is_empty()
+        {
+            self.written_owners
+                .entry(owner_span.start())
+                .or_insert_with(|| self_ty.clone());
+        }
 
         // `iced::Color::from(value)` through the crate's `impl From<T> for
         // iced::Color`, when the facade has no `from` of its own.
