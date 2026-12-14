@@ -308,7 +308,20 @@ pub struct Lined<'a> {
     pub text: Cow<'a, str>,
     /// Whether a line ending follows it.
     pub ends: bool,
+    /// Its marks, a slice of crate values it borrows, as swash's
+    /// `GlyphCluster<'a>::components`.
+    pub marks: &'a [Mark],
+    /// Its ending, a crate value with no `Clone`, as cryoglyph's
+    /// `TextArea<'a>::text`.
+    pub ending: Ending,
 }
+
+/// A mark on a line.
+#[derive(Clone, Copy)]
+pub struct Mark(pub u8);
+
+/// How a line ends: a crate value with no `Clone`.
+pub struct Ending(pub u8);
 
 impl<R: Renderer> Draft<R> {
     /// Its line, as iced_core's `Editor::line` gives a `Line<'_>`.
@@ -316,6 +329,8 @@ impl<R: Renderer> Draft<R> {
         Lined {
             text: Cow::Borrowed(&self.text),
             ends: false,
+            marks: &[],
+            ending: Ending(0),
         }
     }
 

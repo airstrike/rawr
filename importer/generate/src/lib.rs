@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        588,
+        589,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -16377,16 +16377,30 @@ fn render_adapter_steps(
                     render_to_dynamic(field.ty(), "output", 0, &mut converted)?;
                     converted
                 };
+                // A field without `Clone`, as cryoglyph's `TextArea<'a>::
+                // text`, can't leave the borrowed region, which rustc says
+                // as E0507.
+                let reached = format!(
+                    "&region.{reached}.map_err(|error| Error::Lent(scoped.name(), error))?.{}",
+                    field.name()
+                );
+                let copy = if shared_field(field.ty()) {
+                    format!("Clone::clone({reached})")
+                } else {
+                    format!(
+                        "field_copy!({reached}).ok_or_else(|| Error::Value(\"cannot move out of `{}`, which is behind a shared reference (E0507)\".to_owned()))?",
+                        field.name()
+                    )
+                };
                 writeln!(
                     output,
                     "    if let Some(scoped) = scoped_value(arguments, 0) {{
         return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(scoped.nonce(), |region| -> Result<Dynamic, Error> {{
-            let output = Clone::clone(&region.{reached}.map_err(|error| Error::Lent(scoped.name(), error))?.{});
+            let output = {copy};
             {converted}
         }})
         .map_err(|error| Error::Lent(scoped.name(), error))?;
-    }}",
-                    field.name()
+    }}"
                 )
                 .map_err(request::unwritable)?;
             }
@@ -16455,13 +16469,33 @@ fn render_adapter_steps(
                     field.name(),
                     &format!("let output = *field; copied = Some({converted});"),
                 );
-                writeln!(output, "    if let Some(lent) = lent_value(arguments, 0) {{
+                writeln!(
+                    output,
+                    "    if let Some(lent) = lent_value(arguments, 0) {{
         let mut copied = None;
         {read}
         return copied.ok_or(Error::Lent(lent.name(), __rawr_runtime::scope::Error::Busy))?;
     }}
-    let handle = native_handle(arguments, 0, false)?;
-    arguments.arena.shared::<{path}, _>(handle, |input| {{ let output = input.{name}; {converted} }})?", name = field.name()).map_err(request::unwritable)?;
+    let handle = native_handle(arguments, 0, false)?;"
+                )
+                .map_err(request::unwritable)?;
+                // A slice of crate values that a struct with lifetimes
+                // borrows, as swash's `GlyphCluster<'a>::components`: its
+                // elements are copied while the arena lends the struct, and
+                // given into the arena after the lend ends (E0500).
+                if let Some(element) = lent_elements(field.ty()) {
+                    let owned = convert::Type::Sequence {
+                        element: Box::new(element.clone()),
+                        owned: true,
+                        length: None,
+                    };
+                    let mut converted = String::new();
+                    render_to_dynamic(&owned, "output", 0, &mut converted)?;
+                    writeln!(output, "    let output = arguments.arena.shared::<{path}, _>(handle, |input| input.{name}.iter().map(|inner| guard_copy!(inner)).collect::<Result<Vec<_>, Error>>())??;
+    {converted}", name = field.name()).map_err(request::unwritable)?;
+                } else {
+                    writeln!(output, "    arguments.arena.shared::<{path}, _>(handle, |input| {{ let output = input.{name}; {converted} }})?", name = field.name()).map_err(request::unwritable)?;
+                }
                 return Ok(());
             }
             if copy_field(field.ty()) {
