@@ -1854,8 +1854,7 @@ impl<'a> Parser<'a> {
                 // (D1200.1, D1200.3). A function that calls it itself
                 // keeps the type it gives.
                 #[cfg(feature = "rust-import")]
-                if super::object_stand_in::outputs_stand_in()
-                    && super::object_stand_in::hands_on(&function.definition, &parameter.name.text)
+                if super::object_stand_in::hands_on(&function.definition, &parameter.name.text)
                     && let Some(generic) = function.definition.generics.iter().find(|generic| {
                         matches!(Ty::from_resolved(&parameter.ty),
                         Ty::Param(name, _) if name == generic.name.text)

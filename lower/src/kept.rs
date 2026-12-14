@@ -930,10 +930,11 @@ pub struct Lowerings {
     /// The instances the last compile's rounds added, carried once that
     /// compile succeeds.
     added: Option<Vec<super::CarriedInstance>>,
-    /// Each crate operation this compiler's successful compiles registered,
-    /// by its name, which each later compile registers too (D1165.1): a
-    /// value a native holder keeps may call it, as a held container's
-    /// class calls the `container::rounded_box` it was styled by.
+    /// Each crate operation and prelude op this compiler's successful
+    /// compiles registered, by its name, which each later compile registers
+    /// too (D1165.1): a value a native holder keeps may call it, as a held
+    /// container's class calls the `container::rounded_box` it was styled
+    /// by.
     carried_ops: BTreeMap<ImmutableString, ExecutableOp>,
     /// The crate operations the last compile registered, carried once that
     /// compile succeeds.
@@ -2619,8 +2620,20 @@ impl<'e> Session<'e> {
         &mut self,
         ops: impl Iterator<Item = (&'o ImmutableString, &'o ExecutableOp)>,
     ) -> Vec<(ImmutableString, ExecutableOp)> {
+        // A prelude op is named by what it does, so a callable an earlier
+        // generation lowered and a native holder keeps, as the wrapper of a
+        // view whose call opened a region (`scope::region`), finds it after
+        // a save whose program names it nowhere (D553.5).
         let mut registered = ops
-            .filter(|(_, op)| matches!(op, ExecutableOp::Intrinsic { .. }))
+            .filter(|(_, op)| {
+                matches!(
+                    op,
+                    ExecutableOp::Intrinsic { .. }
+                        | ExecutableOp::Prelude(_)
+                        | ExecutableOp::Kinded { .. }
+                        | ExecutableOp::Shaped { .. }
+                )
+            })
             .map(|(name, op)| (name.clone(), op.clone()))
             .collect::<BTreeMap<_, _>>();
         let mut carried = Vec::new();

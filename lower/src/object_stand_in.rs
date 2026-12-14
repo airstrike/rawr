@@ -661,13 +661,19 @@ impl Parser<'_> {
                 object.name(&self.models)
             );
         }
-        // The callable as the program writes it, and the trait: the key
-        // its conversion is named by, the same in each generation, so a
-        // wrapper an earlier generation made converts what the callable
-        // gives now (D553.5, D1200.3).
-        let key = match &object {
-            Ty::Dyn(trait_name, ..) => format!("{} as {trait_name}", callable.source.as_str()),
+        // The callable, by its item where it names one, else as the
+        // program writes it, and the trait: the key its conversion is named
+        // by, the same in each generation, so a wrapper an earlier
+        // generation made converts what the callable gives now (D553.5,
+        // D1200.3). A function's lowered text changes with its output, as
+        // a view's call opens a region only while its output borrows.
+        let callable_key = match self.inference.resolve(&callable.ty) {
+            Ty::FnItem { key, .. } => format!("{key:?}"),
             _ => callable.source.as_str().to_owned(),
+        };
+        let key = match &object {
+            Ty::Dyn(trait_name, ..) => format!("{callable_key} as {trait_name}"),
+            _ => callable_key,
         };
         // The trait's arguments are the callable's written bound's, the
         // trait's defaults filled in, as rustc knows its output by that
@@ -815,15 +821,6 @@ impl Parser<'_> {
         }
         Ok(())
     }
-}
-
-/// Whether a program callable's output crosses as its bound's stand-in
-/// from where the program passes it (D1200.1). It is off by default, as
-/// the runner's stand-in takes no native value its view made in a scope
-/// frame's region yet, and on under `RAWR_STAND_IN_OUTPUTS=1`.
-pub(super) fn outputs_stand_in() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("RAWR_STAND_IN_OUTPUTS").is_some_and(|on| on == "1"))
 }
 
 /// Whether `function`'s body only hands its parameter `name` on, as an

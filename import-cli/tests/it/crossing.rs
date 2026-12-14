@@ -4627,6 +4627,71 @@ fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's scroll save in the fixture: saves change the type behind the
+/// view's `impl Widget<Message>`, which the from-source `controls::run`
+/// hands to the native `application(..)`, which holds the view for the
+/// whole run. The base's view gives a native column; one save wraps it in
+/// a scroller the base never named, which runs from source; the next
+/// gives a native button the base boxes; the last gives the program's own
+/// widget. The view's output crosses at the stand-in of its bound from
+/// the start (D1200), so each save takes effect in the running process.
+#[test]
+fn a_save_that_changes_the_type_behind_a_views_output_takes_effect() {
+    let text = CROSSING.read("variants/ran_view.rs");
+    let root_widget = "column![text(\"tinted\"), button(\"Press\").on_press(Message::Press),]";
+    assert!(text.contains(root_widget), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("[Press]"));
+    let heard = run.seen.len();
+    let saves = [
+        (
+            format!("events::scrolled::scroller({root_widget})"),
+            "scroller 0+10",
+        ),
+        (
+            "button(\"Pressed\").on_press(Message::Press)".to_owned(),
+            " view [Pressed]",
+        ),
+        ("Shown".to_owned(), " view shown"),
+    ];
+    let shown = "\nstruct Shown;\n\n\
+        impl Widget<Message> for Shown {\n    \
+        fn labels(&self, labels: &mut Vec<String>) {\n        \
+        labels.push(\"shown\".to_owned());\n    }\n\n    \
+        fn press(&self, _label: &str) -> Option<Message> {\n        \
+        Some(Message::Press)\n    }\n}\n";
+    for (widget, expected) in saves {
+        let saved = format!("{}{shown}", text.replace(root_widget, &widget));
+        fs::write(&main, saved).unwrap();
+        run.until_unless(
+            |line| line.contains(" view ") && line.contains(expected),
+            |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+        );
+    }
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save in the fixture: a save adds a picker, a widget the
 /// base never named, as iced's `combo_box(..)`. The picker's module re-exports its `Mark` and
 /// `Tick` by name from private modules, as iced_core's root re-exports
