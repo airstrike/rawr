@@ -4561,8 +4561,11 @@ fn a_save_that_imports_a_container_the_base_never_named_takes_effect() {
 /// (D1157.1). It calls the derived `Default` and `PartialEq` of a type a
 /// `macro_rules!` writes, as iced's scrollable calls `keyboard::Modifiers::default()` of
 /// `bitflags!`, which the floor binds through the trait from rustc's
-/// record alone (D1157.2). The save takes effect in place, with nothing rebuilt (D1186
-/// (d), D1143.1).
+/// record alone (D1157.2). Its private generic `Action::perform` matches
+/// a public enum at the program's message, which no native code makes or
+/// matches, as iced's `Action::perform` does, so the floor holds the
+/// enum's rows at the runner's class (D1157.2). The save takes effect in
+/// place, with nothing rebuilt (D1186 (d), D1143.1).
 #[test]
 fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
     let text = CROSSING.read("variants/via_boxed.rs");
@@ -4590,6 +4593,7 @@ fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
         |line| {
             line.contains(" view ")
                 && line.contains("scroller 0+10 at 1 y bar 3 traced 5")
+                && line.contains("action idle")
                 && line.contains("icon 0 ^ of 40 >27. up true")
         },
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),

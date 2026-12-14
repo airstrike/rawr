@@ -2210,10 +2210,12 @@ impl Bound<'_> {
         if only.is_some() && !item.generic && !(only == Some("") && left_to_literal) {
             return;
         }
-        // A public member's row at the class is no binding yet.
-        if arguments.iter().any(|(_, ty)| ty == CLASS) {
-            return;
-        }
+        // A public member's row at the class, as iced_widget's
+        // `Action<__RawrClassed>::None` that its private `perform` matches
+        // at the program's `Message`, binds as any instance's: the walk
+        // gives the class only a parameter no bound of the touching impl
+        // constrains, which the type's own bounds would (D1157.2, D1159.3).
+        self.classed |= arguments.iter().any(|(_, ty)| ty == CLASS);
         if self.text[item.bytes.clone()].contains("non_exhaustive") {
             return;
         }

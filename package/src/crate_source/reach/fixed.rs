@@ -1104,33 +1104,9 @@ impl Walk<'_> {
         within: &BTreeSet<usize>,
         callee: &'p str,
     ) -> Option<(ImplId, &'p str)> {
-        let (path, rest) = callee.split_once("::{impl#")?;
-        let (at, member) = rest.split_once("}::")?;
-        if member.contains("::") {
-            return None;
-        }
-        let at = at.parse::<usize>().ok()?;
-        let mut segments = path.split("::");
-        let krate = segments.next()?;
-        let module = segments.collect::<Vec<_>>();
-        let package = within.iter().copied().find(|index| {
-            self.crates
-                .graph()
-                .library(*index)
-                .is_some_and(|(library, _)| library == krate)
-        })?;
-        let indexed = self.crates.package(package);
-        let index = indexed.modules.iter().position(|declared| {
-            declared
-                .path
-                .iter()
-                .map(String::as_str)
-                .eq(module.iter().copied())
-        })?;
-        let module = ModuleId {
-            package,
-            module: index,
-        };
+        let (module, at, member) = self.member_of_impl(within, callee)?;
+        let indexed = self.crates.package(module.package);
+        let index = module.module;
         // rustc's `impl#N` counts the impls macros and derives write too,
         // which the module's text doesn't hold: the impl is the inherent
         // one that declares the member, rustc's place telling two apart. A
@@ -1156,13 +1132,97 @@ impl Walk<'_> {
         Some((ImplId { module, impl_ }, member))
     }
 
+    /// The module, rustc's `impl#N` and the member's name a recorded
+    /// callee's path names, as rustc writes it:
+    /// `iced_widget::scrollable::{impl#17}::perform`, in a package of
+    /// `within`.
+    fn member_of_impl<'p>(
+        &self,
+        within: &BTreeSet<usize>,
+        callee: &'p str,
+    ) -> Option<(ModuleId, usize, &'p str)> {
+        let (path, rest) = callee.split_once("::{impl#")?;
+        let (at, member) = rest.split_once("}::")?;
+        if member.contains("::") {
+            return None;
+        }
+        let at = at.parse::<usize>().ok()?;
+        let mut segments = path.split("::");
+        let krate = segments.next()?;
+        let module = segments.collect::<Vec<_>>();
+        let package = within.iter().copied().find(|index| {
+            self.crates
+                .graph()
+                .library(*index)
+                .is_some_and(|(library, _)| library == krate)
+        })?;
+        let index = self
+            .crates
+            .package(package)
+            .modules
+            .iter()
+            .position(|declared| {
+                declared
+                    .path
+                    .iter()
+                    .map(String::as_str)
+                    .eq(module.iter().copied())
+            })?;
+        Some((
+            ModuleId {
+                package,
+                module: index,
+            },
+            at,
+            member,
+        ))
+    }
+
+    /// Each trait impl of the type named `touched` that the module a
+    /// recorded callee's path names writes and that declares the callee's
+    /// member, as iced_widget's two `From` impls for `Action<Message>` each
+    /// declare `from`: rustc's `impl#N` counts the impls derives write, so
+    /// the member's name alone tells which impls the callee may be.
+    fn trait_members_in(
+        &self,
+        within: &BTreeSet<usize>,
+        callee: &str,
+        touched: &str,
+    ) -> Vec<ImplId> {
+        let Some((module, _, member)) = self.member_of_impl(within, callee) else {
+            return Vec::new();
+        };
+        self.crates.package(module.package).modules[module.module]
+            .impls
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| {
+                block.trait_path.is_some()
+                    && block
+                        .self_path
+                        .as_ref()
+                        .and_then(|path| path.last())
+                        .map(String::as_str)
+                        == Some(touched)
+                    && block
+                        .members
+                        .iter()
+                        .any(|declared| declared.kind == Kind::Fn && declared.name == member)
+            })
+            .map(|(impl_, _)| ImplId { module, impl_ })
+            .collect()
+    }
+
     /// Each of `touches`, a touch a generic body of the package by its
     /// index makes (D1157.1), of a struct or enum of a package of
     /// `within` at fixed arguments: each argument written in the body's
     /// own crate, read from its root, and the type's own defaults filling
     /// the rest. A touch at a body's own parameter or a program's type
-    /// fixes no instance, but a field's touch at a parameter alone fixes
-    /// the class there ([`Fixed::Class`]).
+    /// fixes no instance, but a touch of a field, a variant, a match or a
+    /// construction at a parameter alone that nothing bounds fixes the
+    /// class there ([`Fixed::Class`]), as iced_widget's private
+    /// `Action::perform` matches `Action<Message>` at the program's
+    /// `Message` (D1157.2).
     pub(super) fn touched(
         &self,
         within: &BTreeSet<usize>,
@@ -1186,8 +1246,10 @@ impl Walk<'_> {
                 .filter(|argument| !argument.starts_with('\''))
                 .map(|argument| match self.recorded(root, argument) {
                     Some(ty) => Some(self.canonical_type(&ty)),
-                    None if touch.kind == "field"
-                        && parameter(argument)
+                    None if matches!(
+                        touch.kind.as_str(),
+                        "field" | "match" | "variant" | "construct"
+                    ) && parameter(argument)
                         && self.unbounded(within, touch, argument) =>
                     {
                         Some(Fixed::Class)
@@ -1337,29 +1399,43 @@ impl Walk<'_> {
         found
     }
 
-    /// Whether `touch`'s caller, an inherent method of the type it
-    /// touches, of a package of `within`, leaves its impl's parameter
-    /// `parameter` free of any bound, so a program's value, as the class,
-    /// may fill it where the body runs (D1159.1): iced_core's `impl<'a,
-    /// Message> Shell<'a, Message>`, and never softbuffer's `impl<D:
-    /// HasDisplayHandle, W> Surface<D, W>`. A body of any other kind, as a
-    /// trait impl's, is never known to leave it free.
+    /// Whether `touch`'s caller, a method of the type it touches, of a
+    /// package of `within`, leaves its impl's parameter `parameter` free of
+    /// any bound, so a program's value, as the class, may fill it where the
+    /// body runs (D1159.1): iced_core's `impl<'a, Message> Shell<'a,
+    /// Message>`, and never softbuffer's `impl<D: HasDisplayHandle, W>
+    /// Surface<D, W>`. A trait impl's method leaves it free when every
+    /// trait impl of the type that declares the method does, as
+    /// iced_widget's `impl<Message> From<Message> for Action<Message>` and
+    /// its `From<Option<Message>>` beside it.
     fn unbounded(&self, within: &BTreeSet<usize>, touch: &Touch, parameter: &str) -> bool {
-        let Some((impl_, _)) = self.inherent_member_in(within, &touch.caller) else {
+        let Some(touched) = touch.ty.rsplit("::").next() else {
             return false;
         };
+        let impls = match self.inherent_member_in(within, &touch.caller) {
+            Some((impl_, _)) => vec![impl_],
+            None => self.trait_members_in(within, &touch.caller, touched),
+        };
+        !impls.is_empty()
+            && impls
+                .iter()
+                .all(|impl_| self.leaves_free(*impl_, touched, parameter))
+    }
+
+    /// Whether `impl_`, an impl of the type named `touched`, leaves its
+    /// parameter `parameter` free of any bound ([`Self::unbounded`]).
+    fn leaves_free(&self, impl_: ImplId, touched: &str, parameter: &str) -> bool {
         let package = self.crates.package(impl_.module.package);
         let module = &package.modules[impl_.module.module];
         // rustc's `impl#N` counts impls a derive writes, so a trait impl's
         // member may name an inherent impl of another type: the impl is of
         // the touched type only.
-        let touched = touch.ty.rsplit("::").next();
         if module.impls[impl_.impl_]
             .self_path
             .as_ref()
             .and_then(|path| path.last())
             .map(String::as_str)
-            != touched
+            != Some(touched)
         {
             return false;
         }

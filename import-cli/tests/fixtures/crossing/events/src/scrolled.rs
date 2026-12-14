@@ -270,6 +270,33 @@ fn shade_of<S: parts::shade::Shaded>() -> u8 {
     S::SHADE
 }
 
+/// What a scroll asks of the scroller, as iced's public
+/// `scrollable::Action<Message>`, which only private generic code of its
+/// crate makes and matches, at the program's message.
+pub enum Action<Message> {
+    None,
+    Custom(Message),
+}
+
+/// The scroller's own handling of an action, private, as iced's
+/// `Action::perform`, which matches the action at whatever message the
+/// scroller carries.
+impl<Message> Action<Message> {
+    fn idle() -> Self {
+        Action::None
+    }
+
+    fn perform(self, published: &mut Vec<Message>) -> &'static str {
+        match self {
+            Action::None => "idle",
+            Action::Custom(message) => {
+                published.push(message);
+                "published"
+            }
+        }
+    }
+}
+
 /// The scroller's state.
 struct State {
     segment: Segment,
@@ -322,6 +349,13 @@ where
 {
     fn labels(&self, labels: &mut Vec<String>) {
         labels.push(State::new(self.offset).label());
+        // An action at the program's message that no native code makes or
+        // matches, as iced's `Scrollable::update` performs its `on_scroll`.
+        let mut published = Vec::new();
+        labels.push(format!(
+            "action {}",
+            Action::<Message>::idle().perform(&mut published)
+        ));
         let class = Theme::default();
         // The element's arguments are the collection's, as iced's
         // `Scrollable::overlay` chains its icon, an `Option`, after its

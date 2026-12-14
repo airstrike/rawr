@@ -197,8 +197,13 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// type of the caller's parameter at each concrete type an impl gives it,
 /// as iced_core's `Input<R>::update` calls `Editor::cursor` at `<R as
 /// text::Renderer>::Editor`, which iced_wgpu's renderer gives as
-/// iced_graphics' `text::Editor` (`Walk::called_trait_members`).
-const FORMAT: u32 = 85;
+/// iced_graphics' `text::Editor` (`Walk::called_trait_members`). Format 86
+/// fixes the class at a match's, a variant's or a construction's touch too,
+/// and at a parameter every trait impl of the touched type that writes the
+/// caller leaves free, and binds a public member's row there, as iced_widget's
+/// private `Action::perform` matches `Action<Message>` at the program's
+/// `Message` (D1157.2).
+const FORMAT: u32 = 86;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
