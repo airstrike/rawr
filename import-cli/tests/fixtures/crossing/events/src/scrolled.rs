@@ -182,8 +182,12 @@ where
             align: caption::Align::Top,
             ..arrow
         };
+        // A native value of a type a macro writes, and its derived
+        // members, as iced's scrollable `State::default` calls
+        // `keyboard::Modifiers::default()`.
+        let held = crate::keys::unmodified();
         format!(
-            "icon {} {} of {} {}{}{}{} {}",
+            "icon {} {} of {} {}{}{}{} {} {}",
             self.offset,
             Theme::mark(self.class),
             Self::SIZE,
@@ -191,7 +195,8 @@ where
             shade_of::<relay::lamp::Lamp<relay::lamp::Wick>>(),
             shade_of::<relay::Torch>(),
             dot_of::<crate::widgets::open::Renderer>(),
-            up.content
+            up.content,
+            held == crate::keys::Modifiers::default()
         )
     }
 }

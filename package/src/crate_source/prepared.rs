@@ -190,8 +190,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// 82 binds a touched literal of a struct with a lifetime parameter, as
 /// iced_core's `input::Layout<'a>`, at that lifetime. Format 83 binds
 /// each field a struct literal's `..base` reads, as iced_widget's
-/// `core::Text { .., ..arrow }` reads `Text<String>`'s.
-const FORMAT: u32 = 83;
+/// `core::Text { .., ..arrow }` reads `Text<String>`'s. Format 84 binds a
+/// recorded trait call at a type no item of the crate index declares,
+/// through the trait (`bound::TRAITED`), as `bitflags!`'s `Modifiers`.
+const FORMAT: u32 = 84;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -637,6 +639,49 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
                 std::iter::once((super::bound::MEMBER.to_owned(), member))
                     .chain(arguments)
                     .chain(bound)
+                    .collect(),
+            );
+    }
+    // Each recorded call of a trait's member at a concrete type no item of
+    // the crate index declares, as one a `macro_rules!` writes, bound
+    // through the trait in the module rustc puts the type in (D1157.2).
+    for traited in Reach::traited(&crates, &within, &touches) {
+        let Some(key) = module_key(traited.package, &traited.module) else {
+            continue;
+        };
+        let trait_ = match &traited.trait_ {
+            Ok(canonical) => bound_at(
+                &crates,
+                &roots,
+                &direct,
+                canonical,
+                super::index::package::Namespace::Type,
+            ),
+            Err(path) => Some(path.clone()),
+        };
+        let Some(trait_) = trait_ else {
+            continue;
+        };
+        let entry = format!(
+            "{}{}::{}",
+            super::bound::TRAITED,
+            traited.name,
+            traited.member
+        );
+        prepared
+            .modules
+            .entry(key.clone())
+            .or_default()
+            .insert(entry.clone());
+        prepared
+            .instances
+            .entry(key)
+            .or_default()
+            .entry(entry)
+            .or_default()
+            .insert(
+                std::iter::once((super::bound::TRAIT.to_owned(), trait_))
+                    .chain(traited.declared)
                     .collect(),
             );
     }

@@ -22,7 +22,9 @@
 //! enum's definition as `callee` is, `arguments` its generic arguments
 //! written in the body's own parameters, and `member` the field's or
 //! variant's name. A struct literal's `..base` is a `field` touch of each
-//! field the literal doesn't name, which it reads out of `base`. A body
+//! field the literal doesn't name, which it reads out of `base`. A `trait`
+//! touch is a call of a trait's member at a concrete type, its member the
+//! trait's path and the member's name. A body
 //! run from source that touches a type the runner holds natively needs
 //! that type's structural rows, which only code compiled for the type
 //! has.
@@ -38,7 +40,7 @@ use std::fmt::Write as _;
 use rustc_hir::def::{CtorOf, DefKind, Res};
 use rustc_hir::intravisit::{self, Visitor};
 use rustc_middle::hir::nested_filter;
-use rustc_middle::ty::{self, TyCtxt};
+use rustc_middle::ty::{self, TyCtxt, TypeVisitableExt as _};
 use rustc_span::def_id::DefId;
 
 /// The variable a unit of the crate at `manifest` tracks in its env
@@ -183,6 +185,9 @@ impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
                 .map(|def_id| (def_id, self.results.node_args(expr.hir_id), None)),
         };
         self.touched(expr);
+        if let Some((callee, args, _)) = call {
+            self.trait_called(callee, args);
+        }
         let call = call.filter(|(callee, ..)| {
             !self.structural || matches!(self.tcx.def_kind(*callee), DefKind::Ctor(..))
         });
@@ -259,6 +264,38 @@ impl<'tcx> Calls<'tcx, '_> {
             self.caller,
             identity(self.tcx, adt),
         ));
+    }
+
+    /// The `trait` touch of a call of a trait's member at a concrete struct
+    /// or enum, each of the call's type arguments that type, as
+    /// `keyboard::Modifiers::default()` calls `<Modifiers as
+    /// Default>::default`: its member is the trait's path and the member's
+    /// name, so the floor binds the call through the trait from the record
+    /// alone, where no source the crate index reads writes the type, as
+    /// one a `macro_rules!` defines.
+    fn trait_called(&mut self, callee: DefId, args: ty::GenericArgs<'tcx>) {
+        let Some(trait_) = self.tcx.trait_of_assoc(callee) else {
+            return;
+        };
+        if args.has_param() || args.has_infer() {
+            return;
+        }
+        let mut types = args.iter().filter_map(|argument| argument.as_type());
+        let Some(self_type) = types.next() else {
+            return;
+        };
+        if types.any(|ty| ty != self_type) || args.len() != args.types().count() {
+            return;
+        }
+        if let ty::Adt(adt, adt_args) = *crate::compat::kind(self_type) {
+            let member = format!(
+                "{}{}::{}",
+                self.tcx.crate_name(trait_.krate),
+                self.tcx.def_path(trait_).to_string_no_crate_verbose(),
+                self.tcx.item_name(callee)
+            );
+            self.touch("trait", adt.did(), adt_args, &member);
+        }
     }
 
     /// The touch of `ty`, a struct or enum through any references, by its

@@ -219,6 +219,16 @@ impl Reach {
         Walk::new(crates, Follow::Generic).touched(within, touches)
     }
 
+    /// Each `trait` touch of `touches` at a type no item of the crate index
+    /// declares ([`fixed::Traited`]).
+    pub(crate) fn traited(
+        crates: &Crates,
+        within: &BTreeSet<usize>,
+        touches: &[(usize, fixed::Touch)],
+    ) -> BTreeSet<fixed::Traited> {
+        Walk::new(crates, Follow::Generic).traited(within, touches)
+    }
+
     /// Each of `called`, a recorded call of a package of `within`, that
     /// the program's adapters hold at each instance of its caller's trait
     /// the start holds ([`fixed::HeldCall`], D1157.2, D1159.1).

@@ -135,6 +135,19 @@ const DERIVES: [(&str, &str, &str); 3] = [
     ),
 ];
 
+/// What starts the key of a recorded call of a trait's member at a
+/// concrete type no source the crate index reads declares, as one a
+/// `macro_rules!` writes, before `Ty::member`
+/// (`reach::fixed::Traited`): its set holds the trait's path as the
+/// build binds it ([`TRAIT`]), the member's declaration, keyed by nothing,
+/// then each of the trait's type parameters with its default. The module
+/// binds `<Ty as Trait>::member` through the trait, as iced_core's
+/// `bitflags!`-written `Modifiers` binds `<Modifiers as Default>::default`.
+pub(crate) const TRAITED: &str = "trait#";
+
+/// The key of the trait's path in a [`TRAITED`] set.
+pub(crate) const TRAIT: &str = ".trait";
+
 /// What starts the key of a member of a concrete trait impl that its
 /// trait provides and the impl doesn't write, before its `impl#N::name`:
 /// its one set holds the trait's declaration of it, keyed by nothing, then
@@ -1027,6 +1040,22 @@ pub(crate) fn functions_left_out(
             });
         }
     }
+    // Each recorded call of a trait's member at a type no item of the
+    // module's text declares, through the trait from the record alone.
+    for (key, sets) in instances {
+        let Some((name, member)) = key
+            .strip_prefix(TRAITED)
+            .and_then(|rest| rest.split_once("::"))
+        else {
+            continue;
+        };
+        if !wanted(key) {
+            continue;
+        }
+        for set in sets {
+            bound.traited(name, member, set);
+        }
+    }
     for derived in imported {
         derived.name.clone_into(&mut bound.key);
         bound.derives(derived);
@@ -1092,6 +1121,12 @@ pub(crate) fn impl_members<'a>(text: &str, prepared: impl Iterator<Item = &'a st
         })
         .collect::<Vec<_>>();
     let prepared = prepared.collect::<Vec<_>>();
+    // A recorded trait call at a type no item declares, `Ty::member`.
+    let traited = prepared
+        .iter()
+        .filter_map(|name| name.strip_prefix(TRAITED))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
     let mut members = prepared
         .iter()
         .flat_map(|member| {
@@ -1134,6 +1169,7 @@ pub(crate) fn impl_members<'a>(text: &str, prepared: impl Iterator<Item = &'a st
             }
         }
     }
+    members.extend(traited);
     members
 }
 
@@ -2544,6 +2580,54 @@ impl Bound<'_> {
         }
     }
 
+    /// The binding of `<name as Trait>::member` a [`TRAITED`] `set` holds:
+    /// `Self` is the type, and each trait parameter its default `Self`.
+    fn traited(&mut self, name: &str, member: &str, set: &[(String, String)]) {
+        let Some(((TRAIT, trait_), rest)) = set
+            .split_first()
+            .map(|((key, value), rest)| ((key.as_str(), value), rest))
+        else {
+            return;
+        };
+        let Some(((_, declaration), parameters)) = rest.split_first() else {
+            return;
+        };
+        let mut arguments = vec![("Self".to_owned(), name.to_owned())];
+        for (parameter, default) in parameters {
+            if default != "Self" {
+                return;
+            }
+            arguments.push((parameter.clone(), name.to_owned()));
+        }
+        // A std trait of the prelude by its name, as every module names it
+        // and the derives' bindings write it (`DERIVES`).
+        let trait_ = match trait_.rsplit_once("::") {
+            Some((krate, last))
+                if PRELUDE.contains(&last)
+                    && ["core::", "alloc::", "std::"]
+                        .iter()
+                        .any(|root| krate.starts_with(root)) =>
+            {
+                last
+            }
+            _ => trait_.as_str(),
+        };
+        let qualified = format!("<{name} as {trait_}>");
+        let Some(binding) = provided_binding(declaration, &qualified, member, name, &arguments)
+        else {
+            return;
+        };
+        if binding
+            .parameters
+            .iter()
+            .any(|parameter| lends_for_static(parameter))
+        {
+            return;
+        }
+        name.clone_into(&mut self.key);
+        self.write(&binding);
+    }
+
     /// The owner of `item`, an inherent impl that declares only lifetime
     /// parameters and writes its type at only those (`impl<'a> Layout<'a>`),
     /// with its lifetimes as written (`'a`).
@@ -3627,6 +3711,49 @@ mod tests {
                         __rawr_source_core::Layout { width: __a0, placeholder: __a1 }\n}";
         assert!(bound.contains(expected), "{expected}\n{bound}");
         assert!(!bound.contains("Fixed"), "{bound}");
+    }
+
+    /// A recorded call of a trait's member at a type a `macro_rules!`
+    /// writes, as iced_core's `bitflags!` writes `Modifiers`, binds through
+    /// the trait from the record alone: no item of the module's text
+    /// declares the type (D1157.2).
+    #[test]
+    fn a_trait_call_at_a_type_a_macro_writes_binds_through_the_trait() {
+        let text = "bitflags! {\n    #[derive(Clone, Copy, Default, PartialEq)]\n    \
+                    pub struct Modifiers: u32 { const SHIFT = 1; }\n}\n";
+        let mut instances = super::Instances::new();
+        instances
+            .entry(format!("{}Modifiers::default", super::TRAITED))
+            .or_default()
+            .insert(vec![
+                (super::TRAIT.to_owned(), "core::default::Default".to_owned()),
+                (String::new(), "fn default() -> Self".to_owned()),
+            ]);
+        instances
+            .entry(format!("{}Modifiers::eq", super::TRAITED))
+            .or_default()
+            .insert(vec![
+                (super::TRAIT.to_owned(), "core::cmp::PartialEq".to_owned()),
+                (
+                    String::new(),
+                    "fn eq(&self, other: &Rhs) -> bool".to_owned(),
+                ),
+                ("Rhs".to_owned(), "Self".to_owned()),
+            ]);
+        let bound = super::functions(text, &[], &|_| true, &instances);
+        assert!(
+            bound.contains("() -> Modifiers {\n    <Modifiers as Default>::default()"),
+            "{bound}"
+        );
+        assert!(
+            bound.contains("(__a0: &Modifiers, __a1: &Modifiers) -> bool"),
+            "{bound}"
+        );
+        let members = super::impl_members(
+            text,
+            [format!("{}Modifiers::default", super::TRAITED).as_str()].into_iter(),
+        );
+        assert_eq!(members, ["Modifiers::default"]);
     }
 
     #[test]

@@ -99,6 +99,27 @@ pub(crate) struct Touched {
     pub(crate) member: String,
 }
 
+/// A recorded call of a trait's member at a concrete type no source the
+/// crate index reads declares, as one a `macro_rules!` writes: iced_core's
+/// `bitflags!` writes `Modifiers`, whose derived `Default` iced_widget's
+/// scrollable calls. The floor binds `<Modifiers as Default>::default`
+/// through the trait from the record alone (D1157.2), in a module that
+/// re-exports the type by name, else the one rustc's path puts it in, so
+/// a body run from source finds it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Traited {
+    pub(crate) package: usize,
+    pub(crate) module: Vec<String>,
+    pub(crate) name: String,
+    /// The trait: a crate's by its item, std's by its path.
+    pub(crate) trait_: Result<Canonical, String>,
+    pub(crate) member: String,
+    /// The member's declaration, keyed by nothing, then each of the
+    /// trait's type parameters with its default, as
+    /// [`crate::crate_source::bound::PROVIDED`]'s set holds them.
+    pub(crate) declared: Vec<(String, String)>,
+}
+
 /// A recorded call in a trait impl's body of an inherent member of a
 /// crate's generic type, each of whose arguments is one of the impl's
 /// parameters that its trait's arguments name: what the floor holds at
@@ -587,6 +608,15 @@ impl Walk<'_> {
     /// member the trait doesn't provide, or one with type parameters of
     /// its own, which `generic_members` holds.
     fn provided_declaration(&self, called: &Called<'_>) -> Option<Vec<(String, String)>> {
+        self.declaration(called, true)
+    }
+
+    /// The declaration of the member `called` names, then each of the
+    /// trait's type parameters with its default, as
+    /// [`Self::provided_declaration`] gives it, of a member the trait
+    /// provides only where `provided`.
+    fn declaration(&self, called: &Called<'_>, provided: bool) -> Option<Vec<(String, String)>> {
+        let wanted = provided;
         let (declaration, parameters) = match called.trait_item {
             Some(trait_item) => {
                 let package = self.crates.package(trait_item.module.package);
@@ -594,7 +624,7 @@ impl Walk<'_> {
                 let declared = &module.items[trait_item.item];
                 let provided = declared.members.iter().find(|provided| {
                     provided.kind == Kind::Fn
-                        && provided.provided
+                        && (provided.provided || !wanted)
                         && !provided.generic
                         && provided.name == called.member
                 })?;
@@ -625,7 +655,7 @@ impl Walk<'_> {
                     "{}::{}",
                     called.trait_path, called.member
                 ))
-                .filter(rawr_runtime::std_table::Item::provided)?;
+                .filter(|item| item.provided() || !wanted)?;
                 let parameters = rawr_runtime::std_table::item(called.trait_path)?
                     .generics()
                     .filter(|parameter| {
@@ -949,6 +979,10 @@ impl Walk<'_> {
     ) -> BTreeSet<Touched> {
         let mut found = BTreeSet::new();
         for (caller, touch) in touches {
+            // A trait's call touches no structure ([`Self::traited`]).
+            if touch.kind == "trait" {
+                continue;
+            }
             let Some(item) = self.declared_at(within, &touch.ty) else {
                 continue;
             };
@@ -994,6 +1028,119 @@ impl Walk<'_> {
                 arguments: declared.parameters.iter().cloned().zip(fixed).collect(),
                 kind: touch.kind.clone(),
                 member: touch.member.clone(),
+            });
+        }
+        found
+    }
+
+    /// Each `trait` touch of `touches` ([`Traited`]): a call of a trait's
+    /// member at a concrete type of a package of `within` that no item of
+    /// the crate index declares, in a module the index holds.
+    pub(super) fn traited(
+        &self,
+        within: &BTreeSet<usize>,
+        touches: &[(usize, Touch)],
+    ) -> BTreeSet<Traited> {
+        let mut found = BTreeSet::new();
+        for (_, touch) in touches {
+            if touch.kind != "trait"
+                || !touch.arguments.is_empty()
+                || self.declared_at(within, &touch.ty).is_some()
+            {
+                continue;
+            }
+            let segments = touch.ty.split("::").collect::<Vec<_>>();
+            let Some((name, module)) = segments.split_last() else {
+                continue;
+            };
+            let Some((krate, module)) = module.split_first() else {
+                continue;
+            };
+            let Some(package) = within.iter().copied().find(|index| {
+                self.crates
+                    .graph()
+                    .library(*index)
+                    .is_some_and(|(library, _)| library == *krate)
+            }) else {
+                continue;
+            };
+            let indexed = self.crates.package(package);
+            let Some(home) = indexed.modules.iter().position(|declared| {
+                declared
+                    .path
+                    .iter()
+                    .map(String::as_str)
+                    .eq(module.iter().copied())
+            }) else {
+                continue;
+            };
+            // A module that re-exports the type publicly by name, as
+            // iced_core's `keyboard` does `pub use modifiers::Modifiers`
+            // of its private module, where other crates name it; else the
+            // type's own module.
+            let home = ModuleId {
+                package,
+                module: home,
+            };
+            let at = (0..indexed.modules.len())
+                .find(|&index| {
+                    let reexporting = ModuleId {
+                        package,
+                        module: index,
+                    };
+                    indexed.modules[index].imports.iter().any(|import| {
+                        import.visibility == crate::crate_source::index::package::Visibility::Public
+                            && import.bound.as_deref() == Some(*name)
+                            && import.path.last().map(String::as_str) == Some(*name)
+                            && matches!(
+                                self.crates.resolve(
+                                    reexporting,
+                                    &import.path[..import.path.len() - 1],
+                                    crate::crate_source::index::package::Namespace::Type,
+                                ),
+                                Some(Resolved::Module(found)) if found == home
+                            )
+                    })
+                })
+                .map_or(home.module, |index| index);
+            let module = indexed.modules[at].path.clone();
+            let Some((trait_path, member)) = touch.member.rsplit_once("::") else {
+                continue;
+            };
+            let Some(trait_name) = trait_path.rsplit("::").next() else {
+                continue;
+            };
+            let std_trait = ["core", "alloc", "std"]
+                .iter()
+                .any(|krate| trait_path.starts_with(&format!("{krate}::")));
+            let trait_item = if std_trait {
+                None
+            } else {
+                let Some(item) =
+                    self.declared_as(within, trait_path, |kind| matches!(kind, Kind::Trait))
+                else {
+                    continue;
+                };
+                Some(item)
+            };
+            let called = Called {
+                trait_item,
+                trait_path,
+                trait_name,
+                member,
+            };
+            let Some(declared) = self.declaration(&called, false) else {
+                continue;
+            };
+            found.insert(Traited {
+                package,
+                module,
+                name: (*name).to_owned(),
+                trait_: trait_item
+                    .map(|item| self.crates.canonical(item))
+                    .ok_or_else(|| trait_path.to_owned()),
+                member: member.to_owned(),
+                declared,
             });
         }
         found
@@ -1051,6 +1198,19 @@ impl Walk<'_> {
     /// as rustc declares it (`iced_core::widget::tree::Tree`), in one of
     /// the packages `within`.
     fn declared_at(&self, within: &BTreeSet<usize>, path: &str) -> Option<ItemId> {
+        self.declared_as(within, path, |kind| {
+            matches!(kind, Kind::Struct | Kind::Enum)
+        })
+    }
+
+    /// The item of a package of `within` whose path from its crate's root,
+    /// as rustc writes it, is `path`, when `kind` takes its kind.
+    fn declared_as(
+        &self,
+        within: &BTreeSet<usize>,
+        path: &str,
+        kind: impl Fn(&Kind) -> bool,
+    ) -> Option<ItemId> {
         let segments = path.split("::").collect::<Vec<_>>();
         let (name, module) = segments.split_last()?;
         let (krate, module) = module.split_first()?;
@@ -1068,9 +1228,10 @@ impl Walk<'_> {
                 .map(String::as_str)
                 .eq(module.iter().copied())
         })?;
-        let item = indexed.modules[at].items.iter().position(|item| {
-            item.name == *name && matches!(item.kind, Kind::Struct | Kind::Enum)
-        })?;
+        let item = indexed.modules[at]
+            .items
+            .iter()
+            .position(|item| item.name == *name && kind(&item.kind))?;
         Some(ItemId {
             module: ModuleId {
                 package,

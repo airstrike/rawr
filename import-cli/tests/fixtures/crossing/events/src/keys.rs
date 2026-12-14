@@ -88,3 +88,32 @@ pub fn listen<T>(filter: impl Fn(Typed) -> Option<T>) -> Vec<T> {
     .filter_map(filter)
     .collect()
 }
+
+/// The modifiers held, which a macro writes in a private module this one
+/// re-exports, as iced_core's `bitflags!` writes `keyboard::Modifiers` in
+/// `keyboard::modifiers`: no item of either module's text declares it.
+mod modifiers {
+    /// Writes a set of flags named `$name`, with the attributes given.
+    macro_rules! flags {
+        ($(#[$meta:meta])* $name:ident) => {
+            $(#[$meta])*
+            pub struct $name {
+                bits: u8,
+            }
+        };
+    }
+
+    flags! {
+        /// The modifier keys held, as iced's `Modifiers`.
+        #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+        Modifiers
+    }
+}
+
+pub use modifiers::Modifiers;
+
+/// The modifiers no key holds, whose signature names `Modifiers`, so the
+/// running build holds the type, as iced's keyboard events hold theirs.
+pub fn unmodified() -> Modifiers {
+    Modifiers::default()
+}

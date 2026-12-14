@@ -4558,7 +4558,10 @@ fn a_save_that_imports_a_container_the_base_never_named_takes_effect() {
 /// icon writes a crate's caption with `..` from another, which reads
 /// fields the body names nowhere else, as iced's `AutoScrollIcon::draw`
 /// writes `core::Text { .., ..arrow }`, so the record names those reads
-/// (D1157.1). The save takes effect in place, with nothing rebuilt (D1186
+/// (D1157.1). It calls the derived `Default` and `PartialEq` of a type a
+/// `macro_rules!` writes, as iced's scrollable calls `keyboard::Modifiers::default()` of
+/// `bitflags!`, which the floor binds through the trait from rustc's
+/// record alone (D1157.2). The save takes effect in place, with nothing rebuilt (D1186
 /// (d), D1143.1).
 #[test]
 fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
@@ -4587,7 +4590,7 @@ fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
         |line| {
             line.contains(" view ")
                 && line.contains("scroller 0+10 at 1 y bar 3 traced 5")
-                && line.contains("icon 0 ^ of 40 >27. up")
+                && line.contains("icon 0 ^ of 40 >27. up true")
         },
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
