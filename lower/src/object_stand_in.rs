@@ -42,6 +42,22 @@ pub(super) struct Pending {
     span: Span,
 }
 
+/// A value of the program's type coerced to a native trait's object whose
+/// arguments were still to be inferred where it was coerced, as iced's
+/// `overlay::Element::new(Box::new(AutoScrollIcon { .. }))`, whose
+/// `Message`, `Theme` and `Renderer` the `Vec` it is collected into
+/// gives: its op is filled once the body's types are known
+/// ([`Parser::finish_object_coercions`]).
+pub(super) struct PendingObject {
+    /// The op the value passes through.
+    op: usize,
+    /// The value's type.
+    concrete: Ty,
+    /// The object it is coerced to.
+    object: Ty,
+    span: Span,
+}
+
 /// What the op of a [`Pending`] argument does: passes the value on as it
 /// is, or as the trait's object, calling each method's member of its impl
 /// by the method's name.
@@ -269,6 +285,73 @@ impl Parser<'_> {
             kept.operand = first + position;
             self.pending_stand_ins.push(kept);
         }
+    }
+
+    /// Pass `value`, of the program's type `concrete`, through an op that
+    /// makes it the native trait's object `object` once the body's types
+    /// are known ([`PendingObject`]).
+    pub(super) fn defer_object_coercion(
+        &mut self,
+        value: &mut ParsedExpr,
+        concrete: Ty,
+        object: Ty,
+    ) {
+        let op = self.ops.len();
+        let helper = self.push_op(Op::StandIn(Coercion::default()));
+        if self.normalize_private_calls {
+            let operand = self.materialize_in_place(value, &format!("{helper}_arg_0"));
+            value.source = self.op_call(&helper, [operand]);
+        } else {
+            let source = std::mem::take(&mut value.source);
+            value.source = self.op_call(&helper, [source]);
+        }
+        value.source.cover(value.span);
+        value.lvalue = None;
+        self.pending_object_coercions.push(PendingObject {
+            op,
+            concrete,
+            object,
+            span: value.span,
+        });
+    }
+
+    /// Fill each [`PendingObject`]'s op with the member of the value's impl
+    /// each of the trait's methods calls, now that the object's arguments
+    /// are known. rustc's unsizing holds only where the program writes an
+    /// impl of the trait for the value's type, so one it doesn't is
+    /// refused as a coercion rawr doesn't make yet.
+    pub(super) fn finish_object_coercions(&mut self) -> Result<(), Error> {
+        for pending in std::mem::take(&mut self.pending_object_coercions) {
+            let PendingObject {
+                op,
+                concrete,
+                object,
+                span,
+            } = pending;
+            let Ty::Dyn(trait_name, bindings, _) = self.inference.resolve(&object) else {
+                return Err(Error::LoweringUnavailable {
+                    item: "<a trait object's coercion>".into(),
+                    body: span,
+                });
+            };
+            let arguments = super::generics::dyn_arguments(&bindings);
+            let Some(members) =
+                self.native_object_members(&concrete, (&trait_name, &arguments), span)?
+            else {
+                return Err(Error::UnsupportedNominalSyntax {
+                    construct: rawr_resolve::Unsupported::said(format!(
+                        "coercing `{}` to the native trait object `{}` is not supported yet",
+                        self.inference.resolve(&concrete).name(&self.models),
+                        self.inference.resolve(&object).name(&self.models)
+                    )),
+                    source: span,
+                });
+            };
+            self.ops[op] = Op::StandIn(Coercion {
+                members: Some(members.into_boxed_slice()),
+            });
+        }
+        Ok(())
     }
 
     /// Fill each pending argument's op, now that the body's types are

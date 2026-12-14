@@ -198,11 +198,16 @@ where
     fn labels(&self, labels: &mut Vec<String>) {
         labels.push(State::new(self.offset).label());
         let class = Theme::default();
-        let icon = overlay::Element::<Message, Theme, Renderer>::new(Box::new(Icon {
+        // The element's arguments are the collection's, as iced's
+        // `Scrollable::overlay` chains its icon into the `Vec` it gives.
+        let icon = Some(overlay::Element::new(Box::new(Icon {
             offset: self.offset,
             class: &class,
-        }));
-        labels.push(icon.describe());
+        })));
+        let icons: Vec<overlay::Element<'_, Message, Theme, Renderer>> = icon.into_iter().collect();
+        for icon in &icons {
+            labels.push(icon.describe());
+        }
         self.content.labels(labels);
     }
 

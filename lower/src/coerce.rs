@@ -635,6 +635,30 @@ impl<'a> Parser<'a> {
             {
                 return Err(unsendable.error(&self.models, value.span, None));
             }
+            // One whose object's arguments are still to be inferred, as
+            // iced's `overlay::Element::new(Box::new(AutoScrollIcon { .. }))`
+            // whose `Message`, `Theme` and `Renderer` the `Vec` it is
+            // collected into gives: the members its impl gives are found
+            // once the body's types are known (`finish_object_coercions`),
+            // as rustc proves the unsizing then (D1156.2).
+            #[cfg(feature = "rust-import")]
+            if self.models.native_trait(&trait_name)
+                && self.native_stand_in(&trait_name)
+                && matches!(
+                    target,
+                    Ty::Boxed(_) | Ty::Counted(..) | Ty::Reference { mutable: false, .. }
+                )
+                && matches!(self.unreferenced(&concrete), Ty::Script(..))
+                && self.native_object_owner(&concrete, &trait_name).is_none()
+                && dyn_arguments(&bindings)
+                    .iter()
+                    .any(|argument| contains_inference(&self.inference.resolve(argument)))
+            {
+                let object = Ty::Dyn(trait_name.clone(), bindings.clone(), auto);
+                self.defer_object_coercion(value, concrete, object);
+                value.ty = target;
+                return Ok(None);
+            }
             // A value of the program's own type that implements a native
             // trait, a crate's generic type at the program's arguments among
             // them: the runner's one stand-in for the trait holds it, and

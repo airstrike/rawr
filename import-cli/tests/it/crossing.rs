@@ -4552,7 +4552,9 @@ fn a_save_that_imports_a_container_the_base_never_named_takes_effect() {
 /// the impl's body names it (D1157.2, D1159.1), and the icon crosses as
 /// `Overlay`'s stand-in (D1156.2). The icon is generic over the class it
 /// borrows, and its `Overlay` impl is for the theme's class, which only
-/// the trait's `Theme` names, as iced's `AutoScrollIcon`'s is. The save takes effect in place, with
+/// the trait's `Theme` names, as iced's `AutoScrollIcon`'s is. Its
+/// element's arguments are inferred from the `Vec` it is collected into,
+/// so the icon's members are found once the body's types are known. The save takes effect in place, with
 /// nothing rebuilt (D1186 (d), D1143.1).
 #[test]
 fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {

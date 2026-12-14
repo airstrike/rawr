@@ -995,6 +995,10 @@ struct Parser<'a> {
     /// trait's stand-in, decided once the body's types are known (#2698).
     #[cfg(feature = "rust-import")]
     pending_stand_ins: Vec<object_stand_in::Pending>,
+    /// Each value coerced to a native trait's object whose arguments were
+    /// still to be inferred (`object_stand_in::PendingObject`).
+    #[cfg(feature = "rust-import")]
+    pending_object_coercions: Vec<object_stand_in::PendingObject>,
     /// Whether this body is a template's generic read, which its instances
     /// lower again at their types (D1115).
     template_read: bool,
@@ -1505,6 +1509,8 @@ impl<'a> Parser<'a> {
             pending_objects: Vec::new(),
             #[cfg(feature = "rust-import")]
             pending_stand_ins: Vec::new(),
+            #[cfg(feature = "rust-import")]
+            pending_object_coercions: Vec::new(),
             template_read: false,
             selecting: false,
             dropped: false,
