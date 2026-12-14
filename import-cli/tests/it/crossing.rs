@@ -4564,7 +4564,9 @@ fn a_save_that_imports_a_container_the_base_never_named_takes_effect() {
 /// variant shares. Its `Widget` impl boxes a private `Icon` into the
 /// crate's native `overlay::Element`, which the program's adapters hold at
 /// `Widget`'s stand-in's arguments the start holds, as rustc's record of
-/// the impl's body names it (D1157.2, D1159.1), and the icon crosses as
+/// the impl's body names it (D1157.2, D1159.1), at the path `overlay`
+/// re-exports it by from its private module, as iced_core's `overlay`
+/// does, so the element stays native (D1156.1), and the icon crosses as
 /// `Overlay`'s stand-in (D1156.2). The icon is generic over the class it
 /// borrows, and its `Overlay` impl is for the theme's class, which only
 /// the trait's `Theme` names, as iced's `AutoScrollIcon`'s is. Its

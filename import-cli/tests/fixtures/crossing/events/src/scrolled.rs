@@ -71,30 +71,38 @@ pub(super) mod internals {
     }
 }
 
-/// A layer drawn above a widget, in the shape of iced's `overlay`.
+/// A layer drawn above a widget, in the shape of iced's `overlay`, which
+/// re-exports its `Element` from a private module, as iced_core's
+/// `overlay` says `mod element; pub use element::Element;`.
 pub mod overlay {
+    mod element {
+        use super::Overlay;
+
+        /// A layer behind a box, as iced's `overlay::Element`, whose box
+        /// may borrow for `'a`.
+        pub struct Element<'a, Message, Theme, Renderer> {
+            overlay: Box<dyn Overlay<Message, Theme, Renderer> + 'a>,
+        }
+
+        impl<'a, Message, Theme, Renderer> Element<'a, Message, Theme, Renderer> {
+            /// The layer `overlay`, as iced's `overlay::Element::new`.
+            pub fn new(overlay: Box<dyn Overlay<Message, Theme, Renderer> + 'a>) -> Self {
+                Self { overlay }
+            }
+
+            /// What the layer shows.
+            pub fn describe(&self) -> String {
+                self.overlay.describe()
+            }
+        }
+    }
+
+    pub use element::Element;
+
     /// What a layer is, as iced's `Overlay`.
     pub trait Overlay<Message, Theme, Renderer> {
         /// What it shows.
         fn describe(&self) -> String;
-    }
-
-    /// A layer behind a box, as iced's `overlay::Element`, whose box may
-    /// borrow for `'a`.
-    pub struct Element<'a, Message, Theme, Renderer> {
-        overlay: Box<dyn Overlay<Message, Theme, Renderer> + 'a>,
-    }
-
-    impl<'a, Message, Theme, Renderer> Element<'a, Message, Theme, Renderer> {
-        /// The layer `overlay`, as iced's `overlay::Element::new`.
-        pub fn new(overlay: Box<dyn Overlay<Message, Theme, Renderer> + 'a>) -> Self {
-            Self { overlay }
-        }
-
-        /// What the layer shows.
-        pub fn describe(&self) -> String {
-            self.overlay.describe()
-        }
     }
 }
 

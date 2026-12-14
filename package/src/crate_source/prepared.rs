@@ -232,8 +232,11 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// field borrows at its own lifetimes, as `editor::Line<'a>`'s. Format
 /// 98 binds a recorded call of a member of the type's own impl at a type
 /// no item of the crate index declares (`bound::INHERENT`), as
-/// `bitflags!`'s `Modifiers::shift`.
-const FORMAT: u32 = 98;
+/// `bitflags!`'s `Modifiers::shift`. Format 99 binds an item of a module
+/// no other crate names at its nearest nameable ancestor's re-export
+/// ([`bound_at`]), so a held call holds iced_core's `overlay::Element::
+/// new`, which `overlay` re-exports from its private `element`.
+const FORMAT: u32 = 99;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -1450,7 +1453,9 @@ fn unbound_uses(
 /// `namespace`: from its crate's root, by the program's hidden dependency
 /// on a crate it names by no dependency of its own, and an item of a
 /// module no other crate can name by its crate root's re-export of it, as
-/// iced_core's `size::Size` is `__rawr_source_iced_core::Size`. Every
+/// iced_core's `size::Size` is `__rawr_source_iced_core::Size`, else by
+/// its nearest nameable ancestor's, as iced_core's `overlay::element::
+/// Element` is `__rawr_source_iced_core::overlay::Element`. Every
 /// lookup of what the build holds of an item goes through it, so an item
 /// is one identity whichever path wrote it. `None` for one with neither
 /// path, and for a private type that runs from source (D1143.2).
@@ -1461,7 +1466,7 @@ pub(crate) fn bound_at(
     canonical: &super::index::scope::Canonical,
     namespace: super::index::package::Namespace,
 ) -> Option<String> {
-    use super::index::scope::Resolved;
+    use super::index::scope::{ModuleId, Resolved};
     let graph = crates.graph();
     let index = graph.index_of(&canonical.package)?;
     let package = crates.package(index);
@@ -1486,16 +1491,29 @@ pub(crate) fn bound_at(
         )
         .collect::<Vec<_>>();
     if !graph.nameable(&module) {
-        let reexported = crates.resolve(
-            crates.root_of(index),
-            std::slice::from_ref(&canonical.name),
-            namespace,
-        );
-        if !matches!(reexported, Some(Resolved::Item(item)) if crates.canonical(item) == *canonical)
-        {
-            return None;
-        }
-        module.truncate(1);
+        // The crate root's re-export, else the nearest nameable ancestor's,
+        // as iced_core's `overlay` says `pub use element::Element;`.
+        let reexports = |at: ModuleId| {
+            matches!(
+                crates.resolve(at, std::slice::from_ref(&canonical.name), namespace),
+                Some(Resolved::Item(item)) if crates.canonical(item) == *canonical
+            )
+        };
+        let root = crates.root_of(index);
+        let kept = if reexports(root) {
+            1
+        } else {
+            let declaring = ModuleId {
+                package: index,
+                module: package.module_at(&canonical.module)?,
+            };
+            std::iter::successors(crates.parent(declaring), |at| crates.parent(*at))
+                .take_while(|at| *at != root)
+                .map(|at| (at, package.modules[at.module].path.len() + 1))
+                .find(|(at, kept)| graph.nameable(&module[..*kept]) && reexports(*at))?
+                .1
+        };
+        module.truncate(kept);
     }
     let alias = if direct.contains(crate_root.as_str()) {
         crate_root
