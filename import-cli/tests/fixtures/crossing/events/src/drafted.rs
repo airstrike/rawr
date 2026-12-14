@@ -5,6 +5,7 @@
 //! running build holds the draft there natively. No program code names
 //! the draft's fields.
 
+use std::borrow::Cow;
 use std::fmt::Display;
 use std::marker::PhantomData;
 
@@ -130,6 +131,12 @@ impl<Message, Theme, R: Renderer> crate::widgets::Widget<Message, Theme, R> for 
         // change natively.
         if let Change::Sequence(_) = draft.change::<Message>() {
             labels.push(draft.text());
+        }
+        // A line of the draft, as iced_widget's `TextInput` reaches
+        // `Editor::line`: the program's adapters hold the call, so the
+        // build makes the line natively.
+        if draft.line().ends {
+            labels.push("ended".to_owned());
         }
     }
 
@@ -292,4 +299,56 @@ impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Th
 /// so the program's adapters hold no call of it.
 fn copied_at<R: Renderer>() -> String {
     Draft::<R>::new("draft", "kept").copied(true)
+}
+
+/// A line of a draft, as iced_core's `text::editor::Line<'a>`: a crate's
+/// concrete struct whose one parameter is a lifetime, with public fields.
+pub struct Lined<'a> {
+    /// Its text.
+    pub text: Cow<'a, str>,
+    /// Whether a line ending follows it.
+    pub ends: bool,
+}
+
+impl<R: Renderer> Draft<R> {
+    /// Its line, as iced_core's `Editor::line` gives a `Line<'_>`.
+    pub fn line(&self) -> Lined<'_> {
+        Lined {
+            text: Cow::Borrowed(&self.text),
+            ends: false,
+        }
+    }
+
+    /// Its text and how many characters its line holds, as iced_core's
+    /// `Input::update` reads `line.text` of the line its editor gives: a
+    /// body that reads a field of a line the build makes natively.
+    pub fn lined(&self) -> String {
+        let line = self.line();
+        format!("{} lined {}", self.text, line.text.chars().count())
+    }
+}
+
+/// A widget that shows a draft's line at the renderer that draws it,
+/// labelled by `T`, as iced_widget's `ComboBox` reaches `Input::update`
+/// through its private state: a first use at the program's types runs
+/// from source, and so does the draft's `lined`, which no compiled body
+/// calls.
+pub struct Lining<T>(pub T);
+
+impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Theme, R>
+    for Lining<T>
+{
+    fn labels(&self, labels: &mut Vec<String>) {
+        labels.push(format!("{} {}", self.0, lined_at::<R>()));
+    }
+
+    fn press(&self, _label: &str) -> Option<Message> {
+        None
+    }
+}
+
+/// A draft's line at `R`: no trait impl's body calls `lined`, so the
+/// program's adapters hold no call of it.
+fn lined_at<R: Renderer>() -> String {
+    Draft::<R>::new("draft", "kept").lined()
 }

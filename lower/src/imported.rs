@@ -889,6 +889,16 @@ fn reveal<A: rawr_runtime::host::ImportAllocation>(
         // code it meets is recorded as the lowering's would be (#2004).
         let native = program.native().cloned();
         for &next in &pending {
+            // A body whose calls this round's pieces declare reveals once
+            // the next round reads them so (`Instances::unsettled`).
+            let key = match next {
+                Member::Function(index) => program.items()[index].key.as_ref(),
+                Member::Method(id) => Some(program.method(id).key()),
+            };
+            if key.is_some_and(|key| instances.unsettled.contains(key)) {
+                waiting.push(next);
+                continue;
+            }
             let mut uses = Vec::new();
             let mut dependencies = BTreeSet::new();
             // Nothing keeps what revealing an opaque body reads.
@@ -2576,6 +2586,24 @@ pub trait Sourcing {
         Vec::new()
     }
 
+    /// The crate type `using`, a use the round runs from source, writes as
+    /// its result where that is `hidden`, the hidden type of the opaque
+    /// output of the body that makes it, by its path, and no stand-in of
+    /// the build holds a native value of `hidden`: the output crosses as
+    /// its bound's stand-in (D1200.1), which takes it only as a program
+    /// value, so the type joins before the use's piece, which then builds
+    /// the program's type (D1187.5, D1200.2). The body's output is read
+    /// before its reveal, so this round knows it before the next reads
+    /// the stand-in's row. Empty otherwise.
+    fn revealed_types(
+        &self,
+        using: &ImportedUse,
+        hidden: &rawr_import_vocabulary::classify::representability::convert::Type,
+    ) -> Vec<ImmutableString> {
+        let _ = (using, hidden);
+        Vec::new()
+    }
+
     /// Whether a reveal may append the pieces the compile needs
     /// ([`Self::piece`]).
     fn appends(&self) -> bool {
@@ -2863,6 +2891,8 @@ struct Deciding<'s> {
     /// What the needs' crate code calls by its typed edges, by depth
     /// (`Sourcing::batch`, D1188.2): the round appends it after them.
     batched: Vec<Need>,
+    /// Each body whose reading added to `needs` (`Instances::unsettled`).
+    needing: BTreeSet<rawr_runtime::item::Key>,
 }
 
 #[cfg(feature = "rust-import")]
@@ -2875,6 +2905,7 @@ impl<'s> Deciding<'s> {
             declared: None,
             needs: BTreeSet::new(),
             batched: Vec::new(),
+            needing: BTreeSet::new(),
         }
     }
 
@@ -2884,7 +2915,11 @@ impl<'s> Deciding<'s> {
     fn decide(
         &mut self,
         (program, models): (&Program, &Models),
-        (natives, crate_sources): (&[ImportedUse], &[(rawr_runtime::Position, ImmutableString)]),
+        (natives, crate_sources, revealing): (
+            &[ImportedUse],
+            &[(rawr_runtime::Position, ImmutableString)],
+            Option<&rawr_import_vocabulary::classify::representability::convert::Type>,
+        ),
         sourced: &mut Sourced,
     ) -> bool {
         let mut added = false;
@@ -2948,6 +2983,18 @@ impl<'s> Deciding<'s> {
                     }
                 }
                 None => {
+                    // The crate type its result is, where that is the
+                    // body's hidden output, which crosses at a stand-in
+                    // holding no native row of it, joins before it
+                    // (`Sourcing::revealed_types`).
+                    if let Some(hidden) = revealing {
+                        self.needs.extend(
+                            self.sourcing
+                                .revealed_types(using, hidden)
+                                .into_iter()
+                                .map(Need::Type),
+                        );
+                    }
                     self.needs.insert(Need::Use(Box::new(using.clone())));
                 }
             }
@@ -2972,6 +3019,7 @@ impl<'s> Deciding<'s> {
             declared,
             needs,
             batched,
+            ..
         } = self;
         let declared = declared.get_or_insert_with(|| Declared::all(program));
         let mut runs = |need: &Need| {
@@ -3044,18 +3092,37 @@ fn read_deciding(
     // more uses, as a call past one the reading failed at: each is
     // decided in turn (D1187.3).
     let mut added = false;
+    let needed = deciding.needs.len();
     while deciding.decide(
         (program, models),
-        (&found.natives, &found.crate_sources),
+        (
+            &found.natives,
+            &found.crate_sources,
+            found.revealing.as_ref(),
+        ),
         &mut calls,
     ) {
         added = true;
         found = kept(allocation, &calls)?;
     }
+    if deciding.needs.len() > needed {
+        deciding.needing.insert(key.clone());
+    }
     if added {
         sourced.insert(key.clone(), calls);
     }
     Ok(found)
+}
+
+/// The hidden type the body `parser` read binds its opaque output to,
+/// where the output isn't revealed yet, as a crate signature names it
+/// (`kept::Found::revealing`).
+#[cfg(feature = "rust-import")]
+fn revealing(
+    parser: &Parser<'_>,
+) -> Option<rawr_import_vocabulary::classify::representability::convert::Type> {
+    let hidden = parser.inference.resolve(parser.revealing.as_ref()?);
+    super::surface::instance_surface_type(&parser.inference, &parser.models, &hidden)
 }
 
 /// Polymorphic recursion would make instances without end.
@@ -3072,6 +3139,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
     (mut readings, sourcing): (Option<&mut kept::Readings<'_>>, Option<&dyn Sourcing>),
 ) -> Result<Vec<Member>, rawr_resolve::ImportedFailure> {
     let templates = instances.templates.keys().cloned().collect::<BTreeSet<_>>();
+    instances.unsettled.clear();
     let mut deciding = sourcing.map(Deciding::new);
     // The crate types the runner carries join as pieces where the program
     // doesn't declare them yet (D1165.1).
@@ -3163,10 +3231,12 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 let read = parser
                     .expect_output(definition.output.as_ref())
                     .and_then(|()| parser.parse_function_body(definition));
-                if read.is_ok() {
+                let revealed = read.is_ok().then(|| {
                     fall_back_open_literals(&mut parser);
-                }
+                    revealing(&parser)
+                });
                 let found = kept::Found {
+                    revealing: revealed.flatten(),
                     crate_sources: std::mem::take(&mut parser.crate_sources),
                     templates: called_templates(&parser),
                     calls: take_instance_calls(&mut parser),
@@ -3255,6 +3325,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                         .and_then(|()| parser.parse_method_body(definition));
                     if read.is_ok() {
                         fall_back_open_literals(&mut parser);
+                        found.revealing = revealing(&parser);
                     }
                     found.crate_sources = std::mem::take(&mut parser.crate_sources);
                     found.templates = called_templates(&parser);
@@ -3528,6 +3599,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             }
             if !appended.is_empty() {
                 instances.appended = true;
+                instances.unsettled = std::mem::take(&mut deciding.needing);
                 appended_templates(program, instances, &appended);
                 // The tables take the appended items and sources by key, as
                 // a round's instances join them (`Models::extend`).

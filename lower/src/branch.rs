@@ -2544,7 +2544,8 @@ impl<'a> Parser<'a> {
         if let Some(operator) = compound_operator(&assignment) {
             let target = match &lvalue {
                 Lvalue::Nested(nested) if opens_compound(nested) => {
-                    let (target, parts) = self.open_compound(nested, value.span, &mut replacement);
+                    let (target, parts) =
+                        self.open_compound(nested, value.span, &mut replacement)?;
                     opened = Some(parts);
                     target
                 }
@@ -2568,7 +2569,7 @@ impl<'a> Parser<'a> {
         self.move_local(&mut replacement)?;
         if compound_operator(&assignment).is_none()
             && self.needs_drop(lvalue.ty(), replacement.span)?
-            && let Some(read) = self.replaced_read(&lvalue)
+            && let Some(read) = self.replaced_read(&lvalue)?
         {
             self.drop_replaced(&lvalue.ty().clone(), read, &mut replacement)?;
         }
@@ -2595,8 +2596,10 @@ impl<'a> Parser<'a> {
             Lvalue::Nested(nested) => {
                 let stored = match opened {
                     Some(parts) => parts.store(replacement.rendered_source()),
-                    None if compound => self.store_nested(&nested, replacement.rendered_source()),
-                    None => self.assign_nested(&nested, replacement.rendered_source()),
+                    None if compound => {
+                        self.store_nested(&nested, replacement.rendered_source())?
+                    }
+                    None => self.assign_nested(&nested, replacement.rendered_source())?,
                 };
                 source.push(stored);
                 source.push_text(" }");

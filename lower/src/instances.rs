@@ -27,6 +27,12 @@ pub struct Instances {
     /// module (`Sourcing::piece`, D1187.3): the next reads what it holds.
     #[cfg(feature = "rust-import")]
     pub appended: bool,
+    /// Each body whose reading in the round that just ended needed a piece
+    /// the round appended: its opaque output reveals once the next round
+    /// reads its calls lowered to the piece's declarations, never as the
+    /// native types its calls give before (D1187.3, D1200.2).
+    #[cfg(feature = "rust-import")]
+    pub unsettled: std::collections::BTreeSet<rawr_runtime::item::Key>,
     /// Each template's instances: the name of the type each generic
     /// parameter takes, in order, and the instance's item key.
     pub templates: BTreeMap<rawr_runtime::item::Key, Vec<Instance>>,

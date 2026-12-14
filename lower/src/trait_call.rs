@@ -1996,11 +1996,11 @@ impl<'a> Parser<'a> {
                         steps: vec![PlaceStep::Field { slot: field.slot }],
                         ty: field.ty.clone(),
                     };
-                    Some(self.nested_place(&nested))
+                    Some(self.nested_place(&nested)?)
                 }
                 Some(Lvalue::Nested(nested)) => {
                     let nested = (**nested).clone();
-                    Some(self.nested_place(&nested))
+                    Some(self.nested_place(&nested)?)
                 }
                 _ => None,
             };
@@ -2108,7 +2108,7 @@ impl<'a> Parser<'a> {
             source.push(arguments);
             source.push_text(")");
             let source = self.copied_call(source, &places)?;
-            return Ok(self.borrowed_call(&receiver, source, borrowed, call));
+            return self.borrowed_call(&receiver, source, borrowed, call);
         }
         let source = if receiver.takes_value() {
             // The method takes the value, as a move or copy does.

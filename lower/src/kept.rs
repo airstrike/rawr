@@ -701,6 +701,10 @@ pub(super) struct Found {
     /// decides each by the verdict (D1186.2).
     #[serde(default)]
     pub(super) natives: Vec<ImportedUse>,
+    /// The hidden type the body binds its opaque output to, where the
+    /// reading comes before the output's reveal (D1200.2).
+    #[serde(default)]
+    pub(super) revealing: Option<rawr_import_vocabulary::classify::representability::convert::Type>,
 }
 
 /// What reveal's reading of one body found, kept under its key with what

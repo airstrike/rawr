@@ -553,7 +553,7 @@ impl<'a> Parser<'a> {
                 }
                 coerced?;
             }
-            self.lend_guarded_place(expected, argument);
+            self.lend_guarded_place(expected, argument)?;
             if item.imported_identity().is_some() && !argument.ty.is_imported_static_operand() {
                 self.consume_imported_value(argument, &item.path(), call)?;
             }
@@ -1838,7 +1838,7 @@ impl<'a> Parser<'a> {
             place: place.clone(),
             stored,
             read: read.clone(),
-            store,
+            store: lvalue::Store::Written(store),
         };
         let lvalue = match &lvalue {
             Lvalue::Binding { binding, .. } => Lvalue::Nested(Box::new(lvalue::Nested {
@@ -1906,7 +1906,7 @@ impl<'a> Parser<'a> {
             place: place.clone(),
             stored,
             read: read.clone(),
-            store,
+            store: lvalue::Store::Written(store),
         };
         let lvalue = match &lvalue {
             Lvalue::Binding { binding, .. } => Lvalue::Nested(Box::new(lvalue::Nested {
@@ -2258,7 +2258,7 @@ impl<'a> Parser<'a> {
             self.collect_iterable(expected, argument);
             self.fill_fn_bound(expected, argument);
             self.coerce_crate_argument(expected, argument)?;
-            self.lend_guarded_place(expected, argument);
+            self.lend_guarded_place(expected, argument)?;
             if item.imported_identity().is_some() {
                 self.consume_imported_value(argument, &item.path(), call)?;
             }
@@ -2495,27 +2495,32 @@ impl<'a> Parser<'a> {
     /// (#1318): its value is read out of the place before the statement,
     /// lent to the call, and set back into the place after it, so what
     /// the call writes reaches the crate's own value.
-    pub(super) fn lend_guarded_place(&mut self, expected: &Ty, argument: &mut ParsedExpr) {
+    pub(super) fn lend_guarded_place(
+        &mut self,
+        expected: &Ty,
+        argument: &mut ParsedExpr,
+    ) -> Result<(), Error> {
         if !matches!(
             self.inference.resolve(expected),
             Ty::Reference { mutable: true, .. }
         ) {
-            return;
+            return Ok(());
         }
         let Some(Lvalue::Nested(nested)) = &argument.lvalue else {
-            return;
+            return Ok(());
         };
         if !nested
             .steps
             .iter()
             .any(|step| matches!(step, PlaceStep::Cell { native: true, .. }))
         {
-            return;
+            return Ok(());
         }
         let nested = nested.clone();
-        argument.source = self.nested_place(&nested);
+        argument.source = self.nested_place(&nested)?;
         argument.prelude = origin::Fragment::default();
         argument.lvalue = None;
+        Ok(())
     }
 
     /// An imported method's `Option<&mut T>` lent from its receiver, as
@@ -3561,7 +3566,7 @@ impl<'a> Parser<'a> {
                 .iter()
                 .any(|step| matches!(step, PlaceStep::Cell { native: true, .. }))
         {
-            let (read, place, store) = self.nested_parts(nested);
+            let (read, place, store) = self.nested_parts(nested)?;
             let target = nested.ty.clone();
             let local = self.operator_expr(place, target, receiver.span);
             let stored = self.store_imported_field(local, definition, fields, true, assigned)?;
@@ -3686,6 +3691,39 @@ impl<'a> Parser<'a> {
             [local.source, value.rendered_source()],
         ));
         Ok(self.operator_expr(prelude.surrounded("{ ", " }"), Ty::Unit, operation))
+    }
+
+    /// The store of a place's step through a crate struct's field: the
+    /// value `stored` names set as the field of the receiver `place` names,
+    /// and the receiver after it, which the step before sets back, as a
+    /// borrow guard's place is.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn field_store(
+        &mut self,
+        field: &lvalue::FieldStore,
+        place: &str,
+        stored: &str,
+    ) -> Result<origin::Fragment, Error> {
+        let local = self.operator_expr(
+            origin::Fragment::plain(place),
+            field.receiver.clone(),
+            field.receiver_span,
+        );
+        let value = self.operator_expr(
+            origin::Fragment::plain(stored),
+            field.ty.clone(),
+            field.member_span,
+        );
+        let store = self.store_imported_field(
+            local,
+            field.definition.clone(),
+            &[(field.member.clone(), field.member_span)],
+            true,
+            value,
+        )?;
+        let mut store = store.rendered_source();
+        store.push_text(format!("; {place}"));
+        Ok(store.surrounded("{ ", " }"))
     }
 
     /// The type of a field declared `field_type` of an imported struct
@@ -4416,33 +4454,25 @@ impl<'a> Parser<'a> {
             {
                 let place = self.temporary("place");
                 let stored = self.temporary("stored");
-                let local = self.operator_expr(
-                    origin::Fragment::plain(place.clone()),
-                    receiver.ty.clone(),
-                    receiver.span,
-                );
-                let value = self.operator_expr(
-                    origin::Fragment::plain(stored.clone()),
-                    ty.clone(),
+                // The field's store is written, and its row asked for, only
+                // where the statement changes the place: `line.text.chars()`
+                // borrows it, as iced_core's `Input::update` reads the
+                // `text` of an `editor::Line<'_>`, whose crate's build has
+                // no store of it.
+                let store = lvalue::Store::Field(Box::new(lvalue::FieldStore {
+                    definition: definition.clone(),
+                    member: member.clone(),
                     member_span,
-                );
-                let store = self.store_imported_field(
-                    local,
-                    definition.clone(),
-                    &[(member.clone(), member_span)],
-                    true,
-                    value,
-                )?;
-                // The store changes the value where it is and gives it, so
-                // the step before it sets it back (a borrow guard's place).
-                let mut store = store.rendered_source();
-                store.push_text(format!("; {place}"));
+                    receiver: receiver.ty.clone(),
+                    receiver_span: receiver.span,
+                    ty: ty.clone(),
+                }));
                 let step = PlaceStep::Accessor {
                     place: place.clone(),
                     stored,
                     read: origin::Fragment::call(&helper, [origin::Fragment::plain(place)])
                         .surrounded("{ ", " }"),
-                    store: store.surrounded("{ ", " }"),
+                    store,
                 };
                 match lvalue {
                     Lvalue::Binding { binding, .. } => {

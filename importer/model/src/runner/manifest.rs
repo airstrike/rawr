@@ -512,7 +512,17 @@ impl Carrier {
         stand_in: &rawr_import_vocabulary::classify::representability::convert::Type,
         hidden: &rawr_import_vocabulary::classify::representability::convert::Type,
     ) -> bool {
-        coverage::holds_row(self, stand_in, hidden)
+        coverage::holds_row(self, Some(stand_in), hidden)
+    }
+
+    /// Whether the carrier holds a row any of its stand-ins holds a native
+    /// value of `hidden` by ([`Self::holds_row`]).
+    #[must_use]
+    pub fn holds_hidden(
+        &self,
+        hidden: &rawr_import_vocabulary::classify::representability::convert::Type,
+    ) -> bool {
+        coverage::holds_row(self, None, hidden)
     }
 
     /// Whether the carrier holds the item `selector` names at any instance,

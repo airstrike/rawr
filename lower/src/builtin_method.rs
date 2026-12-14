@@ -1578,7 +1578,7 @@ impl<'a> Parser<'a> {
             place,
             stored,
             read,
-            store,
+            store: lvalue::Store::Written(store),
         };
         Some(match lvalue {
             Lvalue::Binding { binding, .. } => Lvalue::Nested(Box::new(lvalue::Nested {

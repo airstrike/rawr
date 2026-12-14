@@ -943,8 +943,8 @@ impl<'a> Parser<'a> {
         };
         let mut body = body?;
         #[cfg(feature = "rust-import")]
-        if let Some(object) = stand_in_output {
-            self.output_through_stand_in(&mut body, object);
+        if let Some((object, callable)) = stand_in_output {
+            self.output_through_stand_in(&mut body, object, callable);
         }
         if let Some(expected) = &annotated {
             self.coerce_expr(expected, &mut body)?;

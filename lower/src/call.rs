@@ -586,7 +586,7 @@ impl<'a> Parser<'a> {
         if let Some(lvalue @ Lvalue::Nested(nested)) = &place.lvalue {
             self.require_mutable_place(lvalue, place.span)?;
             let nested = (**nested).clone();
-            let mut store = self.store_nested(&nested, value.into());
+            let mut store = self.store_nested(&nested, value.into())?;
             store.push_text(";");
             return Ok(store);
         }
@@ -688,10 +688,10 @@ impl<'a> Parser<'a> {
             if let Some(Lvalue::Nested(nested)) = &place.lvalue
                 && Self::reached_once(nested)
             {
-                let (statement, held) = self.hold_place((**nested).clone());
+                let (statement, held) = self.hold_place((**nested).clone())?;
                 self.field_entries
                     .push((statement, origin::Fragment::default()));
-                let (read, at, store) = self.nested_parts(&held);
+                let (read, at, store) = self.nested_parts(&held)?;
                 let value = self.temporary("value");
                 let mut source = origin::Fragment::plain("({ ");
                 source.push(read);
@@ -1954,7 +1954,7 @@ impl<'a> Parser<'a> {
                     source.push(origin::Fragment::join(operands, ", "));
                     source.push_text(")");
                     let source = self.copied_call(source, &places[1..])?;
-                    return Ok(self.borrowed_call(&receiver, source, borrowed, call));
+                    return self.borrowed_call(&receiver, source, borrowed, call);
                 }
                 // A nested place copied in and back beside it is stored
                 // after it, so the receiver is read and stored around the
@@ -1967,7 +1967,7 @@ impl<'a> Parser<'a> {
                     Some(lvalue @ Lvalue::Nested(nested)) if places.len() > 1 => {
                         self.require_mutable_place(lvalue, place.span)?;
                         let nested = (**nested).clone();
-                        let (read, at, store) = self.nested_parts(&nested);
+                        let (read, at, store) = self.nested_parts(&nested)?;
                         let result = self.temporary("result");
                         let mut source = origin::Fragment::plain("({ ");
                         source.push(read);

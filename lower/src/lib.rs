@@ -1004,9 +1004,10 @@ struct Parser<'a> {
     #[cfg(feature = "rust-import")]
     pending_object_coercions: Vec<object_stand_in::PendingObject>,
     /// The trait object the output of the closure parsed next crosses as
-    /// the stand-in of (`object_stand_in::PendingOutput`, D1200.3).
+    /// the stand-in of, with the callable's key (`object_stand_in::PendingOutput`,
+    /// D1200.3).
     #[cfg(feature = "rust-import")]
-    stand_in_output: Option<Ty>,
+    stand_in_output: Option<(Ty, ImmutableString)>,
     /// Each program callable's output that crosses as its bound's
     /// stand-in (`object_stand_in::PendingOutput`).
     #[cfg(feature = "rust-import")]

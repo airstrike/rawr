@@ -71,6 +71,8 @@ pub(super) struct PendingOutput {
     concrete: Ty,
     /// The trait's object the stand-in is for.
     object: Ty,
+    /// The callable's key, which names its conversion (`Coercion::output`).
+    callable: ImmutableString,
     span: Span,
 }
 
@@ -84,15 +86,28 @@ pub(super) struct Coercion {
     /// row (`object::tag`, D1200.2).
     #[serde(default)]
     tag: Option<ImmutableString>,
+    /// The key of the program callable whose output it converts, which
+    /// names it in place of its members or tag: a wrapper a native holder
+    /// keeps from an earlier generation calls it by that name, and finds
+    /// the conversion of the type the callable gives now (D553.5, D1200.3).
+    #[serde(default)]
+    output: Option<ImmutableString>,
 }
 
 impl Coercion {
-    /// The private function's name, one per set of members.
+    /// The private function's name, one per set of members, or per
+    /// program callable whose output it converts.
     pub(super) fn name(&self) -> String {
-        format!(
-            "\0rawr.object.stand-in.{:016x}",
-            rawr_runtime::program::schema::symbol_id(self)
-        )
+        match &self.output {
+            Some(callable) => format!(
+                "\0rawr.object.stand-in.output.{:016x}",
+                rawr_runtime::program::schema::symbol_id(callable)
+            ),
+            None => format!(
+                "\0rawr.object.stand-in.{:016x}",
+                rawr_runtime::program::schema::symbol_id(self)
+            ),
+        }
     }
 
     /// The value `arguments[0]`, as the trait's object when the members
@@ -377,6 +392,7 @@ impl Parser<'_> {
             self.ops[op] = Op::StandIn(Coercion {
                 members: Some(members.into_boxed_slice()),
                 tag: None,
+                output: None,
             });
         }
         Ok(())
@@ -481,6 +497,7 @@ impl Parser<'_> {
             self.ops[op] = Op::StandIn(Coercion {
                 members: Some(members.into_boxed_slice()),
                 tag: None,
+                output: None,
             });
         }
         Ok(())
@@ -644,16 +661,30 @@ impl Parser<'_> {
                 object.name(&self.models)
             );
         }
-        self.stand_in_output = Some(object);
+        // The callable as the program writes it, and the trait: the key
+        // its conversion is named by, the same in each generation, so a
+        // wrapper an earlier generation made converts what the callable
+        // gives now (D553.5, D1200.3).
+        let key = match &object {
+            Ty::Dyn(trait_name, ..) => format!("{} as {trait_name}", callable.source.as_str()),
+            _ => callable.source.as_str().to_owned(),
+        };
+        self.stand_in_output = Some((object, key.into()));
         let wrapped = self.fn_pointer_closure(callable, inputs);
         self.stand_in_output = None;
         wrapped
     }
 
     /// Pass `body`, the output of a closure [`Parser::through_stand_in`]
-    /// makes, through an op that makes it the stand-in of `object` once
-    /// the body's types are known ([`PendingOutput`]).
-    pub(super) fn output_through_stand_in(&mut self, body: &mut ParsedExpr, object: Ty) {
+    /// makes of the callable `callable` keys, through an op that makes it
+    /// the stand-in of `object` once the body's types are known
+    /// ([`PendingOutput`]).
+    pub(super) fn output_through_stand_in(
+        &mut self,
+        body: &mut ParsedExpr,
+        object: Ty,
+        callable: ImmutableString,
+    ) {
         // The callable's own output fixes what the object's arguments
         // leave open, as rustc proves `W: Widget<Message, Theme,
         // Renderer>` of the impl at the output's type: a `Column`'s impl
@@ -690,6 +721,7 @@ impl Parser<'_> {
             op,
             concrete: std::mem::replace(&mut body.ty, Ty::Boxed(Box::new(object.clone()))),
             object,
+            callable,
             span: body.span,
         });
     }
@@ -705,6 +737,7 @@ impl Parser<'_> {
                 op,
                 concrete,
                 object,
+                callable,
                 span,
             } = pending;
             let concrete = self.inference.resolve(&concrete);
@@ -736,6 +769,7 @@ impl Parser<'_> {
                 Coercion {
                     members: Some(members.into_boxed_slice()),
                     tag: None,
+                    output: Some(callable),
                 }
             } else {
                 let stand_in = super::surface::instance_surface_type(
@@ -759,6 +793,7 @@ impl Parser<'_> {
                 Coercion {
                     members: None,
                     tag: Some(tag.into()),
+                    output: Some(callable),
                 }
             };
             self.ops[op] = Op::StandIn(coercion);

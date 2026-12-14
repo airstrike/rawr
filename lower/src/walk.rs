@@ -219,14 +219,14 @@ impl Parser<'_> {
                     ty: field.ty.clone(),
                 };
                 (
-                    self.nested_place(&nested).as_str().to_string(),
+                    self.nested_place(&nested)?.as_str().to_string(),
                     field.binding.clone(),
                 )
             }
             Some(Lvalue::Nested(nested)) => {
                 let nested = (**nested).clone();
                 (
-                    self.nested_place(&nested).as_str().to_string(),
+                    self.nested_place(&nested)?.as_str().to_string(),
                     nested.binding.clone(),
                 )
             }

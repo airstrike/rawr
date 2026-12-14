@@ -352,7 +352,7 @@ impl Parser<'_> {
             lvalue => {
                 let mut nested = as_nested(&lvalue);
                 nested.ty = ty.clone();
-                let (read, place, store) = self.nested_parts(&nested);
+                let (read, place, store) = self.nested_parts(&nested)?;
                 let value = self.temporary("value");
                 let mut source = origin::Fragment::plain("({ ");
                 source.push(read);
@@ -564,14 +564,14 @@ impl Parser<'_> {
                     ty: field.ty.clone(),
                 };
                 (
-                    self.nested_place(&nested).as_str().to_string(),
+                    self.nested_place(&nested)?.as_str().to_string(),
                     field.binding.clone(),
                 )
             }
             Some(Lvalue::Nested(nested)) => {
                 let nested = (**nested).clone();
                 (
-                    self.nested_place(&nested).as_str().to_string(),
+                    self.nested_place(&nested)?.as_str().to_string(),
                     nested.binding.clone(),
                 )
             }
@@ -1210,14 +1210,14 @@ impl Parser<'_> {
                     ty: field.ty.clone(),
                 };
                 (
-                    self.nested_place(&nested).as_str().to_string(),
+                    self.nested_place(&nested)?.as_str().to_string(),
                     field.binding.clone(),
                 )
             }
             Some(Lvalue::Nested(nested)) => {
                 let nested = (**nested).clone();
                 (
-                    self.nested_place(&nested).as_str().to_string(),
+                    self.nested_place(&nested)?.as_str().to_string(),
                     nested.binding.clone(),
                 )
             }
@@ -1678,7 +1678,7 @@ impl Parser<'_> {
         };
         let located = match &mut guard {
             Some(guarded) => self
-                .guarded_located(guarded)
+                .guarded_located(guarded)?
                 .ok_or_else(|| unreached(subject.span))?,
             None => self
                 .place_located(&lvalue)
@@ -1728,7 +1728,10 @@ impl Parser<'_> {
     /// `nested` becomes the place through that held borrow, which each use
     /// of a binding reaches. `None` for a borrow made below the place's
     /// start, which each use would make again.
-    fn guarded_located(&mut self, nested: &mut lvalue::Nested) -> Option<origin::Fragment> {
+    fn guarded_located(
+        &mut self,
+        nested: &mut lvalue::Nested,
+    ) -> Result<Option<origin::Fragment>, Error> {
         let copy = self.temporary("guarded");
         let mut before = format!("let {copy} = (); ");
         let mut after = String::new();
@@ -1755,13 +1758,13 @@ impl Parser<'_> {
             .iter()
             .any(|step| matches!(step, PlaceStep::Cell { release: true, .. }))
         {
-            return None;
+            return Ok(None);
         }
         self.field_entries.push((
             origin::Fragment::plain(before),
             origin::Fragment::plain(after),
         ));
-        let (read, place, store) = self.nested_parts(nested);
+        let (read, place, store) = self.nested_parts(nested)?;
         let root = located_root(&copy, self.in_async_body()).expect("a local's name");
         located.push(read);
         located.push_text(format!("{copy} = "));
@@ -1769,7 +1772,7 @@ impl Parser<'_> {
         located.push_text("; ");
         located.push(store);
         located.push_text(format!("{KEYWORD_LOCATE}({copy}, {root}) }}"));
-        Some(located)
+        Ok(Some(located))
     }
 
     /// The path of the place `lvalue` (`KEYWORD_LOCATE`): the chain of
@@ -2236,7 +2239,11 @@ impl Parser<'_> {
     /// The statement making the call of `nested`'s step `index`, a
     /// `PlaceStep::Path` with its call, on the place before it: `let path =
     /// ..;`, with the places on the way read and stored back around it.
-    fn call_statement(&mut self, nested: &lvalue::Nested, index: usize) -> origin::Fragment {
+    fn call_statement(
+        &mut self,
+        nested: &lvalue::Nested,
+        index: usize,
+    ) -> Result<origin::Fragment, Error> {
         let PlaceStep::Path {
             path,
             call: Some((before, after)),
@@ -2249,7 +2256,7 @@ impl Parser<'_> {
             steps: nested.steps[..index].to_vec(),
             ..nested.clone()
         };
-        let (read, place, store) = self.nested_parts(&prefix);
+        let (read, place, store) = self.nested_parts(&prefix)?;
         let given = self.temporary("given");
         let mut statement = origin::Fragment::plain(format!("let {} = {{ ", path.as_str()));
         statement.push(read);
@@ -2260,7 +2267,7 @@ impl Parser<'_> {
         statement.push_text("; ");
         statement.push(store);
         statement.push_text(format!("{given} }}; "));
-        statement
+        Ok(statement)
     }
 
     /// `let r = c.slot(0);`, `let x = v.get_mut(0).unwrap();`: the
@@ -2270,7 +2277,7 @@ impl Parser<'_> {
     pub(super) fn hold_place(
         &mut self,
         nested: lvalue::Nested,
-    ) -> (origin::Fragment, lvalue::Nested) {
+    ) -> Result<(origin::Fragment, lvalue::Nested), Error> {
         let mut statement = origin::Fragment::default();
         let mut held = lvalue::Nested {
             steps: Vec::new(),
@@ -2290,14 +2297,14 @@ impl Parser<'_> {
                         path: path.clone(),
                         call: Some(call),
                     });
-                    statement.push(self.call_statement(&held, held.steps.len() - 1));
+                    statement.push(self.call_statement(&held, held.steps.len() - 1)?);
                     held.steps.pop();
                     held.steps.push(PlaceStep::Path { path, call: None });
                 }
                 step => held.steps.push(step),
             }
         }
-        (statement, held)
+        Ok((statement, held))
     }
 
     /// Whether `nested` is reached by a call or a setup, which a held
@@ -2377,7 +2384,7 @@ impl Parser<'_> {
                 PlaceStep::Member(member) => current.push(member.to_string().into()),
                 PlaceStep::Path { path, call } => {
                     if call.is_some() {
-                        statements.push(self.call_statement(&nested, index));
+                        statements.push(self.call_statement(&nested, index)?);
                     }
                     let elements = std::mem::take(&mut current);
                     pieces.push(origin::Fragment::join(elements, ", ").surrounded("[", "]"));
@@ -2554,7 +2561,7 @@ impl Parser<'_> {
         call: origin::Fragment,
         output: PlaceOutput,
         expression: Span,
-    ) -> ParsedExpr {
+    ) -> Result<ParsedExpr, Error> {
         let at = call
             .as_str()
             .find(RECEIVER_PLACE)
@@ -2573,7 +2580,7 @@ impl Parser<'_> {
                 let Lvalue::Nested(nested) = &lvalue else {
                     unreachable!("a borrowed place is nested in its receiver")
                 };
-                let (read, place, store) = self.nested_parts(nested);
+                let (read, place, store) = self.nested_parts(nested)?;
                 let value = self.temporary("value");
                 let mut source = origin::Fragment::plain("({ ");
                 source.push(read);
@@ -2593,7 +2600,7 @@ impl Parser<'_> {
                     origin::Fragment::plain(format!("let {path} = (); ")),
                     origin::Fragment::default(),
                 ));
-                let (read, place, store) = self.nested_parts(&as_nested(receiver));
+                let (read, place, store) = self.nested_parts(&as_nested(receiver))?;
                 let unwrapped = self.prelude_op(PreludeOp::Unwrap, [path.as_str().into()]);
                 let test = self.prelude_op(PreludeOp::IsSome, [path.as_str().into()]);
                 // A pattern matching the value calls the function on the
@@ -2647,7 +2654,7 @@ impl Parser<'_> {
         };
         let mut value = self.operator_expr(source, ty, expression);
         value.lvalue = Some(lvalue);
-        value
+        Ok(value)
     }
 }
 

@@ -903,19 +903,30 @@ where
 }
 
 /// Whether `carrier` holds the row its stand-in `stand_in` holds a native
-/// value of `hidden` by (D1200.2): as the generator reads its rows
-/// (`object::rows`), an adapter of an item at the stand-in beside one of
-/// the same item at `hidden` there, its other facts the same.
+/// value of `hidden` by (D1200.2), at any stand-in where `stand_in` is
+/// `None`: as the generator reads its rows (`object::rows`), an adapter of
+/// an item at the stand-in beside one of the same item at `hidden` there,
+/// its other facts the same.
 pub(super) fn holds_row(
     carrier: &super::Carrier,
-    stand_in: &convert::Type,
+    stand_in: Option<&convert::Type>,
     hidden: &convert::Type,
 ) -> bool {
-    let (Ok(stand_in), Ok(hidden)) = (
-        serde_json::to_value(classed(stand_in)),
-        serde_json::to_value(classed(hidden)),
-    ) else {
+    let Ok(hidden) = serde_json::to_value(classed(hidden)) else {
         return false;
+    };
+    let stand_in = match stand_in.map(|stand_in| serde_json::to_value(classed(stand_in))) {
+        Some(Ok(stand_in)) => Some(stand_in),
+        Some(Err(_)) => return false,
+        None => None,
+    };
+    let is_stand_in = |ty: &serde_json::Value| match &stand_in {
+        Some(stand_in) => ty == stand_in,
+        None => serde_json::to_vec(ty).is_ok_and(|bytes| {
+            bytes
+                .windows(STAND_IN.len())
+                .any(|window| window == STAND_IN)
+        }),
     };
     let inventory = &carrier.coverage;
     let Some(index) = inventory.index.as_deref() else {
@@ -959,7 +970,7 @@ pub(super) fn holds_row(
         types
             .iter()
             .enumerate()
-            .filter(|(_, ty)| **ty == stand_in)
+            .filter(|(_, ty)| is_stand_in(ty))
             .any(|(position, _)| {
                 let mut wanted = held.clone();
                 if let Some(ty) = wanted.pointer_mut(&format!("/used/types/{position}")) {

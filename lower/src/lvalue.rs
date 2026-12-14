@@ -73,7 +73,7 @@ pub(super) enum PlaceStep {
         place: String,
         stored: String,
         read: origin::Fragment,
-        store: origin::Fragment,
+        store: Store,
     },
     /// A `RefCell` borrow's value: read from the borrow, stored back into
     /// the cell, and the borrow released after the statement when it was
@@ -100,6 +100,33 @@ pub(super) enum PlaceStep {
     /// A tuple's member, `t.0`: its index, which two borrows of a place's
     /// members keep apart, as two of its fields are (E0499).
     Member(usize),
+}
+
+/// How an accessor step stores its part back.
+#[derive(Clone)]
+pub(super) enum Store {
+    /// The store, written when the step was.
+    Written(origin::Fragment),
+    /// A crate struct's field, stored through its `Store` row, which only a
+    /// statement that changes the place uses: `item.name.push('!')` does,
+    /// and `line.text.chars()` doesn't, so the row is asked for when the
+    /// place's store is written ([`Parser::field_store`]).
+    #[cfg(feature = "rust-import")]
+    Field(Box<FieldStore>),
+}
+
+/// A crate struct's field a place's step stores back: the field `member`
+/// of `definition`, of type `ty`, in the receiver bound to the step's
+/// `place`, of type `receiver`.
+#[cfg(feature = "rust-import")]
+#[derive(Clone)]
+pub(super) struct FieldStore {
+    pub(super) definition: rawr_runtime::host::type_def::Definition,
+    pub(super) member: ImmutableString,
+    pub(super) member_span: Span,
+    pub(super) receiver: Ty,
+    pub(super) receiver_span: Span,
+    pub(super) ty: Ty,
 }
 
 /// Whether `op=` on `nested` opens it ([`Parser::open_compound`]): it
@@ -221,7 +248,7 @@ impl<'a> Parser<'a> {
                 rendered
             }
             Lvalue::Slice(_) => return Err(self.unsupported("changing a slice range in place")),
-            Lvalue::Nested(nested) => self.store_nested(nested, value),
+            Lvalue::Nested(nested) => self.store_nested(nested, value)?,
         })
     }
 
@@ -231,8 +258,8 @@ impl<'a> Parser<'a> {
         &mut self,
         nested: &Nested,
         replacement: origin::Fragment,
-    ) -> origin::Fragment {
-        let (read, place, store) = self.nested_parts_with(nested, true, None);
+    ) -> Result<origin::Fragment, Error> {
+        let (read, place, store) = self.nested_parts_with(nested, true, None)?;
         let mut rendered = origin::Fragment::plain("{ ");
         rendered.push(read);
         rendered.push(place);
@@ -241,7 +268,7 @@ impl<'a> Parser<'a> {
         rendered.push_text("; ");
         rendered.push(store);
         rendered.push_text("}");
-        rendered
+        Ok(rendered)
     }
 
     /// `place = value` of a nested place as an assignment statement writes
@@ -253,8 +280,8 @@ impl<'a> Parser<'a> {
         &mut self,
         nested: &Nested,
         replacement: origin::Fragment,
-    ) -> origin::Fragment {
-        let (read, place, store) = self.nested_parts_with(nested, true, None);
+    ) -> Result<origin::Fragment, Error> {
+        let (read, place, store) = self.nested_parts_with(nested, true, None)?;
         let mut rendered = origin::Fragment::plain("{ ");
         let value = if read.is_empty() {
             replacement
@@ -272,7 +299,7 @@ impl<'a> Parser<'a> {
         rendered.push_text("; ");
         rendered.push(store);
         rendered.push_text("}");
-        rendered
+        Ok(rendered)
     }
 
     /// The left operand of `place op= value` through a `RefCell` borrow
@@ -288,7 +315,7 @@ impl<'a> Parser<'a> {
         nested: &Nested,
         at: Span,
         replacement: &mut ParsedExpr,
-    ) -> (ParsedExpr, OpenedPlace) {
+    ) -> Result<(ParsedExpr, OpenedPlace), Error> {
         let native = nested
             .steps
             .iter()
@@ -313,18 +340,18 @@ impl<'a> Parser<'a> {
             rhs
         });
         let updates = rhs.as_deref().filter(|_| native);
-        let (read, place, store) = self.nested_parts_with(nested, false, updates);
+        let (read, place, store) = self.nested_parts_with(nested, false, updates)?;
         let target = self.operator_expr(place.clone(), nested.ty.clone(), at);
         let mut opening = evaluated;
         opening.push(read);
-        (
+        Ok((
             target,
             OpenedPlace {
                 opening,
                 place,
                 store,
             },
-        )
+        ))
     }
 
     /// A nested place as one the runtime assigns and calls methods on: the
@@ -333,7 +360,7 @@ impl<'a> Parser<'a> {
     pub(super) fn nested_parts(
         &mut self,
         nested: &Nested,
-    ) -> (origin::Fragment, origin::Fragment, origin::Fragment) {
+    ) -> Result<(origin::Fragment, origin::Fragment, origin::Fragment), Error> {
         self.nested_parts_with(nested, false, None)
     }
 
@@ -348,7 +375,7 @@ impl<'a> Parser<'a> {
         nested: &Nested,
         overwrite: bool,
         updates: Option<&str>,
-    ) -> (origin::Fragment, origin::Fragment, origin::Fragment) {
+    ) -> Result<(origin::Fragment, origin::Fragment, origin::Fragment), Error> {
         let mut place = nested.base.clone();
         let mut read = origin::Fragment::default();
         let mut stores = Vec::new();
@@ -420,7 +447,12 @@ impl<'a> Parser<'a> {
                     store.push_text(format!(" = {{ let {bound} = "));
                     store.push(place.clone());
                     store.push_text(format!("; let {stored} = {local}; "));
-                    store.push(writer.clone());
+                    let writer = match writer {
+                        Store::Written(writer) => writer.clone(),
+                        #[cfg(feature = "rust-import")]
+                        Store::Field(field) => self.field_store(field, bound, stored)?,
+                    };
+                    store.push(writer);
                     store.push_text(" }; ");
                     stores.push(store);
                     place = origin::Fragment::plain(local);
@@ -431,16 +463,16 @@ impl<'a> Parser<'a> {
         for part in stores.into_iter().rev() {
             store.push(part);
         }
-        (read, place, store)
+        Ok((read, place, store))
     }
 
     /// A nested place changed by the statement being read (a method on it,
     /// `push`): its fields copied out before the statement and stored back
     /// after it (`field_entries`); the leaf's place.
-    pub(super) fn nested_place(&mut self, nested: &Nested) -> origin::Fragment {
-        let (read, place, store) = self.nested_parts(nested);
+    pub(super) fn nested_place(&mut self, nested: &Nested) -> Result<origin::Fragment, Error> {
+        let (read, place, store) = self.nested_parts(nested)?;
         self.field_entries.push((read, store));
-        place
+        Ok(place)
     }
 
     /// `place op= value`'s new value: through the left operand's
@@ -536,7 +568,7 @@ impl<'a> Parser<'a> {
                 rendered
             }
             Lvalue::Slice(_) => return Err(self.unsupported("assigning to a slice range")),
-            Lvalue::Nested(nested) => self.store_nested(nested, replacement),
+            Lvalue::Nested(nested) => self.store_nested(nested, replacement)?,
         })
     }
 }

@@ -374,7 +374,7 @@ impl Parser<'_> {
             Some(Lvalue::Nested(nested)) => {
                 self.require_mutable_binding(&nested.binding, value.span)?;
                 let nested = (**nested).clone();
-                Ok(self.nested_place(&nested))
+                Ok(self.nested_place(&nested)?)
             }
             // `self` in a method, owned (`mut self`) or `&mut self`, is the
             // receiver `this`.

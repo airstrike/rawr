@@ -2753,7 +2753,7 @@ pub(super) fn call_owner_method(
             source.push(arguments);
             source.push_text(")");
             let source = parser.copied_call(source, &places)?;
-            return Ok(Ok(parser.borrowed_call(&receiver, source, borrowed, call)));
+            return Ok(Ok(parser.borrowed_call(&receiver, source, borrowed, call)?));
         }
         // A nested receiver of a method that also copies `&mut`
         // arguments back is read and stored around the call, so the
@@ -2781,9 +2781,9 @@ pub(super) fn call_owner_method(
                 parser.require_mutable_place(lvalue, member_span)?;
                 let nested = (**nested).clone();
                 if method_copied(&definition, &parser.models).is_empty() {
-                    Some(Writeback::Place(parser.nested_place(&nested)))
+                    Some(Writeback::Place(parser.nested_place(&nested)?))
                 } else {
-                    let (read, place, store) = parser.nested_parts(&nested);
+                    let (read, place, store) = parser.nested_parts(&nested)?;
                     inline = Some((read, store));
                     Some(Writeback::Place(place))
                 }

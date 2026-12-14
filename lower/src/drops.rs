@@ -1483,22 +1483,25 @@ impl Parser<'_> {
     }
 
     /// The old value an assignment to `lvalue` replaces: what reads it.
-    pub(super) fn replaced_read(&mut self, lvalue: &Lvalue) -> Option<origin::Fragment> {
-        Some(match lvalue {
+    pub(super) fn replaced_read(
+        &mut self,
+        lvalue: &Lvalue,
+    ) -> Result<Option<origin::Fragment>, Error> {
+        Ok(Some(match lvalue {
             Lvalue::Binding { binding, .. } => origin::Fragment::plain(binding.as_str()),
             Lvalue::Place { place, .. } => place.clone(),
             Lvalue::Field(field) => field.place(),
             Lvalue::Nested(nested) => {
                 let nested = (**nested).clone();
-                let (read, place, _) = self.nested_parts(&nested);
+                let (read, place, _) = self.nested_parts(&nested)?;
                 let mut block = origin::Fragment::plain("{ ");
                 block.push(read);
                 block.push(place);
                 block.push_text(" }");
                 block
             }
-            Lvalue::Slice(_) => return None,
-        })
+            Lvalue::Slice(_) => return Ok(None),
+        }))
     }
 
     /// What holds the value a pattern is matched on, which the pattern's

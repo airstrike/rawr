@@ -1075,6 +1075,34 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         self.decision(using, impls, program).stand_ins.clone()
     }
 
+    fn revealed_types(&self, using: &ImportedUse, hidden: &Type) -> Vec<ImmutableString> {
+        let verdict::Coverage::Carrier(carrier) = &self.coverage else {
+            return Vec::new();
+        };
+        let Type::Nominal { definition, .. } = hidden else {
+            return Vec::new();
+        };
+        let identity = rawr_runtime::host::type_def::import::Identity::new(*definition.as_bytes());
+        let Some(joins) = self.registry.imported_type_name(&identity) else {
+            return Vec::new();
+        };
+        let path = item_path(using);
+        if self.pieces.is_none()
+            || self.result_type(&path).as_ref() != Some(&joins)
+            || carrier.holds_hidden(hidden)
+        {
+            return Vec::new();
+        }
+        if rawr_resolve::miss::verbose() {
+            eprintln!(
+                "rawr: `{}` gives {joins}, the hidden output no stand-in holds natively: the \
+                 type joins before the function",
+                path.join("::")
+            );
+        }
+        vec![joins]
+    }
+
     fn declared(&self, path: &str) -> Option<rawr_lower::Declared> {
         if let Some(known) = self.declarations.borrow().get(path) {
             return known.clone();

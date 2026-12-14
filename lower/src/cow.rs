@@ -448,7 +448,7 @@ impl Parser<'_> {
             place: place.clone(),
             stored,
             read: read.clone(),
-            store,
+            store: lvalue::Store::Written(store),
         };
         let lvalue = match &lvalue {
             Lvalue::Binding { binding, .. } => Lvalue::Nested(Box::new(lvalue::Nested {
@@ -465,7 +465,7 @@ impl Parser<'_> {
         let Lvalue::Nested(nested) = &lvalue else {
             unreachable!("a `Cow`'s payload is a nested place");
         };
-        let (read, payload, store) = self.nested_parts(nested);
+        let (read, payload, store) = self.nested_parts(nested)?;
         let mut source = origin::Fragment::plain("{ ");
         source.push(read);
         source.push(store);

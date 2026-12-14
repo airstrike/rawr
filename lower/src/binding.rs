@@ -557,7 +557,7 @@ impl<'a> Parser<'a> {
             if let Some(annotation) = &annotation {
                 self.coerce_expr(annotation, &mut value)?;
             }
-            let (statement, held) = self.hold_place(nested);
+            let (statement, held) = self.hold_place(nested)?;
             let rendered = self.with_field_entries(pending, statement);
             self.write_output(rendered, span(start, value.span.end()));
             self.entry_aliases.remove(&name);

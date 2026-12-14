@@ -5204,6 +5204,58 @@ fn a_save_that_builds_a_variant_of_a_crates_non_exhaustive_enum_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_core's `Input::update`, whose nested
+/// `translate` reads `line.text` of the `text::editor::Line<'_>` its
+/// native editor gives: a save first uses a widget whose labels call a
+/// draft's method from source, and the method reads a public field of a
+/// line the build makes natively, a crate's concrete struct whose one
+/// parameter is a lifetime. The floor binds the field's read at the
+/// type's own lifetime (D1157.2), so the save takes effect in place, with
+/// nothing rebuilt.
+#[test]
+fn a_save_that_reads_a_field_of_a_crate_struct_with_a_lifetime_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let drafting = "events::drafted::Drafting,";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {drafting}"));
+    assert!(text.contains(drafting), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("drafting"));
+    let heard = run.seen.len();
+    fs::write(
+        &main,
+        text.replace(drafting, "events::drafted::Lining(3u8),"),
+    )
+    .unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("3 draft lined 5"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `text::input`, which calls
 /// unicode_segmentation's `graphemes` on a `String`: a from-source body
 /// calls the method of a crate's extension trait, implemented for `str`,
