@@ -123,7 +123,14 @@ pub struct Drafting;
 
 impl<Message, Theme, R: Renderer> crate::widgets::Widget<Message, Theme, R> for Drafting {
     fn labels(&self, labels: &mut Vec<String>) {
-        labels.push(Draft::<R>::new("drafting", "kept").text());
+        let draft = Draft::<R>::new("drafting", "kept");
+        // The change a press makes, at the program's message, as
+        // iced_widget's `TextEditor` calls `editor::State::update`: the
+        // program's adapters hold the call, so the build makes the
+        // change natively.
+        if let Change::Sequence(_) = draft.change::<Message>() {
+            labels.push(draft.text());
+        }
     }
 
     fn press(&self, _label: &str) -> Option<Message> {
@@ -154,4 +161,79 @@ impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Th
 /// The note of a draft at `R`, labelled `label`.
 fn noted_at<R: Renderer>(label: String) -> String {
     Draft::<R>::new("draft", "kept").kept(label)
+}
+
+/// What an edit asks of a draft, as iced_core's
+/// `text::editor::Update<Message>`: a crate's public generic enum that
+/// only generic bodies of its crate make and match, at whatever message
+/// their caller carries.
+pub enum Change<Message> {
+    Keep,
+    Custom(Message),
+    Sequence(Vec<Change<Message>>),
+}
+
+impl<R: Renderer> Draft<R> {
+    /// The change a press makes, as iced_core's
+    /// `editor::State::update<Message>` gives the update an event makes.
+    pub fn change<Message>(&self) -> Change<Message> {
+        Change::Sequence(vec![Change::Keep, Change::Keep])
+    }
+
+    /// Its text and how many changes the change a press makes applies, as
+    /// iced_core's `Input::update<Message>` matches the update its state
+    /// gives in its own body and in a nested `fn apply<Message>`: each
+    /// matches the enum at a parameter of its own that nothing bounds.
+    pub fn changed<Message>(&self) -> String {
+        fn apply<Message>(change: Change<Message>) -> usize {
+            match change {
+                Change::Keep => 1,
+                Change::Custom(_) => 2,
+                Change::Sequence(changes) => {
+                    let mut applied = 0;
+                    for change in changes {
+                        applied += apply(change);
+                    }
+                    applied
+                }
+            }
+        }
+
+        let sequence = matches!(self.change::<Message>(), Change::Sequence(_));
+        let applied = apply(self.change::<Message>());
+        if sequence {
+            format!("{} changed {applied}", self.text)
+        } else {
+            format!("{} unchanged", self.text)
+        }
+    }
+}
+
+/// A widget that shows how a draft at the renderer that draws it takes a
+/// change at the program's message, as iced_widget's `ComboBox` reaches
+/// `Input::update` at the program's message: a first use runs from
+/// source, and so does the draft's `changed`, which no compiled body
+/// calls, and which matches the change the build makes natively. It is
+/// labelled by `T`, so a first use at the program's types runs from
+/// source.
+pub struct Changing<T>(pub T);
+
+impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Theme, R>
+    for Changing<T>
+{
+    fn labels(&self, labels: &mut Vec<String>) {
+        labels.push(format!("{} {}", self.0, changed_at::<R, Message>()));
+    }
+
+    fn press(&self, _label: &str) -> Option<Message> {
+        None
+    }
+}
+
+/// How a draft at `R` takes the change a press makes at `Message`, as
+/// iced_widget's `ComboBox` reaches `Input::update` through its private
+/// state: no trait impl's body calls `changed`, so the program's adapters
+/// hold no call of it.
+fn changed_at<R: Renderer, Message>() -> String {
+    Draft::<R>::new("draft", "kept").changed::<Message>()
 }

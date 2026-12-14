@@ -264,6 +264,10 @@ fn calls(text: &str) -> impl Iterator<Item = &str> {
 pub(crate) struct Touch {
     /// The generic body that touches it, as rustc's path writes it.
     pub(crate) caller: String,
+    /// Where that body starts, as rustc's record writes it: its file from
+    /// its package's directory, its line and its column
+    /// (`src/text/input.rs:140:9`), empty where the record writes none.
+    pub(crate) at: String,
     pub(crate) kind: String,
     pub(crate) ty: String,
     pub(crate) arguments: Vec<String>,
@@ -293,6 +297,7 @@ pub(crate) fn touches(text: &str) -> BTreeSet<Touch> {
                     .split_once('@')
                     .map_or(caller, |(path, _)| path)
                     .to_owned(),
+                at: place(caller),
                 kind: "construct".to_owned(),
                 ty: ty.to_owned(),
                 arguments: Vec::new(),
@@ -311,6 +316,7 @@ pub(crate) fn touches(text: &str) -> BTreeSet<Touch> {
                 .split_once('@')
                 .map_or(caller, |(path, _)| path)
                 .to_owned(),
+            at: place(caller),
             kind: kind.to_owned(),
             ty: ty.split_once('@').map_or(ty, |(path, _)| path).to_owned(),
             arguments: top_level(arguments),
@@ -318,6 +324,85 @@ pub(crate) fn touches(text: &str) -> BTreeSet<Touch> {
         });
     }
     touched
+}
+
+/// Whether the function named `name` that `text` starts with, its
+/// header first, declares `parameter` among its own generics with no
+/// bound in its list or its `where` clause ([`Walk::own_unbounded`]).
+pub(super) fn own_generic_unbounded(text: &str, name: &str, parameter: &str) -> bool {
+    let tokens = polyglot::placed(text);
+    let Some(at) = tokens.windows(2).position(|window| {
+        matches!(
+            window,
+            [(Token::Ident("fn", _), _), (Token::Ident(named, _), _)] if *named == name
+        )
+    }) else {
+        return false;
+    };
+    let header = &tokens[at + 2..];
+    if !matches!(header.first(), Some((Token::Punct(b'<'), _))) {
+        return false;
+    }
+    let mut depth = 0_usize;
+    let mut declared = None;
+    let mut entry_start = true;
+    let mut end = header.len();
+    for (index, (token, _)) in header.iter().enumerate() {
+        match token {
+            Token::Punct(b'<') => {
+                depth += 1;
+                entry_start = depth == 1;
+                continue;
+            }
+            Token::Punct(b'>') if index == 0 || header[index - 1].0 != Token::Punct(b'-') => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    end = index + 1;
+                    break;
+                }
+            }
+            Token::Punct(b',') if depth == 1 => {
+                entry_start = true;
+                continue;
+            }
+            Token::Ident(named, _) if entry_start && depth == 1 && *named == parameter => {
+                let bounded = matches!(
+                    header.get(index + 1..index + 3),
+                    Some([(Token::Punct(b':'), _), (next, _)]) if *next != Token::Punct(b':')
+                );
+                declared = Some(bounded);
+            }
+            _ => {}
+        }
+        entry_start = false;
+    }
+    if declared != Some(false) {
+        return false;
+    }
+    // The rest of the header, to its body or its end: a `where` clause
+    // that names the parameter bounds it.
+    let rest = header[end..]
+        .iter()
+        .take_while(|(token, _)| !matches!(token, Token::Punct(b'{' | b';')))
+        .map(|(token, _)| token)
+        .collect::<Vec<_>>();
+    match rest
+        .iter()
+        .position(|token| matches!(token, Token::Ident("where", _)))
+    {
+        Some(at) => !rest[at..]
+            .iter()
+            .any(|token| matches!(token, Token::Ident(named, _) if *named == parameter)),
+        None => true,
+    }
+}
+
+/// The place a recorded path writes after its `@`
+/// (`src/text/input.rs:140:9`), or nothing where it writes none.
+fn place(recorded: &str) -> String {
+    recorded
+        .split_once('@')
+        .map_or_else(String::new, |(_, at)| at.to_owned())
 }
 
 /// The entries of `list`, apart at its top-level commas, each trimmed: a
@@ -1463,7 +1548,9 @@ impl Walk<'_> {
     /// a parameter alone that nothing bounds fixes the class there
     /// ([`Fixed::Class`]), as iced_widget's private
     /// `Action::perform` matches `Action<Message>` at the program's
-    /// `Message` (D1157.2).
+    /// `Message` (D1157.2), and as iced_core's `Input::update<Message>`
+    /// and the `fn apply<Message>` nested in it match
+    /// `editor::Update<Message>` at a parameter of their own.
     pub(super) fn touched(
         &self,
         within: &BTreeSet<usize>,
@@ -1489,7 +1576,8 @@ impl Walk<'_> {
                     Some(ty) => Some(self.canonical_type(&ty)),
                     None if matches!(touch.kind.as_str(), "field" | "match" | "variant")
                         && parameter(argument)
-                        && self.unbounded(within, touch, argument) =>
+                        && (self.unbounded(within, touch, argument)
+                            || self.own_unbounded(*caller, touch, argument)) =>
                     {
                         Some(Fixed::Class)
                     }
@@ -1749,6 +1837,36 @@ impl Walk<'_> {
             && impls
                 .iter()
                 .all(|impl_| self.leaves_free(*impl_, touched, parameter))
+    }
+
+    /// Whether `touch`'s caller, a function of the package at `package`,
+    /// declares `parameter` among its own generics and bounds it nowhere,
+    /// so a program's value, as the class, may fill it where the body runs
+    /// (D1159.1): iced_core's `Input::update<Message>` and the `fn
+    /// apply<Message>` nested in it, read from the header at the caller's
+    /// place. A parameter with a bound, in its list or a `where` clause,
+    /// stays unclassed.
+    fn own_unbounded(&self, package: usize, touch: &Touch, parameter: &str) -> bool {
+        let Some(name) = touch.caller.rsplit("::").next() else {
+            return false;
+        };
+        let mut parts = touch.at.rsplitn(3, ':');
+        let (Some(_), Some(line), Some(file)) = (parts.next(), parts.next(), parts.next()) else {
+            return false;
+        };
+        let Ok(line) = line.parse::<usize>() else {
+            return false;
+        };
+        let path = self.crates.graph().package(package).directory.join(file);
+        let Some(text) = self.crates.text(package, &path) else {
+            return false;
+        };
+        let start = text
+            .split_inclusive('\n')
+            .take(line.saturating_sub(1))
+            .map(str::len)
+            .sum::<usize>();
+        own_generic_unbounded(&text[start..], name, parameter)
     }
 
     /// Whether `impl_`, an impl of the type named `touched`, leaves its

@@ -1233,6 +1233,7 @@ fn a_cell_of_calls_reads_its_touches() {
         [
             super::fixed::Touch {
                 caller: "shapes::grow".into(),
+                at: "src/lib.rs:5:1".into(),
                 kind: "construct".into(),
                 ty: "shapes::Pair".into(),
                 arguments: vec!["u8".into(), "crate::Tree".into()],
@@ -1240,6 +1241,7 @@ fn a_cell_of_calls_reads_its_touches() {
             },
             super::fixed::Touch {
                 caller: "shapes::grow".into(),
+                at: "src/lib.rs:5:1".into(),
                 kind: "field".into(),
                 ty: "shapes::Tree".into(),
                 arguments: Vec::new(),
@@ -1247,6 +1249,7 @@ fn a_cell_of_calls_reads_its_touches() {
             },
             super::fixed::Touch {
                 caller: "shapes::of".into(),
+                at: "src/lib.rs:9:1".into(),
                 kind: "construct".into(),
                 ty: "shapes::Tag".into(),
                 arguments: Vec::new(),
@@ -1254,6 +1257,37 @@ fn a_cell_of_calls_reads_its_touches() {
             },
         ]
     );
+}
+
+/// A function's own generic parameter is unbounded where neither its
+/// list nor its `where` clause bounds it, as iced_core's
+/// `Input::update<Message>` and the `fn apply<Message>` nested in it
+/// (D1157.2), read from the header its place starts.
+#[test]
+fn a_functions_own_parameter_is_unbounded_where_nothing_bounds_it() {
+    let free = "    pub fn update<Message>(\n        &mut self,\n        key: impl Fn(u8) -> Option<Binding<Message>>,\n    ) -> Option<Edit> {\n        fn apply<Message>(update: Update<Message>) {}\n    }\n";
+    assert!(super::fixed::own_generic_unbounded(
+        free, "update", "Message"
+    ));
+    assert!(super::fixed::own_generic_unbounded(
+        "fn apply<'a, Message>(shell: &mut Shell<'a, Message>) {}",
+        "apply",
+        "Message"
+    ));
+    for bounded in [
+        "fn apply<Message: Clone>(update: Update<Message>) {}",
+        "fn apply<Message>(update: Update<Message>) where Message: Clone {}",
+    ] {
+        assert!(
+            !super::fixed::own_generic_unbounded(bounded, "apply", "Message"),
+            "{bounded}"
+        );
+    }
+    assert!(!super::fixed::own_generic_unbounded(
+        "fn apply<T>(update: Update<Message>) {}",
+        "apply",
+        "Message"
+    ));
 }
 
 /// A recorded call of an inherent impl's member holds the impl at the

@@ -222,7 +222,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// each field the methods of a held call's impl touch beside the call,
 /// as `Input::update` borrows `secure` where iced_widget's `TextInput`
 /// calls `Input::new` at the program's renderer (`Walk::held_fields`).
-const FORMAT: u32 = 93;
+/// Format 94 holds the rows a function makes at a generic parameter of
+/// its own that nothing bounds at the class, as iced_core's
+/// `Input::update<Message>` matches `editor::Update<Message>`.
+const FORMAT: u32 = 94;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
