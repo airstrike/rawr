@@ -5,7 +5,8 @@
 //! holds a `Content`, a name a public enum's variant shares, as iced's
 //! `Source::Content` beside its private `Content`. Its `Widget` impl boxes
 //! a private `Icon` into the crate's native `overlay::Element`, as iced's
-//! `Scrollable::overlay` boxes its `AutoScrollIcon`.
+//! `Scrollable::overlay` boxes its `AutoScrollIcon`, generic over the
+//! class it borrows, whose `Overlay` impl is for the theme's class.
 
 use crate::widgets::Widget;
 
@@ -97,14 +98,50 @@ pub mod overlay {
     }
 }
 
-/// The scroller's icon, private, as iced's `AutoScrollIcon`.
-struct Icon {
-    offset: u16,
+/// The classes a theme gives a scroller, as iced's `scrollable::Catalog`.
+pub trait Catalog {
+    /// A scroller's class.
+    type Class<'a>;
+
+    /// The class a scroller starts with.
+    fn default<'a>() -> Self::Class<'a>;
+
+    /// The mark `class` gives.
+    fn mark(class: &Self::Class<'_>) -> char;
 }
 
-impl<Message, Theme, Renderer> overlay::Overlay<Message, Theme, Renderer> for Icon {
+/// A class that marks by a closure, as iced's `scrollable::StyleFn`.
+pub type MarkFn<'a> = Box<dyn Fn() -> char + 'a>;
+
+impl Catalog for crate::Theme {
+    type Class<'a> = MarkFn<'a>;
+
+    fn default<'a>() -> Self::Class<'a> {
+        Box::new(|| '^')
+    }
+
+    fn mark(class: &Self::Class<'_>) -> char {
+        class()
+    }
+}
+
+/// The scroller's icon, private, as iced's `AutoScrollIcon<'a, Class>`,
+/// which borrows its scroller's class.
+struct Icon<'a, Class> {
+    offset: u16,
+    class: &'a Class,
+}
+
+/// For the theme's class, which only the trait's `Theme` names, as iced's
+/// `impl Overlay<Message, Theme, Renderer> for AutoScrollIcon<'_,
+/// Theme::Class<'_>>`.
+impl<Message, Theme, Renderer> overlay::Overlay<Message, Theme, Renderer>
+    for Icon<'_, Theme::Class<'_>>
+where
+    Theme: Catalog,
+{
     fn describe(&self) -> String {
-        format!("icon {}", self.offset)
+        format!("icon {} {}", self.offset, Theme::mark(self.class))
     }
 }
 
@@ -156,11 +193,14 @@ impl State {
 impl<Message, W, Theme, Renderer> Widget<Message, Theme, Renderer> for Scroller<'_, Message, W>
 where
     W: Widget<Message, Theme, Renderer>,
+    Theme: Catalog,
 {
     fn labels(&self, labels: &mut Vec<String>) {
         labels.push(State::new(self.offset).label());
+        let class = Theme::default();
         let icon = overlay::Element::<Message, Theme, Renderer>::new(Box::new(Icon {
             offset: self.offset,
+            class: &class,
         }));
         labels.push(icon.describe());
         self.content.labels(labels);

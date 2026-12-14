@@ -6097,6 +6097,10 @@ fn resolve_projections(
                     ))?;
                 }
                 let mut unwritten = Unwritten::of(&impl_generics);
+                // The Self type too, which may name a parameter's associated
+                // type, as iced's `impl<Message, Theme, Renderer>
+                // Overlay<Message, Theme, Renderer> for AutoScrollIcon<'_,
+                // Theme::Class<'_>> where Theme: Catalog`.
                 let resolved = resolve_item(
                     &impl_generics,
                     &[],
@@ -6104,6 +6108,7 @@ fn resolve_projections(
                         .associated
                         .iter_mut()
                         .map(|(_, ty)| ty)
+                        .chain(std::iter::once(&mut item.owner))
                         .chain(unwritten.projections()),
                 );
                 resolved.map(|()| {
