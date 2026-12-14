@@ -186,9 +186,50 @@ impl<'a> Parser<'a> {
             slots: Box::default(),
             fillers: Box::default(),
             application: None,
+            stand_in_row: false,
             span,
         });
         Ok(format!("{SENTINEL}{index}"))
+    }
+
+    /// Keep the row the runner's stand-in `stand_in` of the crate trait
+    /// `trait_name` holds a native value of `hidden` by, a program
+    /// callable's output it converts at `span`, as the body's use
+    /// (`ImportedUse::stand_in_row`, D1200.2).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn stand_in_row(
+        &mut self,
+        trait_name: &str,
+        stand_in: rawr_import_vocabulary::classify::representability::convert::Type,
+        hidden: rawr_import_vocabulary::classify::representability::convert::Type,
+        span: Span,
+    ) -> Result<(), Error> {
+        let selector = rawr_identity::Selector::Unavailable;
+        self.reserve_imported_use(trait_name.len(), &selector)?;
+        let context = self
+            .imported
+            .as_mut()
+            .expect("imported lowering retains its allocation context");
+        context.uses.push(ImportedUse {
+            source: context.source,
+            path: trait_name.into(),
+            definition: None,
+            selector,
+            types: Box::new([stand_in, hidden]),
+            open: false,
+            beyond_class: false,
+            unlent: false,
+            constants: Box::default(),
+            functions: Box::default(),
+            mappers: Box::default(),
+            callable: false,
+            slots: Box::default(),
+            fillers: Box::default(),
+            application: None,
+            stand_in_row: true,
+            span,
+        });
+        Ok(())
     }
 
     /// The native uses a template's generic read reached at types that
@@ -926,6 +967,7 @@ impl<'a> Parser<'a> {
             slots: slots.iter().map(|slot| slot.served()).collect(),
             fillers: slots,
             application: item.application().copied(),
+            stand_in_row: false,
             span,
         });
         if self.demand.is_none() {
@@ -1025,6 +1067,7 @@ impl<'a> Parser<'a> {
                 slots: Box::default(),
                 fillers: Box::default(),
                 application: None,
+                stand_in_row: false,
                 span,
             });
         }

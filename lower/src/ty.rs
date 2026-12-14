@@ -981,6 +981,13 @@ pub(super) enum Auto {
         sync: bool,
         pinned: bool,
     },
+    /// The runner's one stand-in for a crate trait at its arguments, which
+    /// a program callable's output crosses as where a resident generic
+    /// takes the callable (D1200.1): a program's value or a native one of
+    /// any type the runner holds a row of (D1200.2). It holds no auto
+    /// trait.
+    #[cfg(feature = "rust-import")]
+    StandIn,
 }
 
 impl Auto {
@@ -1020,7 +1027,7 @@ impl Auto {
     pub(super) fn crate_auto(self) -> Vec<rawr_identity::object::Auto> {
         use rawr_identity::object::Auto;
         let (send, sync) = match self {
-            Self::Unknown => (false, false),
+            Self::Unknown | Self::StandIn => (false, false),
             Self::Written { send, sync } | Self::Crate { send, sync, .. } => (send, sync),
         };
         [(send, Auto::Send), (sync, Auto::Sync)]
@@ -1039,10 +1046,24 @@ impl Auto {
             })
     }
 
+    /// The mark an instance's key writes after a stand-in's object, so a
+    /// callable whose output is the stand-in is another instance than one
+    /// whose output is the trait's boxed object (D1200.1). A message
+    /// writes the object as rustc does.
+    fn marked(self, spelling: Spelling) -> &'static str {
+        match (self, spelling) {
+            #[cfg(feature = "rust-import")]
+            (Self::StandIn, Spelling::Identity) => " + {stand-in}",
+            _ => "",
+        }
+    }
+
     /// ` + Send + Sync`, as rustc names the object after its trait.
     fn written(self) -> &'static str {
         let (send, sync) = match self {
             Self::Unknown => (false, false),
+            #[cfg(feature = "rust-import")]
+            Self::StandIn => (false, false),
             Self::Written { send, sync } | Self::Crate { send, sync, .. } => (send, sync),
         };
         match (send, sync) {
@@ -1390,6 +1411,14 @@ impl Ty {
                 marked(resolved::OBJECT_SYNC),
                 marked(resolved::OBJECT_PINNED),
             );
+            #[cfg(feature = "rust-import")]
+            if marked(resolved::OBJECT_STAND_IN) {
+                return Self::Dyn(
+                    trait_name.into(),
+                    bindings.into_boxed_slice(),
+                    Auto::StandIn,
+                );
+            }
             let auto = if send || sync || pinned {
                 Auto::Crate { send, sync, pinned }
             } else {
@@ -1730,11 +1759,14 @@ impl Ty {
                     .join(", ")
             )
             .into(),
-            Self::Dyn(trait_name, bindings, auto) if bindings.is_empty() => {
-                format!("dyn {trait_name}{}", auto.written()).into()
-            }
+            Self::Dyn(trait_name, bindings, auto) if bindings.is_empty() => format!(
+                "dyn {trait_name}{}{}",
+                auto.written(),
+                auto.marked(spelling)
+            )
+            .into(),
             Self::Dyn(trait_name, bindings, auto) => format!(
-                "dyn {trait_name}<{}>{}",
+                "dyn {trait_name}<{}>{}{}",
                 dyn_arguments(bindings)
                     .iter()
                     .map(|ty| ty.spelled(models, spelling).to_string())
@@ -1746,7 +1778,8 @@ impl Ty {
                     )
                     .collect::<Vec<_>>()
                     .join(", "),
-                auto.written()
+                auto.written(),
+                auto.marked(spelling)
             )
             .into(),
             Self::Host { proof, arguments } if arguments.is_empty() => spelling.host(proof, models),

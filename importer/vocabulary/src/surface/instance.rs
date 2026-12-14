@@ -870,6 +870,28 @@ impl Arguments {
         })
     }
 
+    /// This instance with the type argument at `position`, a trait's
+    /// stand-in, filled by `hidden`, a native type a program callable's
+    /// output crosses as the stand-in, its predicates not yet proven: the
+    /// instance beside the stand-in's that the runner holds the stand-in's
+    /// row of `hidden` by (D1200.2). Its slots and callable stay.
+    #[must_use]
+    pub fn holding(&self, position: usize, hidden: convert::Type) -> Option<Self> {
+        let mut types = self.types.clone();
+        *types.get_mut(position)? = hidden;
+        Some(Self {
+            types,
+            constants: self.constants.clone(),
+            binders: self.binders.clone(),
+            callable: self.callable,
+            functions: self.functions.clone(),
+            mappers: self.mappers.clone(),
+            predicates: Box::default(),
+            slots: self.slots.clone(),
+            impls: self.impls.clone(),
+        })
+    }
+
     /// This instance with the type argument at `position`, the output of
     /// the callable it passes at the input `input`, filled by a trait's
     /// stand-in, `stand_in`, its predicates not yet proven (D1200.1): the

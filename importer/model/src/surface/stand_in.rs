@@ -20,6 +20,12 @@ use rawr_import_vocabulary::classify::representability::{
     self, callable, convert, object, signature,
 };
 
+/// Whether `ty` is a trait's stand-in (D1156.2).
+pub(crate) fn is_stand_in(ty: &convert::Type) -> bool {
+    matches!(ty, convert::Type::Object(object)
+        if object.pointer() == rawr_identity::object::Pointer::StandIn)
+}
+
 /// Where a stand-in fills a type argument of an instance
 /// ([`Traits::positions`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

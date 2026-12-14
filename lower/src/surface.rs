@@ -574,6 +574,10 @@ fn owning_pointer(ty: &Ty, object: &Ty) -> rawr_identity::object::Pointer {
         Ty::Counted(Counter::Rc, _) => Pointer::Rc,
         Ty::Counted(Counter::Arc, _) => Pointer::Arc,
         _ if matches!(object, Ty::Dyn(_, _, auto) if auto.pinned()) => Pointer::Pinned,
+        // A program callable's output a resident generic takes, which
+        // crosses as its trait's stand-in (D1200.1).
+        #[cfg(feature = "rust-import")]
+        _ if matches!(object, Ty::Dyn(_, _, super::ty::Auto::StandIn)) => Pointer::StandIn,
         _ => Pointer::Boxed,
     }
 }

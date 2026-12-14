@@ -902,6 +902,74 @@ where
     })
 }
 
+/// Whether `carrier` holds the row its stand-in `stand_in` holds a native
+/// value of `hidden` by (D1200.2): as the generator reads its rows
+/// (`object::rows`), an adapter of an item at the stand-in beside one of
+/// the same item at `hidden` there, its other facts the same.
+pub(super) fn holds_row(
+    carrier: &super::Carrier,
+    stand_in: &convert::Type,
+    hidden: &convert::Type,
+) -> bool {
+    let (Ok(stand_in), Ok(hidden)) = (
+        serde_json::to_value(classed(stand_in)),
+        serde_json::to_value(classed(hidden)),
+    ) else {
+        return false;
+    };
+    let inventory = &carrier.coverage;
+    let Some(index) = inventory.index.as_deref() else {
+        return false;
+    };
+    let at = |row: &Row| inventory.bytes.get(row.facts.clone());
+    let adapter = |row: &&Row| matches!(row.binding, Bound::Adapter(_));
+    index.iter().filter(adapter).any(|row| {
+        let Some(bytes) = at(row).filter(|bytes| {
+            bytes
+                .windows(STAND_IN.len())
+                .any(|window| window == STAND_IN)
+        }) else {
+            return false;
+        };
+        let Ok(held) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+            return false;
+        };
+        let Some(types) = held
+            .pointer("/used/types")
+            .and_then(serde_json::Value::as_array)
+        else {
+            return false;
+        };
+        // The rows of the same item, which its facts up to the endpoint
+        // name.
+        let Some(end) = bytes
+            .windows(ENDPOINT.len())
+            .position(|window| window == ENDPOINT)
+        else {
+            return false;
+        };
+        let prefix = &bytes[..end];
+        let first = index.partition_point(|row| at(row).is_some_and(|facts| facts < prefix));
+        let same = index[first..]
+            .iter()
+            .take_while(|row| at(row).is_some_and(|facts| facts.starts_with(prefix)))
+            .filter(adapter)
+            .filter_map(|row| serde_json::from_slice::<serde_json::Value>(at(row)?).ok())
+            .collect::<Vec<_>>();
+        types
+            .iter()
+            .enumerate()
+            .filter(|(_, ty)| **ty == stand_in)
+            .any(|(position, _)| {
+                let mut wanted = held.clone();
+                if let Some(ty) = wanted.pointer_mut(&format!("/used/types/{position}")) {
+                    *ty = hidden.clone();
+                }
+                same.contains(&wanted)
+            })
+    })
+}
+
 /// Whether `carrier` holds the item `selector` names at any instance, at a
 /// trait's stand-in included: a row whose facts name it. A build that holds
 /// a generic at no instance holds no native code for it, so a use of it at

@@ -503,6 +503,18 @@ impl Carrier {
         coverage::stands_in(self, used, functions, mappers)
     }
 
+    /// Whether the carrier holds the row its stand-in `stand_in` holds a
+    /// native value of `hidden` by (D1200.2). A save whose callable gives
+    /// a native type the runner holds no row of is refused (D1157.3).
+    #[must_use]
+    pub fn holds_row(
+        &self,
+        stand_in: &rawr_import_vocabulary::classify::representability::convert::Type,
+        hidden: &rawr_import_vocabulary::classify::representability::convert::Type,
+    ) -> bool {
+        coverage::holds_row(self, stand_in, hidden)
+    }
+
     /// Whether the carrier holds the item `selector` names at any instance,
     /// at a trait's stand-in included. A generic it holds at no instance
     /// has no native code in the runner, so each use of it runs from source

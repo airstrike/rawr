@@ -1003,6 +1003,14 @@ struct Parser<'a> {
     /// still to be inferred (`object_stand_in::PendingObject`).
     #[cfg(feature = "rust-import")]
     pending_object_coercions: Vec<object_stand_in::PendingObject>,
+    /// The trait object the output of the closure parsed next crosses as
+    /// the stand-in of (`object_stand_in::PendingOutput`, D1200.3).
+    #[cfg(feature = "rust-import")]
+    stand_in_output: Option<Ty>,
+    /// Each program callable's output that crosses as its bound's
+    /// stand-in (`object_stand_in::PendingOutput`).
+    #[cfg(feature = "rust-import")]
+    pending_outputs: Vec<object_stand_in::PendingOutput>,
     /// Whether this body is a template's generic read, which its instances
     /// lower again at their types (D1115).
     template_read: bool,
@@ -1516,6 +1524,10 @@ impl<'a> Parser<'a> {
             pending_stand_ins: Vec::new(),
             #[cfg(feature = "rust-import")]
             pending_object_coercions: Vec::new(),
+            #[cfg(feature = "rust-import")]
+            stand_in_output: None,
+            #[cfg(feature = "rust-import")]
+            pending_outputs: Vec::new(),
             template_read: false,
             selecting: false,
             dropped: false,

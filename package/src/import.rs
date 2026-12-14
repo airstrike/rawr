@@ -942,6 +942,12 @@ impl super::Compiler<'_> {
                 return Err(super::Error::import(Error::PreparedRefused { count }));
             }
         }
+        // Each native type a program callable's output crosses as its
+        // bound's stand-in, held beside each use at the stand-in (D1200.2).
+        compiler.hold_rows(symbolic.rows.iter().filter_map(|row| match &row.types[..] {
+            [stand_in, hidden] => Some((stand_in.clone(), hidden.clone())),
+            _ => None,
+        }));
         // The crate generic uses the last runner doesn't hold (D1120.2).
         #[cfg(not(target_arch = "wasm32"))]
         let mut unheld = Vec::new();

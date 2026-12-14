@@ -1456,6 +1456,7 @@ fn use_member(
         slots: Box::default(),
         fillers: Box::default(),
         application,
+        stand_in_row: false,
         span,
     });
 }

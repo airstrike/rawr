@@ -340,10 +340,12 @@ pub fn imported<A: rawr_runtime::host::ImportAllocation>(
     prepared.dedup();
     uses.sort_unstable();
     uses.dedup();
+    let (rows, uses): (Vec<_>, Vec<_>) = uses.into_iter().partition(|used| used.stand_in_row);
     let programs = Programs::of(program);
     let impls = native_impls(program, &models, &programs)?.into_boxed_slice();
     Ok(ImportedOutput {
         uses: uses.into_boxed_slice(),
+        rows: rows.into_boxed_slice(),
         prepared: prepared.into_boxed_slice(),
         impls,
         programs,
@@ -1291,6 +1293,33 @@ pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<resolve
                     .collect(),
                 span,
             })
+        }
+        // The runner's stand-in for a crate trait, which a program
+        // callable's output crosses as (D1200.1): the trait's object,
+        // marked apart from its boxed one.
+        Ty::Dyn(trait_name, bindings, super::ty::Auto::StandIn) => {
+            let mut arguments = super::dyn_arguments(bindings)
+                .iter()
+                .map(named)
+                .collect::<Option<Vec<_>>>()?;
+            for (name, ty) in bindings
+                .iter()
+                .filter(|(name, _)| name.parse::<usize>().is_err())
+            {
+                arguments.push(builtin(
+                    &format!("{}{name}", rawr_runtime::item::type_ref::BINDING_PREFIX),
+                    vec![named(ty)?],
+                ));
+            }
+            arguments.push(builtin(
+                &format!(
+                    "{}{}",
+                    rawr_runtime::item::type_ref::BINDING_PREFIX,
+                    resolved::OBJECT_STAND_IN
+                ),
+                vec![resolved::Type::Unit(span)],
+            ));
+            builtin(&format!("{}{trait_name}", resolved::DYN_PREFIX), arguments)
         }
         // A boxed closure, as iced's `Catalog::Class<'a>` of `Theme` is:
         // `fn(A) -> B`, as the bridge boxes it (T417). A function item is
@@ -3621,6 +3650,10 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
 #[cfg(feature = "rust-import")]
 pub struct ImportedOutput {
     pub uses: Box<[ImportedUse]>,
+    /// Each row a runner's stand-in holds a native value by, where a
+    /// program callable's output crosses as it (`ImportedUse::stand_in_row`,
+    /// D1200.2): its `types` are the stand-in and the value's type.
+    pub rows: Box<[ImportedUse]>,
     /// Those of `uses` the configuration's prepared set gives whatever the
     /// program is (`Instances::ahead`), sorted: the uses a runner built
     /// from the prepared set alone holds (D1121.7).

@@ -111,10 +111,12 @@ pub fn with_uses<A: rawr_runtime::host::ImportAllocation>(
     super::imported::defined(&mut uses, &host);
     uses.sort_unstable();
     uses.dedup();
+    let (rows, uses): (Vec<_>, Vec<_>) = uses.into_iter().partition(|used| used.stand_in_row);
     Ok((
         lowered,
         ImportedOutput {
             uses: uses.into_boxed_slice(),
+            rows: rows.into_boxed_slice(),
             prepared: Box::default(),
             impls,
             programs,

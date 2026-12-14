@@ -514,6 +514,40 @@ fn covered(
         };
         digest.update(matched.digest());
     }
+    // Each native type a program callable's output crosses as its
+    // bound's stand-in, which the running build holds by a row of its
+    // own: one it lacks is a resident miss (D1200.2, D1157.3).
+    for row in &imported.rows {
+        let [stand_in, hidden] = &row.types[..] else {
+            continue;
+        };
+        if carrier.holds_row(stand_in, hidden) {
+            digest.update(b"stand-in row");
+            digest.update(
+                rawr_import_vocabulary::classify::representability::object::tag(hidden)
+                    .unwrap_or_default()
+                    .as_bytes(),
+            );
+            continue;
+        }
+        use rawr_import_vocabulary::classify::representability::object;
+        let unheld = match stand_in {
+            convert::Type::Object(made) => {
+                object::Row::new(made, hidden).map(|row| object::Unheld::new(row).to_string())
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| "holding a native value as its trait's stand-in".to_owned());
+        return Err(Box::new(Unbound {
+            at: sources
+                .get(row.source.index())
+                .map(|source| (source.clone(), row.span)),
+            miss: None,
+            what: Some(unheld.clone()),
+            types: row.types.clone(),
+            resident: Some(unheld),
+        }));
+    }
     Ok(digest.finalize().into())
 }
 

@@ -995,6 +995,7 @@ mod tests {
             slots: Box::default(),
             fillers: Box::default(),
             application: None,
+            stand_in_row: false,
             span: Span::NONE,
         };
         let float = [Type::Builtin(Builtin::F32)];

@@ -583,6 +583,8 @@ impl<'a> Parser<'a> {
             }
         }
         let output_hint = self.closure_output.take();
+        #[cfg(feature = "rust-import")]
+        let stand_in_output = self.stand_in_output.take();
         let std_return = self.closure_return.take();
         let outer_changed = self.self_changed.replace(false);
         let mut parameters = Vec::<(ImmutableString, Ty, Span)>::new();
@@ -940,6 +942,10 @@ impl<'a> Parser<'a> {
             )
         };
         let mut body = body?;
+        #[cfg(feature = "rust-import")]
+        if let Some(object) = stand_in_output {
+            self.output_through_stand_in(&mut body, object);
+        }
         if let Some(expected) = &annotated {
             self.coerce_expr(expected, &mut body)?;
         } else if returned {

@@ -49,6 +49,11 @@ pub struct ImportedUse {
     pub fillers: Box<[rawr_import_vocabulary::surface::instance::Slot]>,
     /// The proof-backed application this use calls, when it is one.
     pub application: Option<[u8; 32]>,
+    /// The use is a row, not an item's: `types` are a crate trait's
+    /// stand-in and the native type a program callable's output crosses
+    /// as it, which the runner holds by a row of its own (D1200.2).
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    pub stand_in_row: bool,
     pub span: Span,
 }
 

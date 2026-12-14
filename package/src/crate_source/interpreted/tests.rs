@@ -30,6 +30,7 @@ fn called(path: &str, types: &[Type]) -> ImportedUse {
         slots: Box::default(),
         fillers: Box::default(),
         application: None,
+        stand_in_row: false,
         span: Span::NONE,
     }
 }

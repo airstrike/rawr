@@ -392,6 +392,12 @@ pub struct Compiler<'contract, B> {
     /// hold at each instance of the trait the start holds
     /// ([`Compiler::hold_calls`], D1157.2, D1159.1).
     held: Vec<HeldCall>,
+    /// Each stand-in and native type a program callable's output crosses
+    /// as it ([`Compiler::hold_rows`], D1200.2).
+    rows: Vec<(
+        rawr_import_vocabulary::classify::representability::convert::Type,
+        rawr_import_vocabulary::classify::representability::convert::Type,
+    )>,
 }
 
 /// A recorded call in a trait impl's body of an inherent member of a
@@ -915,6 +921,7 @@ impl Contract<Classified> {
             stand_ins: std::cell::OnceCell::new(),
             carried: Vec::new(),
             held: Vec::new(),
+            rows: Vec::new(),
         })
     }
 }
@@ -1084,6 +1091,13 @@ impl<'contract, B> Compiler<'contract, B> {
         for instance in standing {
             self.anticipate(outcome, &selector, instance, &origin);
         }
+        // Each native type the program's callables cross as a stand-in
+        // the use takes, beside it (D1200.2).
+        if !structure {
+            for held in self.holding_rows(&instance) {
+                self.anticipate(outcome, &selector, held, &origin);
+            }
+        }
         let identity = base.instantiated(selector, instance);
         self.entries.push(Entry { identity, origin });
         Ok(())
@@ -1238,6 +1252,38 @@ impl<'contract, B> Compiler<'contract, B> {
     /// entries are in (D1157.2, D1159.1).
     pub fn hold_calls(&mut self, held: impl IntoIterator<Item = HeldCall>) {
         self.held.extend(held);
+    }
+
+    /// Hold the row of each native type in `rows` its stand-in holds it
+    /// by, where a program callable's output crosses as the stand-in
+    /// (D1200.2): each program use required after it at the stand-in is
+    /// held again at the native type, beside it, so the runner holds the
+    /// row (`object::rows`) and a save finds it in the runner's coverage.
+    pub fn hold_rows(
+        &mut self,
+        rows: impl IntoIterator<
+            Item = (
+                rawr_import_vocabulary::classify::representability::convert::Type,
+                rawr_import_vocabulary::classify::representability::convert::Type,
+            ),
+        >,
+    ) {
+        self.rows.extend(rows);
+    }
+
+    /// `instance`, a program use, held again at each native type of
+    /// [`Compiler::hold_rows`]'s rows in place of its stand-in.
+    fn holding_rows(&self, instance: &instance::Arguments) -> Vec<instance::Arguments> {
+        let mut held = Vec::new();
+        for (position, ty) in instance.types().iter().enumerate() {
+            if !stand_in::is_stand_in(ty) {
+                continue;
+            }
+            for (_, hidden) in self.rows.iter().filter(|(stand_in, _)| stand_in == ty) {
+                held.extend(instance.holding(position, hidden.clone()));
+            }
+        }
+        held
     }
 
     /// The identity of the item or instance required last, which a

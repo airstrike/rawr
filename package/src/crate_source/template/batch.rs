@@ -306,6 +306,7 @@ fn used(path: &str, typed: &Typed, registry: &rawr_runtime::host::Registry) -> O
         slots: Box::default(),
         fillers: Box::default(),
         application: None,
+        stand_in_row: false,
         span: Span::NONE,
     })
 }

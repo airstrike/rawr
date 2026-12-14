@@ -338,7 +338,10 @@ pub const CORE_FUTURE: &str = "rawr::future::Future";
 /// Whether a binding's `name` is a mark of a crate's object rather than
 /// an associated type (`OBJECT_SEND`).
 pub(crate) fn is_object_mark(name: &str) -> bool {
-    matches!(name, OBJECT_SEND | OBJECT_SYNC | OBJECT_PINNED)
+    matches!(
+        name,
+        OBJECT_SEND | OBJECT_SYNC | OBJECT_PINNED | OBJECT_STAND_IN
+    )
 }
 
 /// The marks a crate's object a crate alias names carries among its
@@ -348,6 +351,11 @@ pub(crate) fn is_object_mark(name: &str) -> bool {
 pub const OBJECT_SEND: &str = "+Send";
 pub const OBJECT_SYNC: &str = "+Sync";
 pub const OBJECT_PINNED: &str = "+Pin";
+/// The mark of the runner's one stand-in for a crate trait, which a
+/// program callable's output crosses as where a resident generic takes the
+/// callable (D1200.1): an instance's signature names it apart from the
+/// trait's boxed object.
+pub const OBJECT_STAND_IN: &str = "+StandIn";
 
 /// The builtin name of the unsized `str` a `&mut str` borrows.
 pub const UNSIZED_STR: &str = "str";

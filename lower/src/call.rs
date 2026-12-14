@@ -134,6 +134,49 @@ impl<'a> Parser<'a> {
         .retain_origin())
     }
 
+    /// The inputs of `ty`, a program callable whose output may cross as
+    /// its bound's stand-in (D1200.1): a closure, whose output is
+    /// inferred, as a method named as a value is, or a function whose
+    /// written output is opaque. A function whose written output is
+    /// concrete keeps it: changing it is a signature change (D553.6).
+    #[cfg(feature = "rust-import")]
+    fn opaque_callable_inputs(&self, ty: &Ty) -> Option<Box<[Ty]>> {
+        match self.inference.resolve(ty) {
+            Ty::FnItem { key, inputs, .. } => {
+                // The output as written, before a reveal names its hidden
+                // type (`reveal_output`).
+                let opaque = match self.models.function_by_key(&key) {
+                    Some(function) => function
+                        .definition
+                        .lifetimes
+                        .written_output
+                        .as_deref()
+                        .or(function.definition.output.as_ref())
+                        .is_some_and(resolved::Type::has_opaque),
+                    // A method's, or else a lifted closure's, as a method
+                    // named as a value is (`method_value`), whose output
+                    // is inferred.
+                    None => self
+                        .models
+                        .methods
+                        .values()
+                        .find(|definition| definition.key() == &*key)
+                        .is_none_or(|definition| {
+                            definition
+                                .lifetimes()
+                                .written_output
+                                .as_deref()
+                                .unwrap_or(definition.output())
+                                .has_opaque()
+                        }),
+                };
+                opaque.then_some(inputs)
+            }
+            Ty::Callable { inputs, .. } => Some(inputs),
+            _ => None,
+        }
+    }
+
     /// A method named as a value (`Type::method`) is the closure
     /// `|receiver, ..| receiver.method(..)` over `inputs`, the receiver's
     /// type first.
@@ -1779,6 +1822,23 @@ impl<'a> Parser<'a> {
                     && let Some(error) = called.mismatch(&mismatch, argument.span)
                 {
                     return Err(error);
+                }
+                // A program callable whose output a resident generic the
+                // function hands it to takes at its bound's stand-in
+                // crosses as the stand-in from where it is passed, so the
+                // function's instance is the same whatever type it gives
+                // (D1200.1, D1200.3).
+                #[cfg(feature = "rust-import")]
+                if super::object_stand_in::outputs_stand_in()
+                    && let Some(generic) = function.definition.generics.iter().find(|generic| {
+                        matches!(Ty::from_resolved(&parameter.ty),
+                        Ty::Param(name, _) if name == generic.name.text)
+                    })
+                    && let Some(inputs) = self.opaque_callable_inputs(&argument.ty)
+                    && let Some(object) =
+                        self.output_stand_in(generic, &substitution, argument.span)?
+                {
+                    *argument = self.through_stand_in(argument.clone(), &inputs, object)?;
                 }
                 // A parameter of a type the function names no generic in.
                 let fixed = !function

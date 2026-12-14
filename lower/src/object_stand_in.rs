@@ -58,12 +58,32 @@ pub(super) struct PendingObject {
     span: Span,
 }
 
+/// The output of a program callable the program passes where a crate's
+/// generic run from source takes a callable whose output a resident
+/// generic takes at its bound's stand-in (D1200.1): the callable is
+/// wrapped where it is passed, its output through an op that
+/// [`Parser::finish_output_stand_ins`] fills once the body's types are
+/// known, so the conversion is lowered with the callable (D1200.3).
+pub(super) struct PendingOutput {
+    /// The op the output passes through.
+    op: usize,
+    /// The callable's own output.
+    concrete: Ty,
+    /// The trait's object the stand-in is for.
+    object: Ty,
+    span: Span,
+}
+
 /// What the op of a [`Pending`] argument does: passes the value on as it
 /// is, or as the trait's object, calling each method's member of its impl
 /// by the method's name.
 #[derive(Clone, Debug, Default, Hash, serde::Deserialize, serde::Serialize)]
 pub(super) struct Coercion {
     members: Option<Box<[(ImmutableString, ImmutableString)]>>,
+    /// The tag of a native value's type, which the stand-in holds by its
+    /// row (`object::tag`, D1200.2).
+    #[serde(default)]
+    tag: Option<ImmutableString>,
 }
 
 impl Coercion {
@@ -82,6 +102,13 @@ impl Coercion {
             .first_mut()
             .ok_or_else(|| invariant("a stand-in's argument lost its operand"))?
             .take();
+        if let Some(tag) = &self.tag {
+            let value = rawr_runtime::std_value::counted::value(&value).unwrap_or(value);
+            return Ok(Dynamic::from(rawr_runtime::object::Coerced::new(
+                value,
+                tag.clone(),
+            )));
+        }
         let Some(members) = &self.members else {
             return Ok(value);
         };
@@ -349,6 +376,7 @@ impl Parser<'_> {
             };
             self.ops[op] = Op::StandIn(Coercion {
                 members: Some(members.into_boxed_slice()),
+                tag: None,
             });
         }
         Ok(())
@@ -452,10 +480,291 @@ impl Parser<'_> {
             }
             self.ops[op] = Op::StandIn(Coercion {
                 members: Some(members.into_boxed_slice()),
+                tag: None,
             });
         }
         Ok(())
     }
+}
+
+impl Parser<'_> {
+    /// The trait object a program callable's output crosses as where the
+    /// program passes the callable for `generic`, a parameter of a crate
+    /// function run from source bounded by a crate trait the crate
+    /// implements for every callable of one signature, as `view: impl
+    /// ViewFn<..>` is by `impl<T: Fn(&S) -> W, W: Widget<..>> ViewFn<..>
+    /// for T` (D1200.1): the object of the impl's one bound on `W`, a
+    /// native trait with a stand-in, at the arguments `substitution` gives
+    /// the call, where the impl's trait's arguments don't name `W`.
+    /// `None` elsewhere.
+    pub(super) fn output_stand_in(
+        &mut self,
+        generic: &rawr_resolve::item::Generic,
+        substitution: &BTreeMap<ImmutableString, Ty>,
+        call: Span,
+    ) -> Result<Option<Ty>, Error> {
+        for bound in generic.crate_bounds.iter() {
+            let Some(trait_path) = bound.opaque_trait() else {
+                continue;
+            };
+            let Some(header) = rawr_runtime::host::path::Path::parse(trait_path)
+                .ok()
+                .and_then(|path| self.models.host.trait_header(&path).cloned())
+            else {
+                continue;
+            };
+            let given = bound
+                .opaque_arguments()
+                .into_iter()
+                .map(|argument| {
+                    super::generics::instantiate(&Ty::from_resolved(argument), substitution)
+                })
+                .collect::<Vec<_>>();
+            let host = self.models.host.clone();
+            let owner = host.type_owner(trait_path).cloned();
+            for implementation in host.impl_headers(header.identity()) {
+                if let Some(object) =
+                    self.callable_output_object(implementation, &given, owner.as_ref(), call)?
+                {
+                    return Ok(Some(object));
+                }
+            }
+            skipped(|| {
+                (
+                    trait_path.to_owned(),
+                    generic.name.text.to_string(),
+                    "no impl of its trait for every callable gives an output a stand-in takes",
+                )
+            });
+        }
+        Ok(None)
+    }
+
+    /// The object of the stand-in the output of the callable
+    /// `implementation` is for crosses as, where its trait is at `given`:
+    /// the impl is for its parameter `T`, and the one bound on another of
+    /// its parameters, which its trait's arguments don't name, is a native
+    /// trait with a stand-in.
+    fn callable_output_object(
+        &mut self,
+        implementation: &rawr_runtime::host::facade::ImplHeader,
+        given: &[Ty],
+        owner: Option<&rawr_runtime::host::facade::Dependency>,
+        call: Span,
+    ) -> Result<Option<Ty>, Error> {
+        let Shape::Parameter(callable) = implementation.self_type().shape() else {
+            return Ok(None);
+        };
+        let callable = callable.to_string();
+        let bounded = |bound: &rawr_runtime::host::facade::ImplBound| match bound.ty().shape() {
+            Shape::Parameter(name) => Some(name.to_string()),
+            _ => None,
+        };
+        if implementation.arguments().len() != given.len()
+            || !implementation
+                .bounds()
+                .iter()
+                .any(|bound| bounded(bound).is_some_and(|name| name == callable))
+        {
+            return Ok(None);
+        }
+        let mut outputs = implementation.bounds().iter().filter_map(|bound| {
+            let name = bounded(bound)?;
+            if name == callable
+                || implementation
+                    .arguments()
+                    .iter()
+                    .any(|argument| mentions(argument, &name))
+            {
+                return None;
+            }
+            let trait_name = self.models.host.trait_name(&bound.trait_identity())?;
+            let header = rawr_runtime::host::path::Path::parse(&trait_name)
+                .ok()
+                .and_then(|path| self.models.host.trait_header(&path))?;
+            (header.object().is_some() && self.models.native_trait(&trait_name))
+                .then_some((bound, trait_name))
+        });
+        let (Some((bound, trait_name)), None) = (outputs.next(), outputs.next()) else {
+            return Ok(None);
+        };
+        // The impl's parameters at this call: its trait's arguments are
+        // the call's bound's.
+        let mut parameters = implementation
+            .parameters()
+            .iter()
+            .map(|name| (name.clone(), self.inference.fresh()))
+            .collect::<BTreeMap<_, _>>();
+        let checkpoint = self.inference.checkpoint();
+        for (written, given) in implementation.arguments().iter().zip(given) {
+            let written =
+                self.instantiate_host_type(written, &mut parameters, "impl", call, owner, None)?;
+            if !self.unify_type(&written, given) {
+                self.inference.rollback(checkpoint);
+                return Ok(None);
+            }
+        }
+        self.inference.commit(checkpoint);
+        let mut bindings = Vec::with_capacity(bound.arguments().len());
+        for (index, argument) in bound.arguments().iter().enumerate() {
+            let argument =
+                self.instantiate_host_type(argument, &mut parameters, "impl", call, owner, None)?;
+            bindings.push((ImmutableString::from(index.to_string()), argument));
+        }
+        Ok(Some(Ty::Dyn(
+            trait_name,
+            bindings.into_boxed_slice(),
+            Auto::StandIn,
+        )))
+    }
+
+    /// `callable`, a program function or closure whose output crosses as
+    /// the stand-in of `object` (D1200.1), as the closure `|a, ..|
+    /// callable(a, ..)` whose output passes through the conversion, lowered
+    /// with the closure, so the frame that takes it lowers the same
+    /// whatever type the callable gives (D1200.3).
+    pub(super) fn through_stand_in(
+        &mut self,
+        callable: ParsedExpr,
+        inputs: &[Ty],
+        object: Ty,
+    ) -> Result<ParsedExpr, Error> {
+        if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+            eprintln!(
+                "rawr: a callable's output crosses as the stand-in of `{}` (D1200.1)",
+                object.name(&self.models)
+            );
+        }
+        self.stand_in_output = Some(object);
+        let wrapped = self.fn_pointer_closure(callable, inputs);
+        self.stand_in_output = None;
+        wrapped
+    }
+
+    /// Pass `body`, the output of a closure [`Parser::through_stand_in`]
+    /// makes, through an op that makes it the stand-in of `object` once
+    /// the body's types are known ([`PendingOutput`]).
+    pub(super) fn output_through_stand_in(&mut self, body: &mut ParsedExpr, object: Ty) {
+        // The callable's own output fixes what the object's arguments
+        // leave open, as rustc proves `W: Widget<Message, Theme,
+        // Renderer>` of the impl at the output's type: a `Column`'s impl
+        // gives its theme and renderer.
+        if let Ty::Dyn(trait_name, bindings, _) = self.inference.resolve(&object)
+            && let Some(header) = rawr_runtime::host::path::Path::parse(&trait_name)
+                .ok()
+                .and_then(|path| self.models.host.trait_header(&path).cloned())
+        {
+            let arguments = super::generics::dyn_arguments(&bindings);
+            let concrete = self.inference.resolve(&body.ty);
+            let owner = self.models.host.type_owner(&trait_name).cloned();
+            let checkpoint = self.inference.checkpoint();
+            match self.select_impl(&concrete, header.identity(), &arguments, owner.as_ref(), 0) {
+                Ok(()) => self.inference.commit(checkpoint),
+                Err(_) => {
+                    self.inference.rollback(checkpoint);
+                    self.fix_by_param_env(&concrete, header.identity(), &arguments);
+                }
+            }
+        }
+        let op = self.ops.len();
+        let helper = self.push_op(Op::StandIn(Coercion::default()));
+        if self.normalize_private_calls {
+            let operand = self.materialize_in_place(body, &format!("{helper}_arg_0"));
+            body.source = self.op_call(&helper, [operand]);
+        } else {
+            let source = std::mem::take(&mut body.source);
+            body.source = self.op_call(&helper, [source]);
+        }
+        body.source.cover(body.span);
+        body.lvalue = None;
+        self.pending_outputs.push(PendingOutput {
+            op,
+            concrete: std::mem::replace(&mut body.ty, Ty::Boxed(Box::new(object.clone()))),
+            object,
+            span: body.span,
+        });
+    }
+
+    /// Fill each [`PendingOutput`]'s op, now that the body's types are
+    /// known: a value of the program's type, or of a crate's type run from
+    /// source, becomes the trait's object, which calls its impl's members;
+    /// a native value is tagged with its type, whose row the runner's
+    /// stand-in holds it by, and the row is the body's use (D1200.2).
+    pub(super) fn finish_output_stand_ins(&mut self) -> Result<(), Error> {
+        for pending in std::mem::take(&mut self.pending_outputs) {
+            let PendingOutput {
+                op,
+                concrete,
+                object,
+                span,
+            } = pending;
+            let concrete = self.inference.resolve(&concrete);
+            let object = self.inference.resolve(&object);
+            let Ty::Dyn(trait_name, bindings, _) = &object else {
+                return Err(Error::LoweringUnavailable {
+                    item: "<a callable's stand-in>".into(),
+                    body: span,
+                });
+            };
+            let arguments = super::generics::dyn_arguments(bindings)
+                .iter()
+                .map(|argument| self.inference.resolve(argument))
+                .collect::<Vec<_>>();
+            let refused = |this: &Self, why: &str| Error::UnsupportedNominalSyntax {
+                construct: rawr_resolve::Unsupported::said(format!(
+                    "a callable's output `{}` crossing as the stand-in of `{}`: {why}",
+                    concrete.name(&this.models),
+                    object.name(&this.models)
+                )),
+                source: span,
+            };
+            let coercion = if matches!(concrete, Ty::Script(..)) {
+                let Some(members) =
+                    self.native_object_members(&concrete, (trait_name, &arguments), span)?
+                else {
+                    return Err(refused(self, "the program has no impl of the trait for it"));
+                };
+                Coercion {
+                    members: Some(members.into_boxed_slice()),
+                    tag: None,
+                }
+            } else {
+                let stand_in = super::surface::instance_surface_type(
+                    &self.inference,
+                    &self.models,
+                    &Ty::Boxed(Box::new(object.clone())),
+                );
+                let hidden =
+                    super::surface::instance_surface_type(&self.inference, &self.models, &concrete);
+                let (Some(stand_in), Some(hidden)) = (stand_in, hidden) else {
+                    return Err(refused(self, "a crate's signature can't name it"));
+                };
+                let Some(tag) =
+                    rawr_import_vocabulary::classify::representability::object::tag(&hidden)
+                else {
+                    return Err(refused(self, "the runner tags no value of it"));
+                };
+                if self.imported.is_some() {
+                    self.stand_in_row(&trait_name.clone(), stand_in, hidden, span)?;
+                }
+                Coercion {
+                    members: None,
+                    tag: Some(tag.into()),
+                }
+            };
+            self.ops[op] = Op::StandIn(coercion);
+        }
+        Ok(())
+    }
+}
+
+/// Whether a program callable's output crosses as its bound's stand-in
+/// from where the program passes it (D1200.1). It is off by default, as
+/// the instance it keys doesn't lower yet in the from-source frame that
+/// takes it, and on under `RAWR_STAND_IN_OUTPUTS=1`.
+pub(super) fn outputs_stand_in() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RAWR_STAND_IN_OUTPUTS").is_some_and(|on| on == "1"))
 }
 
 /// Says, under `RAWR_VERBOSE=1`, why an argument passes as it is rather
