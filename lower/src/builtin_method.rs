@@ -649,7 +649,9 @@ impl<'a> Parser<'a> {
             // Iterators over the string's pieces, as `&str`s.
             // A char predicate splits where it holds, as iced's combo_box
             // splits its query with `|c: char| !c.is_ascii_alphanumeric()`.
-            ("split", [predicate]) if matches!(argument_type, Some(Ty::Fn { .. })) => {
+            ("split", [predicate])
+                if matches!(argument_type, Some(Ty::Fn { .. } | Ty::FnItem { .. })) =>
+            {
                 let expected = Ty::Fn {
                     inputs: Box::new([Ty::Char]),
                     output: Box::new(Ty::Bool),

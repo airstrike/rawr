@@ -596,16 +596,20 @@ fn language_rust_meaning_into_iterator_takes_options_and_results() {
 /// `str::split` of a char predicate splits where the predicate holds, as
 /// rustc's `Pattern` impl for `FnMut(char) -> bool` does, as iced_widget's
 /// combo_box splits its query with `|c: char| !c.is_ascii_alphanumeric()`;
-/// a closure without its parameter's type takes `char`.
+/// a closure without its parameter's type takes `char`, and one in a
+/// function's body, a function item there, is a predicate too.
 #[test]
 fn language_rust_meaning_str_split_takes_a_char_predicate() {
     let value = text(
         r#"
-        let query: Vec<String> = "Red apple-pie"
-            .to_lowercase()
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .map(String::from)
-            .collect();
+        fn words(query: &str) -> Vec<String> {
+            query
+                .to_lowercase()
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .map(String::from)
+                .collect()
+        }
+        let query = words("Red apple-pie");
         let digits: Vec<&str> = "a1b22c".split(|c| c == '1' || c == '2').collect();
         format!("{:?} {:?}", query, digits)
     "#,
