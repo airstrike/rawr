@@ -2028,14 +2028,18 @@ fn postfix_steps<'a>(
             continue;
         }
         // A crate trait's member a trait in scope gives the string, where
-        // `str` has no method of the name: rustc's probe goes through a
-        // `String`'s deref to `str`, whose impl gives it.
+        // neither `String` nor `str` has a method of the name: rustc's
+        // probe takes an inherent method first, as `str::lines` is where
+        // iced_core's `text::Editor` in scope declares `lines` too, and
+        // otherwise goes through a `String`'s deref to `str`, whose impl
+        // gives it.
         #[cfg(feature = "rust-import")]
         if (builtin.is_text()
             || matches!(&builtin, Ty::Reference { target, .. }
                 if target.is_text() || **target == Ty::UnsizedStr))
             && matches!(parser.peek(), Token::LeftParen | Token::Unit)
             && !is_string_method(&member)
+            && std_method::inherent(&Ty::String, &member).is_none()
             && let Some(trait_path) = parser.text_scoped_trait(&member, member_span)
         {
             value = parser.parse_text_member(value, &trait_path, member, member_span)?;

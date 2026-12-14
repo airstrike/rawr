@@ -4932,7 +4932,9 @@ fn a_save_that_borrows_a_private_option_field_in_place_takes_effect() {
 /// calls the method of a crate's extension trait, implemented for `str`,
 /// on a `String` value, which no native code calls. Rust's method lookup
 /// finds no such method on `String` and goes through its deref to `str`,
-/// where the impl applies, so the member binds at `str`.
+/// where the impl applies, so the member binds at `str`. The trait in
+/// scope declares `lines` too, which `str`'s own comes before, as iced_core's
+/// `text::Editor` does where its `text::input` calls `str::lines`.
 #[test]
 fn a_save_that_calls_an_extension_method_of_str_on_a_string_takes_effect() {
     let text = CROSSING.read("variants/via_boxed.rs");
@@ -4959,7 +4961,7 @@ fn a_save_that_calls_an_extension_method_of_str_on_a_string_takes_effect() {
     );
     fs::write(&main, saved).unwrap();
     run.until_unless(
-        |line| line.contains(" view ") && line.contains("3 masked *****"),
+        |line| line.contains(" view ") && line.contains("3 masked ***** *****"),
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();

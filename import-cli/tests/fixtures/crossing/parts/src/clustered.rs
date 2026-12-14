@@ -11,6 +11,13 @@ pub trait Clusters {
 
     /// Its marks, borrowed from it, as `graphemes` gives `Graphemes<'_>`.
     fn marks(&self) -> Marks<'_>;
+
+    /// How many lines it has, which a call on a `str` never reaches: `str`'s
+    /// own `lines` comes first, as iced_core's `text::Editor` declares
+    /// `lines` where its `text::input` calls `str::lines`.
+    fn lines(&self) -> usize {
+        0
+    }
 }
 
 impl Clusters for str {

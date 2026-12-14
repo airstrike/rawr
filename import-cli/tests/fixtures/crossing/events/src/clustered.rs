@@ -5,15 +5,21 @@ use std::fmt::Display;
 
 use parts::clustered::Clusters;
 
-/// `label` and `text` masked one character per cluster: a body generic
-/// over `T` runs from source and calls the method of an extension trait
-/// that `parts` implements for `str` on a `String`, through its deref, as
-/// iced_core's `Input::update` calls `graphemes` on its value. No native
-/// code calls it.
+/// `label` and `text` masked one character per cluster, line by line: a
+/// body generic over `T` runs from source and calls the method of an
+/// extension trait that `parts` implements for `str` on a `String`,
+/// through its deref, and on each of its lines, as iced_core's
+/// `text::input` masks its value. The trait in scope declares `lines` too,
+/// which `str`'s own comes before. No native code calls it.
 pub fn masked<T: Display>(label: T, text: &str) -> String {
     let value = String::from(text);
     let masked: String = value.clusters(true).map(|_| '*').collect();
-    format!("{label} masked {masked}")
+    let lined = value
+        .lines()
+        .map(|line| line.clusters(true).map(|_| '*').collect())
+        .collect::<Vec<String>>()
+        .join("/");
+    format!("{label} masked {masked} {lined}")
 }
 
 /// `label` and the length of `text`'s first `count` marks: the method of
