@@ -2604,6 +2604,18 @@ pub trait Sourcing {
         Vec::new()
     }
 
+    /// Each crate type whose literal the body of `need`'s item writes, a
+    /// function or member the round runs from source, where the build
+    /// holds the type nowhere: no member of it at any instance, and no
+    /// row. No native value of it exists, so the type runs from source
+    /// from birth, as a first-used type does, and joins before the item's
+    /// piece, which then builds the program's type (D1152.5, D1156.1), as
+    /// iced_widget's `Menu::new` writes `Menu { .. }`. Empty otherwise.
+    fn built_types(&self, need: &Need) -> Vec<ImmutableString> {
+        let _ = need;
+        Vec::new()
+    }
+
     /// Whether a reveal may append the pieces the compile needs
     /// ([`Self::piece`]).
     fn appends(&self) -> bool {
@@ -2942,11 +2954,15 @@ impl<'s> Deciding<'s> {
                     }
                 }
                 None => {
-                    // The type its result first uses joins before it
-                    // (`Sourcing::result_types`).
+                    // The type its result first uses, and each its body
+                    // builds that the build holds nowhere, joins before it
+                    // (`Sourcing::result_types`, `Sourcing::built_types`).
+                    let need = Need::Path(path.clone());
                     self.needs
                         .extend(self.sourcing.result_types(path).into_iter().map(Need::Type));
-                    self.needs.insert(Need::Path(path.clone()));
+                    self.needs
+                        .extend(self.sourcing.built_types(&need).into_iter().map(Need::Type));
+                    self.needs.insert(need);
                 }
             }
         }
@@ -2995,7 +3011,10 @@ impl<'s> Deciding<'s> {
                                 .map(Need::Type),
                         );
                     }
-                    self.needs.insert(Need::Use(Box::new(using.clone())));
+                    let need = Need::Use(Box::new(using.clone()));
+                    self.needs
+                        .extend(self.sourcing.built_types(&need).into_iter().map(Need::Type));
+                    self.needs.insert(need);
                 }
             }
         }
@@ -3041,12 +3060,14 @@ impl<'s> Deciding<'s> {
             .into_iter()
             .filter(|need| !needs.contains(need))
             .collect();
-        // A batched function's result type joins before it, as a round's
-        // does: the round appends its needs' pieces first, types first.
+        // A batched function's result type, and each type its body builds
+        // that the build holds nowhere, joins before it, as a round's do:
+        // the round appends its needs' pieces first, types first.
         for need in &*batched {
             if let Need::Path(path) = need {
                 needs.extend(sourcing.result_types(path).into_iter().map(Need::Type));
             }
+            needs.extend(sourcing.built_types(need).into_iter().map(Need::Type));
         }
     }
 }

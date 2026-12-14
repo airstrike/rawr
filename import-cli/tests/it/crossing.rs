@@ -5321,6 +5321,56 @@ fn a_save_that_reads_a_field_of_a_crate_struct_with_a_lifetime_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_widget's `overlay::menu`, whose `Menu::new`
+/// writes the literal of `Menu`: a from-source body builds a crate's
+/// public struct with private fields that the running build holds
+/// nowhere, so no native value of it exists to lay it out by. The type
+/// runs from source from birth, as a first-used type does (D1152.5,
+/// D1156.1), and the save takes effect in place, with nothing rebuilt.
+#[test]
+fn a_save_that_builds_a_crate_struct_the_build_holds_nowhere_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let drafting = "events::drafted::Drafting,";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {drafting}"));
+    assert!(text.contains(drafting), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("drafting"));
+    let heard = run.seen.len();
+    fs::write(
+        &main,
+        text.replace(drafting, "events::drafted::Listing(3u8),"),
+    )
+    .unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("3 #3"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `text::input`, which calls
 /// unicode_segmentation's `graphemes` on a `String`: a from-source body
 /// calls the method of a crate's extension trait, implemented for `str`,

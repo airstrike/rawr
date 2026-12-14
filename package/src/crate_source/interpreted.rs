@@ -914,6 +914,95 @@ impl<'a> Boundary<'a> {
             .find(|at| resident_type(at, self.registry))
     }
 
+    /// Each crate struct whose literal the body of `need`'s item writes,
+    /// where the build holds it nowhere, by the path the build's registry
+    /// names it at (`Sourcing::built_types`). A literal of the struct the
+    /// body's impl is for may name it `Self`. A runner's compile alone
+    /// asks: with no carrier, nothing says where the build holds a type.
+    fn built(&self, need: &rawr_lower::Need) -> Option<Vec<ImmutableString>> {
+        let verdict::Coverage::Carrier(carrier) = &self.coverage else {
+            return None;
+        };
+        self.pieces?;
+        let configuration = self.configuration()?;
+        // The item, its path, and whether its path names its owner before
+        // its name, as an inherent member's does; a trait impl's member is
+        // named over the impl's stand-in owner.
+        let (item, path, named_owner) = match need {
+            rawr_lower::Need::Type(_) => return None,
+            rawr_lower::Need::Use(using) => {
+                let path = item_path(using);
+                (
+                    self.source_item(&path, namespace(&using.selector))?,
+                    path,
+                    true,
+                )
+            }
+            rawr_lower::Need::Path(path) => match self.impl_member(path) {
+                Some(ImplMemberPath::Written(found, segments)) => {
+                    (Rc::new(found.fetched.clone()), segments, false)
+                }
+                Some(ImplMemberPath::Default(_)) => return None,
+                None => {
+                    let path = path.split("::").map(String::from).collect::<Vec<_>>();
+                    (self.source_item(&path, Namespace::Value)?, path, true)
+                }
+            },
+        };
+        let owner = || {
+            let (_, owner) = path.split_last()?;
+            configuration.item(owner, Namespace::Type)
+        };
+        let text = configuration.text(&item)?;
+        let mut joins = Vec::new();
+        for written in literal_paths(&text, item.bytes.clone()) {
+            let ty = match written.as_slice() {
+                [only] if only == "Self" => {
+                    item.impl_.filter(|_| named_owner).and_then(|_| owner())
+                }
+                _ => configuration.type_in(&item, &written).map(Rc::new),
+            };
+            let Some(ty) =
+                ty.filter(|ty| ty.from_source && ty.kind == super::index::package::Kind::Struct)
+            else {
+                continue;
+            };
+            let name = ty.canonical.name.as_str();
+            let spelled = path
+                .iter()
+                .take(1)
+                .chain(&ty.canonical.module)
+                .chain(std::iter::once(&ty.canonical.name))
+                .cloned()
+                .collect::<Vec<_>>();
+            let Some(at) = self.resident(configuration, (&ty, &spelled), name) else {
+                continue;
+            };
+            if !held_nowhere((configuration, self.registry, carrier), &ty, &at) {
+                continue;
+            }
+            let Some(joined) = self
+                .registry
+                .type_(&rawr_runtime::host::path::public(&at))
+                .and_then(|definition| definition.identity().imported().copied())
+                .and_then(|identity| self.registry.imported_type_name(&identity))
+            else {
+                continue;
+            };
+            if rawr_resolve::miss::verbose() {
+                eprintln!(
+                    "rawr: `{}` builds {joined}, which the running build holds nowhere: the \
+                     type joins before it, from source from birth",
+                    path.join("::")
+                );
+            }
+            if !joins.contains(&joined) {
+                joins.push(joined);
+            }
+        }
+        Some(joins)
+    }
+
     /// The crate type the crate function at `path`, which no facade holds,
     /// writes as its result at its own type parameters, by the path the
     /// build's registry names it at (as [`stood_in`] names a type), where
@@ -1101,6 +1190,10 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             );
         }
         vec![joins]
+    }
+
+    fn built_types(&self, need: &rawr_lower::Need) -> Vec<ImmutableString> {
+        self.built(need).unwrap_or_default()
     }
 
     fn declared(&self, path: &str) -> Option<rawr_lower::Declared> {
@@ -2561,34 +2654,104 @@ impl Build<'_> {
         Some(true)
     }
 
-    /// Whether the carrier holds no member of `ty`'s impls, the resident
-    /// type at `at`, at any instance: each such member the registry
-    /// declares with its identity (`Carrier::holds`). A type the registry
-    /// declares no member of is held nowhere when the runner holds no
-    /// structural row of it either, as iced_core's `text::Input`, whose
-    /// members all run from source, where M1's base uses no text input.
-    /// A compile with no carrier says no.
+    /// Whether the build holds `ty`, the resident type at `at`, nowhere
+    /// ([`held_nowhere`]). A compile with no carrier says no.
     fn held_nowhere(&self, ty: &Fetched, at: &str) -> bool {
-        let Some(carrier) = self.carrier else {
-            return false;
-        };
-        let mut asked = false;
-        for name in self.configuration.member_names_of(ty) {
-            let Some(selector) = self
-                .registry
-                .item(&format!("{at}::{name}"))
-                .and_then(rawr_runtime::host::item::Definition::imported_identity)
-            else {
-                continue;
-            };
-            match carrier.holds(selector) {
-                Some(true) => return false,
-                Some(false) => asked = true,
-                None => {}
-            }
-        }
-        asked || !self.registry.holds_rows_of(at)
+        self.carrier.is_some_and(|carrier| {
+            held_nowhere((self.configuration, self.registry, carrier), ty, at)
+        })
     }
+}
+
+/// Whether the carrier holds no member of `ty`'s impls, the resident type
+/// at `at`, at any instance: each such member the registry declares with
+/// its identity (`Carrier::holds`). A type the registry declares no member
+/// of is held nowhere when the runner holds no structural row of it
+/// either, as iced_core's `text::Input`, whose members all run from
+/// source, where M1's base uses no text input.
+fn held_nowhere(
+    (configuration, registry, carrier): (
+        &Configuration,
+        &rawr_runtime::host::Registry,
+        &rawr_import_model::runner::manifest::Carrier,
+    ),
+    ty: &Fetched,
+    at: &str,
+) -> bool {
+    let mut asked = false;
+    for name in configuration.member_names_of(ty) {
+        let Some(selector) = registry
+            .item(&format!("{at}::{name}"))
+            .and_then(rawr_runtime::host::item::Definition::imported_identity)
+        else {
+            continue;
+        };
+        match carrier.holds(selector) {
+            Some(true) => return false,
+            Some(false) => asked = true,
+            None => {}
+        }
+    }
+    asked || !registry.holds_rows_of(at)
+}
+
+/// Each path the body of the function at `bytes` of `text` writes a
+/// struct literal at, by its segments, as `Menu` of `Menu { .. }` and
+/// `Self` of `Self { .. }`: a path whose last segment starts upper case
+/// and that a `{` follows. A path after `struct`, `enum`, `union`,
+/// `impl`, `for`, `dyn` or `->` names a type an item writes, never a
+/// literal. The path may name no struct, as a constant that a block
+/// follows: the caller resolves it.
+fn literal_paths(text: &str, bytes: std::ops::Range<usize>) -> Vec<Vec<String>> {
+    use rawr_resolve::project::polyglot::Token;
+    let tokens = rawr_resolve::project::polyglot::placed(text)
+        .into_iter()
+        .filter(|(_, at)| bytes.contains(at))
+        .collect::<Vec<_>>();
+    // The body starts at the first `{`: what comes before is the
+    // signature, whose result type a `{` follows too.
+    let Some(body) = tokens
+        .iter()
+        .position(|(token, _)| *token == Token::Punct(b'{'))
+    else {
+        return Vec::new();
+    };
+    let mut paths = BTreeSet::new();
+    let mut index = body + 1;
+    while index < tokens.len() {
+        let Token::Ident(first, _) = tokens[index].0 else {
+            index += 1;
+            continue;
+        };
+        let before = tokens[..index].iter().rev().map(|(token, _)| *token);
+        let after_path = matches!(tokens[index - 1].0, Token::Punct(b':'));
+        let item_type = matches!(
+            tokens[index - 1].0,
+            Token::Ident("struct" | "enum" | "union" | "impl" | "for" | "dyn", _)
+        ) || before.take(2).eq([Token::Punct(b'>'), Token::Punct(b'-')]);
+        let mut path = vec![first.to_owned()];
+        index += 1;
+        while let (
+            Some((Token::Punct(b':'), _)),
+            Some((Token::Punct(b':'), _)),
+            Some((Token::Ident(next, _), _)),
+        ) = (
+            tokens.get(index),
+            tokens.get(index + 1),
+            tokens.get(index + 2),
+        ) {
+            path.push((*next).to_owned());
+            index += 3;
+        }
+        let literal = matches!(tokens.get(index), Some((Token::Punct(b'{'), _)))
+            && path
+                .last()
+                .is_some_and(|name| name.starts_with(|first: char| first.is_ascii_uppercase()));
+        if literal && !after_path && !item_type {
+            paths.insert(path);
+        }
+    }
+    paths.into_iter().collect()
 }
 
 /// Each path that names a type in the signature of the function at
