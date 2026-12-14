@@ -577,3 +577,13 @@ pub mod __private_api {
 pub fn __traced(line: String) -> usize {
     line.len()
 }
+
+/// What a lamp gives, as iced_core's `text::Renderer` gives its
+/// `ICON_FONT`.
+pub mod shade {
+    /// A shade of light.
+    pub trait Shaded {
+        /// The shade, as `ICON_FONT`.
+        const SHADE: u8;
+    }
+}

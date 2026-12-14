@@ -387,6 +387,13 @@ impl Crates {
         Some((self.root_of(self.graph.library_named(library)?), rest))
     }
 
+    /// The root module of the crate whose library is named `name`, as a
+    /// type's path spells it from its own crate, `iced_widget::renderer`,
+    /// though the program names no such crate.
+    pub(crate) fn library_root(&self, name: &str) -> Option<ModuleId> {
+        Some(self.root_of(self.graph.library_named(name)?))
+    }
+
     /// Whether `package` is the program's own.
     pub(crate) fn is_program(&self, package: usize) -> bool {
         package == self.root

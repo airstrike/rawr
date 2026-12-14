@@ -491,9 +491,19 @@ impl Configuration {
                     .map(String::from)
                     .collect::<Vec<_>>()
             })
-            .and_then(|path| match self.resolve(&path, Namespace::Type)? {
-                Resolved::Item(item) => Some(item.module.package),
-                Resolved::Module(_) | Resolved::Member(..) => None,
+            .and_then(|path| {
+                // From the program's root, or from the crate its first
+                // segment names, as a type's path spells it from its own
+                // crate: `iced_widget::renderer::fallback::Renderer`.
+                let resolved = self.resolve(&path, Namespace::Type).or_else(|| {
+                    let (first, rest) = path.split_first()?;
+                    let root = self.crates.library_root(first)?;
+                    self.crates.resolve(root, rest, Namespace::Type)
+                })?;
+                match resolved {
+                    Resolved::Item(item) => Some(item.module.package),
+                    Resolved::Module(_) | Resolved::Member(..) => None,
+                }
             })
             .filter(|package| *package != trait_item.module.package);
         let headers = std::iter::once(trait_item.module.package)
