@@ -86,6 +86,9 @@ pub(super) fn std_definition(ty: &Ty) -> Option<(&'static str, Vec<Ty>)> {
             (definition, false) => (definition, Vec::new()),
         },
         Ty::Ordering => ("core::cmp::Ordering", Vec::new()),
+        // `format_args!`'s value, as log's `__private_api::log` takes it,
+        // which an error names (`Ty::spelled`).
+        Ty::Arguments => ("core::fmt::Arguments", Vec::new()),
         Ty::Time(Time::Duration) => ("core::time::Duration", Vec::new()),
         Ty::Time(Time::Instant) => ("std::time::Instant", Vec::new()),
         Ty::ParseError(error) => (error.definition(), Vec::new()),

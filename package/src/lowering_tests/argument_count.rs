@@ -178,3 +178,16 @@ fn a_tuple_variant_and_struct_read_as_e0061() {
         "{report}"
     );
 }
+
+/// A call that misses a `fmt::Arguments` argument, as log's
+/// `__private_api::log(format_args!(..), ..)` takes one, names its type
+/// as rustc does, where rawr panicked spelling it.
+#[test]
+fn a_missing_format_arguments_argument_is_named() {
+    let (error, report) = rejected(
+        "fn show(prefix: &str, args: std::fmt::Arguments) -> String { format!(\"{prefix}{args}\") }\n\
+         pub fn run() -> String { show(\"a\") }",
+    );
+    assert_eq!(error.category(), Category::ArgumentCount);
+    assert!(report.contains("Arguments<'_>"), "{report}");
+}
