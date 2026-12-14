@@ -1677,6 +1677,54 @@ fn an_import_of_a_from_source_function_beside_a_crate_macro_binds_both() {
     assert_eq!(fresh, saved);
 }
 
+/// A crate macro whose expansion calls a native function and a function
+/// that runs from source, as log's `trace!` calls the native
+/// `max_level()` and the from-source `__private_api::log(..)`: every
+/// token of the expansion stands at the macro's place, so each call is
+/// told apart by the item it names, and the native call stays the native
+/// item, never the from-source declaration kept at that place (it took
+/// `log`'s and was refused, E0061).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_macros_native_call_beside_a_from_source_call_stays_native() {
+    let growing = Growing::new(
+        "macro-calls",
+        "// rawr\nfn main() { let pair: (i64, i64) = parts::shapes::thrice(1i64); let _ = pair; }\n",
+    );
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(
+        &shapes,
+        format!(
+            "{twice}pub fn stay<T>(value: T) -> T {{ value }}\n\
+             #[macro_export]\n\
+             macro_rules! traced {{ ($value:expr) => {{ $crate::shapes::twice($crate::shapes::stay($value)) }}; }}\n\
+             pub fn thrice<T: Clone>(value: T) -> (T, T) {{ traced!(value) }}\n"
+        ),
+    )
+    .unwrap();
+    let macros = [(
+        "shapes::traced",
+        "macro_rules! traced { ($value:expr) => { $crate::shapes::twice($crate::shapes::stay($value)) }; }",
+    )];
+    let owner = || {
+        Owner::new(
+            Growing::engine_holding(&macros, &["shapes::stay"]),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let (program, records) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(records, "", "no round grew (D1186.2)");
+    assert!(
+        program.contains("rawr.intrinsic.parts::shapes::stay"),
+        "`stay` is the native item: {program}"
+    );
+    assert!(
+        program.contains("__rawr_crate__parts__shapes::twice"),
+        "`twice` runs from source: {program}"
+    );
+}
+
 /// A save that imports a crate's generic function the base never named,
 /// beside a module of its name the build's facade holds, as M1's edit1
 /// imports `iced::widget::container` (iced_widget's module `container`

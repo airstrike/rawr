@@ -346,8 +346,18 @@ impl<'a> Parser<'a> {
         // A call the verdict runs from source lowers to the program's
         // declaration of its item; every other call of it stays native
         // (D1186.2).
+        //
+        // A crate macro's expansion stands wholly at the macro's place, so
+        // two calls in it, as log's `trace!` makes of the native
+        // `max_level()` and the from-source `__private_api::log(..)`, share
+        // one place: the declaration kept there is this call's only when it
+        // declares the item this call names.
         #[cfg(feature = "rust-import")]
-        if let Some(function) = self.sourced_call(name_span.start()) {
+        if let Some(function) = self.sourced_call(name_span.start()).filter(|function| {
+            items.first().is_none_or(|item| {
+                item.path().rsplit("::").next() == Some(function.definition.name.text.as_str())
+            })
+        }) {
             let name = function.definition.name.text.clone();
             return self.parse_script_call(name, Some(function), name_span);
         }
