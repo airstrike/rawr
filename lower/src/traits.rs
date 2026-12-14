@@ -194,6 +194,9 @@ impl<'a> Parser<'a> {
         {
             return Ok(());
         }
+        if let Some(selected) = self.select_stand_in(&ty, identity, arguments) {
+            return selected;
+        }
         let open = contains_inference(&ty)
             || arguments
                 .iter()
@@ -286,6 +289,48 @@ impl<'a> Parser<'a> {
         // One whose type a later use fixes waits for it.
         self.inference.projections.extend(bounds.projections);
         Ok(())
+    }
+
+    /// The runner's stand-in of a trait at its arguments, a program
+    /// callable's output crossing at its bound (D1200.1), implements that
+    /// trait at those arguments alone, as rustc proves `W: Widget<Message,
+    /// Theme, Renderer>` of the stand-in's own impl: the trait's arguments
+    /// are the object's, which fixes the theme and renderer a crate's
+    /// `application(.., view)` leaves open. `None` for any other type or
+    /// trait.
+    #[cfg(feature = "rust-import")]
+    fn select_stand_in(
+        &mut self,
+        ty: &Ty,
+        identity: [u8; 32],
+        arguments: &[Ty],
+    ) -> Option<Result<(), Selection>> {
+        let object = match ty {
+            Ty::Boxed(object) => self.inference.resolve(object),
+            ty => ty.clone(),
+        };
+        let Ty::Dyn(trait_name, bindings, super::ty::Auto::StandIn) = &object else {
+            return None;
+        };
+        let header = rawr_runtime::host::path::Path::parse(trait_name)
+            .ok()
+            .and_then(|path| self.models.host.trait_header(&path).cloned())?;
+        if header.identity() != identity {
+            return None;
+        }
+        let given = super::generics::dyn_arguments(bindings);
+        if given.len() != arguments.len() {
+            return Some(Err(Selection::None(object.name(&self.models).to_string())));
+        }
+        let checkpoint = self.inference.checkpoint();
+        for (given, argument) in given.iter().zip(arguments) {
+            if !self.unify_type(given, argument) {
+                self.inference.rollback(checkpoint);
+                return Some(Err(Selection::None(object.name(&self.models).to_string())));
+            }
+        }
+        self.inference.commit(checkpoint);
+        Some(Ok(()))
     }
 
     /// `ty`, a program function's value whose output its signature writes

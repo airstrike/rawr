@@ -153,8 +153,12 @@ impl<'a> Parser<'a> {
                         .as_deref()
                         .or(function.definition.output.as_ref())
                         .is_some_and(resolved::Type::has_opaque),
-                    // A method's, or else a lifted closure's, as a method
-                    // named as a value is (`method_value`), whose output
+                    // A method named as a value is a lifted closure whose
+                    // output is the method's as written (`method_value`).
+                    None if let Some(written) = self.path_outputs.get(&*key) => {
+                        written.has_opaque()
+                    }
+                    // A method's, or else a lifted closure's, whose output
                     // is inferred.
                     None => self
                         .models
@@ -246,7 +250,17 @@ impl<'a> Parser<'a> {
             _ => None,
         }
         .and_then(|owner| self.models.method(owner, &member))
-        .and_then(|method| method.lifetimes().written_output.as_deref().cloned());
+        .map(|method| {
+            // The output as written, which a reveal keeps apart from the
+            // hidden type it names: an opaque one is known by its bound
+            // alone, and a concrete one is the closure's output (D553.6).
+            method
+                .lifetimes()
+                .written_output
+                .as_deref()
+                .unwrap_or(method.output())
+                .clone()
+        });
         self.splice_tokens(tokens);
         self.closure_hint = Some(inputs);
         let value = self.parse_closure(Token::Pipe, owner_span, false)?;

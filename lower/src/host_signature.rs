@@ -2032,7 +2032,11 @@ impl<'a> Parser<'a> {
                 return None;
             }
             let key = value.key();
-            if let Some(written) = self.path_outputs.get(key) {
+            if let Some(written) = self
+                .path_outputs
+                .get(key)
+                .filter(|written| written.opaque_trait().is_some())
+            {
                 return Some(written.clone());
             }
             let lifetimes = match self.models.functions_by_key.get(key) {

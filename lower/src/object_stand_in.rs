@@ -568,26 +568,35 @@ impl Parser<'_> {
         {
             return Ok(None);
         }
-        let mut outputs = implementation.bounds().iter().filter_map(|bound| {
-            let name = bounded(bound)?;
-            if name == callable
-                || implementation
-                    .arguments()
-                    .iter()
-                    .any(|argument| mentions(argument, &name))
-            {
-                return None;
-            }
-            let trait_name = self.models.host.trait_name(&bound.trait_identity())?;
-            let header = rawr_runtime::host::path::Path::parse(&trait_name)
-                .ok()
-                .and_then(|path| self.models.host.trait_header(&path))?;
-            (header.object().is_some() && self.models.native_trait(&trait_name))
-                .then_some((bound, trait_name))
-        });
-        let (Some((bound, trait_name)), None) = (outputs.next(), outputs.next()) else {
+        // The output's parameter: bounded, and named by neither the
+        // callable nor the trait's arguments.
+        let output = |bound: &&rawr_runtime::host::facade::ImplBound| {
+            bounded(bound).is_some_and(|name| {
+                name != callable
+                    && !implementation
+                        .arguments()
+                        .iter()
+                        .any(|argument| mentions(argument, &name))
+            })
+        };
+        let mut outputs = implementation.bounds().iter().filter(output);
+        let (Some(bound), None) = (outputs.next(), outputs.next()) else {
+            // Rule C at this position (D1200.4): the stand-in answers its
+            // one trait alone, so a second bound on the output, as `Any`
+            // observes its identity, `Default` makes it from no value and
+            // `Clone` copies it, keeps the revealed type.
             return Ok(None);
         };
+        let Some(trait_name) = self.models.host.trait_name(&bound.trait_identity()) else {
+            return Ok(None);
+        };
+        let objected = rawr_runtime::host::path::Path::parse(&trait_name)
+            .ok()
+            .and_then(|path| self.models.host.trait_header(&path))
+            .is_some_and(|header| header.object().is_some());
+        if !objected || !self.models.native_trait(&trait_name) {
+            return Ok(None);
+        }
         // The impl's parameters at this call: its trait's arguments are
         // the call's bound's.
         let mut parameters = implementation
@@ -760,8 +769,8 @@ impl Parser<'_> {
 
 /// Whether a program callable's output crosses as its bound's stand-in
 /// from where the program passes it (D1200.1). It is off by default, as
-/// the instance it keys doesn't lower yet in the from-source frame that
-/// takes it, and on under `RAWR_STAND_IN_OUTPUTS=1`.
+/// the runner's stand-in takes no native value its view made in a scope
+/// frame's region yet, and on under `RAWR_STAND_IN_OUTPUTS=1`.
 pub(super) fn outputs_stand_in() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("RAWR_STAND_IN_OUTPUTS").is_some_and(|on| on == "1"))
