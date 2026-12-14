@@ -1728,6 +1728,64 @@ fn a_macros_native_call_beside_a_from_source_call_stays_native() {
     );
 }
 
+/// A crate function that runs from source, bounded by a trait of a
+/// private module whose only impl is for `()`, called through a crate
+/// macro a save first calls, as log's `trace!` calls
+/// `__private_api::log<K: KVs>` with `()`: the floor can't name the
+/// trait, so it runs from source, its module's piece reading the parent's
+/// alias through `super::`, with the module's impl of it (D1197.2). The
+/// save compiles, and the program is the one a fresh runner compiles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_from_source_function_bounded_by_a_private_modules_trait_runs_with_its_impls() {
+    let growing = Growing::new(
+        "private-trait",
+        "// rawr\nfn main() { let _ = parts::shapes::twice(1i64); }\n",
+    );
+    let shapes = growing.root.join("parts/src/shapes.rs");
+    let twice = std::fs::read_to_string(&shapes).unwrap();
+    std::fs::write(
+        &shapes,
+        format!(
+            "{twice}use self::hidden::Kv;\n\
+             pub type Small = u8;\n\
+             mod hidden {{ pub trait Kv {{ fn into_kv(self) -> Option<super::Small>; }} }}\n\
+             impl Kv for () {{ fn into_kv(self) -> Option<Small> {{ None }} }}\n\
+             pub fn logged<K: Kv>(kvs: K) -> u8 {{ match kvs.into_kv() {{ Some(n) => n, None => 7 }} }}\n\
+             #[macro_export]\n\
+             macro_rules! logs {{ () => {{ $crate::shapes::logged(()) }}; }}\n\
+             pub fn noted<T: Clone>(value: T) -> (T, u8) {{ (value, logs!()) }}\n"
+        ),
+    )
+    .unwrap();
+    let macros = [(
+        "shapes::logs",
+        "macro_rules! logs { () => { $crate::shapes::logged(()) }; }",
+    )];
+    let owner = || {
+        Owner::new(
+            Growing::engine_with_macros(&macros),
+            account::Native::transform(account::fixtures::carrier()),
+        )
+    };
+    let runner = owner();
+    let mut cache = Cache::new();
+    let _ = grown(&runner, &mut cache, &growing);
+    std::fs::write(
+        growing.root.join("src/main.rs"),
+        "// rawr\nfn main() { let _ = parts::shapes::twice(1i64); let _ = parts::shapes::noted(2i64); }\n",
+    )
+    .unwrap();
+    let (saved, records) = grown(&runner, &mut cache, &growing);
+    assert_eq!(records, "", "the save grows nothing (D1187.3)");
+    assert!(
+        saved.contains("__rawr_crate__parts__shapes::logged") && saved.contains("into_kv"),
+        "`logged` and the trait's impl run from source: {saved}"
+    );
+    let (fresh, _) = grown(&owner(), &mut Cache::new(), &growing);
+    assert_eq!(fresh, saved);
+}
+
 /// A save that imports a crate's generic function the base never named,
 /// beside a module of its name the build's facade holds, as M1's edit1
 /// imports `iced::widget::container` (iced_widget's module `container`

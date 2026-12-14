@@ -292,6 +292,11 @@ pub struct Program {
     /// crate's root, as `log::trace!` of iced_widget's `scrollable`.
     #[cfg(feature = "rust-import")]
     source_macros: BTreeMap<ImmutableString, rawr_runtime::host::item::Definition>,
+    /// The traits pieces declared (`Program::append_piece`), by name: no
+    /// lookup made before its piece joined names one, so a later piece
+    /// may bring an impl of it for any type (D1197.2).
+    #[cfg(feature = "rust-import")]
+    piece_traits: std::collections::BTreeSet<ImmutableString>,
 }
 
 #[derive(Clone)]
@@ -1223,6 +1228,8 @@ fn resolve_with_evidence_and_namespace(
         keyed: append::Keyed::default(),
         #[cfg(feature = "rust-import")]
         source_macros: BTreeMap::new(),
+        #[cfg(feature = "rust-import")]
+        piece_traits: std::collections::BTreeSet::new(),
     };
     validate_invocation_storage(&program).map_err(LocatedError::into_error)?;
     infinite::Layouts::of(&program)
@@ -4205,7 +4212,10 @@ fn resolve_methods(
 /// as a blanket impl, an impl for a builtin or facade type or a second
 /// impl for a program type, and a std trait the program never named whose
 /// std impls would join the program's types. Each std trait the batch
-/// first names otherwise is given back, to join the program's.
+/// first names otherwise is given back, to join the program's. A trait
+/// the batch or an earlier piece declares is one no earlier lookup
+/// named, so an impl of it may be for any type, as log's `impl KVs for
+/// ()` (D1197.2).
 #[cfg(feature = "rust-import")]
 pub(crate) fn appended_methods(
     program: &Program,
@@ -4225,6 +4235,14 @@ pub(crate) fn appended_methods(
             },
         )
     };
+    let pieced = items
+        .iter()
+        .filter_map(|shell| match &shell.kind {
+            item::Kind::Trait(declared) => Some(&declared.name.text),
+            _ => None,
+        })
+        .chain(&program.piece_traits)
+        .collect::<std::collections::BTreeSet<_>>();
     for shell in items.iter() {
         match &shell.kind {
             item::Kind::Impl(implementation) => {
@@ -4244,7 +4262,9 @@ pub(crate) fn appended_methods(
                         if path.target == resolved::Target::Parameter)
                         && arguments
                             .iter()
-                            .any(|argument| names_declared(argument, declared));
+                            .any(|argument| names_declared(argument, declared))
+                    || matches!(&implementation.trait_,
+                        Some(item::TraitImpl::User { name, .. }) if pieced.contains(&name.text));
                 if !owned {
                     return Err(refused(
                         shell,
@@ -4252,10 +4272,8 @@ pub(crate) fn appended_methods(
                     ));
                 }
             }
-            item::Kind::Trait(_) => {
-                return Err(refused(shell, "a trait joining a compiled program"));
-            }
-            item::Kind::Struct(_)
+            item::Kind::Trait(_)
+            | item::Kind::Struct(_)
             | item::Kind::Enum(_)
             | item::Kind::Function(_)
             | item::Kind::Use(_) => {}

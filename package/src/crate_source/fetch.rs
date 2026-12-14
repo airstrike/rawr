@@ -350,6 +350,17 @@ impl Configuration {
             .filter(|found| matches!(found.kind, Kind::Struct | Kind::Enum | Kind::Union))
     }
 
+    /// The crate trait `path`, written in the module that defines `from`,
+    /// names, as `hidden::Kv` of the crate module that declares the inline
+    /// module `hidden`. `None` when it names no trait of a crate.
+    pub(crate) fn trait_in(&self, from: &Fetched, path: &[String]) -> Option<Fetched> {
+        let item = match self.crates.resolve(from.module, path, Namespace::Type)? {
+            Resolved::Item(item) => item,
+            Resolved::Module(_) | Resolved::Member(..) => return None,
+        };
+        self.of_item(item).filter(|found| found.kind == Kind::Trait)
+    }
+
     /// The crate function `path`, written in the module that defines
     /// `from`, names, through its `use`s and its crate's paths, as a body
     /// of `from` calls `crate::boxes::wrap(..)` (D1187.5). `None` when it

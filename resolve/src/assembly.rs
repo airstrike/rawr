@@ -193,6 +193,8 @@ impl Program {
             keyed: super::append::Keyed::default(),
             #[cfg(feature = "rust-import")]
             source_macros: BTreeMap::new(),
+            #[cfg(feature = "rust-import")]
+            piece_traits: std::collections::BTreeSet::new(),
         };
         super::validate_invocation_storage(&program).map_err(Unfinished::Invalid)?;
         super::infinite::Layouts::of(&program)

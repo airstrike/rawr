@@ -124,8 +124,9 @@ impl Program {
     /// passes run over the batch alone against `host`, the build's
     /// registry, and its methods number on past the program's: no earlier
     /// lookup changes, so a batch with an impl for a type it doesn't
-    /// declare, a trait, or a std trait the program never named is
-    /// refused (D1187.4). A piece whose source isn't the next one is
+    /// declare, unless of a trait a piece declares, or a std trait the
+    /// program never named is refused (D1187.4). A piece's trait joins as
+    /// its types do (D1197.2). A piece whose source isn't the next one is
     /// refused too, and a refusal publishes nothing.
     pub fn append_piece(
         &mut self,
@@ -243,8 +244,14 @@ impl Program {
             match &shell.kind {
                 item::Kind::Use(_) if pieced => continue,
                 item::Kind::Function(_) => {}
-                // A piece's type joins with its impls (D1186 (d)).
-                item::Kind::Struct(_) | item::Kind::Enum(_) | item::Kind::Impl(_) if pieced => {}
+                // A piece's type joins with its impls (D1186 (d)), and a
+                // piece's trait as a type does, as log's `KVs` of a private
+                // module that no floor names (D1197.2).
+                item::Kind::Struct(_)
+                | item::Kind::Enum(_)
+                | item::Kind::Impl(_)
+                | item::Kind::Trait(_)
+                    if pieced => {}
                 _ => {
                     return Err(refused(
                         shell,
@@ -253,7 +260,9 @@ impl Program {
                 }
             }
             let Some(key) = shell.key.as_ref() else {
-                if matches!(shell.kind, item::Kind::Impl(_)) {
+                // A trait is keyed by its name, which `trait_table` refuses
+                // to see twice.
+                if matches!(shell.kind, item::Kind::Impl(_) | item::Kind::Trait(_)) {
                     continue;
                 }
                 return Err(refused(
@@ -313,7 +322,10 @@ impl Program {
         let typed = shells.iter().any(|shell| {
             matches!(
                 shell.kind,
-                item::Kind::Struct(_) | item::Kind::Enum(_) | item::Kind::Impl(_)
+                item::Kind::Struct(_)
+                    | item::Kind::Enum(_)
+                    | item::Kind::Impl(_)
+                    | item::Kind::Trait(_)
             )
         });
         // A piece's function whose bounds name a std trait the program
@@ -342,6 +354,15 @@ impl Program {
         items.extend(shells);
         self.items = items.into_boxed_slice();
         self.std_traits.extend(named);
+        self.piece_traits
+            .extend(
+                self.items[first..]
+                    .iter()
+                    .filter_map(|shell| match &shell.kind {
+                        item::Kind::Trait(declared) => Some(declared.name.text.clone()),
+                        _ => None,
+                    }),
+            );
         if let Some(Batch {
             definitions,
             defined,

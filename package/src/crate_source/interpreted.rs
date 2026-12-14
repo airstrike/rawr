@@ -695,40 +695,18 @@ impl<'a> Boundary<'a> {
             .iter()
             .map(|segment| segment.as_str().into())
             .collect::<Box<[ImmutableString]>>();
+        let opened = Opened {
+            item: &item,
+            module: &module,
+            text: &text,
+            held: &held,
+            program_module: &program_module,
+            aliases: &aliases,
+        };
         for child in &closure.modules {
-            // What the module names of this one that only a piece declares,
-            // as `internals` names `scrollable`'s `Axis`, joins before it.
-            if let Some(body) = inline_body(&text, child) {
-                let prelude = Closure::of(&text, Root::Member(body), needs);
-                let declares = prelude
-                    .functions
-                    .iter()
-                    .chain(
-                        prelude
-                            .types
-                            .iter()
-                            .filter(|name| !aliases.contains_key(**name)),
-                    )
-                    .copied()
-                    .collect::<BTreeSet<_>>();
-                let identity = format!("{}#mod {child} names", item.file.display());
-                if !declares.is_empty() && !self.has_joined(&identity) {
-                    let piece = self.build(
-                        pieces,
-                        crate::source::Id::from_index(program.source().len()),
-                        crate::resolution::PieceText {
-                            module: declaring.clone(),
-                            path: module_path.clone(),
-                            identity,
-                            text: held.piece(&text, program_module.path(), &declares),
-                        },
-                        None,
-                    );
-                    if piece.is_some() {
-                        self.more.set(true);
-                        return piece;
-                    }
-                }
+            if let Some(piece) = self.inline_prelude(pieces, program, &opened, child, needs) {
+                self.more.set(true);
+                return Some(piece);
             }
             if let Some(piece) = self.inline_piece(pieces, (&item, &module), &text, child, program)
             {
@@ -768,6 +746,64 @@ impl<'a> Boundary<'a> {
         )
     }
 
+    /// The piece of the crate module `opened` that declares what its inline
+    /// module `child` names of it that only a piece declares, which joins
+    /// before the inline module, so its items reach them through `super::`:
+    /// each function and type `needs` asks for, as `internals` names
+    /// `scrollable`'s `Axis`, and each alias, as log's private module that
+    /// declares `KVs` names `super::Key` of `__private_api`. `None` when it
+    /// names none, or the piece joined already.
+    fn inline_prelude(
+        &self,
+        pieces: &Pieces<'_>,
+        program: &rawr_resolve::Program,
+        opened: &Opened<'_>,
+        child: &str,
+        needs: impl Fn(Named<'_>) -> bool,
+    ) -> Option<rawr_resolve::append::Piece> {
+        let body = inline_body(opened.text, child)?;
+        let prelude = Closure::of(opened.text, Root::Member(body), needs);
+        let (named_aliases, types): (Vec<_>, Vec<_>) = prelude
+            .types
+            .iter()
+            .partition(|name| opened.aliases.contains_key(**name));
+        let declares = prelude
+            .functions
+            .iter()
+            .chain(types)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        let identity = format!("{}#mod {child} names", opened.item.file.display());
+        if (declares.is_empty() && named_aliases.is_empty()) || self.has_joined(&identity) {
+            return None;
+        }
+        let mut text = opened
+            .held
+            .piece(opened.text, opened.program_module.path(), &declares);
+        for alias in named_aliases {
+            if let Some(bytes) = opened.aliases.get(*alias) {
+                text.push('\n');
+                text.push_str(&opened.text[bytes.clone()]);
+                text.push('\n');
+            }
+        }
+        self.build(
+            pieces,
+            crate::source::Id::from_index(program.source().len()),
+            crate::resolution::PieceText {
+                module: opened.program_module.name(),
+                path: opened
+                    .module
+                    .iter()
+                    .map(|segment| segment.as_str().into())
+                    .collect(),
+                identity,
+                text,
+            },
+            None,
+        )
+    }
+
     /// The piece of the module `child` the crate module of `parent`, whose
     /// text is `text` and whose path is `module`, declares inline, which
     /// the build holds no module at, as iced_widget's `pub(super) mod
@@ -804,6 +840,8 @@ impl<'a> Boundary<'a> {
             let found = match *keyword {
                 "struct" | "enum" | "union" => configuration.type_in(parent, &within(name)),
                 "fn" => configuration.function_in(parent, &within(name)),
+                // A private module's trait, as log's `KVs` (`PrivateTrait`).
+                "trait" => configuration.trait_in(parent, &within(name)),
                 _ => None,
             }?;
             Some((*name, found))
@@ -1380,6 +1418,67 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                 piece.push('\n');
             }
         }
+        // A trait of an inline module of the crate module, which a function
+        // the piece declares names and the build holds nowhere, as log's
+        // `KVs` of its private module that `__private_api::log` bounds its
+        // `K` by: the piece holds the inline module and each impl of the
+        // trait the crate module writes, its only way to them, as rustc
+        // sees them, with the module's aliases they name (D1197.2,
+        // D1159.3).
+        // The piece names the trait where a function it declares does, or
+        // where the module's `use` of it, which every piece keeps, does.
+        let mut named = piece.clone();
+        if let Some(member) = &member {
+            named.push_str(&member.function);
+        }
+        let earlier = written_by_module(program, &declaring);
+        for private in private_traits(&text) {
+            if !writes_word(&named, &private.name) {
+                continue;
+            }
+            // The inline module joins first, as a piece of its own program
+            // module (`inline_piece`), after what it names of its parent, as
+            // a type's piece joins one.
+            let opened = Opened {
+                item: &item,
+                module: &module,
+                text: &text,
+                held: &held,
+                program_module: &program_module,
+                aliases: &aliases,
+            };
+            let asks = |sibling: Named<'_>| needs(sibling.name, sibling.kind);
+            if let Some(joined) = self
+                .inline_prelude(pieces, program, &opened, &private.module, asks)
+                .or_else(|| {
+                    self.inline_piece(pieces, (&item, &module), &text, &private.module, program)
+                })
+            {
+                self.more.set(true);
+                return Some(joined);
+            }
+            let impls = private
+                .impls
+                .iter()
+                .filter(|bytes| !earlier.contains(&text[(*bytes).clone()]))
+                .cloned()
+                .collect::<Vec<_>>();
+            for bytes in &impls {
+                piece.push('\n');
+                piece.push_str(&text[bytes.clone()]);
+                piece.push('\n');
+            }
+            for (alias, bytes) in &aliases {
+                if !earlier_aliases.contains(alias)
+                    && !piece_declares_alias(&piece, alias)
+                    && names_word(&text, &impls, alias)
+                {
+                    piece.push('\n');
+                    piece.push_str(&text[bytes.clone()]);
+                    piece.push('\n');
+                }
+            }
+        }
         if let Some(member) = member {
             piece.push('\n');
             piece.push_str(&member.function);
@@ -1402,6 +1501,18 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             None,
         )
     }
+}
+
+/// A crate module a piece reads, as the piece of one of its items opened
+/// it: the item, the module's path and its file's text, what the build
+/// holds of it, its program module and its aliases' bytes by name.
+struct Opened<'o> {
+    item: &'o Fetched,
+    module: &'o [String],
+    text: &'o str,
+    held: &'o Held,
+    program_module: &'o super::fetch::ProgramModule,
+    aliases: &'o BTreeMap<String, std::ops::Range<usize>>,
 }
 
 /// What the running build holds of a piece's crate module (D1156.1):
@@ -1801,6 +1912,115 @@ fn provided_member(item: &Fetched) -> Option<(&str, &str)> {
         return None;
     }
     item.canonical.name.split_once("::")
+}
+
+/// A trait an inline module of a crate module declares, with the module's
+/// name and the bytes of each impl of the trait the crate module
+/// writes at its top level, as log's `__private_api` writes `impl<'a>
+/// KVs<'a> for ()` beside the private module that declares `KVs`.
+struct PrivateTrait {
+    name: String,
+    module: String,
+    impls: Vec<std::ops::Range<usize>>,
+}
+
+/// Each trait an inline module of the crate module whose file is `text`
+/// declares ([`PrivateTrait`]).
+fn private_traits(text: &str) -> Vec<PrivateTrait> {
+    use rawr_resolve::project::polyglot::{module_items, placed, Token};
+    let tokens = placed(text);
+    let items = module_items(text, &tokens);
+    let mut found = Vec::new();
+    for module in items
+        .iter()
+        .filter(|item| item.keyword == "mod" && tokens[item.end].0 == Token::Punct(b'}'))
+    {
+        let Some(name) = module.name else {
+            continue;
+        };
+        let body = &tokens[module.header.end + 1..module.end];
+        for declared in module_items(text, body)
+            .iter()
+            .filter(|item| item.keyword == "trait")
+        {
+            let Some(trait_name) = declared.name else {
+                continue;
+            };
+            let impls = items
+                .iter()
+                .filter(|item| {
+                    item.keyword == "impl"
+                        && implemented_trait(&tokens[item.header.clone()]) == Some(trait_name)
+                })
+                .map(|item| item.bytes.clone())
+                .collect();
+            found.push(PrivateTrait {
+                name: trait_name.to_owned(),
+                module: name.to_owned(),
+                impls,
+            });
+        }
+    }
+    found
+}
+
+/// The name of the trait an impl's `header` implements, the last word of
+/// its path before `for`: `KVs` of `<'a> KVs<'a> for ()`. `None` for an
+/// inherent impl.
+fn implemented_trait<'t>(
+    header: &[(rawr_resolve::project::polyglot::Token<'t>, usize)],
+) -> Option<&'t str> {
+    use rawr_resolve::project::polyglot::Token;
+    let for_at = header
+        .iter()
+        .position(|(token, _)| matches!(token, Token::Ident("for", _)))?;
+    let mut depth = 0_usize;
+    let mut last = None;
+    for (token, _) in &header[..for_at] {
+        match token {
+            Token::Punct(b'<') => depth += 1,
+            Token::Punct(b'>') => depth = depth.saturating_sub(1),
+            Token::Ident(word, _) if depth == 0 => last = Some(*word),
+            _ => {}
+        }
+    }
+    last
+}
+
+/// Whether `text` writes the word `word`.
+fn writes_word(text: &str, word: &str) -> bool {
+    use rawr_resolve::project::polyglot::{placed, Token};
+    placed(text)
+        .iter()
+        .any(|(token, _)| matches!(token, Token::Ident(name, _) if *name == word))
+}
+
+/// Whether `text` writes the word `word` inside one of `read`'s ranges.
+fn names_word(text: &str, read: &[std::ops::Range<usize>], word: &str) -> bool {
+    use rawr_resolve::project::polyglot::{placed, Token};
+    placed(text).iter().any(|(token, at)| {
+        matches!(token, Token::Ident(name, _) if *name == word)
+            && read.iter().any(|range| range.contains(at))
+    })
+}
+
+/// Whether `piece` declares the alias `alias` already.
+fn piece_declares_alias(piece: &str, alias: &str) -> bool {
+    aliases(piece).contains_key(alias)
+}
+
+/// The text each piece of the program module `module` wrote, joined: what
+/// an earlier piece declares already (`PrivateTrait`'s impls).
+fn written_by_module(program: &rawr_resolve::Program, module: &str) -> String {
+    program
+        .scripts()
+        .iter()
+        .filter(
+            |script| matches!(script.namespace().modules(), [declared] if **declared == *module),
+        )
+        .map(|script| program.source().text_at(script.source()))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The bytes of each type alias the crate module file `text` declares, by
