@@ -294,10 +294,32 @@ impl<'a> Parser<'a> {
             for (trait_name, name, ty) in &generic.projections {
                 let projection = Ty::Projection(
                     Box::new(substitution[&generic.name.text].clone()),
-                    trait_name.text.clone(),
+                    bound_trait_path(
+                        generics,
+                        &generic.name.text,
+                        &trait_name.text,
+                        &name.text,
+                        &self.models,
+                    ),
                     name.text.clone(),
                 );
-                let expected = instantiate(&Ty::from_resolved(ty), &substitution);
+                let expected = match Ty::from_resolved(ty) {
+                    Ty::Projection(base, trait_name, member) => {
+                        let written = match &*base {
+                            Ty::Param(parameter, _) => bound_trait_path(
+                                generics,
+                                parameter,
+                                &trait_name,
+                                &member,
+                                &self.models,
+                            ),
+                            _ => trait_name,
+                        };
+                        Ty::Projection(base, written, member)
+                    }
+                    ty => ty,
+                };
+                let expected = instantiate(&expected, &substitution);
                 self.pending_projections.push((projection, expected, span));
             }
         }
@@ -2029,6 +2051,37 @@ pub(super) fn generic_trait_arguments(
 
 /// The positional trait arguments of a trait object, kept among its
 /// bindings under the names `0`, `1`, ..: `i64` of `dyn Convert<i64>`.
+/// The path of the crate trait whose associated type `member` a bound of
+/// the generic `parameter` of `generics` projects, where the item writes it
+/// by its bare name or leaves it to the bound, as iced_renderer's `B:
+/// core::text::Renderer<Paragraph = A::Paragraph>`: the native bound of the
+/// parameter that declares `member`, by its path, so the projection names
+/// the trait the impls' headers answer by, as `Inference::native` keys
+/// them. `written` back when it is a path already, or no such bound
+/// declares `member`.
+fn bound_trait_path(
+    generics: &[item::Generic],
+    parameter: &str,
+    written: &str,
+    member: &str,
+    models: &Models,
+) -> ImmutableString {
+    if written.contains("::") {
+        return written.into();
+    }
+    generics
+        .iter()
+        .filter(|generic| generic.name.text == parameter)
+        .flat_map(|generic| generic.native_traits.iter())
+        .find(|path| {
+            (written.is_empty() || path.rsplit("::").next() == Some(written))
+                && rawr_resolve::crate_trait_associated(&models.host, path)
+                    .is_some_and(|associated| associated.iter().any(|name| name == member))
+        })
+        .cloned()
+        .unwrap_or_else(|| written.into())
+}
+
 pub(super) fn dyn_arguments(bindings: &[(ImmutableString, Ty)]) -> Vec<Ty> {
     let mut positional = bindings
         .iter()

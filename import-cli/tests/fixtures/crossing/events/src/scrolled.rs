@@ -147,13 +147,14 @@ where
 {
     fn describe(&self) -> String {
         format!(
-            "icon {} {} of {} {}{}{}",
+            "icon {} {} of {} {}{}{}{}",
             self.offset,
             Theme::mark(self.class),
             Self::SIZE,
             mark_of::<crate::widgets::open::Renderer>(),
             shade_of::<relay::lamp::Lamp<relay::lamp::Wick>>(),
-            shade_of::<relay::Torch>()
+            shade_of::<relay::Torch>(),
+            dot_of::<crate::widgets::open::Renderer>()
         )
     }
 }
@@ -183,6 +184,41 @@ impl<A: Drawer, B: Drawer> Drawer for crate::widgets::fallback::Renderer<A, B> {
 /// `AutoScrollIcon::draw` reads `Renderer::ICON_FONT`.
 fn mark_of<D: Drawer>() -> char {
     D::MARK
+}
+
+/// What a backend paints with, as iced's `text::Renderer` lays text out
+/// with its `Paragraph`.
+pub trait Painter {
+    /// What it paints with, as `Paragraph`.
+    type Ink;
+    /// Its dot, as `ICON_FONT`.
+    const DOT: char;
+}
+
+/// The one ink the backends share, as iced_graphics's `text::Paragraph`.
+pub struct Wash;
+
+impl Painter for crate::widgets::open::Wide {
+    type Ink = Wash;
+    const DOT: char = '.';
+}
+
+impl Painter for crate::widgets::open::Narrow {
+    type Ink = Wash;
+    const DOT: char = ':';
+}
+
+/// A renderer over two backends that paint with one ink, as iced's
+/// fallback renderer's impl of `text::Renderer` asks `B:
+/// core::text::Renderer<Paragraph = A::Paragraph>`, dots with its first's.
+impl<A: Painter, B: Painter<Ink = A::Ink>> Painter for crate::widgets::fallback::Renderer<A, B> {
+    type Ink = A::Ink;
+    const DOT: char = A::DOT;
+}
+
+/// The dot `P` gives, read through its parameter.
+fn dot_of<P: Painter>() -> char {
+    P::DOT
 }
 
 /// The shade `S` gives, read through its parameter at a crate type the
