@@ -776,6 +776,40 @@ pub(super) fn outputs_stand_in() -> bool {
     *ON.get_or_init(|| std::env::var_os("RAWR_STAND_IN_OUTPUTS").is_some_and(|on| on == "1"))
 }
 
+/// Whether `function`'s body only hands its parameter `name` on, as an
+/// argument of the calls it makes, as iced's `run` hands `view` to
+/// `application(..)`, and never calls it or a method of it, as a body
+/// that runs `view.view(&state)` does (D1200.1). Any other use, a binding
+/// or a borrow of it, says no.
+pub(super) fn hands_on(function: &rawr_resolve::item::Function, name: &str) -> bool {
+    use rawr_runtime::item::BodyTokenKind as Token;
+    let tokens = function.body.syntax.tokens();
+    let mut handed = false;
+    for (index, token) in tokens.iter().enumerate() {
+        if !matches!(token.kind(), Token::Identifier(identifier) if identifier == name) {
+            continue;
+        }
+        let before = index
+            .checked_sub(1)
+            .and_then(|before| tokens.get(before))
+            .map(rawr_runtime::item::BodyToken::kind);
+        // A field or a path's segment of that name is another item.
+        if matches!(before, Some(Token::Dot | Token::DoubleColon)) {
+            continue;
+        }
+        let after = tokens
+            .get(index + 1)
+            .map(rawr_runtime::item::BodyToken::kind);
+        match (before, after) {
+            (Some(Token::LeftParen | Token::Comma), Some(Token::Comma | Token::RightParen)) => {
+                handed = true;
+            }
+            _ => return false,
+        }
+    }
+    handed
+}
+
 /// Says, under `RAWR_VERBOSE=1`, why an argument passes as it is rather
 /// than as its trait's stand-in: `said` gives the item, its parameter and
 /// why, made only when the log is verbose (D1156.1).
