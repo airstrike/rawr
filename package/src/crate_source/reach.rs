@@ -219,6 +219,18 @@ impl Reach {
         Walk::new(crates, Follow::Generic).touched(within, touches)
     }
 
+    /// Each of `touches` an inherent method of the type it touches makes
+    /// at its impl's parameters, at each instance of the impl `instances`
+    /// holds ([`Walk::touched_where_held`]).
+    pub(crate) fn touched_where_held(
+        crates: &Crates,
+        within: &BTreeSet<usize>,
+        touches: &[(usize, fixed::Touch)],
+        instances: &[fixed::Instanced],
+    ) -> BTreeSet<fixed::Touched> {
+        Walk::new(crates, Follow::Generic).touched_where_held(within, touches, instances)
+    }
+
     /// Each `trait` touch of `touches` at a type no item of the crate index
     /// declares ([`fixed::Traited`]).
     pub(crate) fn traited(

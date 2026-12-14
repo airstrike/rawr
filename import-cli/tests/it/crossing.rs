@@ -4997,6 +4997,55 @@ fn a_save_that_borrows_a_private_option_field_in_place_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_core's `Input::update`, which borrows
+/// `self.secure`: the base holds a generic crate struct natively at one
+/// instance only through a crate body that calls some of its methods, as
+/// iced_widget's text input holds `Input<Renderer>`, and a save runs a
+/// method of it from source that borrows a private field no compiled body
+/// touched. The floor holds the fields an inherent method touches at its
+/// impl's parameters at each instance it holds the impl at (D1157.2), so
+/// the save takes effect in place, with nothing rebuilt.
+#[test]
+fn a_save_that_borrows_a_private_field_of_a_type_the_floor_holds_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let shown = "text(events::drafted::shown(1u8).as_str()),";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {shown}"));
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("1 draft"));
+    let heard = run.seen.len();
+    let noted = "text(events::drafted::noted(3u8).as_str()),";
+    fs::write(&main, text.replace(shown, noted)).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("3 #kept"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `text::input`, which calls
 /// unicode_segmentation's `graphemes` on a `String`: a from-source body
 /// calls the method of a crate's extension trait, implemented for `str`,

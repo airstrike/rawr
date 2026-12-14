@@ -1401,6 +1401,93 @@ impl Walk<'_> {
         found
     }
 
+    /// Each of `touches` that a method of an inherent impl of the type it
+    /// touches makes at the impl's own parameters, at each instance of
+    /// that impl the walk holds in `instances`, the parameters substituted
+    /// (D1157.2): the runner holds iced_core's `Input<R>` natively where
+    /// the floor binds its `new` and `layout`, so the private `secure` that
+    /// a from-source `Input::update` borrows is held there too.
+    pub(super) fn touched_where_held(
+        &self,
+        within: &BTreeSet<usize>,
+        touches: &[(usize, Touch)],
+        instances: &[Instanced],
+    ) -> BTreeSet<Touched> {
+        let mut found = BTreeSet::new();
+        for (_, touch) in touches {
+            if !matches!(
+                touch.kind.as_str(),
+                "field" | "match" | "variant" | "construct"
+            ) {
+                continue;
+            }
+            let Some(item) = self.declared_at(within, &touch.ty) else {
+                continue;
+            };
+            let Some(touched) = touch.ty.rsplit("::").next() else {
+                continue;
+            };
+            let Some((impl_, member)) = self.inherent_member_in(within, &touch.caller) else {
+                continue;
+            };
+            let block = &self.crates.package(impl_.module.package).modules[impl_.module.module]
+                .impls[impl_.impl_];
+            if block
+                .self_path
+                .as_ref()
+                .and_then(|path| path.last())
+                .map(String::as_str)
+                != Some(touched)
+                || touch.arguments.is_empty()
+            {
+                continue;
+            }
+            let canonical = self.crates.member_canonical(impl_, member);
+            let Some((impl_name, _)) = canonical.name.split_once("::") else {
+                continue;
+            };
+            let declared = &self.crates.package(item.module.package).modules[item.module.module]
+                .items[item.item];
+            let written = touch
+                .arguments
+                .iter()
+                .filter(|argument| !argument.starts_with('\''))
+                .collect::<Vec<_>>();
+            if written.len() != declared.parameters.len() {
+                continue;
+            }
+            let type_canonical = self.crates.canonical(item);
+            for instanced in instances.iter().filter(|instanced| {
+                instanced.package == impl_.module.package
+                    && instanced.module == canonical.module
+                    && instanced.impl_ == impl_name
+            }) {
+                let Some(fixed) = written
+                    .iter()
+                    .map(|argument| {
+                        instanced
+                            .arguments
+                            .iter()
+                            .find(|(parameter, _)| parameter == *argument)
+                            .map(|(_, fixed)| fixed.clone())
+                    })
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                found.insert(Touched {
+                    package: item.module.package,
+                    module: type_canonical.module.clone(),
+                    name: type_canonical.name.clone(),
+                    arguments: declared.parameters.iter().cloned().zip(fixed).collect(),
+                    kind: touch.kind.clone(),
+                    member: touch.member.clone(),
+                });
+            }
+        }
+        found
+    }
+
     /// Each `trait` touch of `touches` ([`Traited`]): a call of a trait's
     /// member at a concrete type of a package of `within` that no item of
     /// the crate index declares, in a module the index holds.

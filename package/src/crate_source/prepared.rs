@@ -214,7 +214,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// Graphemes<'a>` gives `next`. Format 90 binds an impl a recorded call
 /// fixes in its crate's module where no body of that crate runs from
 /// source, as unicode_segmentation's impl for `str` that iced_core calls.
-const FORMAT: u32 = 90;
+/// Format 91 binds the fields an inherent method touches at its impl's
+/// parameters at each instance the floor holds that impl at, as the
+/// private `secure` iced_core's `Input::update` borrows.
+const FORMAT: u32 = 91;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -586,7 +589,14 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
                 .insert((trait_, owner, held.member, held.positions));
         }
     }
-    for touched in Reach::touched(&crates, &within, &touches) {
+    let mut fixed_touches = Reach::touched(&crates, &within, &touches);
+    fixed_touches.extend(Reach::touched_where_held(
+        &crates,
+        &within,
+        &touches,
+        &reach.instances,
+    ));
+    for touched in fixed_touches {
         let Some(key) = module_key(touched.package, &touched.module) else {
             continue;
         };
