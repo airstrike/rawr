@@ -701,6 +701,12 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(Asked<'_>) -> bool) -> 
         item.generic
             || item.keyword != "type" && item.name.is_some_and(|name| interpreted.contains(name))
     };
+    // A private function runs from its crate's source wherever a body run
+    // from source reaches it, as no binding can call it (D1197.2):
+    // iced_widget's `State::interact` calls the module's private
+    // `rail_moved`.
+    let private_fn =
+        |item: &ModuleItem<'_>| item.keyword == "fn" && !super::bound::public(&tokens, item);
     let generic_types = items
         .iter()
         .filter_map(|item| match item.keyword {
@@ -736,7 +742,8 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(Asked<'_>) -> bool) -> 
         let whole = match item.keyword {
             "use" | "macro_rules" => true,
             "fn" | "struct" | "enum" | "union" | "type" => {
-                from_source(item) && item.name.is_some_and(|name| reached(Asked::Item(name)))
+                (from_source(item) || private_fn(item))
+                    && item.name.is_some_and(|name| reached(Asked::Item(name)))
             }
             // A module's static that from-source code reads, or that the
             // items kept here name, is kept after them (`statics`), and so
@@ -1514,6 +1521,40 @@ mod tests {
         );
     }
 
+    /// A module's private function a body run from source reaches is kept,
+    /// as no binding can call it, as iced_widget's `State::interact` calls
+    /// the module's private `rail_moved`; a public one stays its binding's
+    /// (D1197.2).
+    #[test]
+    fn a_reached_private_function_is_kept() {
+        let text = "fn moved(at: f32) -> Option<f32> { Some(at) }\n\
+                    pub fn shown(at: f32) -> f32 { at }\n\
+                    pub fn step<T>(value: T, at: f32) -> Option<f32> { moved(shown(at)) }\n";
+        let generic = super::text(
+            text,
+            (None::<&[&str]>, &[]),
+            super::Bindings::Left,
+            &[],
+            &|asked| matches!(asked, super::Asked::Item("step" | "moved" | "shown")),
+            &|_| false,
+            &Default::default(),
+        )
+        .0;
+        let lines = generic
+            .lines()
+            .take(3)
+            .map(str::trim_end)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            [
+                "fn moved(at: f32) -> Option<f32> { Some(at) }",
+                "",
+                "pub fn step<T>(value: T, at: f32) -> Option<f32> { moved(shown(at)) }",
+            ]
+        );
+    }
+
     /// A module's private const that a kept item names is kept with it, as
     /// is one only a kept const names, as iced_widget's
     /// `State::rail_page_step` reads `RAIL_PAGE_STEP_FRACTION`; one no kept
@@ -1554,8 +1595,8 @@ mod tests {
     }
 
     /// A module's generic function, generic type with each of its impls,
-    /// generic type alias and a static it reaches stay at their places with
-    /// its imports; its concrete types, their impls, an alias with only
+    /// generic type alias, and a static and a private function it reaches
+    /// stay at their places with its imports; its concrete types, their impls, an alias with only
     /// lifetime parameters and its other concrete items go, one rawr can't
     /// parse included, the
     /// glob of the crate module comes after them, and functions that bind
@@ -1594,7 +1635,7 @@ mod tests {
                 "use std::fmt::Debug;",
                 "",
                 "static SHADED: Counter = Counter { count: 0 };",
-                "",
+                "fn darken<'a>(tint: &'a Tint) -> &'a Tint { tint }",
                 "pub fn shade(tint: impl Into<Tint>) -> Tint { darken(tint.into()) }",
                 "#[derive(Clone)]",
                 "pub struct Panel<M> { items: Vec<M> }",
