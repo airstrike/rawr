@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        583,
+        584,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -25366,7 +25366,10 @@ fn render_callable_closure(
     let native_inputs = inputs
         .iter()
         .any(|input| native(input) || holds_native(input));
-    let native_output = !by_value(&returned) || holds_native(&returned);
+    // A stand-in with rows takes a native value out of the arena too, as
+    // a slot's output does (D1200.1).
+    let native_output =
+        !by_value(&returned) || holds_native(&returned) || object::holds_rows(&returned);
     let mut parameters = Vec::new();
     let mut values = Vec::new();
     let mut places = Vec::new();

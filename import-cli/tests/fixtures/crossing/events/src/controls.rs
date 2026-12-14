@@ -1038,6 +1038,22 @@ where
     }
 }
 
+/// iced's `run(update, view)`: the application of the state's default,
+/// `update` and `view`, pressing `Press` till it stops. A program's call
+/// runs it from source, as M1's `iced::run`, and it hands the view to the
+/// native [`application`], which holds it for the whole run.
+pub fn run<State, Message, Theme, Renderer>(
+    update: impl crate::UpdateFn<State, Message> + 'static,
+    view: impl for<'a> crate::widgets::ViewFn<'a, State, Message, Theme, Renderer> + 'static,
+) where
+    State: Default + 'static,
+    Message: Debug + 'static,
+    Theme: 'static,
+    Renderer: 'static,
+{
+    application(State::default, update, view).run_pressing("Press")
+}
+
 impl<P: Program> Application<P> {
     /// The application with the subscription `f` of its state, as iced's
     /// `Application::subscription`: its program is another one the caller
@@ -1181,6 +1197,38 @@ impl<P: Program> Application<P> {
         println!("last view {}", labels.join(" "));
         if let Some(title) = self.program.title(&state) {
             println!("named {title}");
+        }
+    }
+
+    /// Show the view and press `label` `EVENTS_COUNT` times (3 by
+    /// default), every 250 ms when there are more than 3, till the file
+    /// `EVENTS_STOP` names exists, as iced's event loop keeps the view it
+    /// was given for the program's whole run.
+    pub fn run_pressing(self, label: &str) {
+        let stop = std::env::var_os("EVENTS_STOP");
+        let events = std::env::var("EVENTS_COUNT")
+            .ok()
+            .and_then(|count| count.parse::<i64>().ok())
+            .unwrap_or(3);
+        println!("pid {}", std::process::id());
+        let (mut state, _) = self.program.boot();
+        for event in 1..=events {
+            if stop
+                .as_ref()
+                .is_some_and(|path| std::path::Path::new(path).exists())
+            {
+                break;
+            }
+            let mut labels = Vec::new();
+            let pressed = self.program.view(&state, label, &mut labels);
+            println!("{event} view {}", labels.join(" "));
+            if let Some(message) = pressed {
+                println!("{event} message {message:?}");
+                let _ = self.program.update(&mut state, message);
+            }
+            if events > 3 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
         }
     }
 }

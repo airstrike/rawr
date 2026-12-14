@@ -248,6 +248,21 @@ fn a_boot_function_giving_the_state_and_a_task_runs() {
     );
 }
 
+/// M1's shape at its view: `main` passes `Tinted::view`, whose output is
+/// `impl Widget<Message>`, to `controls::run`, which runs from source as
+/// `iced::run` does and hands it to the native `application(..)`, a
+/// closure of the from-source frame's that the runner holds at the
+/// stand-in of `Widget` too (D1200.1). The output is `cargo run`'s.
+#[test]
+fn a_view_a_from_source_run_hands_to_a_native_application_runs() {
+    let (rawr, cargo) = both_printed("ran_view.rs", "");
+    assert_eq!(rawr, cargo);
+    assert!(
+        rawr.contains("1 view pad 0 tinted@16 [Press]\n1 message Press"),
+        "{rawr}"
+    );
+}
+
 /// iced's delineate: `selector::find(id)` is generic over `Selector`, a
 /// trait with an associated output that the crate also implements for
 /// `FnMut` closures, and takes the widget `Id` with no closure. Its task's
