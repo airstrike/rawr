@@ -497,6 +497,14 @@ impl<'a> Parser<'a> {
                 mutable: true,
                 target: Box::new(Ty::String),
             };
+        } else if self.inference.resolve(&receiver.ty) == Ty::String {
+            // A method of an impl for `str` on a `String` takes the
+            // `&str` rustc's probe autorefs and derefs it to, which
+            // borrows the string and never moves it.
+            receiver.ty = Ty::Reference {
+                mutable: false,
+                target: Box::new(Ty::String),
+            };
         }
         let (arguments, end) = self.parse_call_arguments("trait method arguments")?;
         let mut inputs = Vec::with_capacity(arguments.len() + 1);

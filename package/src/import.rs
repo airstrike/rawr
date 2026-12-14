@@ -2931,8 +2931,27 @@ fn refuses(
         R::UnknownType { name, .. } => name.to_string(),
         _ => return false,
     };
+    // A member of a trait the string's method call names is its impl's for
+    // `str` or `&str` (`surface::text`): the trait's own declaration of it
+    // doesn't answer the call, so its impls are asked for, as
+    // unicode_segmentation's `graphemes` on a `String`.
+    let text_member = match miss {
+        R::UnknownMember { owner, member, .. } => {
+            paths.outcomes(owner).any(|outcome| {
+                matches!(
+                    outcome.representability(),
+                    Representability::Rejected(reason)
+                        if reason.kind() == representability::reject::Kind::Trait
+                )
+            }) && paths
+                .outcomes(&rawr_import_vocabulary::surface::text::path(owner, member))
+                .next()
+                .is_none()
+        }
+        _ => false,
+    };
     !matches!(rust_miss(contract, miss), Some(Miss::Demand(..)))
-        || paths.outcomes(&path).next().is_some()
+        || (paths.outcomes(&path).next().is_some() && !text_member)
 }
 
 fn imported_lowering_report(

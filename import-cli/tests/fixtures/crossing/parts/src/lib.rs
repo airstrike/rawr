@@ -524,6 +524,7 @@ pub struct Pool;
 /// Places, as iced_core's `widget::tree` diffs a widget's children: generic
 /// code `events`' generic code calls through `events`' re-export of it.
 pub mod channel;
+pub mod clustered;
 pub mod edited;
 pub mod looping;
 pub mod merged;

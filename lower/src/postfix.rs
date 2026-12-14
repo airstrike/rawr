@@ -2027,6 +2027,20 @@ fn postfix_steps<'a>(
             value = parser.parse_text_member(value, &trait_path, member, member_span)?;
             continue;
         }
+        // A crate trait's member a trait in scope gives the string, where
+        // `str` has no method of the name: rustc's probe goes through a
+        // `String`'s deref to `str`, whose impl gives it.
+        #[cfg(feature = "rust-import")]
+        if (builtin.is_text()
+            || matches!(&builtin, Ty::Reference { target, .. }
+                if target.is_text() || **target == Ty::UnsizedStr))
+            && matches!(parser.peek(), Token::LeftParen | Token::Unit)
+            && !is_string_method(&member)
+            && let Some(trait_path) = parser.text_scoped_trait(&member, member_span)
+        {
+            value = parser.parse_text_member(value, &trait_path, member, member_span)?;
+            continue;
+        }
         // A crate trait's member the body's bound gives a value whose
         // type no path names, where the type has no method of the name
         // and the build holds no native item of it: the impl's own body,

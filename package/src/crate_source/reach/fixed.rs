@@ -523,6 +523,12 @@ impl Walk<'_> {
                     .map(|argument| self.recorded(root, argument))
                     .collect::<Option<Vec<_>>>()
                 else {
+                    // A provided member at arguments no record fixes, as
+                    // `Iterator::map` of a closure, runs from its trait's
+                    // body, which calls the members the impl writes.
+                    if let Some(self_type @ Type::Item(..)) = self.recorded(root, first) {
+                        found.extend(self.provided_through(&self_type, trait_path, member));
+                    }
                     continue;
                 };
                 // A `Self` that is an associated type of the caller's
@@ -544,25 +550,32 @@ impl Walk<'_> {
                     ),
                 };
                 for self_type in selves {
-                    let Type::Item(item, own) = &self_type else {
-                        continue;
-                    };
-                    let item = *item;
-                    if !own.is_empty() || !(projected_self || self.reads(item.module.package)) {
-                        continue;
-                    }
-                    for header in self.crates.headers(item.module.package).iter() {
-                        if header.self_type != Some(item) || header.blanket {
-                            continue;
+                    let headers = match &self_type {
+                        Type::Item(item, own)
+                            if own.is_empty()
+                                && (projected_self || self.reads(item.module.package)) =>
+                        {
+                            self.crates
+                                .headers(item.module.package)
+                                .iter()
+                                .filter(|header| header.self_type == Some(*item) && !header.blanket)
+                                .map(|header| (header.id, header.trait_item))
+                                .collect::<Vec<_>>()
                         }
-                        let traited = match header.trait_item {
+                        Type::Primitive(name) if !projected_self => {
+                            self.primitive_impls(*caller, trait_path, name)
+                        }
+                        _ => continue,
+                    };
+                    for (impl_, trait_item) in headers {
+                        let traited = match trait_item {
                             Some(trait_item) => {
                                 self.def_path(trait_item).as_deref() == Some(trait_path)
                             }
                             None => std_trait,
                         };
                         let called = Called {
-                            trait_item: header.trait_item,
+                            trait_item,
                             trait_path,
                             trait_name,
                             member,
@@ -574,8 +587,8 @@ impl Walk<'_> {
                         // nor run a provided body such as `Editor::text`'s,
                         // which calls `lines`, from source there.
                         let written = || {
-                            let package = self.crates.package(header.id.module.package);
-                            package.modules[header.id.module.module].impls[header.id.impl_]
+                            let package = self.crates.package(impl_.module.package);
+                            package.modules[impl_.module.module].impls[impl_.impl_]
                                 .members
                                 .iter()
                                 .any(|declared| {
@@ -590,7 +603,7 @@ impl Walk<'_> {
                         if traited
                             && lendable
                             && let Some(instanced) =
-                                self.trait_member(header.id, &called, &self_type, &rest)
+                                self.trait_member(impl_, &called, &self_type, &rest)
                         {
                             found.push(instanced);
                         }
@@ -599,6 +612,110 @@ impl Walk<'_> {
             }
         }
         found
+    }
+
+    /// Each member a concrete impl of the trait at `trait_path` for
+    /// `self_type` writes, where the impl leaves `member` to the trait: the
+    /// trait's body of it runs from source or as rawr's own std, and calls
+    /// the members the impl writes, as `Iterator::map` of a closure steps
+    /// the iterator's `next` (D1157.2, D1158.2). The type may be of a
+    /// crate the walk doesn't read: the record names it all the same.
+    fn provided_through(&self, self_type: &Type, trait_path: &str, member: &str) -> Vec<Instanced> {
+        let mut found = Vec::new();
+        let Type::Item(item, own) = self_type else {
+            return found;
+        };
+        let Some(trait_name) = trait_path.rsplit("::").next() else {
+            return found;
+        };
+        if !own.is_empty() {
+            return found;
+        }
+        let std_trait = ["core", "alloc", "std"]
+            .iter()
+            .any(|krate| trait_path.starts_with(&format!("{krate}::")));
+        for header in self.crates.headers(item.module.package).iter() {
+            if header.self_type != Some(*item) || header.blanket {
+                continue;
+            }
+            let traited = match header.trait_item {
+                Some(trait_item) => self.def_path(trait_item).as_deref() == Some(trait_path),
+                None => std_trait,
+            };
+            if !traited {
+                continue;
+            }
+            let package = self.crates.package(header.id.module.package);
+            let block = &package.modules[header.id.module.module].impls[header.id.impl_];
+            let written = |name: &str| {
+                block
+                    .members
+                    .iter()
+                    .any(|declared| declared.kind == Kind::Fn && declared.name == name)
+            };
+            if written(member) {
+                continue;
+            }
+            for declared in &block.members {
+                if declared.kind != Kind::Fn || declared.generic {
+                    continue;
+                }
+                let called = Called {
+                    trait_item: header.trait_item,
+                    trait_path,
+                    trait_name,
+                    member: &declared.name,
+                };
+                if let Some(instanced) = self.trait_member(header.id, &called, self_type, &[]) {
+                    found.push(instanced);
+                }
+            }
+        }
+        found
+    }
+
+    /// Each impl, with its trait, of the trait at `trait_path`, read as the
+    /// caller's package `caller` writes it, for the primitive `name`, as
+    /// unicode_segmentation's `impl UnicodeSegmentation for str`: only the
+    /// trait's own crate may write one, as no crate declares a primitive.
+    fn primitive_impls(
+        &self,
+        caller: usize,
+        trait_path: &str,
+        name: &str,
+    ) -> Vec<(ImplId, Option<ItemId>)> {
+        let within = self.within.clone().unwrap_or_default();
+        let Some(trait_item) = self.recorded_trait(&within, caller, trait_path) else {
+            return Vec::new();
+        };
+        let package = trait_item.module.package;
+        self.crates
+            .headers(package)
+            .iter()
+            .filter(|header| {
+                if header.trait_item != Some(trait_item)
+                    || header.self_type.is_some()
+                    || header.blanket
+                {
+                    return false;
+                }
+                let module = &self.crates.package(package).modules[header.id.module.module];
+                let block = &module.impls[header.id.impl_];
+                let Some(text) = self.crates.text(package, &module.file) else {
+                    return false;
+                };
+                let Some(written) = text.get(block.header.clone()) else {
+                    return false;
+                };
+                let tokens = polyglot::placed(written);
+                matches!(
+                    impl_self(written, &tokens),
+                    Some((_, Written::Path(segments, arguments)))
+                        if arguments.is_empty() && segments == [name]
+                )
+            })
+            .map(|header| (header.id, header.trait_item))
+            .collect()
     }
 
     /// The package at `package` and each package that depends on it, at

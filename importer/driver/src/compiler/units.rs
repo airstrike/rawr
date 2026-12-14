@@ -637,8 +637,10 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
 
     /// One demanded `Trait::member`: the member of each of the trait's impls
     /// for `&str`, as iced's `impl Widget<..> for &str` gives
-    /// `Widget::_boxed("label")` that `column!` writes. Rawr's string is
-    /// such a receiver, pinned as `&'static str`.
+    /// `Widget::_boxed("label")` that `column!` writes, and for `str`, as
+    /// unicode_segmentation's `impl UnicodeSegmentation for str` gives
+    /// `graphemes(&self, ..)`. Rawr's string is such a receiver, pinned as
+    /// `&'static str`.
     fn trait_member(&mut self, trait_id: DefId, member: &str) -> Result<(), String> {
         let tcx = self.tcx;
         let name = Symbol::intern(member);
@@ -658,10 +660,12 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 continue;
             };
             let reference = reference.instantiate_identity().skip_norm_wip();
-            if matches!(
-                reference.self_ty().kind(),
-                ty::Ref(_, target, ty::Mutability::Not) if target.is_str()
-            ) && tcx.impl_polarity(impl_id) == ty::ImplPolarity::Positive
+            if (reference.self_ty().is_str()
+                || matches!(
+                    reference.self_ty().kind(),
+                    ty::Ref(_, target, ty::Mutability::Not) if target.is_str()
+                ))
+                && tcx.impl_polarity(impl_id) == ty::ImplPolarity::Positive
             {
                 implementations.push((implementation, reference.args));
             }

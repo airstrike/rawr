@@ -202,8 +202,12 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// and at a parameter every trait impl of the touched type that writes the
 /// caller leaves free, and binds a public member's row there, as iced_widget's
 /// private `Action::perform` matches `Action<Message>` at the program's
-/// `Message` (D1157.2).
-const FORMAT: u32 = 86;
+/// `Message` (D1157.2). Format 87 binds a recorded trait call at a
+/// primitive the trait's crate implements it for, as iced_core calls
+/// unicode_segmentation's `graphemes` at `str`, and a provided member at a
+/// concrete type through the members its impl writes, as `Iterator::map`
+/// steps `next`.
+const FORMAT: u32 = 87;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

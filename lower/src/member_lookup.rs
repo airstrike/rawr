@@ -135,6 +135,53 @@ impl Parser<'_> {
         bound
     }
 
+    /// The one crate trait an import in scope at `at` binds that declares
+    /// `member`, by its path, for a method call on Rawr's string that no
+    /// method of `str` answers: rustc's probe finds no method of `String`
+    /// and goes through its `Deref` to `str`, where a trait in scope gives
+    /// it by its impl for `str` or `&str`, as iced_core's `value.graphemes(true)`
+    /// reaches unicode_segmentation's `UnicodeSegmentation` on a `String`.
+    /// `None` unless exactly one does.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn text_scoped_trait(&self, member: &str, at: Span) -> Option<ImmutableString> {
+        let member = rawr_runtime::tokenizer::unraw(member);
+        let imports = self.models.lexical.get(&self.models.context)?;
+        let mut found = Vec::<ImmutableString>::new();
+        for used in imports.iter() {
+            if used
+                .scope
+                .is_some_and(|scope| !(scope.start() <= at.start() && at.end() <= scope.end()))
+            {
+                continue;
+            }
+            for (name, written) in used.bindings() {
+                let qualified = self
+                    .models
+                    .imports
+                    .get(&(self.models.context, name.text.clone()))
+                    .map_or_else(
+                        || written.join("::"),
+                        |binding| binding.qualified.to_string(),
+                    );
+                if qualified.split("::").next().is_none_or(std_root) {
+                    continue;
+                }
+                let declares = rawr_runtime::host::path::Path::parse(qualified.as_str())
+                    .ok()
+                    .and_then(|path| self.models.host.trait_header(&path))
+                    .and_then(|header| header.methods())
+                    .is_some_and(|methods| methods.iter().any(|name| name.as_str() == member));
+                if declares && !found.iter().any(|known| known.as_str() == qualified) {
+                    found.push(qualified.into());
+                }
+            }
+        }
+        match <[_; 1]>::try_from(found) {
+            Ok([trait_path]) => Some(trait_path),
+            Err(_) => None,
+        }
+    }
+
     /// What the import of `written` as `name` binds, for a lookup of
     /// `member` on the crate type `definition`.
     fn bound(

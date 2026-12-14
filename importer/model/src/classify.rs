@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 384;
+const CLASSIFIER_VERSION: u32 = 385;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -7417,9 +7417,20 @@ impl<'graph> Context<'graph> {
                     // A method of a trait's impl for `&str` is that impl's
                     // own (`surface::text`).
                     rawr_identity::Selector::Method { receiver, .. }
-                        if is_str_reference(implementation.self_type())
+                        if is_text_self(implementation.self_type())
                             && matches!(implementation.trait_ref(), model::Trait::Trait { id, .. } if id == export.target()) =>
                     {
+                        // `&self` of an impl for `str` is the string's own
+                        // `&str`, which it takes as an impl for `&str`
+                        // takes `self`.
+                        let receiver = match receiver {
+                            rawr_identity::ownership::Receiver::Shared
+                                if !is_str_reference(implementation.self_type()) =>
+                            {
+                                rawr_identity::ownership::Receiver::Owned
+                            }
+                            receiver => receiver,
+                        };
                         rawr_identity::Selector::Method {
                             item: rawr_import_vocabulary::surface::identity::text_member(
                                 implementation.id(),
@@ -9142,7 +9153,7 @@ impl<'graph> Context<'graph> {
             }
             // A trait's impl for `&str`, as iced's `impl Widget<..> for
             // &str`: its methods take Rawr's string as the impl's `&str`.
-            None if is_str_reference(implementation.self_type())
+            None if is_text_self(implementation.self_type())
                 && matches!(implementation.trait_ref(), model::Trait::Trait { id, .. } if id == target) =>
             {
                 let index = self
@@ -9580,6 +9591,9 @@ impl<'graph> Context<'graph> {
             // `self`, the impl's own `&str`, as a borrow of `str`.
             let borrows_text =
                 |ty: &model::Type| is_str_reference(ty) || matches!(ty, model::Type::SelfType(_));
+            // `&self` of an impl for `str` is the string's own `&str`, taken
+            // by value, as unicode_segmentation's `graphemes(&self, ..)`.
+            let unsized_self = !is_str_reference(implementation.self_type());
             let receiver = match signature.receiver() {
                 model::Receiver::Value { .. } => Some(rawr_identity::ownership::Receiver::Owned),
                 model::Receiver::Reference {
@@ -9587,6 +9601,11 @@ impl<'graph> Context<'graph> {
                     ty: model::Type::Primitive(name),
                     ..
                 } if &**name == "str" => Some(rawr_identity::ownership::Receiver::Owned),
+                model::Receiver::Reference {
+                    mutability: model::Mutability::Shared,
+                    ty: model::Type::SelfType(_),
+                    ..
+                } if unsized_self => Some(rawr_identity::ownership::Receiver::Owned),
                 model::Receiver::Reference { mutability, ty, .. }
                     if borrows_text(ty)
                         && !names_late_lifetime(signature.output())
@@ -9635,12 +9654,25 @@ impl<'graph> Context<'graph> {
             // as a provided method's `self` is. The borrow of a `&str` the
             // method takes is the runner's own, so its lifetime binds
             // nothing of the call.
+            // The `&str` an impl for `str` borrows is Rawr's string pinned
+            // for the runner's life, as a `&'static str` is (D558.2), so
+            // an output that borrows it, as unicode_segmentation's
+            // `graphemes(&self, ..) -> Graphemes<'_>`, borrows it at
+            // `'static`.
             let lent = match signature.receiver() {
                 model::Receiver::Reference {
                     lifetime: model::Lifetime::Late { binder, .. },
                     ..
-                } if receiver != rawr_identity::ownership::Receiver::Owned => Some(binder),
+                } if receiver != rawr_identity::ownership::Receiver::Owned || unsized_self => {
+                    Some(binder)
+                }
                 _ => None,
+            };
+            let pinned = |ty: &model::Type| match signature.receiver() {
+                model::Receiver::Reference { lifetime, .. } if unsized_self => {
+                    rebind_lifetime(ty, lifetime, &model::Lifetime::Static)
+                }
+                _ => ty.clone(),
             };
             let owned;
             let signature = if matches!(signature.receiver(), model::Receiver::Reference { .. }) {
@@ -9656,10 +9688,18 @@ impl<'graph> Context<'graph> {
                         .cloned()
                         .collect(),
                     model::Receiver::Value {
-                        ty: implementation.self_type().clone(),
+                        ty: if unsized_self {
+                            model::Type::Reference {
+                                lifetime: model::Lifetime::Static,
+                                mutability: model::Mutability::Shared,
+                                ty: Box::new(implementation.self_type().clone()),
+                            }
+                        } else {
+                            implementation.self_type().clone()
+                        },
                     },
-                    signature.inputs().cloned().collect(),
-                    signature.output().clone(),
+                    signature.inputs().map(pinned).collect(),
+                    pinned(signature.output()),
                 )
                 .with_guard(signature.guard().cloned());
                 &owned
@@ -17566,6 +17606,15 @@ fn is_number(ty: &model::Type) -> bool {
 fn is_scalar_slice_reference(ty: &model::Type) -> bool {
     matches!(ty, model::Type::Reference { mutability: model::Mutability::Shared, ty, .. }
         if matches!(&**ty, model::Type::Slice(element) if is_number(element)))
+}
+
+/// Whether `ty`, an impl's self type, is `&str` or `str`, whose trait
+/// members take Rawr's string (`surface::text`): a method of an impl for
+/// `str` borrows it as `&str`, which rustc's probe reaches through a
+/// `String`'s deref, as unicode_segmentation's `impl UnicodeSegmentation
+/// for str` gives `graphemes(&self, ..)`.
+fn is_text_self(ty: &model::Type) -> bool {
+    is_str_reference(ty) || matches!(ty, model::Type::Primitive(name) if &**name == "str")
 }
 
 fn is_str_reference(ty: &model::Type) -> bool {
