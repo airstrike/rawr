@@ -2490,8 +2490,10 @@ impl<'a> Parser<'a> {
                 // Only a crate's own items name its types by identity, and
                 // overload selection tries every form, so a form naming a
                 // type this program doesn't reach is one that doesn't fit.
-                let imported = owner
-                    .and_then(|owner| self.models.host.imported_type(identity, owner, originating))
+                let imported = self
+                    .models
+                    .host
+                    .imported_type_held(identity, owner, originating)
                     .ok_or_else(|| unnamed_signature_type(operation, span, None))?;
                 let definition = imported.definition().clone();
                 let alias = imported.alias().cloned();

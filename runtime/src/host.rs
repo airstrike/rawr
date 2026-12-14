@@ -1205,6 +1205,28 @@ impl Registry {
         })
     }
 
+    /// The crate type `identity` names, through `owner`'s facade where it
+    /// holds the type, else through the first facade that holds it: one
+    /// type whichever facade names it, as a crate type a path re-exports
+    /// through another crate is `owner`'s by that path alone, as iced's
+    /// `__rawr_source_iced_core::widget::Tree` is `iced_renderer`'s, whose
+    /// facade holds no `tree::State` its field names.
+    #[cfg(feature = "rust-import")]
+    pub fn imported_type_held(
+        &self,
+        identity: &type_def::import::Identity,
+        owner: Option<&facade::Dependency>,
+        originating: Option<&type_def::Definition>,
+    ) -> Option<ImportedType<'_>> {
+        owner
+            .and_then(|owner| self.imported_type(identity, owner, originating))
+            .or_else(|| {
+                self.facades
+                    .iter()
+                    .find_map(|facade| self.imported_type(identity, facade, originating))
+            })
+    }
+
     #[cfg(feature = "rust-import")]
     pub fn imported_type_paths<'a>(
         &'a self,
