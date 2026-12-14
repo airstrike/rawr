@@ -221,10 +221,12 @@ impl<'t> Header<'t> {
 
 /// The function of the associated const whose bytes are `bytes` among
 /// `tokens`, `const NAME: Type = value;`, over its impl's owner, named
-/// `name`: `pub fn name<..>() -> Type { value }` at the impl's lifetimes
-/// and parameters and under its where-clause, `Self` written as the owner,
-/// as iced's fallback renderer's `const ICON_FONT: Font = A::ICON_FONT;`
-/// is the value at the impl's `A`. `None` for a const with no value.
+/// `name`: `pub fn name<..>(_: &Owner) -> Type { value }` at the impl's
+/// lifetimes and parameters and under its where-clause, `Self` written as
+/// the owner, as iced's fallback renderer's `const ICON_FONT: Font =
+/// A::ICON_FONT;` is the value at the impl's `A`. The owner it takes, never
+/// read, fixes the impl's parameters at the type the read is at, as
+/// rustc's selection of the impl does. `None` for a const with no value.
 fn constant_template(
     text: &str,
     tokens: &[(Token<'_>, usize)],
@@ -273,7 +275,7 @@ fn constant_template(
         _ => format!("<{}>", generics.join(", ")),
     };
     Some(format!(
-        "pub fn {name}{generics}() -> {}{wheres} {{ {} }}",
+        "pub fn {name}{generics}(_: &{owner}) -> {}{wheres} {{ {} }}",
         ty.trim(),
         value.trim()
     ))
@@ -439,6 +441,44 @@ mod tests {
             pair.function,
             "pub fn __rawr_member__IntoHint_impl1__into_hint<'a, T: Copy>(__rawr_receiver: (T, T)) -> Hint<'a> \
              where T: Display { let pair: (T, T) = __rawr_receiver; Cow::Owned(format!(\"{}\", pair.0)) }"
+        );
+    }
+
+    /// An associated const of a trait's impl is a function of the impl's
+    /// parameters that gives its value, as rustc inlines a const's value
+    /// at each use, and takes the impl's owner, never read, which fixes
+    /// those parameters at the type the read is at, as iced's fallback
+    /// renderer's `ICON_FONT` is its `A`'s (D1197.2).
+    #[test]
+    fn a_trait_impls_associated_const_is_a_function_of_the_owner() {
+        let text = "impl<A, B> core::text::Renderer for Renderer<A, B>\n\
+                    where\n\
+                    A: core::text::Renderer,\n\
+                    {\n\
+                    type Paragraph = A::Paragraph;\n\
+                    const ICON_FONT: core::Font = A::ICON_FONT;\n\
+                    const CHECKMARK_ICON: char = <Self as Fallback>::MARK;\n\
+                    }\n";
+        let impl_bytes = 0..text.len();
+        let icon = super::Member::of_impl(text, &impl_bytes, "Renderer_impl1", "ICON_FONT")
+            .expect("the impl's const");
+        assert_eq!(
+            icon.function,
+            "pub fn __rawr_member__Renderer_impl1__ICON_FONT<A, B>(_: &Renderer<A, B>) -> core::Font \
+             where A: core::text::Renderer { A::ICON_FONT }"
+        );
+        assert_eq!(
+            &text[icon.bytes],
+            "const ICON_FONT: core::Font = A::ICON_FONT;"
+        );
+        let mark = super::Member::of_impl(text, &impl_bytes, "Renderer_impl1", "CHECKMARK_ICON")
+            .expect("the impl's other const");
+        assert!(
+            mark.function.ends_with(
+                "-> char where A: core::text::Renderer { <Renderer<A, B> as Fallback>::MARK }"
+            ),
+            "{}",
+            mark.function
         );
     }
 

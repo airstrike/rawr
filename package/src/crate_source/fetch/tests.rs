@@ -95,7 +95,7 @@ fn an_inline_module_s_text_holds_its_own_items_alone() {
 /// The impl a read of a trait's associated const selects at a type of a
 /// crate the program names no path to is found in the self type's crate,
 /// where Rust's orphan rule may put it beside the trait's, and gives the
-/// const: `relay::Lamp<relay::Wick>` of relay's impl of parts's `Shaded`,
+/// const: `relay::lamp::Lamp<relay::lamp::Wick>` of relay's impl of parts's `Shaded`,
 /// spelled from relay's own crate as iced_renderer's fallback `Renderer`
 /// is spelled `iced_widget::renderer::fallback::Renderer<..>` (D1197.2).
 #[test]
@@ -103,7 +103,7 @@ fn an_impl_in_its_self_types_crate_gives_its_associated_const() {
     let written = configured(|configuration| {
         let trait_path = ["__rawr_source_relay", "core", "shade", "Shaded"].map(String::from);
         let Some(super::Selected::Written(member)) =
-            configuration.impl_member(&trait_path, "relay::Lamp<relay::Wick>", "SHADE")
+            configuration.impl_member(&trait_path, "relay::lamp::Lamp<relay::lamp::Wick>", "SHADE")
         else {
             panic!("relay's impl gives the const");
         };

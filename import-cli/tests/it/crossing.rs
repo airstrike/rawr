@@ -4583,7 +4583,7 @@ fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
         |line| {
             line.contains(" view ")
                 && line.contains("scroller 0+10 at 1 y bar 3 traced 5")
-                && line.contains("icon 0 ^ of 40 >")
+                && line.contains("icon 0 ^ of 40 >2")
         },
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );

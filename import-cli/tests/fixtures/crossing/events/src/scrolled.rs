@@ -147,11 +147,12 @@ where
 {
     fn describe(&self) -> String {
         format!(
-            "icon {} {} of {} {}",
+            "icon {} {} of {} {}{}",
             self.offset,
             Theme::mark(self.class),
             Self::SIZE,
-            mark_of::<crate::widgets::open::Renderer>()
+            mark_of::<crate::widgets::open::Renderer>(),
+            shade_of::<relay::lamp::Lamp<relay::lamp::Wick>>()
         )
     }
 }
@@ -181,6 +182,13 @@ impl<A: Drawer, B: Drawer> Drawer for crate::widgets::fallback::Renderer<A, B> {
 /// `AutoScrollIcon::draw` reads `Renderer::ICON_FONT`.
 fn mark_of<D: Drawer>() -> char {
     D::MARK
+}
+
+/// The shade `S` gives, read through its parameter at a crate type the
+/// program names no path to, whose impl is in its own crate, as iced's
+/// fallback renderer's `ICON_FONT` is in iced_renderer.
+fn shade_of<S: parts::shade::Shaded>() -> u8 {
+    S::SHADE
 }
 
 /// The scroller's state.
