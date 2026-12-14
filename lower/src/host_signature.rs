@@ -2064,6 +2064,22 @@ impl<'a> Parser<'a> {
                 (value.written.clone(), &value.substitution.clone())
             }
         };
+        self.take_written_arguments(written, substitution, identity, arguments);
+    }
+
+    /// The arguments of the bound `Trait<arguments>` on a value its
+    /// function's signature writes as `written`, `impl Trait<..>` at
+    /// `substitution`: the written ones, the trait's defaults filled in,
+    /// as rustc knows the value by that bound alone. Nothing where
+    /// `written` is no opaque type of that trait.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn take_written_arguments(
+        &mut self,
+        written: resolved::Type,
+        substitution: &BTreeMap<ImmutableString, Ty>,
+        identity: [u8; 32],
+        arguments: &[Ty],
+    ) {
         let resolved::Type::Path(opaque) = written else {
             return;
         };

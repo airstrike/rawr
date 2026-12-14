@@ -669,6 +669,21 @@ impl Parser<'_> {
             Ty::Dyn(trait_name, ..) => format!("{} as {trait_name}", callable.source.as_str()),
             _ => callable.source.as_str().to_owned(),
         };
+        // The trait's arguments are the callable's written bound's, the
+        // trait's defaults filled in, as rustc knows its output by that
+        // bound alone: a view written `-> impl Widget<Message>` gives the
+        // default renderer whatever type it gives, though a button's impl
+        // is a widget of every renderer (D907).
+        if let (Ty::Dyn(trait_name, bindings, _), Ty::FnItem { key, .. }) =
+            (&object, self.inference.resolve(&callable.ty))
+            && let Some(written) = self.written_callable_output(&key)
+            && let Some(header) = rawr_runtime::host::path::Path::parse(trait_name)
+                .ok()
+                .and_then(|path| self.models.host.trait_header(&path).cloned())
+        {
+            let arguments = super::generics::dyn_arguments(bindings);
+            self.take_written_arguments(written, &BTreeMap::new(), header.identity(), &arguments);
+        }
         self.stand_in_output = Some((object, key.into()));
         let wrapped = self.fn_pointer_closure(callable, inputs);
         self.stand_in_output = None;

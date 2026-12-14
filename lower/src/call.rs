@@ -143,42 +143,52 @@ impl<'a> Parser<'a> {
     fn opaque_callable_inputs(&self, ty: &Ty) -> Option<Box<[Ty]>> {
         match self.inference.resolve(ty) {
             Ty::FnItem { key, inputs, .. } => {
-                // The output as written, before a reveal names its hidden
-                // type (`reveal_output`).
-                let opaque = match self.models.function_by_key(&key) {
-                    Some(function) => function
-                        .definition
-                        .lifetimes
-                        .written_output
-                        .as_deref()
-                        .or(function.definition.output.as_ref())
-                        .is_some_and(resolved::Type::has_opaque),
-                    // A method named as a value is a lifted closure whose
-                    // output is the method's as written (`method_value`).
-                    None if let Some(written) = self.path_outputs.get(&*key) => {
-                        written.has_opaque()
-                    }
-                    // A method's, or else a lifted closure's, whose output
-                    // is inferred.
-                    None => self
-                        .models
-                        .methods
-                        .values()
-                        .find(|definition| definition.key() == &*key)
-                        .is_none_or(|definition| {
-                            definition
-                                .lifetimes()
-                                .written_output
-                                .as_deref()
-                                .unwrap_or(definition.output())
-                                .has_opaque()
-                        }),
+                let opaque = match self.written_callable_output(&key) {
+                    Some(written) => written.has_opaque(),
+                    // A lifted closure's, whose output is inferred.
+                    None => self.models.function_by_key(&key).is_none(),
                 };
                 opaque.then_some(inputs)
             }
             Ty::Callable { inputs, .. } => Some(inputs),
             _ => None,
         }
+    }
+
+    /// The output the program writes for the function or method `key`
+    /// names, before a reveal names its hidden type (`reveal_output`):
+    /// `None` for a closure, whose output is inferred.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn written_callable_output(
+        &self,
+        key: &rawr_runtime::item::Key,
+    ) -> Option<resolved::Type> {
+        if let Some(function) = self.models.function_by_key(key) {
+            return function
+                .definition
+                .lifetimes
+                .written_output
+                .as_deref()
+                .or(function.definition.output.as_ref())
+                .cloned();
+        }
+        // A method named as a value is a lifted closure whose output is
+        // the method's as written (`method_value`).
+        if let Some(written) = self.path_outputs.get(key) {
+            return Some(written.clone());
+        }
+        self.models
+            .methods
+            .values()
+            .find(|definition| definition.key() == key)
+            .map(|definition| {
+                definition
+                    .lifetimes()
+                    .written_output
+                    .as_deref()
+                    .unwrap_or(definition.output())
+                    .clone()
+            })
     }
 
     /// A method named as a value (`Type::method`) is the closure
