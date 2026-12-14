@@ -1887,6 +1887,7 @@ pub fn unresolved_alias(alias: &rawr_runtime::item::TypeAlias) -> resolved::Targ
             .collect(),
         target: None,
         defaults: Box::default(),
+        lifetimes: Box::default(),
     })
 }
 
@@ -1955,6 +1956,7 @@ pub fn resolve_aliases<P: std::borrow::Borrow<rawr_runtime::item::Parsed>>(
             .and_then(|target| Ok((target, defaults?)))
             {
                 Ok((target, defaults)) => {
+                    let lifetimes = alias_lifetimes(alias, &target);
                     // Its places as they lie from the alias, which every
                     // use expands at its own (D1167.2).
                     if let Some(resolved::Target::Alias(declared)) = types.get_mut(&alias.name.text)
@@ -1963,6 +1965,7 @@ pub fn resolve_aliases<P: std::borrow::Borrow<rawr_runtime::item::Parsed>>(
                             params: std::mem::take(&mut declared.params),
                             target: Some(Box::new(target)),
                             defaults,
+                            lifetimes,
                         }
                         .relative_to(alias.span.start());
                     }
@@ -1981,6 +1984,61 @@ pub fn resolve_aliases<P: std::borrow::Borrow<rawr_runtime::item::Parsed>>(
         }
         pending = failed;
     }
+}
+
+/// The place among `alias`'s lifetime parameters of the one each lifetime
+/// its resolved `target` writes names, in the order its uses expand them
+/// (`resolved::Alias::lifetimes`): `0` for the `'a` of `type Key<'a> = &'a
+/// str`, which a use's `Key<'b>` writes as `'b`, as rustc reads it.
+fn alias_lifetimes(
+    alias: &rawr_runtime::item::TypeAlias,
+    target: &resolved::Type,
+) -> Box<[Option<u8>]> {
+    fn named(ty: &rawr_runtime::item::type_ref::Type, found: &mut Vec<(Span, ImmutableString)>) {
+        use rawr_runtime::item::type_ref::{Argument, Type};
+        match ty {
+            Type::Unit(_) => {}
+            Type::Tuple { members, .. } => members.iter().for_each(|ty| named(ty, found)),
+            Type::Reference {
+                lifetime, target, ..
+            } => {
+                if let Some(lifetime) = lifetime {
+                    found.push((lifetime.span, lifetime.name.text.clone()));
+                }
+                named(target, found);
+            }
+            Type::Path(path) => {
+                for argument in path.segments.iter().flat_map(|segment| &segment.arguments) {
+                    match argument {
+                        Argument::Type(ty) => named(ty, found),
+                        Argument::Lifetime(lifetime) => {
+                            found.push((lifetime.span, lifetime.name.text.clone()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if alias.lifetimes.is_empty() {
+        return Box::default();
+    }
+    let mut written = Vec::new();
+    named(&alias.target, &mut written);
+    let mut places = Vec::new();
+    resolved::each_lifetime(target, &mut |span| {
+        let place = written
+            .iter()
+            .find(|(at, _)| *at == span)
+            .and_then(|(_, name)| {
+                alias
+                    .lifetimes
+                    .iter()
+                    .position(|declared| declared.text == *name)
+            })
+            .and_then(|place| u8::try_from(place).ok());
+        places.push(place);
+    });
+    places.into_boxed_slice()
 }
 
 fn resolve_imports(
@@ -3925,6 +3983,7 @@ fn opaque_generics(
                 params: Box::default(),
                 target: Some(Box::new(target)),
                 defaults: Box::default(),
+                lifetimes: Box::default(),
             }),
         );
         opaque.push(item::OpaqueGeneric {

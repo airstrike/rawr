@@ -646,7 +646,7 @@ record! {
         body_span, body_syntax, constant, static_item, thread_local, asynchronous, sized_self, span,
     }
     item::Lifetimes { params, bounds }
-    item::TypeAlias { header, name, generics, target, span }
+    item::TypeAlias { header, name, generics, lifetimes, target, span }
     item::Parameter { name, ty, span, pattern }
     type_ref::Path { segments, span, global }
     type_ref::Segment { name, arguments, span }

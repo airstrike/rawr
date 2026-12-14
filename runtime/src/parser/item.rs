@@ -1603,7 +1603,7 @@ fn parse_type_alias(
 ) -> ParseResult<crate::item::TypeAlias> {
     input.next();
     let name = parse_name(input, "after 'type'")?;
-    let mut generics = parse_generic_params(input)?;
+    let (mut generics, lifetimes) = parse_generics(input)?;
     parse_where_clause(input, &mut generics, None)?;
     expect(input, Token::Equals, "after a type alias name")?;
     let target = parse_type(input)?;
@@ -1618,6 +1618,7 @@ fn parse_type_alias(
         },
         name,
         generics: generics.into_boxed_slice(),
+        lifetimes: lifetimes.params,
         target,
         span: Span::new(start, end),
     })
@@ -4011,13 +4012,6 @@ fn parse_function_rest(
     })
 }
 
-/// `<T, U: Clone + Debug, 'a>` after an item name, when present.
-fn parse_generic_params(input: &mut TokenStream) -> ParseResult<Vec<crate::item::GenericParam>> {
-    parse_generics(input).map(|(generics, _)| generics)
-}
-
-/// [`parse_generic_params`], with the lifetime parameters and the outlives
-/// bounds written on them (`'b: 'a`, `T: 'a`).
 /// The parameters after an associated type's name, which may only be
 /// lifetimes: a generic associated type's, as iced's `type Class<'a>`.
 fn skip_associated_lifetimes(input: &mut TokenStream) -> ParseResult<()> {
@@ -4046,6 +4040,9 @@ fn skip_associated_where(input: &mut TokenStream) -> ParseResult<()> {
     )
 }
 
+/// `<T, U: Clone + Debug, 'a>` after an item name, when present, with the
+/// lifetime parameters and the outlives bounds written on them (`'b: 'a`,
+/// `T: 'a`).
 fn parse_generics(
     input: &mut TokenStream,
 ) -> ParseResult<(Vec<crate::item::GenericParam>, crate::item::Lifetimes)> {

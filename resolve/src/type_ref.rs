@@ -47,6 +47,7 @@ pub fn host_alias(
                 None => Some(None),
             })
             .collect::<Option<_>>()?,
+        lifetimes: Box::default(),
     };
     Some(alias.relative_to(span.start()))
 }
@@ -148,16 +149,20 @@ pub fn resolve(
             {
                 let span = path.span;
                 let mut arguments = Vec::new();
+                let mut lifetimes = Vec::new();
                 for segment in path.segments {
                     for argument in segment.arguments {
-                        if let item::type_ref::Argument::Type(ty) = argument {
-                            arguments.push(resolve(
+                        match argument {
+                            item::type_ref::Argument::Type(ty) => arguments.push(resolve(
                                 ty,
                                 types,
                                 host,
                                 #[cfg(feature = "rust-import")]
                                 native,
-                            )?);
+                            )?),
+                            item::type_ref::Argument::Lifetime(lifetime) => {
+                                lifetimes.push(lifetime.span);
+                            }
                         }
                     }
                 }
@@ -170,12 +175,14 @@ pub fn resolve(
                         reference: span,
                     });
                 };
-                return alias.expand(&arguments, span).ok_or(Error::UnknownType {
-                    name: written.into(),
-                    reference: span,
-                    path: false,
-                    imports: Box::default(),
-                });
+                return alias
+                    .expand(&arguments, &lifetimes, span)
+                    .ok_or(Error::UnknownType {
+                        name: written.into(),
+                        reference: span,
+                        path: false,
+                        imports: Box::default(),
+                    });
             }
             resolve_path(
                 path,
@@ -418,6 +425,7 @@ fn parameter_projection(
             span: *span,
         }))),
         defaults: Box::default(),
+        lifetimes: Box::default(),
     }))
 }
 

@@ -125,6 +125,12 @@ pub struct Alias {
     /// Plain` has; empty when none has one. A default may name the
     /// parameters before it.
     pub defaults: Box<[Option<Type>]>,
+    /// For each lifetime its target writes, in the order [`Self::expand`]
+    /// reaches them, the place among the alias's lifetime parameters of
+    /// the one it names: `0` for the `'a` of `type Key<'a> = &'a str`, and
+    /// `None` for `'static` or one the alias doesn't declare.
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    pub lifetimes: Box<[Option<u8>]>,
 }
 
 impl Alias {
@@ -141,6 +147,7 @@ impl Alias {
                 span,
             }))),
             defaults: Box::default(),
+            lifetimes: Box::default(),
         }
     }
 
@@ -163,6 +170,7 @@ impl Alias {
                 span,
             }))),
             defaults: Box::default(),
+            lifetimes: Box::default(),
         }
     }
 
@@ -205,29 +213,88 @@ impl Alias {
         Some(arguments)
     }
 
-    /// The alias's target with `arguments` for its parameters, written at
-    /// `span`.
-    pub fn expand(&self, arguments: &[Type], span: Span) -> Option<Type> {
+    /// The alias's target with `arguments` for its parameters and the
+    /// lifetimes written at `lifetimes` for its lifetime parameters, as
+    /// `Key<'a>` of `type Key<'a> = &'a str` is `&'a str` at the use's
+    /// `'a`, written at `span`.
+    pub fn expand(&self, arguments: &[Type], lifetimes: &[Span], span: Span) -> Option<Type> {
         let mut ty = (**self.target.as_ref()?).clone();
-        substitute(&mut ty, &self.params, arguments, span);
+        let mut named = self
+            .lifetimes
+            .iter()
+            .map(|index| index.and_then(|index| lifetimes.get(usize::from(index)).copied()));
+        place(&mut ty, (&self.params, arguments), span, &mut named);
         Some(ty)
+    }
+}
+
+/// Each lifetime `ty` writes, in the order [`Alias::expand`] reaches
+/// them: a reference's, then what it borrows, and a path's arguments'.
+pub fn each_lifetime(ty: &Type, visit: &mut impl FnMut(Span)) {
+    match ty {
+        Type::Unit(_) => {}
+        Type::Tuple { members, .. } => {
+            for member in members.iter() {
+                each_lifetime(member, visit);
+            }
+        }
+        Type::Reference {
+            lifetime, target, ..
+        } => {
+            if let Some(lifetime) = lifetime {
+                visit(*lifetime);
+            }
+            each_lifetime(target, visit);
+        }
+        Type::Path(path) => {
+            if let Target::Projection(base, _) = &path.target {
+                each_lifetime(base, visit);
+            }
+            for argument in path.arguments.iter() {
+                match argument {
+                    Argument::Type(ty) => each_lifetime(ty, visit),
+                    Argument::Lifetime(span) => visit(*span),
+                }
+            }
+        }
     }
 }
 
 /// Replace each parameter of `params` in `ty` with its argument, and give
 /// every node the span where the alias is written.
 pub fn substitute(ty: &mut Type, params: &[ImmutableString], arguments: &[Type], at: Span) {
+    place(ty, (params, arguments), at, &mut std::iter::empty());
+}
+
+/// [`substitute`], with each lifetime `ty` writes, in [`each_lifetime`]'s
+/// order, at the span `lifetimes` gives it where it gives one.
+fn place(
+    ty: &mut Type,
+    (params, arguments): (&[ImmutableString], &[Type]),
+    at: Span,
+    lifetimes: &mut dyn Iterator<Item = Option<Span>>,
+) {
     match ty {
         Type::Unit(span) => *span = at,
         Type::Tuple { members, span } => {
             *span = at;
             for member in members.iter_mut() {
-                substitute(member, params, arguments, at);
+                place(member, (params, arguments), at, lifetimes);
             }
         }
-        Type::Reference { target, span, .. } => {
+        Type::Reference {
+            lifetime,
+            target,
+            span,
+            ..
+        } => {
             *span = at;
-            substitute(target, params, arguments, at);
+            if lifetime.is_some()
+                && let Some(Some(written)) = lifetimes.next()
+            {
+                *lifetime = Some(written);
+            }
+            place(target, (params, arguments), at, lifetimes);
         }
         Type::Path(path) => {
             if path.target == Target::Parameter
@@ -240,12 +307,12 @@ pub fn substitute(ty: &mut Type, params: &[ImmutableString], arguments: &[Type],
             }
             path.span = at;
             if let Target::Projection(base, _) = &mut path.target {
-                substitute(base, params, arguments, at);
+                place(base, (params, arguments), at, lifetimes);
             }
             for argument in path.arguments.iter_mut() {
                 match argument {
-                    Argument::Type(ty) => substitute(ty, params, arguments, at),
-                    Argument::Lifetime(span) => *span = at,
+                    Argument::Type(ty) => place(ty, (params, arguments), at, lifetimes),
+                    Argument::Lifetime(span) => *span = lifetimes.next().flatten().unwrap_or(at),
                 }
             }
         }

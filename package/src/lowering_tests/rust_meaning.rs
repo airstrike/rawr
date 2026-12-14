@@ -698,3 +698,37 @@ fn language_rust_meaning_a_qualified_type_path_names_its_trait_by_a_path() {
     );
     assert_eq!(value, "Flags(3) Flags(7)");
 }
+
+/// A type alias at a lifetime is its target at the lifetime its use
+/// writes, as `Key<'a>` of `type Key<'a> = &'a str` is `&'a str`, so a
+/// trait impl's output that borrows at the impl's `'a` through it keeps
+/// that lifetime, as log's `impl<'a> KVs<'a> for ()` writes `Option<&'a
+/// [(Key<'a>, Value<'a>)]>`.
+#[test]
+fn language_rust_meaning_an_alias_at_a_lifetime_is_its_target_at_the_written_one() {
+    let value = text(
+        r#"
+        type Key<'a> = &'a str;
+        type Value<'a> = &'a str;
+        trait Pairs<'a> {
+            fn into_pairs(self) -> Option<&'a [(Key<'a>, Value<'a>)]>;
+        }
+        impl<'a> Pairs<'a> for &'a [(Key<'a>, Value<'a>)] {
+            fn into_pairs(self) -> Option<&'a [(Key<'a>, Value<'a>)]> {
+                Some(self)
+            }
+        }
+        impl<'a> Pairs<'a> for () {
+            fn into_pairs(self) -> Option<&'a [(Key<'a>, Value<'a>)]> {
+                None
+            }
+        }
+        fn sized<'a, P: Pairs<'a>>(given: P) -> usize {
+            given.into_pairs().map_or(0, |all| all.len())
+        }
+        let list = [("a", "1"), ("b", "2")];
+        format!("{} {}", sized(()), sized(&list[..]))
+    "#,
+    );
+    assert_eq!(value, "0 2");
+}

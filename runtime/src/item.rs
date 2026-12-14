@@ -727,6 +727,9 @@ pub struct TypeAlias {
     pub name: Name,
     /// The alias's generic parameters.
     pub generics: Box<[GenericParam]>,
+    /// The alias's lifetime parameters, in order: `'a` of `type Key<'a> =
+    /// &'a str`.
+    pub lifetimes: Box<[Name]>,
     /// The aliased type.
     pub target: type_ref::Type,
     /// Complete item span, including the semicolon.
