@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        585,
+        586,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -25651,7 +25651,32 @@ fn render_callable_closure(
         ),
         _ => "panic!(\"rawr: a closure gave native code a value that isn't of the region its call runs in\")".to_owned(),
     };
+    // A stand-in with rows, as a view's `impl Widget<..>` output crosses
+    // (D1200.1): the call runs in a region anchored on pins that last as
+    // long as the runner, as a closure-filled type argument is `'static`
+    // (D761), and a native value of a type that carries a lifetime the
+    // call made there comes out of it by its row's family.
+    let stand_in = match &returned {
+        convert::Type::Object(object) if regional.is_none() && object::holds_rows(&returned) => {
+            let mut converted = String::new();
+            object::render_stand_in_value(object, "value", "Some(&mut region)", &mut converted)?;
+            Some(in_arena(&converted))
+        }
+        _ => None,
+    };
     let body = match &regional {
+        None if let Some(converted) = &stand_in => format!(
+            "{call_arena}let mut values = {values};
+            let mut region = match {LASTING_PINS} {{
+                Some(pins) => __rawr_runtime::scope::Region::anchored(pins),
+                None => __rawr_runtime::scope::Region::new(),
+            }};
+            let value = __rawr_runtime::scope::open_anchored(&mut region, || {call}).unwrap_or_else(|error| panic!(\"{{}}\", __rawr_runtime::future::message(&error)));{restores}
+            let output = {converted}.unwrap_or_else(|error| panic!(\"rawr: a closure gave back a value native code can't take: {{error:?}}\"));
+            static SITE: __rawr_runtime::scope::Site = __rawr_runtime::scope::Site::new();
+            region.keep(&SITE);
+            output"
+        ),
         // The values the call makes go in the closure's region, which
         // keeps the strings they borrow in the pins it is anchored on.
         Some((_, family)) => format!(

@@ -117,6 +117,7 @@ pub(super) fn install_rows<'a>(
                 found.push(Held {
                     tag: row.tag().to_owned(),
                     rust,
+                    hidden: row.hidden().clone(),
                 });
             }
         }
@@ -130,6 +131,9 @@ struct Held {
     tag: String,
     /// Its Rust type, as the arena holds it.
     rust: String,
+    /// Its type, whose family a region holds a value of it by where it
+    /// carries a lifetime.
+    hidden: convert::Type,
 }
 
 /// The runner's one stand-in for a trait at its arguments (#2698): an enum
@@ -794,12 +798,20 @@ fn render_native(
     let mut text = String::new();
     let (variant, made) = if rows {
         let mut arms = String::new();
-        for Held { tag, rust } in held {
-            write!(
-                arms,
-                "\n            {tag:?} => inner.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| arena.take::<{rust}>(handle)).map(Self::native),"
-            )
-            .map_err(request::unwritable)?;
+        for Held { tag, rust, hidden } in held {
+            let taken = format!(
+                "inner.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| arena.take::<{rust}>(handle)).map(Self::native)"
+            );
+            // A value of a type that carries a lifetime, made in the
+            // region a callable's call runs in, as a view's `Column<'a,
+            // ..>` is, comes out of that region by its family.
+            let made = match super::written_family(hidden) {
+                Some(family) => format!(
+                    "{{ let scoped = inner.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped); match (scoped, region) {{ (Some(scoped), Some(region)) => region.take::<{family}>(scoped).map_err(|error| Error::Value(error.to_string())).map(Self::native), _ => {taken} }} }}"
+                ),
+                None => taken,
+            };
+            write!(arms, "\n            {tag:?} => {made},").map_err(request::unwritable)?;
         }
         (
             format!("\n    Native(Box<dyn {hidden}>),"),
@@ -813,8 +825,9 @@ fn render_native(
 
     /// The stand-in of `inner`, the native value a value of the type
     /// tagged `tag` crosses as, by the type's row, or `None` where the
-    /// runner holds no row of it (`object::Unheld`).
-    pub fn coerced(tag: &str, inner: Dynamic, arena: &mut Arena) -> Option<Result<Self, Error>> {{
+    /// runner holds no row of it (`object::Unheld`). A value `region`
+    /// holds comes out of it.
+    pub fn coerced(tag: &str, inner: Dynamic, arena: &mut Arena, region: Option<&mut __rawr_runtime::scope::Region<'static>>) -> Option<Result<Self, Error>> {{
         let made = match tag {{{arms}
             _ => return None,
         }};
@@ -1121,21 +1134,8 @@ pub(super) fn render_owned(
         )
         .map_err(request::unwritable);
     }
-    // The stand-in holds a program's value, or a native one of a type the
-    // runner holds a row of (D1200.2).
     if object.pointer() == Pointer::StandIn {
-        let native = if rows(object) {
-            format!(
-                "Some((inner, tag)) => {rust}::coerced(tag.as_str(), inner, arguments.arena).unwrap_or(Err(Error::TypeMismatch)), "
-            )
-        } else {
-            String::new()
-        };
-        return write!(
-            output,
-            "{{ let value = {value}; match __rawr_runtime::object::Coerced::of(&value) {{ Some((inner, tag)) if tag.as_str() == {PROGRAM:?} => Ok::<{rust}, Error>({rust}::program(__rawr_runtime::crossing::Object::new(inner))), {native}_ => Err(Error::TypeMismatch) }} }}"
-        )
-        .map_err(request::unwritable);
+        return render_stand_in_value(object, value, "None", output);
     }
     let mut arms = String::new();
     let implementors = IMPLEMENTORS.with_borrow(|implementors| {
@@ -1186,6 +1186,32 @@ pub(super) fn render_owned(
     write!(
         output,
         "{{ let value = {value}; match __rawr_runtime::object::Coerced::of(&value) {{ Some((inner, tag)) => match tag.as_str() {{ {arms}_ => Err(Error::TypeMismatch) }}, None => value.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| {given}) }} }}"
+    )
+    .map_err(request::unwritable)
+}
+
+/// A generated `Result<T, Error>` expression making the stand-in `object`
+/// from the owned `Dynamic` named `value`: a program's value, or a native
+/// one of a type the runner holds a row of (D1200.2), which the region
+/// `region`, an `Option<&mut Region<'static>>`, holds where its type
+/// carries a lifetime.
+pub(super) fn render_stand_in_value(
+    object: &Object,
+    value: &str,
+    region: &str,
+    output: &mut String,
+) -> Result<(), request::Error> {
+    let rust = rust_type(object).ok_or_else(|| request::drift("a trait object's type"))?;
+    let native = if rows(object) {
+        format!(
+            "Some((inner, tag)) => {rust}::coerced(tag.as_str(), inner, arguments.arena, {region}).unwrap_or(Err(Error::TypeMismatch)), "
+        )
+    } else {
+        String::new()
+    };
+    write!(
+        output,
+        "{{ let value = {value}; match __rawr_runtime::object::Coerced::of(&value) {{ Some((inner, tag)) if tag.as_str() == {PROGRAM:?} => Ok::<{rust}, Error>({rust}::program(__rawr_runtime::crossing::Object::new(inner))), {native}_ => Err(Error::TypeMismatch) }} }}"
     )
     .map_err(request::unwritable)
 }
@@ -1807,6 +1833,7 @@ mod tests {
         let held = [super::Held {
             tag: "#square".to_owned(),
             rust: "Square".to_owned(),
+            hidden: convert::Type::Unit,
         }];
         let rendered = super::render_native("Shapes", "Shape", &traits, &held, true).unwrap();
         let source = format!("{STAND_IN_PRELUDE}{rendered}{STAND_IN_MAIN}");
@@ -1857,7 +1884,10 @@ mod tests {
     /// What a stand-in's native form names of the runner, and a trait with
     /// a supertrait, its program form and a native type.
     const STAND_IN_PRELUDE: &str = "
-pub mod __rawr_runtime { pub mod crossing { pub struct Object(pub u32); } }
+pub mod __rawr_runtime {
+    pub mod crossing { pub struct Object(pub u32); }
+    pub mod scope { pub struct Region<'r>(pub &'r ()); }
+}
 pub struct Dynamic;
 pub struct NativeHandle;
 impl Dynamic {
@@ -1930,9 +1960,9 @@ fn main() {
     assert_eq!(program.name(), \"shape\");
     assert_eq!(program.describe(), \"a program\");
     let mut arena = Arena(Some(Box::new(Square(5, String::new()))));
-    let coerced = Shapes::coerced(\"#square\", Dynamic, &mut arena).unwrap().unwrap();
+    let coerced = Shapes::coerced(\"#square\", Dynamic, &mut arena, None).unwrap().unwrap();
     assert_eq!(coerced.area(), 25);
-    assert!(Shapes::coerced(\"#circle\", Dynamic, &mut arena).is_none());
+    assert!(Shapes::coerced(\"#circle\", Dynamic, &mut arena, None).is_none());
     println!(\"native ok\");
 }
 ";
