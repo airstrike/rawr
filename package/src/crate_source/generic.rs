@@ -722,6 +722,7 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(Asked<'_>) -> bool) -> 
     // How many inherent impls of each owner gave generic methods so far:
     // each is a trait of its own, as two `impl Tally` blocks are.
     let mut inherent_impls = BTreeMap::<&str, usize>::new();
+    let mut statics = Vec::new();
     for item in &items {
         let header = &tokens[item.header.clone()];
         // A crate trait stays native. Its provided methods the program
@@ -737,10 +738,12 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(Asked<'_>) -> bool) -> 
             "fn" | "struct" | "enum" | "union" | "type" => {
                 from_source(item) && item.name.is_some_and(|name| reached(Asked::Item(name)))
             }
-            // A module's static that from-source code reads: its reads
-            // bind to the crate's one instance where rustc exported it
-            // (D1198.3), as the lowering decides.
-            "static" => item.name.is_some_and(|name| reached(Asked::Item(name))),
+            // A module's static that from-source code reads, or that the
+            // items kept here name, is kept after them (`statics`).
+            "static" => {
+                statics.push(item);
+                false
+            }
             // A crate trait's generic impl for a type that is not one of
             // this module's generic types, as `impl<M> Diffed<M> for
             // Label`: the program runs it from source at its own arguments.
@@ -849,6 +852,43 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(Asked<'_>) -> bool) -> 
             "\npub trait {trait_name}{parameters} {{\n{signatures}}}\n"
         ));
     }
+    // A module's static that an item kept here names, as iced_widget's
+    // `combo_box::State::new` names `VERSION`, is the module's to declare
+    // with it: the item's reads of it bind to the crate's one instance
+    // (D1198.3). One whose type is a type of the module kept nowhere here,
+    // as the tinted fixture's `SHADED: Counter`, stays out with it (#2802).
+    let unkept_type = |item: &ModuleItem<'_>| {
+        tokens.iter().any(|(token, at)| {
+            let Token::Ident(word, _) = token else {
+                return false;
+            };
+            item.bytes.contains(at)
+                && items.iter().any(|declared| {
+                    matches!(declared.keyword, "struct" | "enum" | "union" | "type")
+                        && declared.name == Some(*word)
+                        && !generic
+                            .kept
+                            .iter()
+                            .any(|kept| kept.contains(&declared.bytes.start))
+                })
+        })
+    };
+    let named = statics
+        .into_iter()
+        .filter(|item| !unkept_type(item))
+        .filter(|item| {
+            item.name.is_some_and(|name| {
+                reached(Asked::Item(name))
+                    || tokens.iter().any(|(token, at)| {
+                        matches!(token, Token::Ident(word, _) if *word == name)
+                            && !item.bytes.contains(at)
+                            && generic.kept.iter().any(|kept| kept.contains(at))
+                    })
+            })
+        })
+        .map(|item| item.bytes.clone())
+        .collect::<Vec<_>>();
+    generic.kept.extend(named);
     generic
 }
 
@@ -1418,10 +1458,50 @@ mod tests {
         assert_eq!(kept.len(), text.len());
     }
 
+    /// A module's static that a kept item names is kept with it, at its
+    /// place; one no kept item names goes, and so does one of a type of the
+    /// module it leaves out (D1198.3, #2802).
+    #[test]
+    fn a_static_a_kept_item_names_is_kept() {
+        let text = "static COUNT: AtomicU64 = AtomicU64::new(0);\n\
+                    static OTHER: AtomicU64 = AtomicU64::new(0);\n\
+                    pub fn tick<T>(value: T) -> u64 { COUNT.fetch_add(1, Relaxed) }\n\
+                    struct Counter;\n\
+                    static SHADED: Counter = Counter;\n\
+                    pub fn shade<T>(value: T) { SHADED; }\n";
+        let generic = super::text(
+            text,
+            (None::<&[&str]>, &[]),
+            super::Bindings::Left,
+            &[],
+            &|asked| matches!(asked, super::Asked::Item("tick" | "shade")),
+            &|_| false,
+            &Default::default(),
+        )
+        .0;
+        let lines = generic
+            .lines()
+            .take(6)
+            .map(str::trim_end)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            [
+                "static COUNT: AtomicU64 = AtomicU64::new(0);",
+                "",
+                "pub fn tick<T>(value: T) -> u64 { COUNT.fetch_add(1, Relaxed) }",
+                "",
+                "",
+                "pub fn shade<T>(value: T) { SHADED; }",
+            ]
+        );
+    }
+
     /// A module's generic function, generic type with each of its impls,
-    /// and generic type alias stay at their places with its imports; its
-    /// concrete types, their impls, an alias with only lifetime parameters
-    /// and its other concrete items go, one rawr can't parse included, the
+    /// generic type alias and a static it reaches stay at their places with
+    /// its imports; its concrete types, their impls, an alias with only
+    /// lifetime parameters and its other concrete items go, one rawr can't
+    /// parse included, the
     /// glob of the crate module comes after them, and functions that bind
     /// the concrete items.
     #[test]
@@ -1457,7 +1537,7 @@ mod tests {
             [
                 "use std::fmt::Debug;",
                 "",
-                "",
+                "static SHADED: Counter = Counter { count: 0 };",
                 "",
                 "pub fn shade(tint: impl Into<Tint>) -> Tint { darken(tint.into()) }",
                 "#[derive(Clone)]",
