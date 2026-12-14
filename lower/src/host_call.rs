@@ -3895,6 +3895,27 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// How the method the next tokens call on a crate value of type `ty`,
+    /// as `.text()`, takes its receiver: `None` when they call none, or
+    /// the method takes it by value or is no crate type's.
+    #[cfg(feature = "rust-import")]
+    fn field_method_receiver(&self, ty: &Ty) -> Option<rawr_runtime::receiver::Mode> {
+        if !matches!(self.inference.resolve(ty), Ty::Host { .. }) {
+            return None;
+        }
+        let mut ahead = self.input.clone();
+        let (
+            Some((Token::Period, _)),
+            Some((Token::Identifier(member), _)),
+            Some((Token::LeftParen | Token::Unit, _)),
+        ) = (ahead.next(), ahead.next(), ahead.next())
+        else {
+            return None;
+        };
+        self.member_receiver(ty, member.as_str())
+            .filter(|mode| *mode != rawr_runtime::receiver::Mode::Owned)
+    }
+
     /// The `Copy` field of a crate struct of type `ty` the next tokens read,
     /// as `.error` of `theme.colors.error`, with its struct's definition:
     /// rustc copies it out of the place, and `theme.colors` stays whole
@@ -4189,8 +4210,13 @@ impl<'a> Parser<'a> {
         // `Shell<'_, M>::bus` borrows it: the field's place, at the offset
         // rustc recorded, lent where it is at any instance (D1193.1,
         // D1197.3, #2812).
+        // So is one whose method the next tokens call through `&self` or
+        // `&mut self`, as iced_core's `Input::update` reads
+        // `self.editor.cursor()` of an `editor: R::Editor` (D1197.3).
+        let method = self.field_method_receiver(&ty);
         let borrowed = self.lent_mut_field == Some(receiver.span.start())
-            || self.lent_field == Some(receiver.span.start());
+            || self.lent_field == Some(receiver.span.start())
+            || method.is_some();
         if !shared
             && borrowed
             && !field.public()
@@ -4199,7 +4225,8 @@ impl<'a> Parser<'a> {
             && variable_name(receiver.source.as_str()).is_some()
             && !self.frames.is_empty()
         {
-            let lent_mut = self.lent_mut_field == Some(receiver.span.start());
+            let lent_mut = self.lent_mut_field == Some(receiver.span.start())
+                || method == Some(rawr_runtime::receiver::Mode::Mutable);
             let (kind, mode) = if lent_mut {
                 (
                     rawr_runtime::host::structural::Kind::LendMut,

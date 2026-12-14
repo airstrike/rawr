@@ -231,7 +231,8 @@ fn names_class(ty: &convert::Type) -> bool {
         | convert::Type::ConstArray { element, .. }
         | convert::Type::ProfileMessage {
             payload: element, ..
-        } => names_class(element),
+        }
+        | convert::Type::Projection { base: element, .. } => names_class(element),
         convert::Type::Result(ok, err)
         | convert::Type::FunctionItem {
             input: ok,
@@ -1109,7 +1110,8 @@ fn concrete(ty: &convert::Type, depth: usize) -> bool {
         convert::Type::Option(element)
         | convert::Type::Borrowed { ty: element, .. }
         | convert::Type::Range(element)
-        | convert::Type::Sequence { element, .. } => concrete(element, depth + 1),
+        | convert::Type::Sequence { element, .. }
+        | convert::Type::Projection { base: element, .. } => concrete(element, depth + 1),
         // Its length is the instance's constant.
         convert::Type::ConstArray { .. } => false,
         convert::Type::Result(ok, err) => concrete(ok, depth + 1) && concrete(err, depth + 1),

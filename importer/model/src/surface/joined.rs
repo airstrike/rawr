@@ -207,7 +207,8 @@ fn visit(ty: &convert::Type, each: &mut impl FnMut(&convert::Type)) {
         | Type::ConstArray { element: inner, .. }
         | Type::Borrowed { ty: inner, .. }
         | Type::Range(inner)
-        | Type::ProfileMessage { payload: inner, .. } => visit(inner, each),
+        | Type::ProfileMessage { payload: inner, .. }
+        | Type::Projection { base: inner, .. } => visit(inner, each),
         Type::Result(first, second)
         | Type::FunctionItem {
             input: first,

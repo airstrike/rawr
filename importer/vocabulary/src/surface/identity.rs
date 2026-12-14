@@ -1297,6 +1297,9 @@ fn type_bytes(ty: &convert::Type) -> Option<usize> {
         }),
         convert::Type::Inferred => Some(0),
         convert::Type::Constant(value) => Some(value.len()),
+        convert::Type::Projection { base, name, .. } => type_bytes(base)?
+            .checked_add(std::mem::size_of::<convert::Type>())?
+            .checked_add(name.len()),
         convert::Type::Unit
         | convert::Type::Never
         | convert::Type::Builtin(_)
@@ -1822,6 +1825,16 @@ impl Frame for Framed {
                     self.bytes(binding.name().as_bytes());
                     self.converted_type(binding.ty());
                 }
+            }
+            convert::Type::Projection {
+                base,
+                principal,
+                name,
+            } => {
+                self.byte(24);
+                self.converted_type(base);
+                self.bytes(principal.as_bytes());
+                self.bytes(name.as_bytes());
             }
         }
     }

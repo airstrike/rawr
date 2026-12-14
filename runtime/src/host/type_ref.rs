@@ -214,6 +214,12 @@ pub enum Shape {
     /// boxed, as an object is rare, so every other type stays compact.
     #[cfg(feature = "rust-import")]
     Object(Box<Object>),
+    /// An associated type of a type its crate trait's impls give,
+    /// `<base as Trait>::name`, as iced_core's `Input<R>` holds `secure:
+    /// Option<R::Editor>`: only a private field's place has one, which the
+    /// lowering types at its instance by the impls (D1197.3).
+    #[cfg(feature = "rust-import")]
+    Projection(Box<Projection>),
     External {
         export: Box<host::type_def::Export>,
         arguments: Box<[Type]>,
@@ -276,6 +282,37 @@ impl Object {
     }
 }
 
+/// An associated type a crate trait's impls give a type
+/// ([`Shape::Projection`]): its base, the trait and the associated type's
+/// name.
+#[cfg(feature = "rust-import")]
+#[derive(
+    Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize,
+)]
+pub struct Projection {
+    pub(crate) base: Type,
+    pub(crate) identity: [u8; 32],
+    pub(crate) name: crate::ImmutableString,
+}
+
+#[cfg(feature = "rust-import")]
+impl Projection {
+    /// The type whose associated type it is.
+    pub const fn base(&self) -> &Type {
+        &self.base
+    }
+
+    /// The trait's definition identity.
+    pub const fn identity(&self) -> &[u8; 32] {
+        &self.identity
+    }
+
+    /// The associated type's name.
+    pub const fn name(&self) -> &crate::ImmutableString {
+        &self.name
+    }
+}
+
 /// The crate types a facade's items name: each it declares, with its
 /// parameter count, and each another facade declares, with that facade's
 /// export, in identity order.
@@ -325,6 +362,11 @@ impl Type {
             | Shape::Imported {
                 arguments: types, ..
             } => slice(types),
+            Shape::Projection(projection) => projection
+                .base
+                .retained_bytes()?
+                .checked_add(std::mem::size_of::<Projection>())?
+                .checked_add(projection.name.len()),
             Shape::Object(object) => slice(&object.arguments)?
                 .checked_add(std::mem::size_of::<Object>())?
                 .checked_add(std::mem::size_of_val::<[crate::ImmutableString]>(
@@ -411,6 +453,11 @@ impl Type {
                 bound: object.bound.clone(),
                 auto: object.auto.clone(),
                 ..**object
+            })),
+            Shape::Projection(projection) => Shape::Projection(Box::new(Projection {
+                base: projection.base.try_clone()?,
+                identity: projection.identity,
+                name: projection.name.clone(),
             })),
             Shape::Imported {
                 identity,
@@ -647,6 +694,17 @@ impl Type {
         })
     }
 
+    /// Construct the associated type `name` the impls of the crate trait
+    /// `identity` give `base` (D1197.3).
+    #[cfg(feature = "rust-import")]
+    pub fn projection(base: Self, identity: [u8; 32], name: crate::ImmutableString) -> Self {
+        Self(Shape::Projection(Box::new(Projection {
+            base,
+            identity,
+            name,
+        })))
+    }
+
     /// Construct a crate's trait object of the trait `identity` at
     /// `arguments`, behind `pointer` (D872), whose last `bound.len()`
     /// arguments are the associated types it binds by those names, with
@@ -782,6 +840,12 @@ impl Type {
             }
             Shape::Builtin(builtin) => Ok(Self::builtin(*builtin)),
             #[cfg(feature = "rust-import")]
+            Shape::Projection(projection) => Ok(Self(Shape::Projection(Box::new(Projection {
+                base: projection.base.resolve(root, declared, parameters, item)?,
+                identity: projection.identity,
+                name: projection.name.clone(),
+            })))),
+            #[cfg(feature = "rust-import")]
             Shape::Object(object) => Ok(Self::object(
                 object.pointer,
                 object.identity,
@@ -916,6 +980,11 @@ impl Type {
                     argument.resolve_imported(root, declared, parameters, item, allocation)?;
                 }
             }
+            Shape::Projection(projection) => {
+                projection
+                    .base
+                    .resolve_imported(root, declared, parameters, item, allocation)?;
+            }
             Shape::Parameter(name) => {
                 if parameters
                     .binary_search_by(|(candidate, _)| candidate.cmp(name))
@@ -1040,6 +1109,7 @@ impl Type {
             | Shape::Imported { arguments, .. }
             | Shape::External { arguments, .. } => each(arguments),
             Shape::Object(object) => each(&object.arguments),
+            Shape::Projection(projection) => projection.base.mentions_parameter(name),
         }
     }
 
@@ -1120,6 +1190,8 @@ impl Type {
                     argument.collect_exports(exports);
                 }
             }
+            #[cfg(feature = "rust-import")]
+            Shape::Projection(projection) => projection.base.collect_exports(exports),
             Shape::External { export, arguments } => {
                 exports.push(export);
                 for argument in arguments {
@@ -1330,6 +1402,13 @@ impl crate::digest::Write for Type {
                         Auto::Sync => 0x236a,
                     });
                 }
+            }
+            #[cfg(feature = "rust-import")]
+            Shape::Projection(projection) => {
+                writer.tag(0x2381);
+                projection.base.write(writer)?;
+                writer.bytes(&projection.identity);
+                writer.text(&projection.name);
             }
             Shape::External { export, arguments } => {
                 writer.tag(0x2307);

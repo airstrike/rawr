@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        578,
+        579,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -11984,6 +11984,11 @@ fn lendable_sequence(ty: &convert::Type) -> bool {
 }
 
 fn lendable(ty: &convert::Type) -> bool {
+    // A private field's projection is the crate value its instance's
+    // impls give, lent at its own type, which rustc normalizes (D1197.3).
+    if let convert::Type::Projection { base, .. } = ty {
+        return !carries_lifetime(base) && concrete_type(ty).is_some();
+    }
     matches!(ty, convert::Type::Nominal { .. })
         && !plain_value(ty)
         && !is_value(ty)
@@ -22337,6 +22342,13 @@ fn render_rust_type(
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     match ty {
+        convert::Type::Projection { .. } => output
+            .write_all(
+                concrete_type(ty)
+                    .ok_or_else(|| request::drift("a projection's base and trait"))?
+                    .as_bytes(),
+            )
+            .map_err(request::unwritable),
         convert::Type::Script { .. } => output
             .write_all(
                 concrete_type(ty)
@@ -25941,7 +25953,11 @@ fn render_take(
             )
             .map_err(request::unwritable);
         }
-        convert::Type::Nominal { .. } | convert::Type::Parameter(_) => "take_native",
+        // A private field's projection holds what its instance's impls
+        // give, a crate value rustc names by the projection (D1197.3).
+        convert::Type::Nominal { .. }
+        | convert::Type::Parameter(_)
+        | convert::Type::Projection { .. } => "take_native",
         // A slice of script values a type argument names, as an owned
         // `Vec` of their proxies (`script_slice`).
         convert::Type::Borrowed { mutable: false, ty } if let Some(element) = script_slice(ty) => {
@@ -26186,7 +26202,9 @@ fn render_give(
                 "    let table = {table};\n    let handle = insert_native!(arguments.arena, {value})?;\n    arguments.arena.set_opaque(&handle, table);\n    Ok(Dynamic::from(handle))"
             )
         }
-        convert::Type::Nominal { .. } | convert::Type::Parameter(_) => {
+        convert::Type::Nominal { .. }
+        | convert::Type::Parameter(_)
+        | convert::Type::Projection { .. } => {
             writeln!(
                 output,
                 "    insert_native!(arguments.arena, {value}).map(Dynamic::from)"
@@ -26546,7 +26564,9 @@ fn render_from_dynamic(
         }
         // At the type it is, as rustc infers none for a value in an
         // `Option` (#1070); a parameter's is the context's.
-        convert::Type::Nominal { .. } | convert::Type::Parameter(_) => match concrete_type(ty) {
+        convert::Type::Nominal { .. }
+        | convert::Type::Parameter(_)
+        | convert::Type::Projection { .. } => match concrete_type(ty) {
             Some(rust) => write!(
                 output,
                 "{value}.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| arguments.arena.take::<{rust}>(handle))"
@@ -26942,7 +26962,9 @@ fn render_to_dynamic(
             output,
             "{{ let table = {table}; insert_native!(arguments.arena, {value}).map(|handle| {{ arguments.arena.set_opaque(&handle, table); Dynamic::from(handle) }}) }}"
         ),
-        convert::Type::Nominal { .. } | convert::Type::Parameter(_) => write!(
+        convert::Type::Nominal { .. }
+        | convert::Type::Parameter(_)
+        | convert::Type::Projection { .. } => write!(
             output,
             "insert_native!(arguments.arena, {value}).map(Dynamic::from)"
         ),
@@ -28017,6 +28039,15 @@ fn instantiated(
                 .try_map(|ty| instantiated(ty, signature, substitutions).ok_or(()))
                 .ok()?,
         )),
+        convert::Type::Projection {
+            base,
+            principal,
+            name,
+        } => convert::Type::Projection {
+            base: one(base)?,
+            principal: *principal,
+            name: name.clone(),
+        },
     })
 }
 
@@ -30906,7 +30937,8 @@ fn names_parameter(ty: &convert::Type) -> bool {
         | convert::Type::Borrowed { ty: inner, .. }
         | convert::Type::Sequence { element: inner, .. }
         | convert::Type::ConstArray { element: inner, .. }
-        | convert::Type::ProfileMessage { payload: inner, .. } => names_parameter(inner),
+        | convert::Type::ProfileMessage { payload: inner, .. }
+        | convert::Type::Projection { base: inner, .. } => names_parameter(inner),
         convert::Type::Result(ok, err) => names_parameter(ok) || names_parameter(err),
         convert::Type::FunctionItem { input, output } => {
             names_parameter(input) || names_parameter(output)
@@ -32497,7 +32529,8 @@ fn output_names(ty: &convert::Type, index: u32) -> bool {
         convert::Type::FunctionItem { input, output } => {
             output_names(input, index) || output_names(output, index)
         }
-        convert::Type::ProfileMessage { payload, .. } => output_names(payload, index),
+        convert::Type::ProfileMessage { payload, .. }
+        | convert::Type::Projection { base: payload, .. } => output_names(payload, index),
         convert::Type::Object(object) => object.types().any(|ty| output_names(ty, index)),
     }
 }
@@ -32887,6 +32920,17 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
         }
         // A type argument `&[T]` or `&str` (D558 tier 1).
         convert::Type::Borrowed { mutable: false, ty } => format!("&{}", borrowed_target(ty)?),
+        // `<base as Trait>::name`, which rustc normalizes at the instance
+        // (D1197.3).
+        convert::Type::Projection {
+            base,
+            principal,
+            name,
+        } => format!(
+            "<{} as {}>::{name}",
+            concrete_type(base)?,
+            TYPE_PATHS.with_borrow(|paths| paths.get(principal.as_bytes()).cloned())?
+        ),
         convert::Type::FunctionItem { .. }
         | convert::Type::Borrowed { .. }
         | convert::Type::Parameter(_) => return None,
@@ -33315,7 +33359,8 @@ fn substitution_text(ty: &convert::Type, opening: &[u8]) -> Result<String, reque
         | convert::Type::Range(_)
         | convert::Type::Result(..)
         | convert::Type::Sequence { .. }
-        | convert::Type::ConstArray { .. } => inferred(),
+        | convert::Type::ConstArray { .. }
+        | convert::Type::Projection { .. } => inferred(),
         // A borrowed trait object, which Rust infers from the argument it
         // fills (D872); an owning one as its type.
         convert::Type::Object(_) => inferred(),
@@ -33690,6 +33735,7 @@ fn render_default(ty: &convert::Type, output: &mut Vec<u8>) -> Result<(), reques
         // `Result` has no `Default`, as in Rust.
         convert::Type::Result(..)
         | convert::Type::Nominal { .. }
+        | convert::Type::Projection { .. }
         | convert::Type::Script { .. }
         | convert::Type::Sequence { .. }
         | convert::Type::ConstArray { .. }

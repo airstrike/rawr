@@ -230,6 +230,16 @@ pub enum Type {
     /// of `Buf<3>`: its value as Rust writes it, which the
     /// bridge writes where the type is named.
     Constant(Box<str>),
+    /// An associated type of a type an impl of its trait gives, `<base as
+    /// Trait>::name`, as iced_core's `Input<R>` holds `secure:
+    /// Option<R::Editor>`: only a private field's place has it, which an
+    /// instance types by its impls (D1197.3). `principal` is the trait,
+    /// which takes no arguments but its `Self`.
+    Projection {
+        base: Box<Type>,
+        principal: rawr_identity::Definition,
+        name: Box<str>,
+    },
 }
 
 impl Type {
@@ -297,6 +307,15 @@ impl Type {
                     .try_map(|ty| ty.with_parameters(given).ok_or(()))
                     .ok()?,
             )),
+            Self::Projection {
+                base,
+                principal,
+                name,
+            } => Self::Projection {
+                base: one(base)?,
+                principal: *principal,
+                name: name.clone(),
+            },
             Self::Unit | Self::Never | Self::Builtin(_) | Self::Inferred => self.clone(),
         })
     }
@@ -322,7 +341,8 @@ impl Type {
             Self::Option(element)
             | Self::Sequence { element, .. }
             | Self::Range(element)
-            | Self::Borrowed { ty: element, .. } => element.all_native(),
+            | Self::Borrowed { ty: element, .. }
+            | Self::Projection { base: element, .. } => element.all_native(),
             Self::Result(ok, err) => ok.all_native() && err.all_native(),
             Self::FunctionItem { input, output } => input.all_native() && output.all_native(),
         }
@@ -348,7 +368,8 @@ impl Type {
             Self::Option(element)
             | Self::Sequence { element, .. }
             | Self::Range(element)
-            | Self::Borrowed { ty: element, .. } => element.settled(),
+            | Self::Borrowed { ty: element, .. }
+            | Self::Projection { base: element, .. } => element.settled(),
             Self::Result(ok, err) => ok.settled() && err.settled(),
             Self::FunctionItem { input, output } => input.settled() && output.settled(),
         }

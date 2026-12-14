@@ -1413,7 +1413,8 @@ pub(crate) fn crossing_impls(
             | Type::Borrowed { ty: inner, .. }
             | Type::Sequence { element: inner, .. }
             | Type::ConstArray { element: inner, .. }
-            | Type::ProfileMessage { payload: inner, .. } => paths(inner, found),
+            | Type::ProfileMessage { payload: inner, .. }
+            | Type::Projection { base: inner, .. } => paths(inner, found),
             Type::Result(ok, err) => {
                 paths(ok, found);
                 paths(err, found);
@@ -4178,7 +4179,8 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
             | Type::ConstArray { element, .. }
             | Type::ProfileMessage {
                 payload: element, ..
-            } => walk(element, named),
+            }
+            | Type::Projection { base: element, .. } => walk(element, named),
             Type::Tuple(members)
             | Type::Script {
                 arguments: members, ..
@@ -5565,7 +5567,8 @@ fn undeclared_parameter(
         | Type::Sequence { element, .. }
         | Type::ProfileMessage {
             payload: element, ..
-        } => undeclared(element),
+        }
+        | Type::Projection { base: element, .. } => undeclared(element),
         Type::ConstArray { element, parameter } => {
             if parameters
                 .iter()
@@ -5802,6 +5805,20 @@ fn written(
             format!("fn({}) -> {}", write(input), write(output))
         }
         Type::ProfileMessage { payload, .. } => write(payload),
+        Type::Projection {
+            base,
+            principal,
+            name,
+        } => {
+            let principal = names(principal).unwrap_or_else(|| {
+                let prefix = principal.as_bytes()[..4]
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
+                format!("#{prefix}")
+            });
+            format!("<{} as {principal}>::{name}", write(base))
+        }
         Type::Object(object) => {
             use rawr_identity::object::Pointer;
             let principal = object.principal();
@@ -6042,6 +6059,7 @@ fn ty_ok(
         Type::ProfileMessage { payload, .. } => ty_ok(payload, declared),
         // Its trait is the facade's trait header's.
         Type::Object(object) => object.types().all(|ty| ty_ok(ty, declared)),
+        Type::Projection { base, .. } => ty_ok(base, declared),
         Type::Inferred | Type::Constant(_) => true,
         Type::Unit | Type::Never | Type::Builtin(_) | Type::Parameter(_) => true,
     }
@@ -6137,7 +6155,8 @@ fn writes_declared(
             | Type::Sequence { element, .. }
             | Type::ProfileMessage {
                 payload: element, ..
-            } => declared(element, parameters),
+            }
+            | Type::Projection { base: element, .. } => declared(element, parameters),
             // A const length a call's argument gives (#1330).
             Type::ConstArray { element, parameter } => {
                 parameters.iter().any(|declared| {
@@ -6279,6 +6298,17 @@ impl Types {
         use representability::convert::{Builtin, Type};
         Ok(match ty {
             Type::Inferred => unreachable!("a crate item's signature names no inferred type"),
+            // A private field's projection, by its trait's identity
+            // (D1197.3).
+            Type::Projection {
+                base,
+                principal,
+                name,
+            } => host::type_ref::Type::projection(
+                Self::convert_charged(base, parameters)?,
+                *principal.as_bytes(),
+                ImmutableString::from(&**name),
+            ),
             // A crate's trait object, named by its trait's identity (D872),
             // its bindings after its arguments (D1142.4).
             Type::Object(object) => host::type_ref::Type::object(
@@ -6871,7 +6901,9 @@ fn names_impl_parameter(ty: &representability::convert::Type) -> bool {
         Type::FunctionItem { input, output } => {
             names_impl_parameter(input) || names_impl_parameter(output)
         }
-        Type::ProfileMessage { payload, .. } => names_impl_parameter(payload),
+        Type::ProfileMessage { payload, .. } | Type::Projection { base: payload, .. } => {
+            names_impl_parameter(payload)
+        }
         Type::Object(object) => object.types().any(names_impl_parameter),
     }
 }
@@ -7125,6 +7157,16 @@ fn type_usage(
                         bytes.checked_add(member_bytes).ok_or(Error::Allocation)?,
                     ))
                 })?
+        }
+        Type::Projection { base, name, .. } => {
+            let (items, bytes) = type_usage(base, parameters)?;
+            (
+                items,
+                bytes
+                    .checked_add(std::mem::size_of::<host::type_ref::Projection>())
+                    .and_then(|bytes| bytes.checked_add(name.len()))
+                    .ok_or(Error::Allocation)?,
+            )
         }
         Type::Inferred => (0, 0),
         Type::Constant(constant) => (0, constant.len()),

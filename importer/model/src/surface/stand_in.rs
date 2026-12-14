@@ -279,7 +279,8 @@ fn arguments_of<'t>(
         | Type::ConstArray { element: inner, .. }
         | Type::Borrowed { ty: inner, .. }
         | Type::Range(inner)
-        | Type::ProfileMessage { payload: inner, .. } => arguments_of(inner, definition, found),
+        | Type::ProfileMessage { payload: inner, .. }
+        | Type::Projection { base: inner, .. } => arguments_of(inner, definition, found),
         Type::Result(first, second)
         | Type::FunctionItem {
             input: first,

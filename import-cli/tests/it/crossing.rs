@@ -4756,6 +4756,55 @@ fn a_save_that_first_calls_a_provided_function_with_no_receiver_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_core's `text::Input`: a save first calls a
+/// crate method generic over its own parameter, as `Input::update`,
+/// whose body reads a private field typed by the associated type of its
+/// struct's parameter, `editor: R::Editor`, of an input native
+/// code made at a renderer whose impl has a parameter of its own, as
+/// iced's fallback renderer's `type Editor = A::Editor`. The field is in
+/// the struct's shape, typed at the instance by its impls (D1197.3), so
+/// the save takes effect in place, with nothing rebuilt.
+#[test]
+fn a_save_that_reads_a_private_field_of_a_projected_type_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let plain = "text(events::secured::input().plain().as_str()),";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {plain}"));
+    assert!(text.contains(plain), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("plain"));
+    let heard = run.seen.len();
+    let saved = text.replace(plain, "text(events::secured::input().shown(3u8).as_str()),");
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("3 plain"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// A launch whose state holds a crate type that the program's compile runs
 /// from source, `events::picked::State<String>` lent to the from-source
 /// `picker_of`, as M1's `combo_box::State<String>` after its save:

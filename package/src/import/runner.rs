@@ -1692,6 +1692,15 @@ pub(crate) fn ty(source: &facade::Type) -> Result<host::type_ref::Type, Error> {
                 .collect(),
             auto.clone(),
         ),
+        facade::Type::Projection {
+            base,
+            identity,
+            name,
+        } => host::type_ref::Type::projection(
+            ty(base)?,
+            *identity,
+            rawr_runtime::ImmutableString::from(&**name),
+        ),
     })
 }
 

@@ -19,7 +19,7 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-pub const SCHEMA: u32 = 108;
+pub const SCHEMA: u32 = 109;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -1306,6 +1306,14 @@ pub enum Type {
     /// An input `&T` or `&mut T` the call leases from the value's slot
     /// (D558.5).
     Reference { mutable: bool, target: Box<Type> },
+    /// `<base as Trait>::name` of the trait `identity`, as an impl gives
+    /// `type Editor = A::Editor` (D1197.3).
+    Projection {
+        base: Box<Type>,
+        #[serde(with = "rawr_import_vocabulary::hex")]
+        identity: [u8; 32],
+        name: Box<str>,
+    },
 }
 
 impl Signature {
@@ -5078,6 +5086,15 @@ fn ty(
     use representability::convert::{Builtin, Type as Source};
     Ok(match source {
         Source::Inferred => return Err(Unwritten::Type),
+        Source::Projection {
+            base,
+            principal,
+            name,
+        } => Type::Projection {
+            base: Box::new(ty(base, parameters)?),
+            identity: *principal.as_bytes(),
+            name: copy(name)?,
+        },
         Source::Object(object) => {
             let mut arguments = Vec::new();
             arguments

@@ -1493,7 +1493,9 @@ pub(super) fn holds_value(
         | Type::Sequence { element, .. }
         | Type::ConstArray { element, .. } => holds_value(element),
         Type::Result(ok, err) => holds_value(ok) || holds_value(err),
-        Type::ProfileMessage { payload, .. } => holds_value(payload),
+        Type::ProfileMessage { payload, .. } | Type::Projection { base: payload, .. } => {
+            holds_value(payload)
+        }
         Type::Object(object) => object.types().any(holds_value),
         Type::Inferred
         | Type::Unit
@@ -1521,6 +1523,9 @@ pub(super) fn holds_crate_value(
         | Type::Sequence { element, .. }
         | Type::ConstArray { element, .. } => holds_crate_value(element),
         Type::Result(ok, err) => holds_crate_value(ok) || holds_crate_value(err),
+        // A projection's value is what its instance's impls give, which
+        // native code holds as itself (D1197.3).
+        Type::Projection { .. } => true,
         // An object native code gave is held as itself (D872).
         Type::Object(object) => !matches!(
             object.pointer(),
@@ -1563,7 +1568,9 @@ pub(super) fn is_erased(
         | Type::Sequence { element, .. }
         | Type::ConstArray { element, .. } => is_erased(element),
         Type::Result(ok, err) => is_erased(ok) || is_erased(err),
-        Type::ProfileMessage { payload, .. } => is_erased(payload),
+        Type::ProfileMessage { payload, .. } | Type::Projection { base: payload, .. } => {
+            is_erased(payload)
+        }
         Type::Object(object) => object.types().any(is_erased),
         Type::Inferred => false,
         Type::Unit

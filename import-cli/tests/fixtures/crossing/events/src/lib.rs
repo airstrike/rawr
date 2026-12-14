@@ -65,6 +65,7 @@ pub mod rack;
 pub mod relayed;
 pub mod results;
 pub mod scrolled;
+pub mod secured;
 pub mod selector;
 pub mod sequences;
 pub mod shelf;

@@ -887,6 +887,35 @@ impl<'g> Headers<'g, '_> {
             .collect()
     }
 
+    /// `<P as Trait>::Name` of the impl's parameter `P`, as iced's
+    /// fallback renderer gives `type Editor = A::Editor`: the projection,
+    /// which an instance types by the impls of `P`'s type (D1197.3). `None`
+    /// for any other type, or a trait that takes more than its `Self`.
+    fn parameter_projection(&self, ty: &model::Type) -> Option<convert::Type> {
+        let model::Type::Projection {
+            trait_id,
+            associated,
+            arguments,
+        } = ty
+        else {
+            return None;
+        };
+        let [model::Argument::Type(base @ model::Type::Parameter { .. })] = arguments.as_ref()
+        else {
+            return None;
+        };
+        let principal = identity(trait_id);
+        if !matches!(self.model(&principal)?.kind(), model::Kind::Trait { .. }) {
+            return None;
+        }
+        let name = self.model(&identity(associated))?.display_path().last()?;
+        Some(convert::Type::Projection {
+            base: Box::new(self.ty(base)?),
+            principal: rawr_identity::Definition::authenticated(principal),
+            name: name.into(),
+        })
+    }
+
     /// `ty` as [`Self::ty`] writes it, or a boxed closure `Box<dyn Fn(A..)
     /// -> B>`, as iced's `StyleFn<'a, Theme>` is, as the callable the
     /// bridge boxes a program's closure as (T417), each input `&T` a
@@ -894,6 +923,9 @@ impl<'g> Headers<'g, '_> {
     fn value_ty(&self, ty: &model::Type) -> Option<convert::Type> {
         if let Some(converted) = self.ty(ty) {
             return Some(converted);
+        }
+        if let Some(projected) = self.parameter_projection(ty) {
+            return Some(projected);
         }
         let model::Type::Definition { id, arguments } = ty else {
             return None;
@@ -1450,7 +1482,8 @@ fn parameter_indices(ty: &convert::Type, found: &mut BTreeSet<u32>) {
         | convert::Type::Sequence { element: inner, .. }
         | convert::Type::Borrowed { ty: inner, .. }
         | convert::Type::Range(inner)
-        | convert::Type::ProfileMessage { payload: inner, .. } => parameter_indices(inner, found),
+        | convert::Type::ProfileMessage { payload: inner, .. }
+        | convert::Type::Projection { base: inner, .. } => parameter_indices(inner, found),
         convert::Type::ConstArray { element, parameter } => {
             found.insert(*parameter);
             parameter_indices(element, found);

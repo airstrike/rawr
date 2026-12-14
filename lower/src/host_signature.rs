@@ -2618,6 +2618,33 @@ impl<'a> Parser<'a> {
                 owner,
                 originating,
             )?)),
+            // A private field's `<base as Trait>::name` (D1197.3): what the
+            // crate's one impl of the trait that fits the instance's base
+            // gives, as iced's `impl<A, B> text::Renderer for
+            // fallback::Renderer<A, B>` gives `Editor = A::Editor`, else
+            // the projection as inference normalizes it.
+            #[cfg(feature = "rust-import")]
+            Shape::Projection(projection) => {
+                let base = self.instantiate_host_type(
+                    projection.base(),
+                    parameters,
+                    operation,
+                    span,
+                    owner,
+                    originating,
+                )?;
+                let trait_name = self
+                    .models
+                    .host
+                    .trait_name(projection.identity())
+                    .ok_or_else(|| {
+                        unnamed_signature_type(operation, span, Some("a projection's trait"))
+                    })?;
+                match self.host_projection(&base, Some(&trait_name), projection.name()) {
+                    Some((_, ty)) => ty,
+                    None => self.inference.project(base, &trait_name, projection.name()),
+                }
+            }
             // A crate's trait object (D872): `&dyn Trait` or `Box<dyn
             // Trait>` of the trait by its name, each type argument a
             // positional binding, as a program's `dyn Convert<i64>` has.

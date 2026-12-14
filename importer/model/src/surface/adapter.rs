@@ -1232,6 +1232,15 @@ fn defaulted(ty: &convert::Type, parameters: &[signature::Parameter]) -> Option<
                 .try_map(|ty| defaulted(ty, parameters).ok_or(()))
                 .ok()?,
         )),
+        convert::Type::Projection {
+            base,
+            principal,
+            name,
+        } => convert::Type::Projection {
+            base: one(base)?,
+            principal: *principal,
+            name: name.clone(),
+        },
     })
 }
 
@@ -1388,6 +1397,15 @@ fn clone_type(source: &convert::Type) -> Result<convert::Type, Error> {
         convert::Type::Object(object) => {
             convert::Type::Object(Box::new(object.try_map(clone_type)?))
         }
+        convert::Type::Projection {
+            base,
+            principal,
+            name,
+        } => convert::Type::Projection {
+            base: Box::new(clone_type(base)?),
+            principal: *principal,
+            name: clone_str(name)?,
+        },
     })
 }
 
@@ -1565,6 +1583,9 @@ fn type_dynamic_bytes(ty: &convert::Type) -> Option<usize> {
         } => type_slice_bytes(arguments)?.checked_add(path.len()),
         convert::Type::Inferred => Some(0),
         convert::Type::Constant(value) => Some(value.len()),
+        convert::Type::Projection { base, name, .. } => type_dynamic_bytes(base)?
+            .checked_add(mem::size_of::<convert::Type>())?
+            .checked_add(name.len()),
         convert::Type::Unit
         | convert::Type::Never
         | convert::Type::Builtin(_)

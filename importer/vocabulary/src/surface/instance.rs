@@ -1009,7 +1009,8 @@ fn ranges_written(
         | convert::Type::ConstArray { element, .. }
         | convert::Type::ProfileMessage {
             payload: element, ..
-        } => written(element),
+        }
+        | convert::Type::Projection { base: element, .. } => written(element),
         convert::Type::Result(ok, err) => written(ok) && written(err),
         convert::Type::FunctionItem { input, output } => written(input) && written(output),
         convert::Type::Tuple(members) => members.iter().all(written),
@@ -1056,7 +1057,8 @@ fn concrete_type(ty: &convert::Type, depth: usize, limit: usize) -> Result<(), c
         | convert::Type::Sequence { element, .. }
         | convert::Type::ProfileMessage {
             payload: element, ..
-        } => concrete_type(element, actual, limit),
+        }
+        | convert::Type::Projection { base: element, .. } => concrete_type(element, actual, limit),
         // Its length is the instance's constant, never one of its types.
         convert::Type::ConstArray { .. } => Err(crate::Error::InstanceMismatch),
         convert::Type::Result(ok, err) => {

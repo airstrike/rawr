@@ -501,6 +501,8 @@ fn mentions(ty: &rawr_runtime::host::type_ref::Type, name: &str) -> bool {
         Shape::Imported { arguments, .. } => any(arguments),
         #[cfg(feature = "rust-import")]
         Shape::Object(object) => any(object.arguments()),
+        #[cfg(feature = "rust-import")]
+        Shape::Projection(projection) => mentions(projection.base(), name),
         Shape::Array { element, .. }
         | Shape::Option(element)
         | Shape::Iter(element)

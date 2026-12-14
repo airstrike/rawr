@@ -936,6 +936,18 @@ fn spelled(ty: &convert::Type, registry: &host::Registry) -> String {
             )
         }
         convert::Type::Constant(value) => value.to_string(),
+        convert::Type::Projection {
+            base,
+            principal,
+            name,
+        } => {
+            let principal = principal.as_bytes();
+            let principal = registry.trait_name(principal).map_or_else(
+                || format!("<trait {}>", unnamed(principal)),
+                |name| name.to_string(),
+            );
+            format!("<{} as {principal}>::{name}", spelled(base, registry))
+        }
     }
 }
 

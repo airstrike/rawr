@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 382;
+const CLASSIFIER_VERSION: u32 = 383;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -444,6 +444,11 @@ struct Context<'graph> {
     /// in it, at any depth, is one the type holds (`held_borrow`), as
     /// wgpu's `DeviceDescriptor<Option<&'a str>>` holds its label.
     type_argument: Cell<bool>,
+    /// A private field's type is being converted: an associated type its
+    /// struct's parameter projects, as `secure: Option<R::Editor>` of
+    /// iced_core's `Input<R>`, is the projection, which each instance's
+    /// impls type (D1197.3).
+    field_projection: Cell<bool>,
     /// The inputs of the function being classified that a region's value
     /// may fill (`regional_inputs`), read before its late-bound lifetimes
     /// are chosen.
@@ -1129,6 +1134,7 @@ impl<'graph> Context<'graph> {
             lent_slices: Cell::new(false),
             self_receiver: Cell::new(false),
             type_argument: Cell::new(false),
+            field_projection: Cell::new(false),
             regional: std::cell::RefCell::new(Box::default()),
             pointers: std::cell::RefCell::new(Box::default()),
             shared,
@@ -1349,6 +1355,7 @@ impl<'graph> Context<'graph> {
         self.lent_slices.set(false);
         self.self_receiver.set(false);
         self.type_argument.set(false);
+        self.field_projection.set(false);
         *self.regional.borrow_mut() = Box::default();
         *self.opaque_output.borrow_mut() = None;
         self.opaque_excluded.borrow_mut().clear();
@@ -6597,6 +6604,8 @@ fn field_type_nameable(
         Type::Object(object) => object
             .types()
             .all(|member| field_type_nameable(member, nominal)),
+        // Its trait is nameable as an object's is.
+        Type::Projection { base, .. } => field_type_nameable(base, nominal),
     }
 }
 
@@ -6857,6 +6866,9 @@ fn type_nameable(
         // Its trait is nameable as every trait a facade declares is.
         representability::convert::Type::Object(object) => {
             all_nameable(object.types(), root, names)
+        }
+        representability::convert::Type::Projection { base, .. } => {
+            type_nameable(base, root, names)
         }
     }
 }
@@ -10340,7 +10352,10 @@ impl<'graph> Context<'graph> {
                     Some(held) => Some(held),
                     None => match self.pointer_field(&substituted)? {
                         Some(held) => Some(held),
-                        None => self.counted_callable_field(&substituted),
+                        None => match self.counted_callable_field(&substituted) {
+                            Some(held) => Some(held),
+                            None => self.projected_field(&substituted)?,
+                        },
                     },
                 },
                 held => held.clone(),
@@ -11804,7 +11819,8 @@ impl<'graph> Context<'graph> {
             Type::FunctionItem { .. }
             | Type::ProfileMessage { .. }
             | Type::Parameter(_)
-            | Type::Script { .. } => false,
+            | Type::Script { .. }
+            | Type::Projection { .. } => false,
             // A borrow of an object is `Copy`; a box of one isn't `Clone`.
             Type::Object(object) => object.pointer() != rawr_identity::object::Pointer::Boxed,
         }
@@ -13780,6 +13796,66 @@ impl<'graph> Context<'graph> {
         Ok(held)
     }
 
+    /// A private field's type that names an associated type a type's trait
+    /// gives, as iced_core's `Input<R>` has `secure: Option<R::Editor>`:
+    /// the type with each projection kept (`field_projected`), which an
+    /// instance types by its impls (D1197.3). `None` when it is no type
+    /// `convert_field` holds with them.
+    fn projected_field(
+        &self,
+        ty: &model::Type,
+    ) -> Result<Option<representability::convert::Type>, Failure> {
+        let outer = self.field_projection.replace(true);
+        let converted = self.convert_field(ty);
+        self.field_projection.set(outer);
+        match converted {
+            Ok(held) => Ok(Some(held)),
+            Err(Failure::Reject(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `<base as Trait>::Name` of a private field's type that no impl of
+    /// the classification gives (`projected_field`): the projection, of a
+    /// public trait that takes no arguments but its `Self`.
+    fn field_projected(
+        &self,
+        ty: &model::Type,
+    ) -> Result<representability::convert::Type, Failure> {
+        let rejected = || Failure::from(representability::reject::Kind::Projection);
+        let model::Type::Projection {
+            trait_id,
+            associated,
+            arguments,
+        } = ty
+        else {
+            return Err(rejected());
+        };
+        let [model::Argument::Type(base)] = arguments.as_ref() else {
+            return Err(rejected());
+        };
+        let principal = self
+            .graph
+            .definition_index(trait_id)
+            .and_then(|index| self.graph.definition_at(index))
+            .ok_or_else(rejected)?;
+        if !matches!(principal.kind(), model::Kind::Trait { .. }) {
+            return Err(rejected());
+        }
+        definition_is_public(principal)?;
+        let name = self
+            .graph
+            .definition_index(associated)
+            .and_then(|index| self.graph.definition_at(index))
+            .and_then(|definition| definition.display_path().last())
+            .ok_or_else(rejected)?;
+        Ok(representability::convert::Type::Projection {
+            base: Box::new(self.convert(base)?),
+            principal: self.graph.surface_definition(trait_id),
+            name: name.into(),
+        })
+    }
+
     /// A private field's reference to a sized crate value, as iced_core's
     /// `Shell::bus: &'a mut Bus<Message>`: the pointer, whose referent the
     /// runtime reaches as a place of its own through the field's token
@@ -14559,6 +14635,7 @@ impl<'graph> Context<'graph> {
             }
             model::Type::Projection { .. } => match self.projected(ty) {
                 Some(item) => return self.convert(item),
+                None if self.field_projection.get() => return self.field_projected(ty),
                 None => return Err(representability::reject::Kind::Projection.into()),
             },
             model::Type::Tuple(_) => return Err(representability::reject::Kind::TupleType.into()),
@@ -18735,7 +18812,9 @@ fn names_other_parameter(ty: &representability::convert::Type, except: u32) -> b
         Type::ConstArray { element, parameter } => *parameter != except || other(element),
         Type::Result(ok, err) => other(ok) || other(err),
         Type::FunctionItem { input, output } => other(input) || other(output),
-        Type::ProfileMessage { payload, .. } => other(payload),
+        Type::ProfileMessage { payload, .. } | Type::Projection { base: payload, .. } => {
+            other(payload)
+        }
         Type::Object(object) => object.types().any(other),
     }
 }
@@ -18765,7 +18844,9 @@ fn names_parameter(ty: &representability::convert::Type, index: u32) -> bool {
         Type::FunctionItem { input, output } => {
             names_parameter(input, index) || names_parameter(output, index)
         }
-        Type::ProfileMessage { payload, .. } => names_parameter(payload, index),
+        Type::ProfileMessage { payload, .. } | Type::Projection { base: payload, .. } => {
+            names_parameter(payload, index)
+        }
         Type::Object(object) => object.types().any(|ty| names_parameter(ty, index)),
     }
 }
@@ -18933,7 +19014,8 @@ fn declares_its_parameters(plan: &representability::Representability) -> bool {
             | Type::Sequence { element, .. }
             | Type::ProfileMessage {
                 payload: element, ..
-            } => declared(element, parameters),
+            }
+            | Type::Projection { base: element, .. } => declared(element, parameters),
             Type::ConstArray { element, parameter } => {
                 parameters
                     .iter()
