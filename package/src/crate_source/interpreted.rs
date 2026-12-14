@@ -943,11 +943,13 @@ impl<'a> Boundary<'a> {
         held.is_some()
     }
 
-    /// The member of a trait's impl for a type no path names that `path`,
-    /// a lowering's `naming::impl_member` path, selects, with the
-    /// program's path to it over its stand-in owner: its trait's module's
-    /// path, then the owner and the member (D1197.2).
-    fn impl_member(&self, path: &str) -> Option<(super::fetch::ImplMember, Vec<String>)> {
+    /// What the impl a call of a trait's member selects gives it, for
+    /// `path`, a lowering's `naming::impl_member` path (D1197.2): the
+    /// impl's own member, with the program's path to it over its stand-in
+    /// owner (its trait's module's path, then the owner and the member),
+    /// or the trait's provided member, by the trait's path and its name,
+    /// which a piece declares as the trait's template.
+    fn impl_member(&self, path: &str) -> Option<ImplMemberPath> {
         let (self_type, trait_path, member) = rawr_runtime::naming::impl_member_of(path)?;
         let trait_path = trait_path.split("::").map(String::from).collect::<Vec<_>>();
         let found = self
@@ -955,19 +957,30 @@ impl<'a> Boundary<'a> {
             .impl_member(&trait_path, self_type, member);
         if rawr_resolve::miss::verbose() {
             match &found {
-                Some(found) => eprintln!(
+                Some(super::fetch::Selected::Written(found)) => eprintln!(
                     "rawr: `{path}` runs from its impl's source, over `{}`",
                     found.owner
                 ),
+                Some(super::fetch::Selected::Default) => {
+                    eprintln!("rawr: `{path}` runs the trait's default from source")
+                }
                 None => eprintln!("rawr: `{path}` selects no one impl of its trait's crate"),
             }
         }
-        let found = found?;
+        let found = match found? {
+            super::fetch::Selected::Written(found) => found,
+            super::fetch::Selected::Default => {
+                return Some(ImplMemberPath::Default(format!(
+                    "{}::{member}",
+                    trait_path.join("::")
+                )));
+            }
+        };
         let (_, module) = trait_path.split_last()?;
         let mut segments = module.to_vec();
         segments.push(found.owner.clone());
         segments.push(member.to_owned());
-        Some((found, segments))
+        Some(ImplMemberPath::Written(found, segments))
     }
 
     /// The crate function or member of an inherent impl `path` names, from
@@ -1008,7 +1021,8 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             return known.clone();
         }
         let declared = match self.impl_member(path) {
-            Some((found, segments)) => {
+            Some(ImplMemberPath::Default(provided)) => self.declared(&provided),
+            Some(ImplMemberPath::Written(found, segments)) => {
                 let program = self
                     .configuration()?
                     .program_module(&found.fetched, &segments);
@@ -1171,7 +1185,13 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         // A member of a trait's impl for a type no path names is a function
         // over the impl's stand-in owner (`Configuration::impl_member`).
         let pathless = match need {
-            rawr_lower::Need::Path(path) => self.impl_member(path),
+            rawr_lower::Need::Path(path) => match self.impl_member(path) {
+                Some(ImplMemberPath::Written(found, segments)) => Some((found, segments)),
+                Some(ImplMemberPath::Default(provided)) => {
+                    return self.piece(&rawr_lower::Need::Path(provided.into()), program);
+                }
+                None => None,
+            },
             _ => None,
         };
         let (path, namespace) = match need {
@@ -1761,6 +1781,16 @@ fn declared_aliases(program: &rawr_resolve::Program, module: &str) -> BTreeSet<S
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// What a call of a trait's member at a type selects, by the path a piece
+/// declares it at ([`Boundary::impl_member`]).
+enum ImplMemberPath {
+    /// The impl's own member, and the program's path to it over its
+    /// stand-in owner.
+    Written(super::fetch::ImplMember, Vec<String>),
+    /// The trait's provided member, by the trait's path and its name.
+    Default(String),
 }
 
 /// The trait's name and the member's of `item` when it is a trait's

@@ -36,7 +36,7 @@ impl Parser<'_> {
         };
         let at = member_span.start();
         let Some(function) = self.sourced_member(at) else {
-            let self_type = self_type.spelled(&self.models, Spelling::Identity);
+            let self_type = self_type.spelled(&self.models, Spelling::Display);
             self.crate_sources.push((
                 at,
                 rawr_runtime::naming::impl_member(&self_type, &trait_path, member).into(),

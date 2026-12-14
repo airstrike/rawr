@@ -46,16 +46,18 @@ impl<'a> Parser<'a> {
             .map(Ok)
     }
 
-    /// `<T as Trait>::member(..)` of a crate trait's provided function the
-    /// impl for `self_ty` leaves to the trait, with no receiver or with
-    /// one, where the build holds no native item of it at `self_ty`: the
-    /// trait's own body from its source, its `Self` the written type, as
-    /// rustc instantiates the default at `T` (D1197.2), as iced's
-    /// `ComboBox::new` calls `<Theme as Catalog>::default_input()`. An
-    /// impl that writes the member itself is the impl's, never the
-    /// default's. `None` when the impl doesn't leave it to the trait, or
-    /// the program declares no template of it yet, whose call the reveal
-    /// then hears of and appends.
+    /// `<T as Trait>::member(..)` where the build holds no native item of
+    /// the member at `self_ty`: the body rustc selects, from its source
+    /// (D1197.2), as iced's `ComboBox::new` calls `<Theme as
+    /// Catalog>::default_input()`. The impl for `self_ty` that writes the
+    /// member gives it, as a function over its stand-in owner; one that
+    /// leaves it to the trait gives the trait's default, its `Self` the
+    /// written type, as rustc instantiates the default at `T`. Where the
+    /// build's impl headers say the impl leaves it to the trait, the
+    /// trait's template the program declares is called at once; otherwise
+    /// the call is kept for the reveal, which finds the impl in the crate
+    /// index (`naming::impl_member`) and declares what it selects. `None`
+    /// while the program declares neither.
     #[cfg(feature = "rust-import")]
     pub(super) fn provided_function_call(
         &mut self,
@@ -64,26 +66,40 @@ impl<'a> Parser<'a> {
         member: &str,
         member_span: Span,
     ) -> Result<Option<ParsedExpr>, Error> {
-        if !matches!(self.peek(), Token::LeftParen | Token::Unit)
-            || !self.leaves_to_trait(self_ty, trait_path, member)
-        {
+        if !matches!(self.peek(), Token::LeftParen | Token::Unit) {
             return Ok(None);
         }
-        let known = self.trait_known_as(trait_path);
-        let templates = self.provided_templates(member);
-        let mut found = templates
-            .into_iter()
-            .filter(|(bound, _)| bound == trait_path || self.trait_known_as(bound) == known);
-        let (Some((_, function)), None) = (found.next(), found.next()) else {
+        let at = member_span.start();
+        let function = match self.sourced_call(at) {
+            Some(function) => Some(function),
+            None if self.leaves_to_trait(self_ty, trait_path, member) => {
+                let known = self.trait_known_as(trait_path);
+                let templates = self.provided_templates(member);
+                let mut found = templates.into_iter().filter(|(bound, _)| {
+                    bound == trait_path || self.trait_known_as(bound) == known
+                });
+                match (found.next(), found.next()) {
+                    (Some((_, function)), None) => Some(function),
+                    _ => None,
+                }
+            }
+            None => None,
+        };
+        let Some(function) = function else {
+            let written = self_ty.spelled(&self.models, Spelling::Display);
             self.crate_sources.push((
-                member_span.start(),
-                format!("{trait_path}::{member}").into(),
+                at,
+                rawr_runtime::naming::impl_member(&written, trait_path, member).into(),
             ));
             return Ok(None);
         };
-        self.pending_turbofish = Some(vec![self_ty.clone()]);
-        self.member_turbofish(&function);
         let name = function.definition.name.text.clone();
+        // A trait's default takes `Self` as its first type parameter; an
+        // impl's own member is a function over its owner already.
+        if rawr_runtime::naming::is_provided(&name) {
+            self.pending_turbofish = Some(vec![self_ty.clone()]);
+            self.member_turbofish(&function);
+        }
         self.parse_script_call(name, Some(function), member_span)
             .map(Some)
     }
