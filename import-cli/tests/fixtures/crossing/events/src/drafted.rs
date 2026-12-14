@@ -59,10 +59,12 @@ impl<R: Renderer> Draft<R> {
 
 /// A span of borrowed text with a link, as iced_core's `text::Span<'a,
 /// Link = ()>`: a type with a lifetime parameter whose methods touch its
-/// fields.
+/// public fields, which the runner's adapters reach by name.
 pub struct Linked<'a, Link = ()> {
-    text: &'a str,
-    link: Option<Link>,
+    /// Its text.
+    pub text: &'a str,
+    /// Its link, if any.
+    pub link: Option<Link>,
 }
 
 impl<'a, Link> Linked<'a, Link> {

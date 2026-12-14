@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        584,
+        585,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -30476,8 +30476,12 @@ fn clones(ty: &convert::Type) -> bool {
 }
 
 /// Whether the type at `path` has lifetime parameters, which a lent value
-/// of it borrows for its accessor's call only.
+/// of it borrows for its accessor's call only. An instance's spelling, as
+/// `structural_type` writes iced_core's `Span<()>` for `Span<'a, Link>`,
+/// names its type by the path before its arguments, which elide its
+/// lifetimes, so `field!` can't name a field of it (E0106).
 fn carries_lifetimes(path: &str) -> bool {
+    let path = path.split_once('<').map_or(path, |(path, _)| path);
     SCOPED_PATHS.with_borrow(|paths| paths.get(path).is_some_and(|lifetimes| lifetimes.count > 0))
 }
 
