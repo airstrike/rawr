@@ -1343,6 +1343,18 @@ impl<'a> Parser<'a> {
                     ))
                     .is_some();
             if !held {
+                // A provided function the impl leaves to the trait runs the
+                // trait's own body at the written type (D1197.2).
+                if let Some(self_ty) = self_ty.clone()
+                    && let Some(called) = self.provided_function_call(
+                        &self_ty,
+                        &binding.qualified,
+                        &member,
+                        member_span,
+                    )?
+                {
+                    return Ok(called);
+                }
                 // The trait's member at `Self` is asked for by the trait's
                 // path, which names it whatever other trait's member the
                 // type holds by the name, as rustc resolves the call.

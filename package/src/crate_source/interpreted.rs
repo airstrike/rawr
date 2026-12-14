@@ -605,9 +605,16 @@ impl<'a> Boundary<'a> {
                     name: name.as_str().into(),
                 }
             }
+            // A trait's provided member is the function over its `Self`
+            // its program module declares (`naming::provided`).
             None => rawr_lower::Declared::Function {
                 module: program.name(),
-                name: item.canonical.name.as_str().into(),
+                name: match provided_member(item) {
+                    Some((trait_name, member)) => {
+                        rawr_runtime::naming::provided(trait_name, member).into()
+                    }
+                    None => item.canonical.name.as_str().into(),
+                },
             },
         })
     }
@@ -863,7 +870,7 @@ impl<'a> Boundary<'a> {
     /// its body (D1187.5, #2698).
     fn result_type(&self, path: &[String]) -> Option<ImmutableString> {
         let item = self.source_item(path, Namespace::Value)?;
-        if item.impl_.is_some() {
+        if item.impl_.is_some() || provided_member(&item).is_some() {
             return None;
         }
         let configuration = self.configuration()?;
@@ -1121,7 +1128,11 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                     ),
                     rawr_lower::Need::Type(_) => return None,
                 };
-                let item = self.source_item(&path, namespace)?;
+                // A trait's provided member has no row of its own: its
+                // piece is the round's.
+                let item = self
+                    .source_item(&path, namespace)
+                    .filter(|item| provided_member(item).is_none())?;
                 Some(super::template::batch::Reached {
                     item: Fetched::clone(&item),
                     typed,
@@ -1181,12 +1192,16 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         let declaring = program_module.name();
         // The function the piece declares first: a member's is a function
         // over its owner.
-        let root_name = match item.impl_ {
-            Some(_) => {
+        let provided = provided_member(&item);
+        let root_name = match (item.impl_, provided) {
+            (Some(_), _) => {
                 let (name, owner) = path.split_last()?;
                 rawr_runtime::naming::member(owner.last()?, name)
             }
-            None => item.canonical.name.to_string(),
+            (None, Some((trait_name, member))) => {
+                rawr_runtime::naming::provided(trait_name, member)
+            }
+            (None, None) => item.canonical.name.to_string(),
         };
         // An earlier piece of the module declares it, as the first of two
         // needs of one member at two instances joined (#2762): a second
@@ -1226,9 +1241,12 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             }
             None => None,
         };
-        let root = match &member {
-            Some(member) => Root::Member(member.bytes.clone()),
-            None => Root::Function(&item.canonical.name),
+        // A trait's provided member is read from its own bytes, and the
+        // piece writes it as its trait's template over `Self`.
+        let root = match (&member, provided) {
+            (Some(member), _) => Root::Member(member.bytes.clone()),
+            (None, Some(_)) => Root::Member(item.bytes.clone()),
+            (None, None) => Root::Function(&item.canonical.name),
         };
         // A type of the module the running build doesn't hold is the
         // program's once the compile's load opened it, as a first use found
@@ -1299,7 +1317,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                 }
             }
         };
-        if member.is_none() {
+        if member.is_none() && provided.is_none() {
             self.templates.pieced(
                 &declaring,
                 &item,
@@ -1326,7 +1344,14 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             }
             return None;
         }
-        let functions = closure.functions.iter().map(String::as_str).collect();
+        let mut functions = closure
+            .functions
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        if provided.is_some() {
+            functions.insert(item.canonical.name.as_str());
+        }
         let mut piece = held.piece(&text, program_module.path(), &functions);
         for alias in declared_aliases {
             if let Some(bytes) = aliases.get(alias.as_str()) {
@@ -1415,7 +1440,14 @@ impl Held {
             (self.module.then_some(module), &[]),
             super::generic::Bindings::Left,
             &[],
-            &|asked| matches!(asked, super::generic::Asked::Item(item) if declares.contains(item)),
+            &|asked| match asked {
+                super::generic::Asked::Item(item) => declares.contains(item),
+                // A trait's provided member a piece declares, by its
+                // trait's name and its own (`provided_member`).
+                super::generic::Asked::Member { owner, name } => declares
+                    .iter()
+                    .any(|declared| declared.split_once("::") == Some((owner, name))),
+            },
             &|_| false,
             &super::bound::Instances::new(),
         )
@@ -1729,6 +1761,16 @@ fn declared_aliases(program: &rawr_resolve::Program, module: &str) -> BTreeSet<S
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// The trait's name and the member's of `item` when it is a trait's
+/// provided member (`Configuration::of_member`), which a piece declares as
+/// a function over the trait's `Self` (`naming::provided`).
+fn provided_member(item: &Fetched) -> Option<(&str, &str)> {
+    if item.impl_.is_some() {
+        return None;
+    }
+    item.canonical.name.split_once("::")
 }
 
 /// The bytes of each type alias the crate module file `text` declares, by

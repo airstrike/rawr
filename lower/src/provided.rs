@@ -46,6 +46,48 @@ impl<'a> Parser<'a> {
             .map(Ok)
     }
 
+    /// `<T as Trait>::member(..)` of a crate trait's provided function the
+    /// impl for `self_ty` leaves to the trait, with no receiver or with
+    /// one, where the build holds no native item of it at `self_ty`: the
+    /// trait's own body from its source, its `Self` the written type, as
+    /// rustc instantiates the default at `T` (D1197.2), as iced's
+    /// `ComboBox::new` calls `<Theme as Catalog>::default_input()`. An
+    /// impl that writes the member itself is the impl's, never the
+    /// default's. `None` when the impl doesn't leave it to the trait, or
+    /// the program declares no template of it yet, whose call the reveal
+    /// then hears of and appends.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn provided_function_call(
+        &mut self,
+        self_ty: &Ty,
+        trait_path: &str,
+        member: &str,
+        member_span: Span,
+    ) -> Result<Option<ParsedExpr>, Error> {
+        if !matches!(self.peek(), Token::LeftParen | Token::Unit)
+            || !self.leaves_to_trait(self_ty, trait_path, member)
+        {
+            return Ok(None);
+        }
+        let known = self.trait_known_as(trait_path);
+        let templates = self.provided_templates(member);
+        let mut found = templates
+            .into_iter()
+            .filter(|(bound, _)| bound == trait_path || self.trait_known_as(bound) == known);
+        let (Some((_, function)), None) = (found.next(), found.next()) else {
+            self.crate_sources.push((
+                member_span.start(),
+                format!("{trait_path}::{member}").into(),
+            ));
+            return Ok(None);
+        };
+        self.pending_turbofish = Some(vec![self_ty.clone()]);
+        self.member_turbofish(&function);
+        let name = function.definition.name.text.clone();
+        self.parse_script_call(name, Some(function), member_span)
+            .map(Some)
+    }
+
     /// Whether the crate trait's provided `member` that `value`'s program
     /// type leaves to the trait names a projection of its `Self` in its
     /// signature, as canvas's `update(&self, state: &mut Self::State, ..)`:

@@ -1304,10 +1304,12 @@ impl<'g> Headers<'g, '_> {
     /// provided methods the impl doesn't override. The impl's own items
     /// are what it writes, so each provided method of the trait whose name
     /// none of them has is left to the trait, as rustc selects the trait's
-    /// body for it. Those of an impl with a type parameter are listed alone:
-    /// a crate-source generic impl's method runs from source per instance
-    /// (D1144.5), and a concrete impl's stays the native method it is
-    /// (D1141.2.4).
+    /// body for it. A generic impl's method runs from source per instance
+    /// (D1144.5). A concrete impl's stays the native method it is wherever
+    /// the build holds it (D1141.2.4, D1159.1), and runs the trait's body
+    /// from source where a from-source body first reaches it and the build
+    /// holds none, as iced's `<Theme as combo_box::Catalog>::default_input()`
+    /// (D1197.2).
     fn defaulted(
         &self,
         implementation: &model::Implementation,
@@ -1333,13 +1335,8 @@ impl<'g> Headers<'g, '_> {
                 written.push(member);
             }
         }
-        let generic = implementation
-            .generics()
-            .parameters()
-            .any(|parameter| matches!(parameter.kind(), model::ParameterKind::Type { .. }));
-        if generic
-            && let Some(model::Kind::Trait { provided, .. }) =
-                self.model(&identity(trait_id)).map(model::Definition::kind)
+        if let Some(model::Kind::Trait { provided, .. }) =
+            self.model(&identity(trait_id)).map(model::Definition::kind)
         {
             for member in provided
                 .iter()

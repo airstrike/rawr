@@ -16,7 +16,8 @@ const RECEIVER: &str = "__rawr_receiver";
 
 /// The template functions of the provided methods of `item`, a trait of
 /// `text` whose tokens are `tokens`, that `reached` asks for as the
-/// trait's members: those with a receiver, as a method call reaches them.
+/// trait's members: a method, as a method call reaches it, and a function
+/// with no receiver, as `<T as Trait>::f()` does.
 pub(crate) fn templates(
     text: &str,
     tokens: &[(Token<'_>, usize)],
@@ -93,8 +94,8 @@ pub(crate) fn templates(
 
 /// The template of the provided method `method`, whose tokens are among
 /// `tokens`, named `name`, over a `Self` bounded by `bound`, with the
-/// trait's `parameters` and where-clause: `None` for a function with no
-/// receiver.
+/// trait's `parameters` and where-clause. A function with no receiver
+/// takes `Self` as its first type parameter alone.
 fn template(
     text: &str,
     tokens: &[(Token<'_>, usize)],
@@ -119,8 +120,15 @@ fn template(
     let open = tokens.get(method.header.end)?.1;
     let close = tokens.get(method.end)?.1;
     let inputs = split(&text[header[inputs_at].1 + 1..header[inputs_close].1]);
-    let (&receiver, rest) = inputs.split_first()?;
-    let receiver = written_receiver(receiver, SELF_TYPE)?;
+    // A function with no receiver, as iced's `Catalog::default_input()`,
+    // takes its `Self` from the qualified path that calls it.
+    let (receiver, rest) = match inputs.split_first() {
+        Some((&first, rest)) => match written_receiver(first, SELF_TYPE) {
+            Some(receiver) => (Some(receiver), rest),
+            None => (None, inputs.as_slice()),
+        },
+        None => (None, inputs.as_slice()),
+    };
     let rest_start = header[inputs_close].1 + 1;
     let where_at = header[inputs_close..]
         .iter()
@@ -167,7 +175,8 @@ fn template(
     } else {
         format!(" where {}", wheres.join(", "))
     };
-    let inputs = std::iter::once(receiver)
+    let inputs = receiver
+        .into_iter()
         .chain(rest)
         .collect::<Vec<_>>()
         .join(", ");
@@ -360,8 +369,9 @@ mod tests {
     }
 
     /// A provided method is a function over a parameter in place of
-    /// `Self`, bounded by the trait at its own parameters, and a required
-    /// one, an associated function and an unreached one are none.
+    /// `Self`, bounded by the trait at its own parameters, and so is a
+    /// provided function with no receiver, whose `Self` its call gives; a
+    /// required one and an unreached one are none.
     #[test]
     fn a_traits_provided_methods_are_functions_over_its_self() {
         let text = "pub trait Widget<M, T = ()>: Meta where T: Clone {\n\
@@ -380,7 +390,9 @@ mod tests {
              {\nnode.mark(&__rawr_receiver.label()); let _ = __RawrSelf::size; self::helper(); Vec::new() }\n\
              \npub fn __rawr_provided__Widget__boxed<__RawrSelf: Widget<M, T>, M, T>(\
              __rawr_receiver: __RawrSelf) -> Boxed<__RawrSelf> where T: Clone, __RawrSelf: Sized \
-             { Boxed(__rawr_receiver) }\n"
+             { Boxed(__rawr_receiver) }\n\
+             \npub fn __rawr_provided__Widget__new<__RawrSelf: Widget<M, T>, M, T>() -> __RawrSelf \
+             where T: Clone { todo!() }\n"
         );
     }
 }
