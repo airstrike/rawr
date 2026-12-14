@@ -2073,6 +2073,7 @@ pub(super) fn crosses_self(definition: &method::Definition) -> bool {
 /// that computes it as Rust does.
 pub const FLOAT_UNARY_METHODS: &[(&str, &str)] = &[
     ("abs", "abs"),
+    ("signum", "signum"),
     ("sqrt", "sqrt"),
     ("floor", "floor"),
     ("ceil", "ceiling"),

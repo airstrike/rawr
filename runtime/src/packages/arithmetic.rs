@@ -300,6 +300,12 @@ mod f32_functions {
     pub fn abs(x: f32) -> f32 {
         x.abs()
     }
+    /// Return the sign of the floating-point number as Rust's `signum`
+    /// gives it: `1.0` for `+0.0` and any positive number, `-1.0` for `-0.0`
+    /// and any negative number, and `NaN` for `NaN`.
+    pub fn signum(x: f32) -> f32 {
+        x.signum()
+    }
     /// Return the sign (as an integer) of the floating-point number according to the following:
     ///
     /// * `0` if the number is zero
@@ -345,6 +351,12 @@ mod f64_functions {
     /// Return the absolute value of the floating-point number.
     pub fn abs(x: f64) -> f64 {
         x.abs()
+    }
+    /// Return the sign of the floating-point number as Rust's `signum`
+    /// gives it: `1.0` for `+0.0` and any positive number, `-1.0` for `-0.0`
+    /// and any negative number, and `NaN` for `NaN`.
+    pub fn signum(x: f64) -> f64 {
+        x.signum()
     }
     /// Return the sign (as an integer) of the floating-point number according to the following:
     ///

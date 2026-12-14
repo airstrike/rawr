@@ -652,3 +652,26 @@ fn language_rust_meaning_a_mut_self_passes_itself_to_a_path_call() {
     );
     assert_eq!(value, "4");
 }
+
+/// A float's `signum` is Rust's: `1.0` for a positive number and `+0.0`,
+/// `-1.0` for a negative one and `-0.0`, at `f32` and `f64`, as
+/// iced_widget's scrollable reads `(stop - offset).signum()`.
+#[test]
+fn language_rust_meaning_a_float_signum_is_rusts() {
+    let value = text(
+        r#"
+        let narrow: f32 = -2.5;
+        let wide: f64 = 3.0;
+        let zero: f32 = 0.0;
+        let negative_zero: f64 = -0.0;
+        format!(
+            "{} {} {} {}",
+            narrow.signum(),
+            wide.signum(),
+            zero.signum(),
+            negative_zero.signum()
+        )
+    "#,
+    );
+    assert_eq!(value, "-1 1 1 -1");
+}
