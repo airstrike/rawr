@@ -209,7 +209,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// steps `next`. Format 88 binds no struct's public field at the class,
 /// which the generator reads as a copy where the class isn't `Copy`, as
 /// euclid's `Rect<T, U>::origin`, and fixes the class at no construction.
-const FORMAT: u32 = 88;
+/// Format 89 binds a trait impl's members of a type at the impl's
+/// lifetimes, as unicode_segmentation's `impl<'a> Iterator for
+/// Graphemes<'a>` gives `next`.
+const FORMAT: u32 = 89;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

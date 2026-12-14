@@ -1740,6 +1740,52 @@ impl Bound<'_> {
         self.write(&binding);
     }
 
+    /// A call of the method `item` of a trait impl for `owner`, a type at
+    /// the impl's lifetimes, at those lifetimes, as rustc instantiates it:
+    /// unicode_segmentation's `impl<'a> Iterator for Graphemes<'a>` binds
+    /// `next` as `fn<'a>(&mut Graphemes<'a>) -> Option<&'a str>`. A value
+    /// rawr holds is held at `'static` (D558.2), so the binding is called
+    /// at `'static` there. One whose output borrows its receiver or names
+    /// another lifetime but `'static`, or whose other inputs name one, binds
+    /// nothing: its adapter would hold a borrow of a value lent for one
+    /// call, as log's `Record<'a>::metadata` gives `&Metadata<'a>` (E0597).
+    fn lifetime_member(
+        &mut self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+        owner: &Owner,
+        unnamed: &dyn Fn(&str) -> bool,
+    ) {
+        if returns_opaque(tokens, item) {
+            self.consumers(tokens, item, Some(owner), unnamed);
+            return;
+        }
+        let Some(binding) = self.binding(tokens, item, Some(owner)) else {
+            return;
+        };
+        let declared = self.impl_lifetimes.clone().unwrap_or_default();
+        let own = declared
+            .split(',')
+            .map(str::trim)
+            .chain(["'static"])
+            .collect::<Vec<_>>();
+        let inputs = match binding.receiver {
+            Some(_) => binding.parameters.get(1..).unwrap_or_default(),
+            None => &binding.parameters[..],
+        };
+        if binding.output.contains(SELF_LIFETIME)
+            || foreign_lifetime(&binding.output, &own)
+            || inputs.iter().any(|input| input.contains('\''))
+        {
+            return;
+        }
+        let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
+        if unnamed(&signature) {
+            return;
+        }
+        self.write(&binding);
+    }
+
     /// A call of each member a recorded call makes on the opaque type
     /// the concrete function `item` gives (D1131.3), on the value it
     /// gives. Its plan's members are keyed by the item's key.
@@ -2490,11 +2536,18 @@ impl Bound<'_> {
                 && let Some(name) = method.name.filter(|name| wanted(name))
             {
                 self.key = format!("{key}{name}");
-                // A type at its lifetimes binds only its opaque plans: an
-                // adapter of its methods' borrows at the type's lifetime
-                // doesn't build yet (log's `Record<'a>::metadata`).
+                // A trait impl of a type at its lifetimes binds each method
+                // at the type's own lifetimes, as rustc instantiates it
+                // (`lifetime_member`). An inherent one binds only its
+                // opaque plans: an adapter of its methods' borrows at the
+                // type's lifetime doesn't build yet (log's
+                // `Record<'a>::metadata`).
                 if self.impl_lifetimes.is_some() {
-                    self.consumers(body, &method, Some(&owner), unnamed);
+                    if owner.qualified.is_some() && !method.generic {
+                        self.lifetime_member(body, &method, &owner, unnamed);
+                    } else {
+                        self.consumers(body, &method, Some(&owner), unnamed);
+                    }
                 } else if !method.generic {
                     self.function(body, &method, Some(&owner), unnamed);
                 }
@@ -2637,9 +2690,10 @@ impl Bound<'_> {
         self.write(&binding);
     }
 
-    /// The owner of `item`, an inherent impl that declares only lifetime
-    /// parameters and writes its type at only those (`impl<'a> Layout<'a>`),
-    /// with its lifetimes as written (`'a`).
+    /// The owner of `item`, an impl that declares only lifetime parameters
+    /// and writes its type at only those, with its lifetimes as written
+    /// (`'a`): an inherent one (`impl<'a> Layout<'a>`) or a trait's (`impl<'a>
+    /// Iterator for Graphemes<'a>`).
     fn lifetime_owner(
         &self,
         tokens: &[(Token<'_>, usize)],
@@ -2648,9 +2702,6 @@ impl Bound<'_> {
         let header = &tokens[item.header.clone()];
         if header.first().map(|(token, _)| *token) != Some(Token::Punct(b'<'))
             || item.header.end >= item.end
-            || header
-                .iter()
-                .any(|(token, _)| matches!(token, Token::Ident("for", _)))
         {
             return None;
         }
@@ -2658,6 +2709,10 @@ impl Bound<'_> {
         let declared = self.text[header[0].1 + 1..header[close].1].trim();
         let written =
             before_where(self.text[header[close].1 + 1..tokens[item.header.end].1].trim());
+        let (trait_name, written) = match written.split_once(" for ") {
+            Some((trait_name, ty)) => (Some(trait_name.trim()), ty.trim()),
+            None => (None, written),
+        };
         let arguments = written
             .split_once('<')
             .and_then(|(_, rest)| rest.strip_suffix('>'))
@@ -2673,7 +2728,7 @@ impl Bound<'_> {
         }
         let owner = Owner {
             ty: written.to_owned(),
-            qualified: None,
+            qualified: trait_name.map(|trait_name| format!("<{written} as {trait_name}>")),
             associated: self.associated(&tokens[item.header.end + 1..item.end]),
         };
         Some((owner, Some(declared.to_owned())))
@@ -3796,6 +3851,32 @@ mod tests {
             [format!("{}Modifiers::default", super::TRAITED).as_str()].into_iter(),
         );
         assert_eq!(members, ["Modifiers::default"]);
+    }
+
+    /// A trait impl of a type with a lifetime parameter binds each method
+    /// at the type's own lifetime, as unicode_segmentation's `impl<'a>
+    /// Iterator for Graphemes<'a>` gives `next`; a method whose output
+    /// borrows its receiver, or whose other input names a lifetime, binds
+    /// nothing.
+    #[test]
+    fn a_trait_impl_of_a_type_at_its_lifetime_binds_at_it() {
+        let text = "pub struct Graphemes<'a> { string: &'a str }\n\
+                    impl<'a> Iterator for Graphemes<'a> {\n    \
+                        type Item = &'a str;\n    \
+                        fn next(&mut self) -> Option<&'a str> { None }\n}\n\
+                    pub trait Marked<'b> { fn first(&self) -> &str; fn after(&self, by: &'b str) -> u8; }\n\
+                    impl<'a> Marked<'a> for Graphemes<'a> {\n    \
+                        fn first(&self) -> &str { self.string }\n    \
+                        fn after(&self, by: &'a str) -> u8 { 0 }\n}\n";
+        let wanted =
+            |name: &str| matches!(name, "impl#0::next" | "impl#1::first" | "impl#1::after");
+        let written = super::functions(text, &[], &wanted, &super::Instances::new());
+        let expected = "<'a>(__a0: &mut Graphemes<'a>) -> Option<&'a str> {\n    \
+                        <Graphemes<'a> as Iterator>::next(__a0)\n}";
+        assert!(written.contains(expected), "{expected}\nin\n{written}");
+        for unbound in ["::first(", "::after("] {
+            assert!(!written.contains(unbound), "{unbound}\nin\n{written}");
+        }
     }
 
     #[test]

@@ -15,3 +15,14 @@ pub fn masked<T: Display>(label: T, text: &str) -> String {
     let masked: String = value.clusters(true).map(|_| '*').collect();
     format!("{label} masked {masked}")
 }
+
+/// `label` and the length of `text`'s first `count` marks: the method of
+/// the extension trait gives a type with a lifetime parameter, borrowed
+/// from the string, whose `Iterator` impl `take` steps, as iced_core's
+/// `Input::update` sums `graphemes(true).take(grapheme).map(str::len)`.
+/// No native code calls it.
+pub fn marked<T: Display>(label: T, text: &str, count: usize) -> String {
+    let value = String::from(text);
+    let length: usize = value.marks().take(count).map(str::len).sum();
+    format!("{label} marked {length}")
+}

@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 385;
+const CLASSIFIER_VERSION: u32 = 386;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -11813,6 +11813,18 @@ impl<'graph> Context<'graph> {
         }
     }
 
+    /// Whether `ty` is core's `Option` of a `&str`.
+    fn option_of_text(&self, ty: &model::Type) -> bool {
+        let model::Type::Definition { id, arguments } = ty else {
+            return false;
+        };
+        self.graph
+            .definition_index(id)
+            .and_then(|index| self.graph.definition_at(index))
+            .and_then(|definition| option_element(definition, arguments))
+            .is_some_and(is_str_reference)
+    }
+
     /// The held std type a `&'static` shared borrow `ty` lends, when that
     /// type is `Clone`, as `&'static Location<'static>` lends `Location`.
     fn static_std_borrow(&self, ty: &model::Type) -> Option<representability::convert::Type> {
@@ -12785,6 +12797,19 @@ impl<'graph> Context<'graph> {
                             representability::convert::Builtin::Str,
                         )),
                     }
+                }
+                // An `Option<&str>` the method lends, as unicode_segmentation's
+                // `Graphemes<'a>::next` gives `Option<&'a str>`: the same
+                // text, crossing as a copy made at the call, or none.
+                None if self.option_of_text(signature.output()) => {
+                    representability::convert::Type::Option(Box::new(
+                        representability::convert::Type::Borrowed {
+                            mutable: false,
+                            ty: Box::new(representability::convert::Type::Builtin(
+                                representability::convert::Builtin::Str,
+                            )),
+                        },
+                    ))
                 }
                 // An output Rawr cannot hold whose type implements
                 // `Display`, as `DelayedFormat<StrftimeItems<'a>>`, is its

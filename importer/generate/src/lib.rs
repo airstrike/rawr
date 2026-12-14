@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        580,
+        581,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -20642,7 +20642,7 @@ fn render_borrowed_receiver(
     // receiver gives it, as iced_test's `candidate.label()` does (#1694).
     if container_family(path, &container).is_some()
         && may_borrow(&substituted(signature.output(), signature, substitutions)?)
-        && lent_copy(signature) != ".to_owned()"
+        && !matches!(lent_copy(signature), ".to_owned()" | ".map(str::to_owned)")
     {
         return writeln!(
             output,
@@ -29380,6 +29380,9 @@ fn proxy_entry(
             Some(format!("Vec<{element}>"))
         }
         convert::Type::Borrowed { .. } if copy == ".to_owned()" => Some("String".to_owned()),
+        convert::Type::Option(_) if copy == ".map(str::to_owned)" => {
+            Some("Option<String>".to_owned())
+        }
         // What borrows the value can't leave its cell.
         convert::Type::Borrowed { .. } => return Ok(None),
         ty => match written(ty) {
@@ -30170,8 +30173,17 @@ fn lent_copy(
         {
             ".to_owned()"
         }
+        // An `Option<&str>`, as unicode_segmentation's `Graphemes::next`
+        // gives: its text copied, or none.
+        convert::Type::Option(element) if lent_text(element) => ".map(str::to_owned)",
         _ => "",
     }
+}
+
+/// Whether `ty` is a `&str` a call lends.
+fn lent_text(ty: &convert::Type) -> bool {
+    matches!(ty, convert::Type::Borrowed { mutable: false, ty }
+        if **ty == convert::Type::Builtin(convert::Builtin::Str))
 }
 
 /// Whether a value of `ty` may borrow when it is made in a scope frame:

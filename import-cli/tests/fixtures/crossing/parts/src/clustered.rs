@@ -8,6 +8,9 @@ pub trait Clusters {
     /// Its clusters, as `graphemes`: an extended cluster keeps each
     /// combining mark with the character before it.
     fn clusters(&self, extended: bool) -> Clustered;
+
+    /// Its marks, borrowed from it, as `graphemes` gives `Graphemes<'_>`.
+    fn marks(&self) -> Marks<'_>;
 }
 
 impl Clusters for str {
@@ -16,6 +19,10 @@ impl Clusters for str {
             rest: self.chars().rev().collect(),
             extended,
         }
+    }
+
+    fn marks(&self) -> Marks<'_> {
+        Marks { rest: self }
     }
 }
 
@@ -39,6 +46,27 @@ impl Iterator for Clustered {
             self.rest.pop();
         }
         Some(cluster)
+    }
+}
+
+/// The marks of a text, as unicode_segmentation's `Graphemes<'a>`: each
+/// character with the combining marks after it, borrowed from the text.
+pub struct Marks<'a> {
+    rest: &'a str,
+}
+
+impl<'a> Iterator for Marks<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        let mut chars = self.rest.char_indices();
+        chars.next()?;
+        let end = chars
+            .find(|&(_, c)| !is_mark(c))
+            .map_or(self.rest.len(), |(at, _)| at);
+        let (mark, rest) = self.rest.split_at(end);
+        self.rest = rest;
+        Some(mark)
     }
 }
 
