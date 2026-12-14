@@ -2293,10 +2293,11 @@ impl Bound<'_> {
             .filter(|parameter| parameter.starts_with('\''))
             .map(String::as_str)
             .collect::<Vec<_>>();
-        // Only a touched literal binds there yet: the generator's field
-        // reads and variants of such a type, as swash's `GlyphCluster<'a>`
-        // and wgpu's `BlasGeometries<'a>`, fail rustc.
-        if !lifetimes.is_empty() && only != Some("") {
+        // A struct's field borrows bind there too, as iced_core's
+        // `editor::Line<'a>`, whose `text` its from-source `Input::update`
+        // reads, each at the type's own lifetimes. An enum's variants of
+        // such a type, as wgpu's `BlasGeometries<'a>`, fail rustc yet.
+        if !lifetimes.is_empty() && only != Some("") && matches!(shape.form, Form::Enum(_)) {
             return;
         }
         let generics = if lifetimes.is_empty() {
@@ -2385,7 +2386,7 @@ impl Bound<'_> {
                     let opening = self.opening();
                     let _ = writeln!(
                         self.written,
-                        "{opening}fn {binding}(__a0: &{ty}) {{\n    let _field = &__a0.{};\n}}",
+                        "{opening}fn {binding}{generics}(__a0: &{ty}) {{\n    let _field = &__a0.{};\n}}",
                         field.name,
                     );
                 }
@@ -3825,6 +3826,22 @@ mod tests {
                         __rawr_source_core::Layout { width: __a0, placeholder: __a1 }\n}";
         assert!(bound.contains(expected), "{expected}\n{bound}");
         assert!(!bound.contains("Fixed"), "{bound}");
+    }
+
+    /// Each public field of a concrete struct with a lifetime parameter
+    /// binds its borrow at that lifetime, the binding's own, as iced_core's
+    /// `editor::Line<'a>`, whose `text: Cow<'a, str>` its from-source
+    /// `Input::update` reads; an enum with one binds no variant yet.
+    #[test]
+    fn a_public_field_of_a_struct_with_a_lifetime_binds_at_it() {
+        let text = "pub struct Line<'a> { pub text: Cow<'a, str>, pub ending: u8 }\n\
+                    pub enum Part<'a> { Whole(&'a str) }\n";
+        let bound = super::functions(text, &[], &|_| true, &super::Instances::new());
+        for field in ["text", "ending"] {
+            let expected = format!("<'a>(__a0: &Line<'a>) {{\n    let _field = &__a0.{field};\n}}");
+            assert!(bound.contains(&expected), "{expected}\n{bound}");
+        }
+        assert!(!bound.contains("Part::Whole"), "{bound}");
     }
 
     /// A recorded call of a trait's member at a type a `macro_rules!`

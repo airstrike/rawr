@@ -228,8 +228,9 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// drops the refusals a set kept from checks that refused each derived
 /// `PartialEq` binding, and with it its type's variant rows, as iced_core's
 /// `clipboard::Kind`. Format 96 holds a `#[non_exhaustive]` enum's
-/// variant rows, as `clipboard::Kind`'s.
-const FORMAT: u32 = 96;
+/// variant rows, as `clipboard::Kind`'s. Format 97 holds a struct's
+/// field borrows at its own lifetimes, as `editor::Line<'a>`'s.
+const FORMAT: u32 = 97;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
