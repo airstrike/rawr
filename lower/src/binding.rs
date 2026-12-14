@@ -504,13 +504,14 @@ impl<'a> Parser<'a> {
         // rooted at the handle its holder keeps it by, which a borrow stored
         // in a value and a closure's capture reach as rustc reborrows it,
         // past the frame that made them (D1199.1, D1199.4).
-        if let Some(borrow) = self.last_cell_borrow.take_if(|borrow| {
+        let lent = self.last_cell_borrow.as_ref().is_some_and(|borrow| {
             borrow.span == value.span
                 && annotation.is_none()
                 && borrow.native
                 && borrow.mutable
-                && matches!(self.inference.resolve(&borrow.inner), Ty::Script(..))
-        }) {
+                && self.held_by_handle(&borrow.inner)
+        });
+        if lent && let Some(borrow) = self.last_cell_borrow.take() {
             self.entry_aliases.remove(&name);
             self.bound_value(&name, name_span, &value, value_start);
             let lent = self.prelude_op(PreludeOp::CellLend, [borrow.borrow]);

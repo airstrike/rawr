@@ -670,6 +670,22 @@ impl Parser<'_> {
         rendered
     }
 
+    /// Whether `ty`, a native borrow guard's target, is a script value the
+    /// runner's class holds by a shared handle, which a borrow of it is
+    /// rooted at (D1199.1). A mirror holds its value as native code has
+    /// it, with no handle (#1249).
+    pub(super) fn held_by_handle(&self, ty: &Ty) -> bool {
+        #[cfg(feature = "rust-import")]
+        {
+            matches!(self.inference.resolve(ty), Ty::Script(id, _) if self.models.holder(id).is_proxy())
+        }
+        #[cfg(not(feature = "rust-import"))]
+        {
+            let _ = ty;
+            false
+        }
+    }
+
     /// The locals among `declared` bound to a cell's borrow, by
     /// declaration: each drops its guard, a `Ref` or a `RefMut` whose `Drop`
     /// uses the borrow, where it ends.
