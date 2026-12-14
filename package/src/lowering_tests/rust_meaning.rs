@@ -546,3 +546,49 @@ fn a_block_whose_last_statement_ends_in_a_semicolon_is_unit() {
         2
     );
 }
+
+/// A parameter bounded by `IntoIterator` takes any value whose type
+/// implements it, as rustc's does: an `Option` and a `Result` by std's
+/// impls for them, each its payload if it holds one, where `chain`, `zip`,
+/// `extend` and a function's `impl IntoIterator` take them.
+#[test]
+fn language_rust_meaning_into_iterator_takes_options_and_results() {
+    let value = text(
+        r#"
+        fn total(items: impl IntoIterator<Item = i64>) -> i64 {
+            let mut sum = 0;
+            for item in items {
+                sum += item;
+            }
+            sum
+        }
+        let some: Option<i64> = Some(2);
+        let none: Option<i64> = None;
+        let ok: Result<i64, String> = Ok(5);
+        let err: Result<i64, String> = Err("no".to_string());
+        let chained: Vec<i64> = vec![1]
+            .into_iter()
+            .chain(some)
+            .chain(none)
+            .chain(ok.clone())
+            .chain(err.clone())
+            .collect();
+        let zipped: Vec<(i64, i64)> = vec![10, 20].into_iter().zip(Some(3)).collect();
+        let zipped_ok: Vec<(i64, i64)> = vec![10].into_iter().zip(ok.clone()).collect();
+        let mut extended = vec![0];
+        extended.extend(Some(4));
+        extended.extend(ok.clone());
+        extended.extend(err);
+        format!(
+            "{:?} {:?} {:?} {} {} {:?}",
+            chained,
+            zipped,
+            zipped_ok,
+            total(Some(7)),
+            total(ok),
+            extended
+        )
+        "#,
+    );
+    assert_eq!(value, "[1, 2, 5] [(10, 3)] [(10, 5)] 7 5 [0, 4, 5]");
+}
