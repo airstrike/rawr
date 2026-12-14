@@ -5027,6 +5027,52 @@ fn a_save_that_steps_a_trait_impl_of_a_type_with_a_lifetime_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_core's `text::input`, which calls
+/// unicode_segmentation's `graphemes` on a `String`: the extension trait's
+/// crate is a plain dependency of the crate whose body runs from source,
+/// and none of its own bodies does. The floor binds the trait crate's impl
+/// for `str` all the same, so the save takes effect.
+#[test]
+fn a_save_that_calls_an_extension_method_of_a_plain_dependency_on_a_string_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            text(events::clustered::hidden(3u8, \"glyph\").as_str()),"),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("3 hidden #####"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// A launch whose state holds a crate type that the program's compile runs
 /// from source, `events::picked::State<String>` lent to the from-source
 /// `picker_of`, as M1's `combo_box::State<String>` after its save:

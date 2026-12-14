@@ -5,5 +5,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
+glyphs = { path = "../glyphs" }
 parts = { path = "../parts" }
 relay = { path = "../relay" }

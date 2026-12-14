@@ -211,8 +211,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// euclid's `Rect<T, U>::origin`, and fixes the class at no construction.
 /// Format 89 binds a trait impl's members of a type at the impl's
 /// lifetimes, as unicode_segmentation's `impl<'a> Iterator for
-/// Graphemes<'a>` gives `next`.
-const FORMAT: u32 = 89;
+/// Graphemes<'a>` gives `next`. Format 90 binds an impl a recorded call
+/// fixes in its crate's module where no body of that crate runs from
+/// source, as unicode_segmentation's impl for `str` that iced_core calls.
+const FORMAT: u32 = 90;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -341,10 +343,20 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
     // it by none, as `parts` behind `events` is: P is an upper bound of
     // what a body run from source calls natively (D1130.1, D1130.2), so a
     // save that runs the body builds no runner for its callees.
-    for item in reach.items.iter().filter(|item| !item.generic) {
-        if let Some(index) = graph.index_of(&item.canonical.package)
-            && let Some((library, _)) = graph.library(index)
-        {
+    // An impl a recorded call binds at a fixed instance is bound in its
+    // crate's module wherever that crate sits in the graph, as
+    // unicode_segmentation's `impl UnicodeSegmentation for str`, which
+    // iced_core's `text::input` calls and no body runs from source
+    // (D1157.2, D1158.2).
+    let natively = reach
+        .items
+        .iter()
+        .filter(|item| !item.generic)
+        .filter_map(|item| graph.index_of(&item.canonical.package))
+        .chain(reach.instances.iter().map(|instanced| instanced.package))
+        .collect::<BTreeSet<_>>();
+    for index in natively {
+        if let Some((library, _)) = graph.library(index) {
             roots
                 .entry(index)
                 .or_insert_with(|| ImmutableString::from(library));
