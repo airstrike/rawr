@@ -91,15 +91,57 @@ pub(super) fn clear() {
     IMPLEMENTORS.with_borrow_mut(BTreeMap::clear);
     VTABLES.with_borrow_mut(BTreeMap::clear);
     STAND_INS.with_borrow_mut(BTreeMap::clear);
+    ROWS.with_borrow_mut(BTreeMap::clear);
 }
 
-/// The runner's one stand-in for a trait at its arguments (#2698): a
-/// struct holding a program's value of any type, whose impl of the trait
-/// calls the value's impl through `crossing::Object`.
+/// Read the rows the runner holds (`object::rows`, D1200.2) from the
+/// instances it holds, each an item's selector and its type arguments,
+/// once `TYPE_PATHS` names the facade's types.
+pub(super) fn install_rows<'a>(
+    instances: impl IntoIterator<Item = (&'a [u8; 32], &'a [convert::Type])>,
+) {
+    let rows = rawr_import_vocabulary::classify::representability::object::rows(instances);
+    ROWS.with_borrow_mut(|held| {
+        held.clear();
+        for row in rows {
+            let Some(dynamic) = object_type(&row.stand_in().behind(Pointer::Boxed)) else {
+                continue;
+            };
+            let Some(rust) =
+                concrete_type(row.hidden()).filter(|rust| !super::names_inferred(rust))
+            else {
+                continue;
+            };
+            let found = held.entry(dynamic).or_default();
+            if !found.iter().any(|known| known.tag == row.tag()) {
+                found.push(Held {
+                    tag: row.tag().to_owned(),
+                    rust,
+                });
+            }
+        }
+    });
+}
+
+/// A native type the runner's stand-in holds as its trait's object, by a
+/// row of its own (D1200.2).
+struct Held {
+    /// The tag a value of it crosses with (`object::tag`).
+    tag: String,
+    /// Its Rust type, as the arena holds it.
+    rust: String,
+}
+
+/// The runner's one stand-in for a trait at its arguments (#2698): an enum
+/// holding a program's value of any type, whose impl of the trait calls
+/// the value's impl through `crossing::Object`, or a native value as the
+/// trait's object, which its impl calls natively (D1200.2).
 struct StandIn {
     name: String,
-    /// Its declaration and impl.
+    /// Its declaration and impls.
     text: String,
+    /// Whether it holds native values, by the rows its `coerced` makes.
+    rows: bool,
 }
 
 thread_local! {
@@ -110,6 +152,10 @@ thread_local! {
     /// Each stand-in an arm made, by its object's type behind a `Box`, or
     /// `None` where its trait's impl can't be written, for one generation.
     static STAND_INS: RefCell<BTreeMap<String, Option<StandIn>>> =
+        const { RefCell::new(BTreeMap::new()) };
+    /// The native types each stand-in holds by a row, by its object's type
+    /// behind a `Box`, for one generation (`install_rows`).
+    static ROWS: RefCell<BTreeMap<String, Vec<Held>>> =
         const { RefCell::new(BTreeMap::new()) };
 }
 
@@ -142,10 +188,16 @@ fn stand_in(object: &Object) -> Result<Option<String>, request::Error> {
     // Named by its object's type, so another object type leaves its name
     // as it was (`super::content_name`).
     let name = format!("__RawrObject{}", super::content_name(dynamic.as_bytes()));
-    let made = render_stand_in(object, (&methods, &supertraits), &name)?.map(|text| StandIn {
-        name: name.clone(),
-        text,
-    });
+    let made = ROWS
+        .with_borrow(|rows| {
+            let held = rows.get(&dynamic).map_or(&[][..], Vec::as_slice);
+            render_stand_in(object, (&methods, &supertraits), &name, held)
+        })?
+        .map(|(text, rows)| StandIn {
+            name: name.clone(),
+            text,
+            rows,
+        });
     let named = made.as_ref().map(|_| name);
     STAND_INS.with_borrow_mut(|stand_ins| stand_ins.insert(dynamic, made));
     Ok(named)
@@ -182,14 +234,16 @@ struct Implemented<'a> {
 }
 
 /// The declaration and impls of the stand-in `name` for `object`'s trait
-/// and each of its supertraits, each method calling the program's impl's
-/// (`Callee::Object`). `None` where a method's inputs or output can't
-/// cross, or a supertrait has no path.
+/// and each of its supertraits: its program form's, each method calling
+/// the program's impl's (`Callee::Object`), and its native form's for the
+/// native types `held`, and whether it holds them. `None` where a method's
+/// inputs or output can't cross, or a supertrait has no path.
 fn render_stand_in(
     object: &Object,
     (methods, supertraits): (&[Method], &[Supertrait]),
     name: &str,
-) -> Result<Option<String>, request::Error> {
+    held: &[Held],
+) -> Result<Option<(String, bool)>, request::Error> {
     let Some(principal) = trait_type(object) else {
         return Ok(None);
     };
@@ -225,23 +279,27 @@ fn render_stand_in(
             && (!super::carries_lifetime(method.output())
                 || method.receiver() == ImplReceiver::Mutable)
     };
+    let program = format!("{name}Program");
     let names = Names {
-        stand_in: name,
+        stand_in: &program,
         defaults: format!("{name}Defaults"),
         owned: format!("{name}Owned"),
     };
     let mut impls = String::new();
     let mut required_impls = String::new();
     let mut owned_impls = String::new();
+    let mut native = Vec::new();
     for implemented in &traits {
         let Some(Rendered {
             body,
             required,
             forwarded,
+            forwards,
         }) = render_stand_in_methods(implemented, &names, defaulted)?
         else {
             return Ok(None);
         };
+        native.push((implemented.path.as_str(), forwards));
         let Names {
             defaults, owned, ..
         } = &names;
@@ -249,8 +307,8 @@ fn render_stand_in(
         write!(
             impls,
             "
-#[allow(unused_mut, unused_variables, clippy::all)]
-impl {path} for {name} {{
+#[allow(unused_mut, unused_variables, dead_code, clippy::all)]
+impl {program} {{
 {body}}}
 "
         )
@@ -277,12 +335,20 @@ impl {path} for {owned} {{
     let Names {
         defaults, owned, ..
     } = &names;
+    // The native form only where the runner holds a native type in it,
+    // and each method forwards to the native value's.
+    let rows = !held.is_empty()
+        && native
+            .iter()
+            .all(|(_, forwards)| forwards.iter().all(|forward| forward.native));
     let mut text = format!(
-        "/// The runner's one stand-in for `{dynamic}`: a program's value of any type, \
-         whose impl each method calls (#2698).
-pub struct {name}(pub __rawr_runtime::crossing::Object);
+        "/// A program's value in the runner's one stand-in for `{dynamic}`, of any \
+         type, whose impl each method calls (#2698).
+pub struct {program}(pub __rawr_runtime::crossing::Object);
 {impls}"
     );
+    let principal = &traits[0].path;
+    text.push_str(&render_native(name, principal, &native, held, rows)?);
     if traits
         .iter()
         .any(|implemented| implemented.methods.iter().any(defaulted))
@@ -304,16 +370,16 @@ pub struct {defaults}(pub __rawr_runtime::crossing::Object);
         write!(
             text,
             "
-/// A [`{name}`] moved into a provided method that takes `self`, which its
+/// A [`{program}`] moved into a provided method that takes `self`, which its
 /// impl doesn't write: the trait's body runs over it, and each other
 /// method is the stand-in's, so what the body makes of it, as iced's
 /// `Element::new(self)`, still calls the impl's methods.
-pub struct {owned}(pub {name});
+pub struct {owned}(pub {program});
 {owned_impls}"
         )
         .map_err(request::unwritable)?;
     }
-    Ok(Some(text))
+    Ok(Some((text, rows)))
 }
 
 /// Whether `method` is a provided one that takes `self`, as iced's
@@ -336,15 +402,18 @@ struct Names<'a> {
     owned: String,
 }
 
-/// The methods of the impls of one trait for the stand-in, its defaults'
-/// value and its moved value.
+/// The methods of the impls of one trait for the stand-in's program form,
+/// its defaults' value and its moved value, and how its native form
+/// forwards each.
 struct Rendered {
-    /// The stand-in's: each calls the program's impl's.
+    /// The program form's: each calls the program's impl's.
     body: String,
     /// The defaults' value's: only the required ones.
     required: String,
     /// The moved value's: each but a [`moved`] one, as the stand-in's.
     forwarded: String,
+    /// Each method, as the stand-in's native form forwards it.
+    forwards: Vec<Forward>,
 }
 
 /// The methods of the stand-in's impl of `implemented`, and those of the
@@ -365,11 +434,13 @@ fn render_stand_in_methods(
         body: String::new(),
         required: String::new(),
         forwarded: String::new(),
+        forwards: Vec::new(),
     };
     let Rendered {
         body,
         required,
         forwarded,
+        forwards,
     } = &mut rendered_methods;
     for method in implemented.methods {
         let key = implemented.position.map_or_else(
@@ -391,11 +462,29 @@ fn render_stand_in_methods(
             Err(request::Error::Unwritten(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
+        let forward = Forward::of(&rendered, method, implemented.position)?;
         let rendered = with_generics(&rendered, method)?;
         if !method.provided() {
             required.push_str(&rendered);
         }
-        let Some((header, rest)) = rendered.split_once("{\n") else {
+        // The program form's own method, which the stand-in's calls by the
+        // signature it writes, where a call through the trait would take
+        // the trait's (`Forward::dispatch`).
+        let hidden = forward.hidden.clone();
+        let named = format!("fn {}", method.name());
+        let at = rendered
+            .find(&named)
+            .ok_or_else(|| request::drift("a stand-in's method name"))?;
+        let inherent = format!(
+            "{}pub fn {hidden}{}",
+            &rendered[..at],
+            &rendered[at + named.len()..]
+        );
+        forwards.push(forward);
+        let Some((header, _)) = rendered.split_once("{\n") else {
+            return Err(request::drift("a stand-in's method"));
+        };
+        let Some((own, rest)) = inherent.split_once("{\n") else {
             return Err(request::drift("a stand-in's method"));
         };
         let inputs = |receiver: Option<&str>| {
@@ -410,7 +499,7 @@ fn render_stand_in_methods(
         if moved(method) {
             write!(
                 body,
-                "{header}{{\n        if !self.0.writes({key:?}) {{\n            return <{owned} as {path}>::{name}({});\n        }}\n{rest}",
+                "{own}{{\n        if !self.0.writes({key:?}) {{\n            return <{owned} as {path}>::{name}({});\n        }}\n{rest}",
                 inputs(Some(&format!("{owned}(self)"))),
             )
             .map_err(request::unwritable)?;
@@ -424,12 +513,12 @@ fn render_stand_in_methods(
         };
         write!(
             forwarded,
-            "{header}{{\n        <{stand_in} as {path}>::{name}({})\n    }}\n",
+            "{header}{{\n        {stand_in}::{hidden}({})\n    }}\n",
             inputs(receiver),
         )
         .map_err(request::unwritable)?;
         if !defaulted(method) {
-            body.push_str(&rendered);
+            body.push_str(&inherent);
             continue;
         }
         // An output that borrows the receiver borrows the defaults' value,
@@ -449,7 +538,7 @@ fn render_stand_in_methods(
         };
         write!(
             body,
-            "{header}{{\n        if !self.0.writes({key:?}) {{\n            {made}\n            return <{defaults} as {path}>::{name}({});\n        }}\n{rest}",
+            "{own}{{\n        if !self.0.writes({key:?}) {{\n            {made}\n            return <{defaults} as {path}>::{name}({});\n        }}\n{rest}",
             inputs(Some(receiver)),
         )
         .map_err(request::unwritable)?;
@@ -462,8 +551,18 @@ fn render_stand_in_methods(
 /// (`Method::clauses`), as iced's `Widget::_boxed<'a>(self) where Self:
 /// Sized + 'a` is: without them rustc says E0195.
 fn with_generics(rendered: &str, method: &Method) -> Result<String, request::Error> {
+    with_clauses(rendered, method, method.clauses())
+}
+
+/// `rendered` declaring `method`'s own early-bound lifetimes and writing
+/// `clauses` of its `where` clauses ([`with_generics`]).
+fn with_clauses(
+    rendered: &str,
+    method: &Method,
+    clauses: &[rawr_import_vocabulary::classify::representability::object::Clause],
+) -> Result<String, request::Error> {
     use rawr_import_vocabulary::classify::representability::object::Clause;
-    if method.lifetimes().is_empty() && method.clauses().is_empty() {
+    if method.lifetimes().is_empty() && clauses.is_empty() {
         return Ok(rendered.to_owned());
     }
     let (header, rest) = rendered
@@ -486,8 +585,7 @@ fn with_generics(rendered: &str, method: &Method) -> Result<String, request::Err
         Some(_) | None if lifetimes.is_empty() => header.to_owned(),
         _ => format!("{head}<{lifetimes}>{tail}"),
     };
-    let clauses = method
-        .clauses()
+    let clauses = clauses
         .iter()
         .map(|clause| match clause {
             Clause::SelfSized => "Self: Sized".to_owned(),
@@ -501,6 +599,307 @@ fn with_generics(rendered: &str, method: &Method) -> Result<String, request::Err
         format!(" where {}", clauses.join(", "))
     };
     Ok(format!("{header}{clauses} {{\n{rest}"))
+}
+
+/// One method of the stand-in's traits, as its enum calls it in the form
+/// that holds the value and its native form forwards it to the native
+/// value's (D1200.2).
+struct Forward {
+    /// The trait method's name.
+    name: String,
+    /// The hidden trait's name for it, apart from every other method of
+    /// the traits: a supertrait's by its position.
+    hidden: String,
+    /// The stand-in's method's header, up to its body, as the program form
+    /// writes it.
+    header: String,
+    /// The hidden trait's method's header, up to its body: its own name,
+    /// a `self` taken as `Box<Self>`, and no `Self: Sized`, so a boxed
+    /// native value calls it.
+    hidden_header: String,
+    receiver: ImplReceiver,
+    inputs: usize,
+    /// Its output is the text of a value that implements `Display`, which
+    /// the header gives as an owned `Cow`.
+    text: bool,
+    /// Whether the native value's method gives what the header gives: an
+    /// output the program form gives at `'static`, which the program's
+    /// value always can, a borrow of a native value can't.
+    native: bool,
+}
+
+impl Forward {
+    /// How the stand-in forwards `method`, of the trait the supertrait at
+    /// `position` is, or the principal, from its program form's method
+    /// `rendered`, before `with_generics`.
+    fn of(
+        rendered: &str,
+        method: &Method,
+        position: Option<usize>,
+    ) -> Result<Self, request::Error> {
+        use rawr_import_vocabulary::classify::representability::object::Clause;
+        let header = |text: &str| {
+            text.split_once("{\n")
+                .map(|(header, _)| header.to_owned())
+                .ok_or_else(|| request::drift("a stand-in's method"))
+        };
+        let name = method.name().to_owned();
+        let hidden = match position {
+            Some(position) => format!("__rawr_{position}_{name}"),
+            None => format!("__rawr_{name}"),
+        };
+        let clauses = method
+            .clauses()
+            .iter()
+            .filter(|clause| !matches!(clause, Clause::SelfSized))
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut hidden_header = header(&with_clauses(rendered, method, &clauses)?)?;
+        let named = format!("fn {name}");
+        let at = hidden_header
+            .find(&named)
+            .ok_or_else(|| request::drift("a stand-in's method name"))?;
+        hidden_header.replace_range(at + 3..at + named.len(), &hidden);
+        if method.receiver() == ImplReceiver::Owned {
+            let at = hidden_header
+                .find("(self")
+                .ok_or_else(|| request::drift("a stand-in's receiver"))?;
+            hidden_header.insert_str(at + "(self".len(), ": Box<Self>");
+        }
+        let header = header(&with_generics(rendered, method)?)?;
+        let text = matches!(
+            method.output(),
+            convert::Type::Builtin(convert::Builtin::Text)
+        );
+        let native = match method.receiver() {
+            ImplReceiver::None => false,
+            ImplReceiver::Owned => true,
+            ImplReceiver::Shared | ImplReceiver::Mutable => {
+                text || !output_of(&header).contains("'static")
+            }
+        };
+        Ok(Self {
+            name,
+            hidden,
+            header,
+            hidden_header,
+            receiver: method.receiver(),
+            inputs: method.inputs().len(),
+            text,
+            native,
+        })
+    }
+
+    /// Its arguments after the receiver `receiver`, if it takes one.
+    fn arguments(&self, receiver: Option<&str>) -> String {
+        receiver
+            .map(str::to_owned)
+            .into_iter()
+            .chain((0..self.inputs).map(|position| format!("input_{position}")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The stand-in's method of the trait at `path`: the program form's,
+    /// or, where the stand-in holds native values, the native value's.
+    fn dispatch(&self, program: &str, native: bool) -> String {
+        let Self { hidden, header, .. } = self;
+        if self.receiver == ImplReceiver::None {
+            return format!(
+                "{header}{{\n        {program}::{hidden}({})\n    }}\n",
+                self.arguments(None)
+            );
+        }
+        let native = if native {
+            format!(
+                "\n            Self::Native(value) => value.{hidden}({}),",
+                self.arguments(None)
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "{header}{{\n        match self {{\n            Self::Program(value) => {program}::{hidden}({}),{native}\n        }}\n    }}\n",
+            self.arguments(Some("value"))
+        )
+    }
+
+    /// The hidden trait's declaration of it, whose inputs bind no pattern.
+    fn declaration(&self) -> String {
+        let declared = self
+            .hidden_header
+            .replace("(mut input_", "(input_")
+            .replace(", mut input_", ", input_");
+        format!("{};\n", declared.trim_end())
+    }
+
+    /// The hidden trait's method for any native type, which calls the
+    /// type's method of the trait at `path`.
+    fn forwarded(&self, path: &str) -> String {
+        let receiver = match self.receiver {
+            ImplReceiver::Owned => "*self",
+            ImplReceiver::Shared | ImplReceiver::Mutable | ImplReceiver::None => "self",
+        };
+        let call = format!(
+            "<W as {path}>::{}({})",
+            self.name,
+            self.arguments(Some(receiver))
+        );
+        let call = if self.text {
+            format!("::std::borrow::Cow::Owned(::std::string::ToString::to_string(&{call}))")
+        } else {
+            call
+        };
+        format!("{}{{\n        {call}\n    }}\n", self.hidden_header)
+    }
+}
+
+/// The text of `header`, a method's header, after its parameters: its
+/// output and `where` clauses.
+fn output_of(header: &str) -> &str {
+    let Some(open) = header.find('(') else {
+        return "";
+    };
+    let mut depth = 0_usize;
+    for (at, character) in header[open..].char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &header[open + at + 1..];
+                }
+            }
+            _ => {}
+        }
+    }
+    ""
+}
+
+/// The stand-in `name`'s enum, of its program form and, where `rows`, its
+/// native form; its constructors, of a program's value and, by a row, of
+/// each native type `held`; its impls of each of `traits`, the principal
+/// `principal` first, by their methods; and where `rows`, the hidden trait
+/// its native form holds a value as, implemented for every native type of
+/// the principal (D1200.2).
+fn render_native(
+    name: &str,
+    principal: &str,
+    traits: &[(&str, Vec<Forward>)],
+    held: &[Held],
+    rows: bool,
+) -> Result<String, request::Error> {
+    let program = format!("{name}Program");
+    let hidden = format!("{name}Hidden");
+    let mut text = String::new();
+    let (variant, made) = if rows {
+        let mut arms = String::new();
+        for Held { tag, rust } in held {
+            write!(
+                arms,
+                "\n            {tag:?} => inner.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch).and_then(|handle| arena.take::<{rust}>(handle)).map(Self::native),"
+            )
+            .map_err(request::unwritable)?;
+        }
+        (
+            format!("\n    Native(Box<dyn {hidden}>),"),
+            format!(
+                "
+    /// The stand-in of a native value, as the trait's object: the generic
+    /// row the runner makes it of each native type by (D1200.2).
+    pub fn native<W: {principal} + 'static>(value: W) -> Self {{
+        Self::Native(Box::new(value))
+    }}
+
+    /// The stand-in of `inner`, the native value a value of the type
+    /// tagged `tag` crosses as, by the type's row, or `None` where the
+    /// runner holds no row of it (`object::Unheld`).
+    pub fn coerced(tag: &str, inner: Dynamic, arena: &mut Arena) -> Option<Result<Self, Error>> {{
+        let made = match tag {{{arms}
+            _ => return None,
+        }};
+        Some(made)
+    }}
+"
+            ),
+        )
+    } else {
+        (String::new(), String::new())
+    };
+    write!(
+        text,
+        "
+/// The runner's one stand-in for a trait at its arguments: a program's
+/// value of any type, or a native value as the trait's object (D1200.2).
+pub enum {name} {{
+    Program({program}),{variant}
+}}
+
+#[allow(dead_code)]
+impl {name} {{
+    /// The stand-in of a program's value.
+    pub fn program(object: __rawr_runtime::crossing::Object) -> Self {{
+        Self::Program({program}(object))
+    }}
+{made}}}
+"
+    )
+    .map_err(request::unwritable)?;
+    for (path, forwards) in traits {
+        let body = forwards
+            .iter()
+            .map(|forward| forward.dispatch(&program, rows))
+            .collect::<String>();
+        write!(
+            text,
+            "
+#[allow(unused_mut, unused_variables, clippy::all)]
+impl {path} for {name} {{
+{body}}}
+"
+        )
+        .map_err(request::unwritable)?;
+    }
+    if !rows {
+        return Ok(text);
+    }
+    let declared = traits
+        .iter()
+        .flat_map(|(_, forwards)| forwards.iter().map(Forward::declaration))
+        .collect::<String>();
+    let forwarded = traits
+        .iter()
+        .flat_map(|(path, forwards)| forwards.iter().map(|forward| forward.forwarded(path)))
+        .collect::<String>();
+    write!(
+        text,
+        "
+/// What a [`{name}`] calls of the native value it holds: each method of
+/// the trait and its supertraits, named apart, one that takes `self` by
+/// `Box<Self>`, so the value's own method runs, provided, overridden or
+/// moved (D1200.2).
+pub trait {hidden} {{
+{declared}}}
+
+#[allow(unused_mut, clippy::all)]
+impl<W: {principal} + 'static> {hidden} for W {{
+{forwarded}}}
+"
+    )
+    .map_err(request::unwritable)?;
+    Ok(text)
+}
+
+/// Whether the stand-in for `object` holds native values by rows.
+fn rows(object: &Object) -> bool {
+    let Some(dynamic) = object_type(&object.behind(Pointer::Boxed)) else {
+        return false;
+    };
+    STAND_INS.with_borrow(|stand_ins| {
+        stand_ins
+            .get(&dynamic)
+            .is_some_and(|known| known.as_ref().is_some_and(|stand_in| stand_in.rows))
+    })
 }
 
 /// Each stand-in an arm made, declared with its impl.
@@ -542,7 +941,7 @@ fn program_arm(object: &Object, rust: &str) -> Result<Option<String>, request::E
     };
     let owner = owner(object.pointer());
     Ok(Some(format!(
-        "Ok::<{rust}, Error>({owner}({name}(__rawr_runtime::crossing::Object::new(inner))))"
+        "Ok::<{rust}, Error>({owner}({name}::program(__rawr_runtime::crossing::Object::new(inner))))"
     )))
 }
 
@@ -714,11 +1113,19 @@ pub(super) fn render_owned(
         )
         .map_err(request::unwritable);
     }
-    // The stand-in holds a program's value, which only the program makes.
+    // The stand-in holds a program's value, or a native one of a type the
+    // runner holds a row of (D1200.2).
     if object.pointer() == Pointer::StandIn {
+        let native = if rows(object) {
+            format!(
+                "Some((inner, tag)) => {rust}::coerced(tag.as_str(), inner, arguments.arena).unwrap_or(Err(Error::TypeMismatch)), "
+            )
+        } else {
+            String::new()
+        };
         return write!(
             output,
-            "{{ let value = {value}; match __rawr_runtime::object::Coerced::of(&value) {{ Some((inner, tag)) if tag.as_str() == {PROGRAM:?} => Ok::<{rust}, Error>({rust}(__rawr_runtime::crossing::Object::new(inner))), _ => Err(Error::TypeMismatch) }} }}"
+            "{{ let value = {value}; match __rawr_runtime::object::Coerced::of(&value) {{ Some((inner, tag)) if tag.as_str() == {PROGRAM:?} => Ok::<{rust}, Error>({rust}::program(__rawr_runtime::crossing::Object::new(inner))), {native}_ => Err(Error::TypeMismatch) }} }}"
         )
         .map_err(request::unwritable);
     }
@@ -980,7 +1387,7 @@ pub(super) fn render_lent_input(
     if let Some(name) = stand_in(object)? {
         write!(
             arms,
-            "{PROGRAM:?} => {{ argument_{local}_made = Box::new({name}(__rawr_runtime::crossing::Object::new(inner))); &*argument_{local}_made }}, "
+            "{PROGRAM:?} => {{ argument_{local}_made = Box::new({name}::program(__rawr_runtime::crossing::Object::new(inner))); &*argument_{local}_made }}, "
         )
         .map_err(request::unwritable)?;
     }
@@ -1035,7 +1442,7 @@ fn render_lent_mutable(
     let boxed = rust_type(&object.behind(Pointer::Boxed)).ok_or_else(unwritten)?;
     let arms = match stand_in(object)? {
         Some(name) => format!(
-            "{PROGRAM:?} => {{ argument_{local}_made = Box::new({name}(__rawr_runtime::crossing::Object::new(inner))); &mut *argument_{local}_made }}, "
+            "{PROGRAM:?} => {{ argument_{local}_made = Box::new({name}::program(__rawr_runtime::crossing::Object::new(inner))); &mut *argument_{local}_made }}, "
         ),
         None => String::new(),
     };
@@ -1303,7 +1710,7 @@ fn held_object(object: &Object, value: &str, output: &mut String) -> Result<(), 
     if let Some(name) = stand_in(object)? {
         write!(
             arms,
-            "{PROGRAM:?} => Ok({held}::Made(Box::new({name}(__rawr_runtime::crossing::Object::new(inner))))), "
+            "{PROGRAM:?} => Ok({held}::Made(Box::new({name}::program(__rawr_runtime::crossing::Object::new(inner))))), "
         )
         .map_err(request::unwritable)?;
     }
@@ -1319,6 +1726,208 @@ mod tests {
     use rawr_import_vocabulary::classify::representability::convert;
     use rawr_import_vocabulary::classify::representability::object::{Clause, Method};
     use rawr_import_vocabulary::surface::instance::ImplReceiver;
+
+    /// The stand-in's enum and its hidden trait compile for a trait with
+    /// a required, a provided, a `self`-consuming, a lending and a
+    /// borrowing method, a text output and a supertrait, and a native
+    /// value it holds runs its own methods, overrides included, natively:
+    /// made by its generic row or by the row of its tag (D1200.2).
+    #[test]
+    fn a_native_value_in_a_stand_in_calls_its_own_methods() {
+        let method = |name: &str, receiver, inputs: usize, output, provided| {
+            Method::new(
+                name.into(),
+                receiver,
+                vec![convert::Type::Unit; inputs].into_boxed_slice(),
+                output,
+                provided,
+            )
+        };
+        let shape = [
+            (
+                "    fn area(&self) -> u32 {\n        body\n    }\n",
+                method("area", ImplReceiver::Shared, 0, convert::Type::Unit, false),
+            ),
+            (
+                "    fn scaled(&self, input_0: u32) -> u32 {\n        body\n    }\n",
+                method("scaled", ImplReceiver::Shared, 1, convert::Type::Unit, true),
+            ),
+            (
+                "    fn boxed(self) -> Boxed<'static> {\n        body\n    }\n",
+                method("boxed", ImplReceiver::Owned, 0, convert::Type::Unit, true)
+                    .with_generics(
+                        Box::from([Box::from("a")]),
+                        Box::from([Clause::SelfSized, Clause::SelfOutlives("a".into())]),
+                    ),
+            ),
+            (
+                "    fn parts<'rawr>(&'rawr mut self, input_0: &'rawr mut Vec<u32>) -> Parts<'rawr> {\n        body\n    }\n",
+                method("parts", ImplReceiver::Mutable, 1, convert::Type::Unit, false),
+            ),
+            (
+                "    fn first(&self) -> &u32 {\n        body\n    }\n",
+                method("first", ImplReceiver::Shared, 0, convert::Type::Unit, false),
+            ),
+            (
+                "    fn describe(&self) -> ::std::borrow::Cow<'static, str> {\n        body\n    }\n",
+                method(
+                    "describe",
+                    ImplReceiver::Shared,
+                    0,
+                    convert::Type::Builtin(convert::Builtin::Text),
+                    true,
+                ),
+            ),
+        ];
+        let named = [(
+            "    fn name(&self) -> String {\n        body\n    }\n",
+            method("name", ImplReceiver::Shared, 0, convert::Type::Unit, true),
+        )];
+        let forwards = |methods: &[(&str, Method)], position| {
+            methods
+                .iter()
+                .map(|(rendered, method)| super::Forward::of(rendered, method, position).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let traits = [
+            ("Shape", forwards(&shape, None)),
+            ("Named", forwards(&named, Some(0))),
+        ];
+        assert!(traits
+            .iter()
+            .all(|(_, forwards)| forwards.iter().all(|forward| forward.native)));
+        let held = [super::Held {
+            tag: "#square".to_owned(),
+            rust: "Square".to_owned(),
+        }];
+        let rendered = super::render_native("Shapes", "Shape", &traits, &held, true).unwrap();
+        let source = format!("{STAND_IN_PRELUDE}{rendered}{STAND_IN_MAIN}");
+        let root =
+            std::env::temp_dir().join(format!("rawr-stand-in-native-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("main.rs");
+        let executable = root.join("stand_in");
+        std::fs::write(&path, &source).unwrap();
+        let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let output = std::process::Command::new(compiler)
+            .args(["--edition=2024", "-Awarnings"])
+            .arg(&path)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{source}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let output = std::process::Command::new(&executable).output().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "native ok\n");
+    }
+
+    /// An output the program form gives at `'static` where the trait's
+    /// borrows the receiver is no native value's: the stand-in holds none.
+    #[test]
+    fn a_static_output_of_a_borrowed_receiver_holds_no_native_value() {
+        let method = Method::new(
+            "label".into(),
+            ImplReceiver::Shared,
+            Box::default(),
+            convert::Type::Unit,
+            false,
+        );
+        let rendered = "    fn label(&self) -> &'static str {\n        body\n    }\n";
+        assert!(!super::Forward::of(rendered, &method, None).unwrap().native);
+    }
+
+    /// What a stand-in's native form names of the runner, and a trait with
+    /// a supertrait, its program form and a native type.
+    const STAND_IN_PRELUDE: &str = "
+pub mod __rawr_runtime { pub mod crossing { pub struct Object(pub u32); } }
+pub struct Dynamic;
+pub struct NativeHandle;
+impl Dynamic {
+    pub fn try_cast_result<T>(self) -> Result<NativeHandle, ()> { Ok(NativeHandle) }
+}
+pub struct Arena(pub Option<Box<dyn std::any::Any>>);
+impl Arena {
+    pub fn take<T: 'static>(&mut self, _: NativeHandle) -> Result<T, Error> {
+        self.0.take().and_then(|value| value.downcast().ok()).map(|value| *value).ok_or(Error::TypeMismatch)
+    }
+}
+#[derive(Debug)]
+pub enum Error { TypeMismatch }
+pub struct Boxed<'a>(pub Box<dyn Shape + 'a>);
+pub struct Parts<'a>(pub &'a mut Vec<u32>, pub &'a mut u32);
+pub trait Named {
+    fn name(&self) -> String { \"shape\".to_owned() }
+}
+pub trait Shape: Named {
+    fn area(&self) -> u32;
+    fn scaled(&self, by: u32) -> u32 { self.area() * by }
+    fn boxed<'a>(self) -> Boxed<'a> where Self: Sized + 'a { Boxed(Box::new(self)) }
+    fn parts<'a>(&'a mut self, held: &'a mut Vec<u32>) -> Parts<'a>;
+    fn first(&self) -> &u32;
+    fn describe(&self) -> std::borrow::Cow<'_, str> { std::borrow::Cow::Borrowed(\"a shape\") }
+}
+pub struct ShapesProgram(pub __rawr_runtime::crossing::Object);
+impl ShapesProgram {
+    pub fn __rawr_area(&self) -> u32 { self.0.0 }
+    pub fn __rawr_scaled(&self, input_0: u32) -> u32 { self.0.0 * input_0 }
+    pub fn __rawr_boxed<'a>(self) -> Boxed<'static> where Self: Sized + 'a { Boxed(Box::new(Shapes::Program(self))) }
+    pub fn __rawr_parts<'rawr>(&'rawr mut self, input_0: &'rawr mut Vec<u32>) -> Parts<'rawr> { Parts(input_0, &mut self.0.0) }
+    pub fn __rawr_first(&self) -> &u32 { &self.0.0 }
+    pub fn __rawr_describe(&self) -> std::borrow::Cow<'static, str> { std::borrow::Cow::Borrowed(\"a program\") }
+    pub fn __rawr_0_name(&self) -> String { \"shape\".to_owned() }
+}
+pub struct Square(pub u32, pub String);
+impl Named for Square {
+    fn name(&self) -> String { \"square\".to_owned() }
+}
+impl Shape for Square {
+    fn area(&self) -> u32 { self.0 * self.0 }
+    fn scaled(&self, by: u32) -> u32 { self.area() * by + 1 }
+    fn parts<'a>(&'a mut self, held: &'a mut Vec<u32>) -> Parts<'a> { held.push(self.0); Parts(held, &mut self.0) }
+    fn first(&self) -> &u32 { &self.0 }
+    fn describe(&self) -> std::borrow::Cow<'_, str> { std::borrow::Cow::Borrowed(&self.1) }
+}
+";
+
+    /// Calls of each method of a native value in the stand-in.
+    const STAND_IN_MAIN: &str = "
+fn main() {
+    let mut native = Shapes::native(Square(3, \"three\".to_owned()));
+    assert_eq!(native.area(), 9);
+    assert_eq!(native.scaled(2), 19);
+    assert_eq!(native.name(), \"square\");
+    assert_eq!(*native.first(), 3);
+    assert_eq!(native.describe(), \"three\");
+    let mut held = Vec::new();
+    let parts = native.parts(&mut held);
+    *parts.1 = 4;
+    assert_eq!(parts.0, &[3]);
+    assert_eq!(native.area(), 16);
+    let boxed = native.boxed();
+    assert_eq!(boxed.0.scaled(1), 17);
+    assert_eq!(boxed.0.name(), \"square\");
+    let program = Shapes::program(__rawr_runtime::crossing::Object(4));
+    assert_eq!(program.area(), 4);
+    assert_eq!(program.scaled(2), 8);
+    assert_eq!(program.name(), \"shape\");
+    assert_eq!(program.describe(), \"a program\");
+    let mut arena = Arena(Some(Box::new(Square(5, String::new()))));
+    let coerced = Shapes::coerced(\"#square\", Dynamic, &mut arena).unwrap().unwrap();
+    assert_eq!(coerced.area(), 25);
+    assert!(Shapes::coerced(\"#circle\", Dynamic, &mut arena).is_none());
+    println!(\"native ok\");
+}
+";
 
     /// A stand-in's method of a trait method with an early-bound lifetime
     /// declares it and writes its `where` clauses, as rustc asks (E0195).

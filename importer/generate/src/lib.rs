@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        581,
+        582,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -9974,6 +9974,16 @@ fn render_source(
     // Each trait the program names is in scope for every adapter, so a
     // method it provides resolves as it does in the program.
     let _type_paths = TypePaths::install(facade);
+    // Each native type a stand-in holds by a row, which the stand-ins'
+    // native forms and the adapters that take them read (D1200.2).
+    object::install_rows(plans.iter().filter_map(|plan| {
+        let (Operation::Function { substitutions, .. } | Operation::Method { substitutions, .. }) =
+            plan.operation()
+        else {
+            return None;
+        };
+        Some((plan.selector()?, &substitutions[..]))
+    }));
     // Every adapter asks the cohort's opaque facts, which read the opaque
     // types installed above; they are found once.
     let _opaques = opaques::index(plans);

@@ -424,26 +424,261 @@ pub const ARGUMENTS: &str = "fmt::Arguments";
 
 /// The tag a program's value coerced to an object crosses with: the type
 /// it was coerced from, a number, `bool` or `char` by its Rust name,
-/// `format_args!` as [`ARGUMENTS`], a crate type with no parameters by its
-/// identity. `None` for another type, which no impl the adapter knows is
-/// for.
+/// `format_args!` as [`ARGUMENTS`], a crate type by its identity, at its
+/// arguments where it is generic, as `#..<class, #..>` (`spelled`). `None`
+/// for another type, which no impl the adapter knows is for.
 #[must_use]
 pub fn tag(ty: &Type) -> Option<String> {
-    use std::fmt::Write as _;
     match ty {
         // The program's `format_args!` (#1561).
         Type::Builtin(super::convert::Builtin::Arguments) => Some(ARGUMENTS.to_owned()),
         Type::Builtin(builtin) => builtin.rust_name().map(str::to_owned),
+        Type::Nominal { .. } => spelled(ty),
+        _ => None,
+    }
+}
+
+/// The class a program's type is held as where native code takes it,
+/// whatever its path and arguments (D1125.1), as a generic type's tag
+/// spells it.
+pub const CLASS: &str = "class";
+
+/// `ty` as a tag spells it, one text per type: a crate type by its
+/// identity and its arguments, a program's type as [`CLASS`], and std's
+/// types and primitives as Rust writes them. `None` for a type no runner
+/// names, as a parameter, an inferred type or an object.
+fn spelled(ty: &Type) -> Option<String> {
+    use super::convert::Builtin;
+    use std::fmt::Write as _;
+    let all = |types: &[Type]| {
+        types
+            .iter()
+            .map(spelled)
+            .collect::<Option<Vec<_>>>()
+            .map(|spelled| spelled.join(", "))
+    };
+    Some(match ty {
+        Type::Unit => "()".to_owned(),
+        Type::Builtin(Builtin::String) => "String".to_owned(),
+        Type::Builtin(Builtin::Str) => "&str".to_owned(),
+        Type::Builtin(Builtin::StaticStr) => "&'static str".to_owned(),
+        Type::Builtin(builtin) => builtin.rust_name()?.to_owned(),
         Type::Nominal {
             definition,
             arguments,
-        } if arguments.is_empty() => {
+        } => {
             let mut text = String::from("#");
             for byte in definition.as_bytes() {
                 write!(text, "{byte:02x}").ok()?;
             }
-            Some(text)
+            if !arguments.is_empty() {
+                write!(text, "<{}>", all(arguments)?).ok()?;
+            }
+            text
         }
-        _ => None,
+        Type::Script { .. } => CLASS.to_owned(),
+        Type::Option(inner) => format!("Option<{}>", spelled(inner)?),
+        Type::Result(ok, err) => format!("Result<{}, {}>", spelled(ok)?, spelled(err)?),
+        Type::Sequence {
+            element,
+            length: Some(length),
+            ..
+        } => format!("[{}; {length}]", spelled(element)?),
+        Type::Sequence { element, .. } => format!("Vec<{}>", spelled(element)?),
+        Type::Tuple(members) => format!("({})", all(members)?),
+        Type::Borrowed { mutable: true, ty } => format!("&mut {}", spelled(ty)?),
+        Type::Borrowed { mutable: false, ty } => format!("&{}", spelled(ty)?),
+        Type::Constant(value) => value.to_string(),
+        _ => return None,
+    })
+}
+
+/// A native type whose value a trait's stand-in holds as the trait's
+/// object (D1200.2), as iced's `Column<'_, Message>` where a view's output
+/// crosses at `Widget`'s stand-in: the runner makes the stand-in of such a
+/// value by a generic row of its own, one per type.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Row {
+    stand_in: Object,
+    hidden: Type,
+    tag: String,
+}
+
+impl Row {
+    /// The row that holds a value of `hidden` in `stand_in`, a stand-in
+    /// object. `None` where `hidden` is no native type, as a program's type
+    /// is, which the stand-in holds as the program's value, or a type no
+    /// tag spells.
+    #[must_use]
+    pub fn new(stand_in: &Object, hidden: &Type) -> Option<Self> {
+        if stand_in.pointer() != Pointer::StandIn || !matches!(hidden, Type::Nominal { .. }) {
+            return None;
+        }
+        Some(Self {
+            stand_in: stand_in.clone(),
+            hidden: hidden.clone(),
+            tag: tag(hidden)?,
+        })
+    }
+
+    /// The stand-in that holds the value.
+    #[must_use]
+    pub const fn stand_in(&self) -> &Object {
+        &self.stand_in
+    }
+
+    /// The native type of the value it holds.
+    #[must_use]
+    pub const fn hidden(&self) -> &Type {
+        &self.hidden
+    }
+
+    /// The tag a value of the type crosses with ([`tag`]).
+    #[must_use]
+    pub fn tag(&self) -> &str {
+        &self.tag
+    }
+}
+
+/// The rows a runner holds for the instances it holds, each an item's
+/// selector and its type arguments: each type argument of a use at a
+/// position where an instance of the same item holds a stand-in, its other
+/// type arguments as the use has them. The floor holds the instance at the
+/// stand-in because the use's (D1156.3), so the use's type is one whose
+/// value a save may give the instance (D1200.2).
+#[must_use]
+pub fn rows<'a>(
+    instances: impl IntoIterator<Item = (&'a [u8; 32], &'a [Type])>,
+) -> std::collections::BTreeSet<Row> {
+    let standing =
+        |ty: &Type| matches!(ty, Type::Object(object) if object.pointer() == Pointer::StandIn);
+    let mut items = std::collections::BTreeMap::<&[u8; 32], Vec<&[Type]>>::new();
+    for (selector, types) in instances {
+        items.entry(selector).or_default().push(types);
+    }
+    let mut found = std::collections::BTreeSet::new();
+    for instances in items.values() {
+        for held in instances.iter().filter(|held| held.iter().any(standing)) {
+            for used in instances {
+                let paired = used.len() == held.len()
+                    && held
+                        .iter()
+                        .zip(*used)
+                        .all(|(held, used)| standing(held) || held == used);
+                if !paired {
+                    continue;
+                }
+                for (held, used) in held.iter().zip(*used) {
+                    if let Type::Object(object) = held
+                        && let Some(row) = Row::new(object, used)
+                    {
+                        found.insert(row);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// A row the running build lacks (D1200.2): its stand-in can't hold a
+/// value of its native type, so a save that gives one is refused at the
+/// operation with the previous generation running, as a missing structural
+/// row is (D1157.3).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Unheld(Row);
+
+impl Unheld {
+    #[must_use]
+    pub const fn new(row: Row) -> Self {
+        Self(row)
+    }
+
+    /// The row it lacks.
+    #[must_use]
+    pub const fn row(&self) -> &Row {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for Unheld {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "holding a value of `{}` as its trait's stand-in",
+            self.0.tag
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Object, Row, Type};
+    use rawr_identity::object::Pointer;
+    use rawr_identity::Definition;
+
+    fn nominal(byte: u8, arguments: Vec<Type>) -> Type {
+        Type::Nominal {
+            definition: Definition::authenticated([byte; 32]),
+            arguments: arguments.into_boxed_slice(),
+        }
+    }
+
+    fn message() -> Type {
+        Type::Script {
+            path: "app::Message".into(),
+            arguments: Box::default(),
+            holder: super::super::convert::Holder::Proxy,
+        }
+    }
+
+    /// A generic crate type's tag spells its arguments, a program's type
+    /// among them as the class, so the lowering's tag and the runner's
+    /// agree whatever the program names its type.
+    #[test]
+    fn a_generic_types_tag_spells_a_programs_type_as_the_class() {
+        let column = nominal(1, vec![message(), nominal(2, Vec::new())]);
+        let tag = super::tag(&column).expect("a crate type at its arguments has a tag");
+        assert_eq!(
+            tag,
+            format!("#{}<class, #{}>", "01".repeat(32), "02".repeat(32))
+        );
+        assert_eq!(
+            super::tag(&nominal(1, Vec::new())),
+            Some(format!("#{}", "01".repeat(32)))
+        );
+        assert_eq!(super::tag(&nominal(1, vec![Type::Inferred])), None);
+    }
+
+    /// A use of an item at a native widget gives a row of the stand-in the
+    /// item is held at beside it, and a program's type or an item held at
+    /// other arguments gives none.
+    #[test]
+    fn a_use_beside_an_instance_at_a_stand_in_gives_its_row() {
+        let stand_in = Object::new(
+            Pointer::StandIn,
+            Definition::authenticated([9; 32]),
+            Box::new([message()]),
+            Vec::new(),
+        );
+        let standing = Type::Object(Box::new(stand_in.clone()));
+        let column = nominal(1, vec![message()]);
+        let boxed = [7; 32];
+        let other = [8; 32];
+        let held = [message(), standing.clone()];
+        let used = [message(), column.clone()];
+        let program = [message(), message()];
+        let elsewhere = [nominal(3, Vec::new()), nominal(4, Vec::new())];
+        let rows = super::rows([
+            (&boxed, &held[..]),
+            (&boxed, &used[..]),
+            (&boxed, &program[..]),
+            (&boxed, &elsewhere[..]),
+            (&other, &[message(), nominal(5, Vec::new())][..]),
+        ]);
+        assert_eq!(
+            rows.into_iter().collect::<Vec<_>>(),
+            vec![Row::new(&stand_in, &column).expect("a crate type's row")]
+        );
     }
 }
