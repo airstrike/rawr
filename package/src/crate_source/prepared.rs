@@ -186,8 +186,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// recorded call a trait impl's body makes at its trait's arguments
 /// (`Prepared::held_calls`). Format 81 binds a member that lends a type at
 /// `'static` mutably, as iced_wgpu's `configure_surface` takes `&mut
-/// wgpu::Surface<'static>`, which the adapter writes at `'static`.
-const FORMAT: u32 = 81;
+/// wgpu::Surface<'static>`, which the adapter writes at `'static`. Format
+/// 82 binds a touched literal of a struct with a lifetime parameter, as
+/// iced_core's `input::Layout<'a>`, at that lifetime.
+const FORMAT: u32 = 82;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

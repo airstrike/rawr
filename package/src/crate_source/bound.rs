@@ -745,6 +745,19 @@ fn raw_pointer(written: &str) -> bool {
     })
 }
 
+/// Whether `written` names a lifetime other than one of `own`, as
+/// `&'static str` or `Cow<'b, str>` where `own` is `['a]`: a binding
+/// declares only its type's own lifetimes.
+fn foreign_lifetime(written: &str, own: &[&str]) -> bool {
+    written.match_indices('\'').any(|(at, _)| {
+        let rest = &written[at + 1..];
+        let end = rest
+            .find(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .unwrap_or(rest.len());
+        !own.contains(&&written[at..=at + end])
+    })
+}
+
 /// Whether rawr's check refuses `binding`'s output, a `&mut` it holds as
 /// no `&mut` parameter's borrow, as iced_graphics' `(&mut Layer,
 /// Transformation)` (`resolve::unsupported_mutable_output`).
@@ -2148,39 +2161,74 @@ impl Bound<'_> {
         // public member, where the module binds the struct. A literal a
         // body of its crate writes binds here when the struct has a
         // private field or is a tuple struct, as iced_core's `Tag(TypeId)`,
-        // which `literal` leaves out (D1197.2–3).
-        let tuple_or_private = matches!(
-            &shape.form,
-            Form::Struct(fields) if fields.iter().any(|field| !field.public || field.name == "0")
-        );
-        if only.is_some() && !item.generic && !(only == Some("") && tuple_or_private) {
+        // or has a lifetime parameter, as its `input::Layout<'a>`, which
+        // `literal` leaves out (D1197.2–3).
+        let left_to_literal = shape
+            .parameters
+            .iter()
+            .any(|parameter| parameter.starts_with('\''))
+            || matches!(
+                &shape.form,
+                Form::Struct(fields) if fields.iter().any(|field| !field.public || field.name == "0")
+            );
+        if only.is_some() && !item.generic && !(only == Some("") && left_to_literal) {
             return;
         }
         // A public member's row at the class is no binding yet.
         if arguments.iter().any(|(_, ty)| ty == CLASS) {
             return;
         }
-        if self.text[item.bytes.clone()].contains("non_exhaustive")
-            || shape
-                .parameters
-                .iter()
-                .any(|parameter| parameter.starts_with('\''))
-        {
+        if self.text[item.bytes.clone()].contains("non_exhaustive") {
             return;
         }
-        let instance = |written: &str| substituted(written, arguments);
+        // A lifetime parameter of the type is the binding's own, as rustc
+        // builds the type at any lifetime: iced_core's `Layout<'a>`, whose
+        // `placeholder: &'a str` a literal fills, binds as
+        // `fn<'a>(.., &'a str, ..) -> Layout<'a>`.
+        let lifetimes = shape
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.starts_with('\''))
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        // Only a touched literal binds there yet: the generator's field
+        // reads and variants of such a type, as swash's `GlyphCluster<'a>`
+        // and wgpu's `BlasGeometries<'a>`, fail rustc.
+        if !lifetimes.is_empty() && only != Some("") {
+            return;
+        }
+        let generics = if lifetimes.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", lifetimes.join(", "))
+        };
+        let types = shape
+            .parameters
+            .iter()
+            .filter(|parameter| !parameter.starts_with('\''))
+            .cloned()
+            .collect::<Vec<_>>();
+        let arguments = lifetimes
+            .iter()
+            .map(|&lifetime| (lifetime.to_owned(), lifetime.to_owned()))
+            .chain(arguments.iter().cloned())
+            .collect::<Vec<_>>();
+        let instance = |written: &str| substituted(written, &arguments);
         // The type at its instance, and its path as an expression writes
-        // it (`turbofished`).
-        let Some(ty) = instance_of(path, &shape.parameters, arguments) else {
+        // it (`turbofished`), whose lifetimes rustc infers.
+        let (Some(ty), Some(expression)) = (
+            instance_of(path, &shape.parameters, &arguments),
+            instance_of(path, &types, &arguments[lifetimes.len()..]),
+        ) else {
             return;
         };
-        let path = turbofished(&ty);
+        let path = turbofished(&expression);
         // A function pointer's field reads as a member of the type in
         // Rawr, as `shade: fn(f32) -> f32` does, which no demand holds.
         let usable = |written: &str| {
             !unnamed(written)
                 && !raw_pointer(written)
-                && !written.contains('\'')
+                && !foreign_lifetime(written, &lifetimes)
                 && !polyglot::placed(written)
                     .iter()
                     .any(|(token, _)| matches!(token, Token::Ident("fn" | "extern", _)))
@@ -2216,7 +2264,7 @@ impl Bound<'_> {
                         let opening = self.opening();
                         let _ = writeln!(
                             self.written,
-                            "{opening}fn {binding}({}) -> {ty} {{\n    {value}\n}}",
+                            "{opening}fn {binding}{generics}({}) -> {ty} {{\n    {value}\n}}",
                             parameters.join(", "),
                         );
                     }
@@ -3550,6 +3598,35 @@ mod tests {
             bound.contains(&format!("struct {};", super::CLASS)),
             "{bound}"
         );
+    }
+
+    /// A literal a crate body writes of a struct with a lifetime
+    /// parameter binds at that lifetime, the binding's own, as iced_core's
+    /// `input::Layout<'a>` with `placeholder: &'a str` that iced_widget's
+    /// combo_box builds; a field of another lifetime binds nothing.
+    #[test]
+    fn a_touched_literal_of_a_struct_with_a_lifetime_binds_at_it() {
+        let text = "pub struct Layout<'a> { pub width: u32, pub placeholder: &'a str }\n\
+                    pub struct Fixed<'a> { pub name: &'static str, pub label: &'a str }\n";
+        let mut instances = super::Instances::new();
+        for name in ["Layout", "Fixed"] {
+            instances
+                .entry(format!("{}{name}", super::TOUCH))
+                .or_default()
+                .insert(
+                    [
+                        (super::MEMBER, ""),
+                        (super::BOUND, &format!("__rawr_source_core::{name}")),
+                    ]
+                    .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                    .to_vec(),
+                );
+        }
+        let bound = super::functions(text, &[], &|_| false, &instances);
+        let expected = "<'a>(__a0: u32, __a1: &'a str) -> __rawr_source_core::Layout<'a> {\n    \
+                        __rawr_source_core::Layout { width: __a0, placeholder: __a1 }\n}";
+        assert!(bound.contains(expected), "{expected}\n{bound}");
+        assert!(!bound.contains("Fixed"), "{bound}");
     }
 
     #[test]
