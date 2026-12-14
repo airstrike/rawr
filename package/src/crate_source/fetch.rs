@@ -15,7 +15,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use super::index::package::{Kind, Namespace};
+use super::index::package::{Kind, Namespace, Visibility};
 use super::index::scope::{Canonical, Crates, ImplId, ItemId, ModuleId, Resolved};
 use rawr_runtime::ImmutableString;
 
@@ -405,6 +405,17 @@ impl Configuration {
                     .collect::<Vec<_>>()
             })
             .collect()
+    }
+
+    /// Whether `ty` is declared `pub`, so a path from outside its crate
+    /// may name it: a type of narrower visibility is its crate's own, as
+    /// iced_widget's `combo_box::Internal`.
+    pub(crate) fn public(&self, ty: &Fetched) -> bool {
+        self.crates.package(ty.module.package).modules[ty.module.module]
+            .items
+            .iter()
+            .find(|item| item.name == ty.canonical.name && item.bytes == ty.bytes)
+            .is_some_and(|item| item.visibility == Visibility::Public)
     }
 
     /// The name of each function member of an impl of the type `ty`,

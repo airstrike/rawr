@@ -990,6 +990,40 @@ impl Registry {
             })
     }
 
+    /// Whether the runner holds a structural row of the crate type at
+    /// `path` at any instance, at whichever path its rows are recorded,
+    /// by the type's identity (D1157.2): native code touches a value of
+    /// it somewhere.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub fn holds_rows_of(&self, path: &str) -> bool {
+        self.ask(
+            || path.to_owned(),
+            |registry, path| reads::digest(&registry.holds_rows_of(path)),
+        );
+        let Some(wanted) = self
+            .type_(path)
+            .and_then(|definition| definition.identity().imported())
+            .cloned()
+        else {
+            return false;
+        };
+        let mut paths = self
+            .structural
+            .iter()
+            .map(structural::Definition::path)
+            .collect::<Vec<_>>();
+        paths.sort_unstable();
+        paths.dedup();
+        paths.into_iter().any(|held| {
+            held == path
+                || self
+                    .type_(held)
+                    .and_then(|definition| definition.identity().imported())
+                    == Some(&wanted)
+        })
+    }
+
     /// The path a use of the structural row `selector` selects of the
     /// type at `path` is recorded at, which the runner's row must hold
     /// byte for byte (D1157.2): the type's one path in its facade when a

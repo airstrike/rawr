@@ -2809,7 +2809,7 @@ pub(super) fn str_change(
             match operand.as_char() {
                 Ok(c) => text.make_mut().insert(at, c),
                 Err(_) => {
-                    let piece = operand.clone_cast::<ImmutableString>();
+                    let piece = rawr_runtime::place::text::copied(&operand)?;
                     text.make_mut().insert_str(at, &piece);
                 }
             }
@@ -2857,8 +2857,10 @@ pub(super) fn str_change(
         "push" | "push_str" => {
             match operand.as_char() {
                 Ok(c) => text.make_mut().push(c),
+                // A native `String` place is text too, as a crate's
+                // `to_string` gives at a type parameter.
                 Err(_) => {
-                    let piece = operand.clone_cast::<ImmutableString>();
+                    let piece = rawr_runtime::place::text::copied(&operand)?;
                     text.make_mut().push_str(&piece);
                 }
             }

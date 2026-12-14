@@ -39,6 +39,7 @@ mod helped;
 pub mod hinted;
 pub mod image;
 pub mod instanced;
+pub mod kept;
 pub mod keyed;
 pub mod keys;
 mod kitted;

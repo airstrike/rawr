@@ -4665,6 +4665,61 @@ fn a_save_that_first_uses_a_picker_through_reexported_private_modules_takes_effe
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_core's `text::Input`: a save adds a keeper, a
+/// widget the base never named, as iced's `combo_box(..)`, whose `Widget`
+/// impl builds its private `Internal`, whose private `Editor` holds the
+/// crate's public generic `Entry` at the program's option type, as
+/// combo_box's holds iced_core's `text::Input<R>` at the program's
+/// renderer. The base holds no entry, so the runner holds no member or
+/// row of it at any instance: it is first used, and runs from source from
+/// its birth with the keeper's private state (D1152.5, D1156.1), where
+/// the native entry reached its adapters as a type they don't take. The
+/// save takes effect in place, with nothing rebuilt.
+#[test]
+fn a_save_that_first_uses_a_widget_whose_private_state_holds_an_unheld_crate_type_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!(
+            "{shown}\n            events::kept::keeper(\n                \
+             vec![\"fig\".to_owned(), \"lime\".to_owned()],\n                \
+             |_: String| Message::Press,\n            ),"
+        ),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("kept figlime at 0 of 0"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `IntoFragment`: a save first calls a
 /// crate's generic function whose body turns its `impl IntoHint<'a>`
 /// arguments into hints, a `&str` and a pair, as iced's `combo_box` calls

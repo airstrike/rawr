@@ -2408,8 +2408,38 @@ impl Build<'_> {
                     pending.push(Rc::new(reached));
                 }
             }
+            pending.extend(self.private_state(&ty, &text));
         }
         first.unwrap_or(false)
+    }
+
+    /// The private types of `ty`'s module, whose file is `text`, that the
+    /// bodies of its impls there build or name, and the bodies of the
+    /// module's functions they call: they run from source with it, as
+    /// iced_widget's `ComboBox::state` builds the private `Internal`, whose
+    /// `Editor` holds iced_core's `text::Input` at the program's renderer.
+    /// A public type such a body names, as `Menu`, is no state of `ty`'s,
+    /// and the body reaches it through its own route.
+    fn private_state(&self, ty: &Fetched, text: &str) -> Vec<Rc<Fetched>> {
+        let sibling = |name: &str| {
+            self.configuration
+                .type_in(ty, &[name.to_owned()])
+                .filter(|sibling| !self.configuration.public(sibling))
+        };
+        let closure = Closure::of(text, Root::Type(&ty.canonical.name), |named| {
+            match named.kind {
+                Sibling::Function => true,
+                Sibling::Type => sibling(named.name).is_some(),
+                Sibling::Module => false,
+            }
+        });
+        closure
+            .types
+            .iter()
+            .filter(|name| **name != ty.canonical.name)
+            .filter_map(|name| sibling(name))
+            .map(Rc::new)
+            .collect()
     }
 
     /// Whether `ty` is first used: `Some` once its seed is in `found`, with
@@ -2484,8 +2514,11 @@ impl Build<'_> {
 
     /// Whether the carrier holds no member of `ty`'s impls, the resident
     /// type at `at`, at any instance: each such member the registry
-    /// declares with its identity (`Carrier::holds`). A type with no such
-    /// member, or a compile with no carrier, says no.
+    /// declares with its identity (`Carrier::holds`). A type the registry
+    /// declares no member of is held nowhere when the runner holds no
+    /// structural row of it either, as iced_core's `text::Input`, whose
+    /// members all run from source, where M1's base uses no text input.
+    /// A compile with no carrier says no.
     fn held_nowhere(&self, ty: &Fetched, at: &str) -> bool {
         let Some(carrier) = self.carrier else {
             return false;
@@ -2505,7 +2538,7 @@ impl Build<'_> {
                 None => {}
             }
         }
-        asked
+        asked || !self.registry.holds_rows_of(at)
     }
 }
 
