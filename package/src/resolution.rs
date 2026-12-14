@@ -3509,11 +3509,18 @@ impl<'a> Resolver<'a> {
                 // `use rawr_resolve::*;` reaches the root's `use
                 // std::collections::HashMap;`, is spelled as that import
                 // spells it.
-                let spelled = if self.is_script_path(&origin_context, &origin_path) {
-                    &path
-                } else {
-                    &origin_path
-                };
+                // A path a crate module's import starts at another crate,
+                // as iced_widget's root writes `pub use iced_renderer::core;`,
+                // names that crate as the program does, through its hidden
+                // dependency (`__rawr_source_iced_renderer`): the crate's own
+                // name is no path the build holds.
+                let externed = self.crate_source_extern(&origin_context, &origin_path);
+                let spelled: &[ImmutableString] =
+                    if self.is_script_path(&origin_context, &origin_path) {
+                        &path
+                    } else {
+                        externed.as_deref().unwrap_or(&origin_path)
+                    };
                 // A crate's derive macro and nothing else at its path, as
                 // `use serde::Deserialize;`.
                 // A dependency's macro the facades hold no item at, as `use
