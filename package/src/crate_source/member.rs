@@ -86,9 +86,29 @@ impl Member {
         }
         let header = Header::of_trait_impl(text, &tokens, &item.header)?;
         let body = &tokens[item.header.end + 1..item.end];
-        let method = module_items(text, body)
-            .into_iter()
-            .find(|method| method.keyword == "fn" && method.name == Some(name))?;
+        let items = module_items(text, body);
+        let Some(method) = items
+            .iter()
+            .find(|method| method.keyword == "fn" && method.name == Some(name))
+        else {
+            // An associated const is its initializer, evaluated at the
+            // impl's instance where it is read, as rustc inlines a const's
+            // value at each use: a const has no identity.
+            let constant = items
+                .into_iter()
+                .find(|constant| constant.keyword == "const" && constant.name == Some(name))?;
+            let function = constant_template(
+                text,
+                body,
+                &constant.bytes,
+                &header,
+                &rawr_runtime::naming::member(owner, name),
+            )?;
+            return Some(Self {
+                function,
+                bytes: constant.bytes,
+            });
+        };
         let function = template(
             text,
             body,
@@ -98,7 +118,7 @@ impl Member {
         )?;
         Some(Self {
             function,
-            bytes: method.bytes,
+            bytes: method.bytes.clone(),
         })
     }
 }
@@ -197,6 +217,66 @@ impl<'t> Header<'t> {
             wheres: where_at.map_or("", |at| text[at + "where".len()..open].trim()),
         })
     }
+}
+
+/// The function of the associated const whose bytes are `bytes` among
+/// `tokens`, `const NAME: Type = value;`, over its impl's owner, named
+/// `name`: `pub fn name<..>() -> Type { value }` at the impl's lifetimes
+/// and parameters and under its where-clause, `Self` written as the owner,
+/// as iced's fallback renderer's `const ICON_FONT: Font = A::ICON_FONT;`
+/// is the value at the impl's `A`. `None` for a const with no value.
+fn constant_template(
+    text: &str,
+    tokens: &[(Token<'_>, usize)],
+    bytes: &Range<usize>,
+    owner: &Header<'_>,
+    name: &str,
+) -> Option<String> {
+    let Header {
+        lifetimes,
+        parameters,
+        owner,
+        wheres,
+    } = owner;
+    let (mut depth, mut colon, mut equals, mut end) = (0_usize, None, None, None);
+    let inside = tokens.iter().filter(|(_, at)| bytes.contains(at));
+    for (token, at) in inside {
+        match token {
+            Token::Punct(b'<' | b'(' | b'[' | b'{') => depth += 1,
+            Token::Punct(b'>' | b')' | b']' | b'}') => depth = depth.saturating_sub(1),
+            // The type's colon is the first at the item's depth, before a
+            // path's `::` could be.
+            Token::Punct(b':') if depth == 0 && colon.is_none() => colon = Some(*at),
+            Token::Punct(b'=') if depth == 0 && colon.is_some() && equals.is_none() => {
+                equals = Some(*at);
+            }
+            Token::Punct(b';') if depth == 0 => end = Some(*at),
+            _ => {}
+        }
+    }
+    let (colon, equals, end) = (colon?, equals?, end?);
+    let written = |range: Range<usize>| rewritten(text, tokens, range, owner);
+    let ty = written(colon + 1..equals);
+    let value = written(equals + 1..end);
+    let wheres = rewritten(wheres, &placed(wheres), 0..wheres.len(), owner);
+    let wheres = match wheres.trim().trim_end_matches(',') {
+        "" => String::new(),
+        clause => format!(" where {clause}"),
+    };
+    let generics = lifetimes
+        .iter()
+        .chain(parameters)
+        .copied()
+        .collect::<Vec<_>>();
+    let generics = match generics.as_slice() {
+        [] => String::new(),
+        _ => format!("<{}>", generics.join(", ")),
+    };
+    Some(format!(
+        "pub fn {name}{generics}() -> {}{wheres} {{ {} }}",
+        ty.trim(),
+        value.trim()
+    ))
 }
 
 /// The function of the member whose header is `header` and last token

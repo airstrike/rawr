@@ -147,12 +147,40 @@ where
 {
     fn describe(&self) -> String {
         format!(
-            "icon {} {} of {}",
+            "icon {} {} of {} {}",
             self.offset,
             Theme::mark(self.class),
-            Self::SIZE
+            Self::SIZE,
+            mark_of::<crate::widgets::open::Renderer>()
         )
     }
+}
+
+/// What draws a scroller's icon, as iced's `text::Renderer`, whose
+/// `ICON_FONT` each backend gives.
+pub trait Drawer {
+    /// The mark the icon draws with, as `ICON_FONT`.
+    const MARK: char;
+}
+
+impl Drawer for crate::widgets::open::Wide {
+    const MARK: char = '>';
+}
+
+impl Drawer for crate::widgets::open::Narrow {
+    const MARK: char = '<';
+}
+
+/// A renderer over two backends draws with its first's mark, as iced's
+/// fallback renderer's `ICON_FONT` is `A::ICON_FONT`.
+impl<A: Drawer, B: Drawer> Drawer for crate::widgets::fallback::Renderer<A, B> {
+    const MARK: char = A::MARK;
+}
+
+/// The mark `D` draws with, read through its parameter, as iced's
+/// `AutoScrollIcon::draw` reads `Renderer::ICON_FONT`.
+fn mark_of<D: Drawer>() -> char {
+    D::MARK
 }
 
 /// The scroller's state.

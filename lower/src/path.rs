@@ -699,6 +699,12 @@ impl<'a> Parser<'a> {
                             path_span,
                         );
                     }
+                    // An associated const of the bound's trait the build
+                    // holds no item of here: its impl's value, from source.
+                    #[cfg(feature = "rust-import")]
+                    if let Some(value) = self.sourced_const(&ty, &member, member_span)? {
+                        return Ok(value);
+                    }
                 }
                 // A builtin type's item, as `State::default` at `State =
                 // i64` reads it: the item at the type's own path,

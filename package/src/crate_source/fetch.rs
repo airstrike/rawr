@@ -479,12 +479,33 @@ impl Configuration {
             return None;
         }
         let ty = Shape::of(self_type, &[])?;
-        let package = self.crates.package(trait_item.module.package);
-        let headers = self.crates.headers(trait_item.module.package);
+        // Rust's orphan rule puts the impl in the trait's crate or in the
+        // self type's, as iced_renderer's fallback `Renderer` implements
+        // iced_core's `text::Renderer`.
+        let own = self_type
+            .split('<')
+            .next()
+            .map(|head| {
+                head.trim()
+                    .split("::")
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+            })
+            .and_then(|path| match self.resolve(&path, Namespace::Type)? {
+                Resolved::Item(item) => Some(item.module.package),
+                Resolved::Module(_) | Resolved::Member(..) => None,
+            })
+            .filter(|package| *package != trait_item.module.package);
+        let headers = std::iter::once(trait_item.module.package)
+            .chain(own)
+            .map(|package| self.crates.headers(package))
+            .collect::<Vec<_>>();
         let mut found = headers
             .iter()
+            .flat_map(|headers| headers.iter())
             .filter(|header| header.trait_item == Some(trait_item) && !header.blanket)
             .filter(|header| {
+                let package = self.crates.package(header.id.module.package);
                 let module = &package.modules[header.id.module.module];
                 let block = &module.impls[header.id.impl_];
                 let Some(text) = self.crates.text(header.id.module.package, &module.file) else {
@@ -498,12 +519,15 @@ impl Configuration {
         let (Some(header), None) = (found.next(), found.next()) else {
             return None;
         };
+        let package = self.crates.package(header.id.module.package);
         let module = &package.modules[header.id.module.module];
         let block = &module.impls[header.id.impl_];
+        // A function, or an associated const, whose value the piece
+        // writes as one (`Member::of_impl`).
         let Some(member) = block
             .members
             .iter()
-            .find(|member| member.kind == Kind::Fn && member.name == name)
+            .find(|member| matches!(member.kind, Kind::Fn | Kind::Const) && member.name == name)
         else {
             return self
                 .of_member(trait_item, name)

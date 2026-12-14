@@ -52,6 +52,123 @@ impl Parser<'_> {
             .map(Ok)
     }
 
+    /// `T::NAME` of a crate trait's associated const, `T` a parameter this
+    /// instance's param-env bounds by the trait and `ty` the crate type it
+    /// is here, where the build holds no item of the const at `ty`: the
+    /// value of the const of the impl rustc selects for `ty`, from its
+    /// source, as iced's `AutoScrollIcon::draw` reads `Renderer::ICON_FONT`
+    /// at iced's fallback renderer, whose impl writes `A::ICON_FONT`. A
+    /// const has no identity: rustc inlines its value at each use, so its
+    /// initializer evaluated at the impl's instance is the const (D1197.2).
+    /// The reveal declares it as a function over the impl's stand-in owner
+    /// (`Member::of_impl`), called at the impl's arguments for `ty`; until
+    /// then the read is kept for it (`naming::impl_member`) and `None`
+    /// comes back.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn sourced_const(
+        &mut self,
+        ty: &Ty,
+        member: &ImmutableString,
+        member_span: Span,
+    ) -> Result<Option<ParsedExpr>, Error> {
+        if matches!(self.peek(), Token::LeftParen | Token::Unit) {
+            return Ok(None);
+        }
+        let traits = self.bounding_traits(ty);
+        let at = member_span.start();
+        let Some(function) = self.sourced_call(at) else {
+            let written = ty.spelled(&self.models, Spelling::Display);
+            for trait_path in &traits {
+                self.crate_sources.push((
+                    at,
+                    rawr_runtime::naming::impl_member(&written, trait_path, member).into(),
+                ));
+            }
+            return Ok(None);
+        };
+        // The impl's own parameters at `ty`, as rustc's selection of the
+        // impl fixes them, in the order the function declares them.
+        let arguments = traits
+            .iter()
+            .find_map(|trait_path| self.impl_arguments(ty, trait_path));
+        self.pending_turbofish = arguments;
+        self.member_turbofish(&function);
+        self.pending_arguments = Some((Vec::new(), member_span.end()));
+        let name = function.definition.name.text.clone();
+        self.parse_script_call(name, Some(function), member_span)
+            .map(Some)
+    }
+
+    /// The crate traits this instance's param-env bounds `ty` by, each by
+    /// its path: std's are std's to select, never a crate's source.
+    #[cfg(feature = "rust-import")]
+    fn bounding_traits(&mut self, ty: &Ty) -> Vec<ImmutableString> {
+        let Some(bounds) = self.param_env() else {
+            return Vec::new();
+        };
+        let mut found = Vec::<ImmutableString>::new();
+        for (bounded, bound) in bounds.iter() {
+            let Some(written) = bound.opaque_trait().filter(|written| {
+                !matches!(written.split("::").next(), Some("std" | "core" | "alloc"))
+            }) else {
+                continue;
+            };
+            let bounded = Ty::from_resolved(bounded);
+            if !contains_inference(&bounded)
+                && self.unifies(&bounded, ty)
+                && !found.iter().any(|known| known.as_str() == written)
+            {
+                found.push(written.into());
+            }
+        }
+        found
+    }
+
+    /// The arguments of the parameters of the build's impl of the crate
+    /// trait `trait_path` that fits `ty`, in the impl's order. `None` when
+    /// the build holds no one such impl header.
+    #[cfg(feature = "rust-import")]
+    fn impl_arguments(&mut self, ty: &Ty, trait_path: &str) -> Option<Vec<Ty>> {
+        let header = rawr_runtime::host::path::Path::parse(trait_path)
+            .ok()
+            .and_then(|path| self.models.host.trait_header(&path))?
+            .clone();
+        let host = self.models.host.clone();
+        let mut fitting =
+            host.owned_impl_headers(header.identity())
+                .filter_map(|(implementation, declaring)| {
+                    let checkpoint = self.inference.checkpoint();
+                    let mut parameters = BTreeMap::new();
+                    let fits = self
+                        .instantiate_host_type(
+                            implementation.self_type(),
+                            &mut parameters,
+                            "impl",
+                            Span::NONE,
+                            declaring,
+                            None,
+                        )
+                        .is_ok_and(|pattern| self.unify_type(&pattern, ty));
+                    let arguments = fits.then(|| {
+                        implementation
+                            .parameters()
+                            .iter()
+                            .map(|name| {
+                                parameters
+                                    .get(name)
+                                    .map_or(Ty::Unknown, |ty| self.inference.resolve(ty))
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    self.inference.rollback(checkpoint);
+                    arguments
+                });
+        let (Some(arguments), None) = (fitting.next(), fitting.next()) else {
+            return None;
+        };
+        Some(arguments)
+    }
+
     /// The type no path names that a bound of the body's param-env
     /// bounds, and the bound's crate trait, for the one bound whose type
     /// is `ty`, or what `ty` refers to, as rustc's probe derefs the
