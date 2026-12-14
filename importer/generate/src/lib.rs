@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        589,
+        590,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -544,6 +544,30 @@ impl<T> WithoutClone for &DebugProbe<T> {
     }
 }
 
+/// A copy of a value by its type's `Clone`, at any lifetime, as a field
+/// of a scope frame's region borrows: `None` when it has none.
+#[allow(dead_code)]
+pub trait ViaRegionClone<T> {
+    fn region_clone(&self, value: &T) -> Option<T>;
+}
+
+impl<T: Clone> ViaRegionClone<T> for DebugProbe<T> {
+    fn region_clone(&self, value: &T) -> Option<T> {
+        Some(value.clone())
+    }
+}
+
+#[allow(dead_code)]
+pub trait WithoutRegionClone<T> {
+    fn region_clone(&self, value: &T) -> Option<T>;
+}
+
+impl<T> WithoutRegionClone<T> for &DebugProbe<T> {
+    fn region_clone(&self, _: &T) -> Option<T> {
+        None
+    }
+}
+
 /// A stored value of a type that implements `Send`, held as one, so it may
 /// move to another thread's arena (`script_proxy`); the value itself back
 /// when it is of another type.
@@ -902,6 +926,19 @@ macro_rules! lent_reads {
 macro_rules! std_copy {
     ($target:expr) => {{
         Ok::<_, Error>(::std::borrow::ToOwned::to_owned($target))
+    }};
+}
+
+/// A copy of a field by its type's `Clone`, at any lifetime, `None` when
+/// it has none, as a field of a value in a scope frame's region is.
+#[allow(unused_macros)]
+#[macro_export]
+macro_rules! region_copy {
+    ($field:expr) => {{
+        #[allow(unused_imports)]
+        use $crate::__rawr_runner::{ViaRegionClone as _, WithoutRegionClone as _};
+        let field = $field;
+        (&$crate::__rawr_runner::debug_probe(field)).region_clone(field)
     }};
 }
 
@@ -16388,7 +16425,7 @@ fn render_adapter_steps(
                     format!("Clone::clone({reached})")
                 } else {
                     format!(
-                        "field_copy!({reached}).ok_or_else(|| Error::Value(\"cannot move out of `{}`, which is behind a shared reference (E0507)\".to_owned()))?",
+                        "region_copy!({reached}).ok_or_else(|| Error::Value(\"cannot move out of `{}`, which is behind a shared reference (E0507)\".to_owned()))?",
                         field.name()
                     )
                 };

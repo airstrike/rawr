@@ -311,9 +311,9 @@ pub struct Lined<'a> {
     /// Its marks, a slice of crate values it borrows, as swash's
     /// `GlyphCluster<'a>::components`.
     pub marks: &'a [Mark],
-    /// Its ending, a crate value with no `Clone`, as cryoglyph's
-    /// `TextArea<'a>::text`.
-    pub ending: Ending,
+    /// Its ending, a crate value with no `Clone` that borrows at the
+    /// line's lifetime, as tiny_skia's `Paint<'a>::shader`.
+    pub ending: Ending<'a>,
 }
 
 /// A mark on a line.
@@ -321,7 +321,7 @@ pub struct Lined<'a> {
 pub struct Mark(pub u8);
 
 /// How a line ends: a crate value with no `Clone`.
-pub struct Ending(pub u8);
+pub struct Ending<'a>(pub &'a str);
 
 impl<R: Renderer> Draft<R> {
     /// Its line, as iced_core's `Editor::line` gives a `Line<'_>`.
@@ -330,7 +330,7 @@ impl<R: Renderer> Draft<R> {
             text: Cow::Borrowed(&self.text),
             ends: false,
             marks: &[],
-            ending: Ending(0),
+            ending: Ending("\n"),
         }
     }
 
