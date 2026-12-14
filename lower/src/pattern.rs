@@ -1941,6 +1941,59 @@ impl<'a> Parser<'a> {
         resolved
     }
 
+    /// The or-pattern `syntax` on `expected` whose alternatives test
+    /// library values and differ beside them: the alternatives' own
+    /// hidden names, from `checks` on, and declarations, from `declared`
+    /// on, give way to one hidden name of the whole value, whose tests the
+    /// pattern's site runs, each alternative's together. One that binds a
+    /// name is refused yet.
+    fn entangled_alternatives(
+        &self,
+        syntax: &Syntax,
+        expected: &Ty,
+        (checks, declared): (usize, usize),
+        (bound_names, outer_names): (
+            &mut BTreeMap<ImmutableString, Span>,
+            BTreeMap<ImmutableString, Span>,
+        ),
+        binding_declarations: &mut Vec<PatternBinding>,
+        coverage: Vec<coverage::Pattern>,
+    ) -> Result<(NominalPattern, coverage::Pattern), Error> {
+        if !drops::pattern_names(syntax).is_empty() {
+            return Err(Error::UnsupportedNominalSyntax {
+                construct: "an or-pattern that binds names and whose alternatives differ in \
+                            more than the library values they test"
+                    .into(),
+                source: syntax.span(),
+            });
+        }
+        *bound_names = outer_names;
+        binding_declarations.truncate(declared);
+        let mut host = self.host_checks.borrow_mut();
+        host.truncate(checks);
+        let name: ImmutableString = format!("__rawr_host_{}", host.len()).into();
+        host.push((
+            name.clone(),
+            syntax.clone(),
+            expected.clone(),
+            self.binding_mode.get(),
+        ));
+        drop(host);
+        binding_declarations.push(PatternBinding {
+            name: name.clone(),
+            span: syntax.span(),
+            ty: expected.clone(),
+            mutable: false,
+        });
+        Ok((
+            NominalPattern::Binding {
+                name,
+                expected: self.payload_type(expected),
+            },
+            coverage::Pattern::Or(coverage.into_boxed_slice()),
+        ))
+    }
+
     pub(super) fn resolve_child_pattern_in_mode(
         &self,
         syntax: &Syntax,
@@ -2444,6 +2497,8 @@ impl<'a> Parser<'a> {
                 // the same place, so alternatives that differ only below
                 // crate values bind the same hidden names.
                 let checks = self.host_checks.borrow().len();
+                let declared = binding_declarations.len();
+                let mut entangled = false;
                 for alternative in alternatives.iter() {
                     let mut names = outer_names.clone();
                     let mut declarations = Vec::new();
@@ -2461,12 +2516,7 @@ impl<'a> Parser<'a> {
                         && (!host.is_empty() || !first_host.is_empty())
                         && *first_proof != proof
                     {
-                        return Err(Error::UnsupportedNominalSyntax {
-                            construct: "an or-pattern whose alternatives differ in more than \
-                                        the library values they test"
-                                .into(),
-                            source: *span,
-                        });
+                        entangled = true;
                     }
                     match &first {
                         None => {
@@ -2498,6 +2548,21 @@ impl<'a> Parser<'a> {
                     proofs.push(proof);
                     coverage.push(alternative_coverage);
                     host_alternatives.push(host);
+                }
+                // Alternatives that differ beside the library values they
+                // test, as iced_widget's `(key::Named::ArrowUp, _) |
+                // (key::Named::Tab, true)` on a `(Named, bool)`, are one
+                // test of the whole value at the pattern's site, as the
+                // tests below a library value are.
+                if entangled {
+                    return self.entangled_alternatives(
+                        syntax,
+                        &expected,
+                        (checks, declared),
+                        (bound_names, outer_names),
+                        binding_declarations,
+                        coverage,
+                    );
                 }
                 let merged = merge_host_alternatives(host_alternatives, *span)?;
                 self.host_checks.borrow_mut().extend(merged);
@@ -3951,6 +4016,24 @@ impl<'a> Parser<'a> {
             }
             Syntax::Enum(pattern) if matches!(ty, Ty::Host { .. }) => {
                 self.host_variant_pattern(pattern, value, &ty, out)
+            }
+            // A tuple's members, each at its place, as an or-pattern's
+            // alternatives on a `(Named, bool)` test them.
+            Syntax::Tuple { members, span } => {
+                let Ty::Tuple(types) = &ty else {
+                    return Err(self.pattern_mismatch(&ty, syntax.found(), *span));
+                };
+                let discard = Syntax::Discard { span: *span };
+                let members = tuple_members(members, types.len(), &discard)?;
+                if types.len() != members.len() {
+                    return Err(self.tuple_arity(&ty, types.len(), members.len(), *span));
+                }
+                for (index, (member, member_ty)) in members.iter().zip(types.iter()).enumerate() {
+                    let mut place = value.clone().surrounded("(", ")");
+                    place.push_text(format!(".{index}"));
+                    self.host_pattern(member, place, member_ty, out)?;
+                }
+                Ok(())
             }
             // A unit struct has one value: its pattern tests nothing.
             Syntax::UnitStruct { ty: unit, span } => self.require_type(unit, &ty, *span),

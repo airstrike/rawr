@@ -2083,6 +2083,35 @@ fn an_or_pattern_over_crate_variants_below_a_program_variant_binds_no_names() {
     );
 }
 
+/// An or-pattern whose alternatives differ beside the crate values they
+/// test, as iced_widget's combo_box matches `(named_key, shift)` with
+/// `(key::Named::ArrowUp, _) | (key::Named::Tab, true)`, tests the whole
+/// value at its site, each alternative's crate and program parts
+/// together; one that binds a name is refused yet.
+#[cfg(feature = "rust-import")]
+#[test]
+fn an_or_pattern_whose_alternatives_differ_beside_crate_values_tests_them_together() {
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(imported_facade())
+        .expect("symbolic imported facade installs");
+    let lowered = |alternatives: &str| {
+        let source = format!(
+            "use imported::Choice;\n\
+             fn pick(choice: Choice, shifted: bool) -> i64 {{\n    \
+             match (choice, shifted) {{\n        {alternatives} => 1,\n        \
+             _ => 0,\n    }}\n}}\n0\n"
+        );
+        let program = imported_program(&engine, &source);
+        symbolic_imported(&engine, program).map_err(|failure| failure.into_error())
+    };
+    lowered("(imported::Choice::Empty, _) | (imported::Choice::Count(_), true)")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let error = lowered("(imported::Choice::Count(n), _) | (imported::Choice::Count(n), true)")
+        .expect_err("a name the alternatives bind is refused yet");
+    assert!(error.to_string().contains("binds names"), "{error}");
+}
+
 /// A body's text keeps each of its characters at its line and column, its
 /// lines before it newlines alone and nothing after its last line, so a
 /// source's bodies' texts are as long as the bodies, not as the source
