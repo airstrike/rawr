@@ -4502,6 +4502,27 @@ impl<'a> Resolver<'a> {
         Some(spelled)
     }
 
+    /// `path` in a program module of a crate module's generic items, as
+    /// the imports it goes through name it from where it starts in
+    /// another crate, spelled by the program's hidden dependency on that
+    /// crate, when the build holds an item there: iced_widget's
+    /// `crate::core::Overlay` in `overlay::menu` goes through the root's
+    /// `pub use iced_renderer::core;`, and is
+    /// `__rawr_source_iced_renderer::core::Overlay`, never the crate's own
+    /// name, which no path the build holds names (D1120.4).
+    fn crate_source_origin_spelled(
+        &self,
+        context: &Context,
+        path: &[ImmutableString],
+    ) -> Option<Vec<ImmutableString>> {
+        let (origin_context, origin_path) = self.origin(context, path);
+        let spelled = self.crate_source_extern(&origin_context, &origin_path)?;
+        self.host
+            .entry(&spelled.join("::"))
+            .is_some()
+            .then_some(spelled)
+    }
+
     /// The crate's path to the item `name` names in a program module of a
     /// crate module's generic items, when the module's `use` binds it to
     /// a native item of the crate (`use crate::framed::Shown;`), as
@@ -5401,6 +5422,7 @@ impl<'a> Resolver<'a> {
             let spelled = match self
                 .crate_source_spelled(context, &written)
                 .or_else(|| self.crate_source_alias_spelled(context, &written))
+                .or_else(|| self.crate_source_origin_spelled(context, &written))
             {
                 Some(spelled) => Some(spelled),
                 None if !self.is_script_path(context, &written) => return,
