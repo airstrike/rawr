@@ -357,7 +357,39 @@ impl<'a> Parser<'a> {
     /// function's `&mut` argument is refused.
     fn drained_iterator(&mut self, start: Position) -> Result<ParsedExpr, Error> {
         self.next();
-        let operand = self.parse_operand()?;
+        // In a crate's own body run from source, `&mut self.editor` of a
+        // crate value's field is lent where it is, as a frame's value the
+        // program holds no place of: a `&mut` of the crate value wherever
+        // it goes, as iced_core's `self.secure.as_mut().unwrap_or(&mut
+        // self.editor)` gives it (D1193.1).
+        #[cfg(feature = "rust-import")]
+        let operand_start = self.position();
+        #[cfg(feature = "rust-import")]
+        let lent = self
+            .models
+            .crate_source()
+            .then(|| self.lent_mut_field.replace(operand_start));
+        let operand = self.parse_operand();
+        #[cfg(feature = "rust-import")]
+        if let Some(lent) = lent {
+            self.lent_mut_field = lent;
+        }
+        let operand = operand?;
+        #[cfg(feature = "rust-import")]
+        if operand.prelude.is_empty() && self.mutably_lent_fields.contains(operand.source.as_str())
+        {
+            let ty = Ty::Reference {
+                mutable: true,
+                target: Box::new(self.inference.resolve(&operand.ty)),
+            };
+            let whole = span(start, operand.span.end());
+            return Ok(ParsedExpr {
+                ty,
+                span: whole,
+                ..operand
+            }
+            .retain_origin());
+        }
         let whole_argument = matches!(self.peek(), Token::Comma | Token::RightParen);
         let place = operand.lvalue.is_some();
         let iterator = match self.inference.resolve(&operand.ty) {

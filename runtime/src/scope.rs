@@ -484,8 +484,12 @@ impl Frame {
     /// that the reborrow would invalidate.
     unsafe fn address(&self, mutable: bool) -> *mut () {
         match self.deref {
-            // SAFETY: the caller's.
-            Some(deref) => unsafe { deref(self.place, mutable) }.wrapping_byte_add(self.within),
+            // SAFETY: the caller's. A payload's reach gives null when the
+            // `Option` holds `None` ([`payload`]), and null stays null.
+            Some(deref) => match unsafe { deref(self.place, mutable) } {
+                reached if reached.is_null() => reached,
+                reached => reached.wrapping_byte_add(self.within),
+            },
             None => self.place,
         }
     }
@@ -514,6 +518,10 @@ enum Step {
     /// What the parent's value, a reference or a `Box`, points to
     /// (D1193.4). A pointer has one referent, so it has one such frame.
     Referent,
+    /// The `Some` payload of the parent's value, an `Option`, named through
+    /// a match on its variant (D1197.4). An `Option` has one payload, so it
+    /// has one such frame.
+    Payload,
 }
 
 impl Step {
@@ -522,7 +530,7 @@ impl Step {
     const fn span(&self) -> std::ops::Range<usize> {
         match *self {
             Self::Field { offset, size, .. } => offset..offset + size,
-            Self::Referent => 0..0,
+            Self::Referent | Self::Payload => 0..0,
         }
     }
 
@@ -574,7 +582,8 @@ pub fn place(nonce: Nonce) -> Option<*mut ()> {
         // place is valid while its frame is on the stack. No mutable access
         // runs on the pointer or on what holds it, so a shared reborrow
         // through it, which ends before this returns, invalidates nothing.
-        Some(Some(unsafe { frames[at].address(false) }))
+        // A payload of an `Option` that holds `None` by now is no place.
+        Some(Some(unsafe { frames[at].address(false) }).filter(|place| !place.is_null()))
     });
     match referent {
         Some(place) => place,
@@ -700,7 +709,7 @@ fn claim_in(
     }
     count(frames, at, shared, true);
     let frame = &frames[at];
-    Ok(match frame.deref {
+    let place = match frame.deref {
         // SAFETY: a referent's frame is only made by `deref`, which gave it
         // the `Deref` of the pointer its parent's key proves `place` holds,
         // and its parent's frame, on the stack beneath it, keeps that place
@@ -711,7 +720,14 @@ fn claim_in(
         // then the frame is writable.
         Some(_) => unsafe { frame.address(!shared) },
         None => frame.place,
-    })
+    };
+    // The payload of an `Option` that holds `None` by now is no place: the
+    // claim ends unused.
+    if place.is_null() {
+        count(frames, at, shared, false);
+        return Err(Error::Mismatch);
+    }
+    Ok(place)
 }
 
 /// [`claim_in`] of the frame `nonce` names, on the stack or kept.
@@ -1059,6 +1075,85 @@ pub fn deref<P: Pointer>(pointer: Nonce) -> Option<Nonce> {
         frames.insert(at + 1, child);
         Some(nonce)
     })
+}
+
+/// The frame of the `Some` payload of the `Option<T>` whose frame is
+/// `option`, under `Fixed<T>`: found again, or made above the option's
+/// frame, so it pops with it. An `Option` field is one place and its
+/// payload another, as a pointer's referent is (D1193.4): each claim of
+/// the payload names it through a match on the variant (D1197.4), so
+/// nothing is copied or moved out, and a claim made once the option holds
+/// `None` is [`Error::Mismatch`]. It conflicts with any access of the
+/// option and of every value the option is a field of (D1161.1), and is
+/// read-only where the option is.
+///
+/// `Ok(None)` when the option holds `None`. [`Error::Expired`] when this
+/// thread has no frame `option`, [`Error::Mismatch`] when its frame has
+/// another key or is itself reached through a pointer, and
+/// [`Error::Busy`] while a mutable access of it runs.
+pub fn payload<T: 'static>(option: Nonce) -> Result<Option<Nonce>, Error> {
+    let own = Parent {
+        nonce: option,
+        step: Step::Payload,
+    };
+    FRAMES.with_borrow_mut(|frames| {
+        let at = frames
+            .iter()
+            .rposition(|frame| frame.nonce == option)
+            .ok_or(Error::Expired)?;
+        if frames[at].key != TypeId::of::<Fixed<Option<T>>>() || frames[at].deref.is_some() {
+            return Err(Error::Mismatch);
+        }
+        if conflicts(frames, at, true) {
+            return Err(Error::Busy);
+        }
+        // SAFETY: the frame is on the stack, so its place holds the
+        // `Option<T>` its key proves, and no mutable access of it or of
+        // what holds it runs, so this shared read, which ends here,
+        // invalidates nothing.
+        let held = unsafe { &*frames[at].place.cast_const().cast::<Option<T>>() }.is_some();
+        if !held {
+            return Ok(None);
+        }
+        if let Some(child) = frames[at..].iter().find(|frame| frame.parent == Some(own)) {
+            return Ok(Some(child.nonce));
+        }
+        let nonce = fresh();
+        let mut child = Frame::new(
+            nonce,
+            TypeId::of::<Fixed<T>>(),
+            frames[at].place,
+            frames[at].writable,
+        );
+        child.parent = Some(own);
+        child.deref = Some(reach_payload::<T>);
+        frames.insert(at + 1, child);
+        Ok(Some(nonce))
+    })
+}
+
+/// The `Some` payload of the `Option<T>` at `place`, named through a match
+/// on its variant, mutably when `mutable`; null when it holds `None`.
+///
+/// # Safety
+///
+/// As [`Deref`]'s: `place` holds a valid `Option<T>`, and no reference to
+/// it is live that the borrow would invalidate: none at all when
+/// `mutable`, else none that writes.
+unsafe fn reach_payload<T>(place: *mut (), mutable: bool) -> *mut () {
+    if mutable {
+        // SAFETY: the caller's.
+        match unsafe { &mut *place.cast::<Option<T>>() } {
+            Some(payload) => std::ptr::from_mut(payload).cast(),
+            None => std::ptr::null_mut(),
+        }
+    } else {
+        // SAFETY: the caller's.
+        match unsafe { &*place.cast_const().cast::<Option<T>>() } {
+            Some(payload) => std::ptr::from_ref(payload).cast_mut().cast(),
+            None => std::ptr::null_mut(),
+        }
+    }
 }
 
 /// Run `f` on the value `scoped` names, of the family `F`, mutably, with
@@ -4508,6 +4603,40 @@ mod tests {
             assert_eq!(super::keyed_field(status, REDRAW.keyed()), Ok(None));
         });
         assert_eq!(shell.redraw, 3);
+        assert_eq!(depth(), 0);
+    }
+
+    /// `self.secure.as_mut()` of an `Option` field: its payload is a place
+    /// of its own, named through a match at each claim, written where the
+    /// option holds it. It conflicts with the option, and a claim made once
+    /// the option holds `None` reaches nothing.
+    #[test]
+    fn an_options_payload_is_reached_where_the_option_holds_it() {
+        let mut secure = Some(String::from("**"));
+        super::lend::<Fixed<Option<String>>, _>(&mut secure, |n| {
+            let payload = super::payload::<String>(n).unwrap().unwrap();
+            assert_eq!(super::payload::<String>(n), Ok(Some(payload)));
+            assert_eq!(super::payload::<u8>(n), Err(Error::Mismatch));
+            super::with::<Fixed<String>, _>(payload, |text| {
+                text.push('!');
+                assert_eq!(
+                    super::with_ref::<Fixed<Option<String>>, _>(n, |_| ()),
+                    Err(Error::Busy)
+                );
+            })
+            .unwrap();
+            assert_eq!(
+                super::with_ref::<Fixed<Option<String>>, _>(n, Clone::clone),
+                Ok(Some(String::from("**!")))
+            );
+            super::with::<Fixed<Option<String>>, _>(n, |option| *option = None).unwrap();
+            assert_eq!(
+                super::with_ref::<Fixed<String>, _>(payload, |_| ()),
+                Err(Error::Mismatch)
+            );
+            assert_eq!(super::payload::<String>(n), Ok(None));
+        });
+        assert_eq!(secure, None);
         assert_eq!(depth(), 0);
     }
 

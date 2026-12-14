@@ -3860,6 +3860,55 @@ impl<'a> Parser<'a> {
         ))
     }
 
+    /// Whether the private `Option` field `field` of type `ty`, of a crate
+    /// value, which a body of its crate's own run from source reaches
+    /// through `receiver`, is borrowed where it is, and mutably: the whole
+    /// operand of a `&` or a `&mut`, or the receiver of `as_ref`,
+    /// `as_mut`, `is_some` or `is_none`, as iced_core's `Input::update`
+    /// takes `self.secure.as_ref()` of a `secure: Option<R::Editor>`. Its
+    /// payload is lent where the field holds it, as rustc's `Option<&T>`
+    /// of the place (D1197.4), never a copy.
+    #[cfg(feature = "rust-import")]
+    fn lent_private_payload(
+        &self,
+        field: &rawr_runtime::host::type_def::Field,
+        receiver: &ParsedExpr,
+        ty: &Ty,
+    ) -> Option<bool> {
+        let Ty::Option(payload) = self.inference.resolve(ty) else {
+            return None;
+        };
+        if !self.models.crate_source()
+            || field.public()
+            || !matches!(self.inference.resolve(&payload), Ty::Host { .. })
+            || !receiver.prelude.is_empty()
+            || variable_name(receiver.source.as_str()).is_none()
+            || self.frames.is_empty()
+        {
+            return None;
+        }
+        if self.lent_mut_field == Some(receiver.span.start()) {
+            return Some(true);
+        }
+        if self.lent_field == Some(receiver.span.start()) {
+            return Some(false);
+        }
+        let mut ahead = self.input.clone();
+        let (
+            Some((Token::Period, _)),
+            Some((Token::Identifier(member), _)),
+            Some((Token::Unit, _)),
+        ) = (ahead.next(), ahead.next(), ahead.next())
+        else {
+            return None;
+        };
+        match member.as_str() {
+            "as_ref" | "is_some" | "is_none" => Some(false),
+            "as_mut" => Some(true),
+            _ => None,
+        }
+    }
+
     /// Whether the field of type `ty` read from `receiver` is borrowed
     /// where it is read, as rustc borrows it: the whole operand of a `&`,
     /// the receiver of a method that takes it `&self`, its own or its
@@ -4041,6 +4090,7 @@ impl<'a> Parser<'a> {
         // where it is, as rustc's `(*(*self).bus)` (D1193.4, #2812).
         let placed = self
             .placed_private_field(field, &receiver, &ty)
+            .or_else(|| self.lent_private_payload(field, &receiver, &ty))
             .map(|mutable| (mutable, ty.clone()))
             .or_else(|| self.lent_private_referent(field, &receiver, &ty));
         if let Some((mutable, ty)) = placed {

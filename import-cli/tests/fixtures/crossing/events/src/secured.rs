@@ -12,6 +12,9 @@ pub trait Editor: Sized {
 
     /// The text it holds.
     fn text(&self) -> String;
+
+    /// `text` written at its end.
+    fn push(&mut self, text: &str);
 }
 
 /// What draws an input, as iced_core's `text::Renderer`.
@@ -34,6 +37,10 @@ impl Editor for Plain {
 
     fn text(&self) -> String {
         self.text.clone()
+    }
+
+    fn push(&mut self, text: &str) {
+        self.text.push_str(text);
     }
 }
 
@@ -83,6 +90,22 @@ impl<R: Renderer> Input<R> {
     /// private field of the input native code made.
     pub fn shown<T: Display>(&self, label: T) -> String {
         format!("{label} {}", self.editor.text())
+    }
+
+    /// `label` and the text its secure editor holds, or its plain one's,
+    /// as iced_core's `Input::update` borrows the editor it edits: the
+    /// payload of the private `Option` field, lent where it is.
+    pub fn hidden<T: Display>(&self, label: T) -> String {
+        let editor = self.secure.as_ref().unwrap_or(&self.editor);
+        format!("{label} {}", editor.text())
+    }
+
+    /// `label` written at the end of its secure editor's text, or its
+    /// plain one's, through the payload of the private `Option` field
+    /// lent mutably where it is.
+    pub fn typed<T: Display>(&mut self, label: T) {
+        let editor = self.secure.as_mut().unwrap_or(&mut self.editor);
+        editor.push(&label.to_string());
     }
 }
 

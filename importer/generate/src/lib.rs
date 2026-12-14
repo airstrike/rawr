@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        579,
+        580,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -4696,16 +4696,39 @@ pub fn lend_through_field<P: __rawr_runtime::scope::Family, F: __rawr_runtime::s
         return Ok(Dynamic::from(__rawr_runtime::scope::Opening::new(field.name(), move |rest| rest(value))));
     }
     let lender = Lender::of(&**arguments.values.first().ok_or(Error::MissingArgument)?)?;
+    // A field of a value in a slot whose other field a scope still lends,
+    // as `self.secure.as_mut().unwrap_or(&mut self.editor)` lends two, has
+    // its frame under the value's frame that lend made: disjoint fields
+    // borrow apart, as rustc lets them (D1161.1, D1113.2).
+    let slot = match &lender {
+        Lender::Handle(handle) => Some((handle.epoch, handle.slot, handle.generation)),
+        _ => None,
+    };
+    if let Some(parent) = slot.and_then(|slot| LENDERS.with_borrow(|lenders| lenders.get(&slot).copied()))
+        && let Ok(Some(_)) = __rawr_runtime::scope::field(parent, field)
+    {
+        let value = projected(parent)?;
+        return Ok(Dynamic::from(__rawr_runtime::scope::Opening::new(field.name(), move |rest| rest(value))));
+    }
+    // The value's frame is the slot's while the scope lends the field.
+    let lending = move |parent: __rawr_runtime::scope::Nonce| {
+        slot.map(|slot| {
+            LENDERS.with_borrow_mut(|lenders| lenders.insert(slot, parent));
+            Lending(slot)
+        })
+    };
     Ok(Dynamic::from(__rawr_runtime::scope::Opening::new(field.name(), move |rest| {
         if mutable {
             reach_lender_mut::<P::Of<'static>>(&lender, &mut |input| {
                 __rawr_runtime::scope::lend::<P, _>(input, |parent| {
+                    let _lending = lending(parent);
                     rest(projected(parent).map_err(place_error)?)
                 })
             })
         } else {
             reach_lender::<P::Of<'static>>(&lender, &mut |input| {
                 __rawr_runtime::scope::lend_ref::<P, _>(input, |parent| {
+                    let _lending = lending(parent);
                     rest(projected(parent).map_err(place_error)?)
                 })
             })
@@ -13541,6 +13564,47 @@ fn render_recorded_lender(
     .map_err(request::unwritable)
 }
 
+/// The payload of a field of type `ty`, an `Option` of a crate value a
+/// lender lends where the field holds it (`render_recorded_payload`).
+fn lent_payload(ty: &convert::Type) -> Option<&convert::Type> {
+    match ty {
+        convert::Type::Option(payload) if lendable(payload) => Some(payload),
+        _ => None,
+    }
+}
+
+/// The body of a lender of the private `Option` field a plan names, of a
+/// crate value (`lent_payload`), after its signature: the field's own
+/// frame, projected at the offset rustc recorded (`RecordedField`), and
+/// below it the frame of its `Some` payload, named through a match on the
+/// variant (`scope::payload`, D1197.4), lent `mutable` or shared for the
+/// rest of the scope that borrows it, as `Some` of the payload's place or
+/// `None`: rustc's `Option<&T>` or `Option<&mut T>` of the field, as
+/// iced_core's `self.secure.as_ref()` takes it. Nothing is copied.
+fn render_recorded_payload(
+    recorded: &RecordedField,
+    payload: &convert::Type,
+    mutable: bool,
+    output: &mut Vec<u8>,
+) -> Result<(), request::Error> {
+    let rust =
+        concrete_type(payload).ok_or_else(|| request::drift("a lent payload's concrete type"))?;
+    render_fixed_family(0, &rust, mutable, output)?;
+    writeln!(
+        output,
+        "    lend_through_field(arguments, {}, {mutable}, |nonce| {{
+        match __rawr_runtime::scope::payload::<{rust}>(nonce).map_err(|error| Error::Lent({:?}, error))? {{
+            Some(nonce) => Ok(__rawr_runtime::option::some({})),
+            None => Ok(__rawr_runtime::option::none()),
+        }}
+    }})\n}}\n",
+        recorded.token(),
+        recorded.name,
+        lent_field(0, &rust, mutable)
+    )
+    .map_err(request::unwritable)
+}
+
 /// Whether a field of type `ty` is a std collection rawr lends as the
 /// native place it is (D651): an owned `Vec` of elements a descriptor
 /// reaches, as a heap's `Vec<(u64, usize)>` or iced_core's `Bus`'s
@@ -13840,6 +13904,9 @@ fn render_field_lender_mut(plan: &Plan, output: &mut Vec<u8>) -> Result<(), requ
     // where it has one (`RecordedField`).
     if let Operation::StructField { private: true, .. } = plan.operation() {
         if let Some(recorded) = RecordedField::of(plan) {
+            if let Some(payload) = lent_payload(field.ty()) {
+                return render_recorded_payload(&recorded, payload, true, output);
+            }
             if lendable(field.ty()) || recorded.referent.is_some() {
                 return render_recorded_lender(&recorded, true, output);
             }
@@ -13986,6 +14053,9 @@ fn render_field_lender(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request:
         )
         .map_err(request::unwritable)?;
         if let Some(recorded) = RecordedField::of(plan) {
+            if let Some(payload) = lent_payload(field.ty()) {
+                return render_recorded_payload(&recorded, payload, false, output);
+            }
             if lendable(field.ty()) || recorded.referent.is_some() {
                 return render_recorded_lender(&recorded, false, output);
             }
