@@ -45,12 +45,24 @@ impl Visit for Collect {
 #[derive(Debug)]
 pub struct Sink<'a> {
     notes: &'a mut Vec<String>,
+    count: Count,
 }
+
+/// What a sink counts, as the `InputMethod` iced's `Shell` holds, which
+/// a widget's `update` writes through `input_method_mut()`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Count(pub usize);
 
 impl Sink<'_> {
     /// Notes `label`.
     pub fn note(&mut self, label: &str) {
         self.notes.push(label.to_owned());
+    }
+
+    /// What the sink counts, borrowed mutably, as iced's
+    /// `Shell::input_method_mut`.
+    pub fn count_mut(&mut self) -> &mut Count {
+        &mut self.count
     }
 }
 
@@ -59,6 +71,14 @@ impl Sink<'_> {
 /// a program's impl was lent and passes on.
 #[derive(Debug, Clone)]
 pub struct Mark(pub String);
+
+impl Mark {
+    /// Notes the label in `sink`, as a native iced widget's `update`
+    /// takes the `&mut Shell<'_, Message>` its parent passes on.
+    pub fn noted(&self, sink: &mut Sink<'_>) {
+        sink.note(&format!("{}!", self.0));
+    }
+}
 
 impl<M> crate::tinted::Diffed<M> for Mark {
     fn label(&mut self) -> String {
@@ -174,8 +194,19 @@ pub fn visited<M>(mut item: impl crate::tinted::Diffed<M>) -> Vec<String> {
 /// What `item`'s `publish` notes in a sink of notes it owns, as iced's
 /// `UserInterface::update` lends the root widget a `&mut Shell<'_,
 /// Message>`. The crate compiles it.
-pub fn published<M>(mut item: impl crate::tinted::Diffed<M>) -> Vec<String> {
+pub fn published<M>(item: impl crate::tinted::Diffed<M>) -> Vec<String> {
+    counted(item).0
+}
+
+/// What `item`'s `publish` notes in a sink of notes it owns, and what it
+/// counts there. The crate compiles it.
+pub fn counted<M>(mut item: impl crate::tinted::Diffed<M>) -> (Vec<String>, usize) {
     let mut notes = Vec::new();
-    item.publish(&mut Sink { notes: &mut notes });
-    notes
+    let mut sink = Sink {
+        notes: &mut notes,
+        count: Count::default(),
+    };
+    item.publish(&mut sink);
+    let count = sink.count.0;
+    (notes, count)
 }

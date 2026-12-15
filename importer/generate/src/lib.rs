@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        594,
+        595,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -21668,6 +21668,20 @@ fn render_guard(
         render_shared_give(&target, "output", output)?;
         writeln!(output, "    }};\n    }}").map_err(encoding)?;
     }
+    if matches!(guard, Guard::Mutable | Guard::OptionMutable) && inputs == 0 {
+        render_lent_guard(
+            plan,
+            path,
+            receiver,
+            matches!(guard, Guard::OptionMutable),
+            &target,
+            signature,
+            substitutions,
+            constants,
+            container_parameters,
+            output,
+        )?;
+    }
     writeln!(
         output,
         "    let receiver = native_handle(arguments, 0, false)?;"
@@ -21739,6 +21753,105 @@ fn render_guard(
             )
         }
     }
+}
+
+/// A `DerefMut` guard of a receiver native code lent (D558.3), as iced
+/// lends a widget's `update` its `&mut Shell<'_, Message>`, whose
+/// `input_method_mut()` a from-source `Scrollable::update` matches and
+/// writes through. The lent value is reached only through its accessor,
+/// inside the call that lends it, so no guard is kept past one access:
+/// each access of the place reaches the receiver and calls the method
+/// again, as `render_borrowed_std` does for a slot's receiver. A method
+/// that takes inputs, which a second call would take again, keeps the
+/// refusal of a value at another type.
+#[allow(clippy::too_many_arguments)]
+fn render_lent_guard(
+    plan: &Plan,
+    path: &str,
+    receiver: Receiver,
+    optional: bool,
+    target: &convert::Type,
+    signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
+    substitutions: &[convert::Type],
+    constants: &[convert::Constant],
+    container_parameters: usize,
+    output: &mut Vec<u8>,
+) -> Result<(), request::Error> {
+    let encoding = request::unwritable;
+    let mut container = Vec::new();
+    render_container_path(
+        path,
+        signature,
+        substitutions,
+        constants,
+        container_parameters,
+        true,
+        &mut container,
+    )?;
+    let container = String::from_utf8(container).map_err(request::unwritable)?;
+    let mut call = Vec::new();
+    render_item_turbofish(
+        signature,
+        substitutions,
+        constants,
+        container_parameters,
+        &mut call,
+    )?;
+    let call = format!(
+        "receiver.{}{}()",
+        plan.name(),
+        String::from_utf8(call).map_err(request::unwritable)?
+    );
+    let (mutable, reference) = if matches!(receiver, Receiver::Mutable) {
+        (true, "&mut ")
+    } else {
+        (false, "&")
+    };
+    // `visit`, a closure body that reads `receiver`, run once on the
+    // receiver the accessor reaches, giving its `Option` of a result, or
+    // the lend's error. The closure is called once, so `visit` may move
+    // what it captures, as a store moves the value it stores.
+    let reach = |visit: &str| {
+        format!(
+            "lent.accessor({mutable}).map_err(|error| Error::Lent(lent.name(), error)).and_then(|access: fn(u64, &mut dyn FnMut({reference}{container})) -> Result<(), u8>| {{
+                    let mut once = Some(|receiver: {reference}{container}| {{ {visit} }});
+                    let mut result = None;
+                    access(lent.nonce().bits(), &mut |receiver| result = once.take().map(|#[allow(unused_mut)] mut once| once(receiver)))
+                        .map_err(|code| Error::Lent(lent.name(), __rawr_runtime::scope::Error::from_code(code)))?;
+                    result.flatten().ok_or(Error::Lent(lent.name(), __rawr_runtime::scope::Error::Busy))
+                }})"
+        )
+    };
+    let held = format!(
+        "{}.unwrap_or(false)",
+        reach(&format!("Some({call}.is_some())"))
+    );
+    let with = |body: &str| {
+        if optional {
+            reach(&format!(
+                "match {call} {{ Some(mut guard) => {{ let _ = &mut guard; Some({body}) }} None => None }}"
+            ))
+        } else {
+            reach(&format!(
+                "let mut guard = {call}; let _ = &mut guard; Some({body})"
+            ))
+        }
+    };
+    writeln!(
+        output,
+        "    if let Some(lent) = lent_value(arguments, 0) {{"
+    )
+    .map_err(encoding)?;
+    render_yoked_place(
+        target,
+        optional,
+        Lender::of(signature, path),
+        &held,
+        &with,
+        None,
+        output,
+    )?;
+    output.write_all(b"    }\n").map_err(encoding)
 }
 
 fn arguments(plan: &Plan) -> Result<u32, request::Error> {
