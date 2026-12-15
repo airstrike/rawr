@@ -626,9 +626,12 @@ const HASHER: &str = "core::hash::Hasher";
 /// by the names it knows them by, each resolved as a program's impl is,
 /// its bodies read from std's text. A trait of one that only a `use` of
 /// `items` brings into scope, whose methods a call on std's value names,
-/// joins `traits`. `next` numbers their items.
+/// joins `traits`. `next` numbers their items. A trait of `joined`, whose
+/// std impls joined the program already, gives only `items`' derives of
+/// it.
 pub fn impls(
     traits: &mut BTreeMap<rawr_runtime::ImmutableString, item::Trait>,
+    joined: &BTreeMap<rawr_runtime::ImmutableString, item::Trait>,
     items: &[item::Shell],
     next: usize,
     host: &host::Registry,
@@ -677,14 +680,16 @@ pub fn impls(
             super::std_hash::HASH => super::std_hash::derived(items),
             _ => Vec::new(),
         };
-        let written = sources(definition)
-            .into_iter()
-            .map(|source| (source, None))
-            .chain(
-                derived
-                    .into_iter()
-                    .map(|derived| (derived.source, Some((derived.name, derived.target)))),
-            );
+        let std = if joined.contains_key(name) {
+            Vec::new()
+        } else {
+            sources(definition)
+        };
+        let written = std.into_iter().map(|source| (source, None)).chain(
+            derived
+                .into_iter()
+                .map(|derived| (derived.source, Some((derived.name, derived.target)))),
+        );
         for (source, own) in written {
             let source = source.replace("{trait}", name);
             let Some(parsed) = rawr_runtime::parser::parse_impl(&source) else {

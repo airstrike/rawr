@@ -4205,7 +4205,7 @@ fn resolve_methods(
     elaborate_supertraits((&[], items))?;
     let mut std_traits = std_trait::declarations(items, host);
     // std's impls of those traits for its own types (`String: fmt::Write`).
-    let impls = std_trait::impls(&mut std_traits, items, items.len(), host);
+    let impls = std_trait::impls(&mut std_traits, &BTreeMap::new(), items, items.len(), host);
     items.extend(impls);
     let items = items.as_mut_slice();
     resolve_projections((&[], items), &std_traits, host, past)?;
@@ -4355,23 +4355,43 @@ pub(crate) fn appended_methods(
         "a facade trait is declared only where no lookup of the program found one"
     );
     elaborate_supertraits((context, items))?;
-    // A std trait the program never named joins its declarations, unless
-    // std's own impls of it would join too: those would answer the
-    // program's lookups of std's types.
+    // A std trait the batch first names, by a bound, an impl or a `use`,
+    // joins the program's declarations, and std's impls of it join with
+    // it. rustc finds a trait's method only with the trait in scope or
+    // through a bound or a path that names it, so where no earlier item
+    // names the trait no lookup the program made found one of its impls,
+    // and none changes (D1187.4). A `use` of an earlier piece names it
+    // without declaring it, so std's impls then stay out. A trait the
+    // program names already brings only the batch's derives of it.
     let mut std_traits = program.std_traits.clone();
     let mut named = std_trait::declarations(items, host);
     named.retain(|name, _| !std_traits.contains_key(name));
     let mut probed = std_traits.clone();
-    probed.extend(named.clone());
-    if let Some(joining) = std_trait::impls(&mut probed, items, items.len(), host).first() {
+    probed.extend(named);
+    let impls = std_trait::impls(&mut probed, &program.std_traits, items, items.len(), host);
+    let named = probed
+        .into_iter()
+        .filter(|(name, _)| !std_traits.contains_key(name))
+        .collect::<BTreeMap<_, _>>();
+    let earlier = std_trait::uses(context)
+        .into_iter()
+        .filter_map(|(_, qualified)| rawr_runtime::std_table::stable_trait(&qualified))
+        .collect::<std::collections::BTreeSet<_>>();
+    if let Some(joining) = impls.iter().find(|shell| {
+        matches!(&shell.kind, item::Kind::Impl(implemented)
+            if implemented.std.is_some_and(|definition| earlier.contains(definition)))
+    }) {
         return Err(LocatedError::primary(
             items[0].source,
             Error::UnsupportedNominalSyntax {
-                construct: "a std trait whose std impls would join the compiled program".into(),
+                construct: "a std trait an earlier item names whose std impls would join the \
+                            compiled program"
+                    .into(),
                 source: joining.span,
             },
         ));
     }
+    items.extend(impls);
     std_traits.extend(named.clone());
     let mut fail = Err;
     let mut past = Past::new(&mut fail);

@@ -3727,6 +3727,13 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             if !trait_bounds.is_empty() {
                 instances.trait_bounds.insert(key.clone(), trait_bounds);
             }
+            let scoped = generics
+                .iter()
+                .flat_map(|generic| generic.traits.iter().map(|name| name.text.clone()))
+                .collect::<Box<[_]>>();
+            if !scoped.is_empty() {
+                instances.scoped.insert(key.clone(), scoped);
+            }
             instances.types.insert(key.clone(), substituted);
         }
         // An instance of a function of an impl for a crate's type is read

@@ -247,20 +247,62 @@ fn a_blanket_impl_is_refused() {
     assert_eq!(appended.item_count(), items);
 }
 
-/// A std trait the program never names brings std's impls of it for
-/// std's types, which would answer the program's lookups, so a batch that
-/// first names one is refused (D1187.4).
+/// `Kept`, a type with an impl of `std::fmt::Write`, which brings std's
+/// impl of the trait for `String`.
+const WRITTEN: &str = "pub struct Kept;\n\
+                       impl std::fmt::Write for Kept {\n    \
+                       fn write_str(&mut self, _text: &str) -> std::fmt::Result { Ok(()) }\n}\n";
+
+/// A std trait no earlier item names is one no lookup of the program
+/// found, as rustc finds a trait's method only with the trait in scope or
+/// through a bound or a path that names it. A batch that first names one
+/// joins with std's impls of it, which change no earlier lookup (D1187.4).
 #[test]
-fn a_std_trait_whose_std_impls_would_join_is_refused() {
+fn a_std_trait_only_the_batch_names_joins_with_its_std_impls() {
     let mut appended = program("pub fn work() -> i64 { 1 }");
-    let items = appended.item_count();
-    let pieces = program(
-        "pub struct Kept;\n\
-         impl std::fmt::Write for Kept {\n    \
-         fn write_str(&mut self, _text: &str) -> std::fmt::Result { Ok(()) }\n}\n",
+    let builtin = appended.builtin_methods.len();
+    let pieces = program(WRITTEN);
+    admit_type(&mut appended, &pieces, "Kept", &[])
+        .unwrap_or_else(|error| panic!("the trait joins: {}", error.into_error()));
+    assert!(appended.std_traits.contains_key("std::fmt::Write"));
+    assert!(
+        appended.builtin_methods[builtin..]
+            .iter()
+            .any(|method| method.key().name().ends_with("write_str")),
+        "std's impl for `String` joins"
     );
+}
+
+/// A `use` an earlier piece joined with names a std trait the program
+/// doesn't declare, and a lookup through it may have found native code, so
+/// a batch whose std impls of the trait would join is refused (D1187.4).
+#[test]
+fn a_std_trait_an_earlier_use_names_keeps_its_std_impls_out() {
+    let mut appended = program("pub fn work() -> i64 { 1 }");
+    let used = program("use std::fmt::Write;\npub fn more() -> i64 { 2 }");
+    let binding = used
+        .items()
+        .iter()
+        .find(|shell| matches!(shell.kind, Kind::Use(_)))
+        .unwrap()
+        .clone();
+    appended
+        .admit(
+            vec![
+                Fragment::of(binding),
+                Fragment::of(unresolved(&used, "more")),
+            ],
+            Some(super::Admitting {
+                source: rawr_runtime::program::source::Id::ROOT,
+                declarations: Vec::new(),
+                host: &host::Registry::new(),
+            }),
+        )
+        .unwrap_or_else(|error| panic!("the use joins: {}", error.into_error()));
+    let items = appended.item_count();
+    let pieces = program(WRITTEN);
     let Err(refused) = admit_type(&mut appended, &pieces, "Kept", &[]) else {
-        panic!("a std trait whose std impls would join is refused");
+        panic!("std's impls of a trait an earlier use names are refused");
     };
     let said = refused.into_error().to_string();
     assert!(said.contains("std impls"), "{said}");

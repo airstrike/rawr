@@ -54,6 +54,11 @@ pub struct Instances {
     /// arguments name from these (`Parser::instance_bound`, D1137.5).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     pub trait_bounds: BTreeMap<rawr_runtime::item::Key, Box<[InstanceTraitBound]>>,
+    /// Each instance's traits its template's parameters are bounded by, by
+    /// the names the program knows them by: the body calls their methods
+    /// with no `use`, as rustc reads the generic body, though it reads its
+    /// receivers at the instance's types (`Parser::std_trait_in_scope`).
+    pub scoped: BTreeMap<rawr_runtime::item::Key, Box<[ImmutableString]>>,
     /// Each template's generic read: the crate trait each call on one of
     /// its parameters selects through the parameter's bound, by the
     /// method's position in the template's body. Each instance calls that

@@ -961,6 +961,10 @@ struct Parser<'a> {
     /// its trait's arguments name takes the bound's (`instance_bound`), as
     /// rustc's param-env gives them to the monomorphised body.
     instance_trait_bounds: Vec<(Ty, ImmutableString, Box<[Ty]>)>,
+    /// The traits the template of the instance being read bounds its
+    /// parameters by, whose methods its body calls with no `use`
+    /// (`std_trait_in_scope`).
+    instance_traits: Vec<ImmutableString>,
     /// Each call of a generic function compiled per instantiation (D629):
     /// its key and the type each generic parameter takes.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
@@ -1509,6 +1513,7 @@ impl<'a> Parser<'a> {
             literal_values: Vec::new(),
             trait_parameters: BTreeMap::new(),
             instance_trait_bounds: Vec::new(),
+            instance_traits: Vec::new(),
             instance_calls: Vec::new(),
             #[cfg(feature = "rust-import")]
             sourced: BTreeMap::new(),

@@ -670,6 +670,8 @@ impl Parser<'_> {
             let Some(bounded) = substitution.get(&generic.name.text) else {
                 continue;
             };
+            self.instance_traits
+                .extend(generic.traits.iter().map(|name| name.text.clone()));
             for (trait_name, arguments) in generic.trait_arguments.iter() {
                 let arguments = arguments
                     .iter()

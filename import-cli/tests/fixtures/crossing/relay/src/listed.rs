@@ -2,7 +2,11 @@
 //! the program reaches only through another, whose `Listed::new` a
 //! from-source body of that other crate calls by its full path. Its text
 //! types are `parts`' through the crate's re-export of it, as `overlay::menu`
-//! writes `use crate::core::text;`.
+//! writes `use crate::core::text;`. Its module imports std's `Hash`, which
+//! nothing else the program compiles names.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 use crate::core::widget::text;
 
@@ -30,8 +34,12 @@ impl<'a, T> Listed<'a, T> {
         }
     }
 
-    /// Its option, shown at its width, marked where it trims.
+    /// Its option, shown at its width, marked where it trims. Nothing
+    /// shows where its width hashes apart from the width `new` gives.
     pub fn shown(&self) -> String {
+        if hashed(self.width) != hashed(2) {
+            return String::new();
+        }
         let shown = format!("{:>1$}", (self.format)(self.option), self.width);
         if self.trimming == text::Trimming::Marked {
             format!("{shown}~")
@@ -39,4 +47,11 @@ impl<'a, T> Listed<'a, T> {
             shown
         }
     }
+}
+
+/// `width`'s hash, as std's `Hash` for `usize` writes it.
+fn hashed(width: usize) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    width.hash(&mut hasher);
+    hasher.finish()
 }

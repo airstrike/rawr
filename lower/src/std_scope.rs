@@ -18,6 +18,28 @@ impl Parser<'_> {
         let Some(name) = definition.rsplit("::").next() else {
             return true;
         };
+        // A trait that bounds a parameter of the body gives its methods
+        // with no `use`, as rustc's probe reads a parameter's bounds. An
+        // instance's body reads its receiver at the instance's type, as
+        // std's `Hash` for `usize` does its `state` at `DefaultHasher`, so
+        // its template's bounds count (D1115, D629).
+        let known = rawr_resolve::std_trait::known(definition);
+        let instanced = self
+            .callable
+            .as_ref()
+            .and_then(|key| self.models.instances.scoped.get(key))
+            .into_iter()
+            .flatten();
+        if self
+            .generic_traits
+            .values()
+            .flat_map(|traits| traits.iter())
+            .chain(&self.instance_traits)
+            .chain(instanced)
+            .any(|bound| bound == known)
+        {
+            return true;
+        }
         let Some(imports) = self.models.lexical.get(&self.models.context) else {
             return true;
         };
