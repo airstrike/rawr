@@ -78,11 +78,19 @@ impl Parser<'_> {
         let at = member_span.start();
         let Some(function) = self.sourced_call(at) else {
             let written = ty.spelled(&self.models, Spelling::Display);
-            for trait_path in &traits {
-                self.crate_sources.push((
-                    at,
-                    rawr_runtime::naming::impl_member(&written, trait_path, member).into(),
-                ));
+            // The body's later reads of `ty`'s consts the build holds no
+            // item of are kept with it, as iced's `AutoScrollIcon::draw`
+            // reads `Renderer::ICON_FONT` and four arrows after it: one
+            // round declares them all, where the reading that stops at
+            // each would ask one a round.
+            let later = self.later_consts(ty, member_span);
+            for (at, member) in std::iter::once((at, member.clone())).chain(later) {
+                for trait_path in &traits {
+                    self.crate_sources.push((
+                        at,
+                        rawr_runtime::naming::impl_member(&written, trait_path, &member).into(),
+                    ));
+                }
             }
             return Ok(None);
         };
@@ -100,6 +108,48 @@ impl Parser<'_> {
         let name = function.definition.name.text.clone();
         self.parse_script_call(name, Some(function), member_span)
             .map(Some)
+    }
+
+    /// Each `P::NAME` the body's tokens after the parser's place read as a
+    /// value, `P` a parameter this instance takes at `ty`, a crate type,
+    /// where the build holds no item of `NAME` at `ty` and no round has
+    /// declared one: by where its name is, with its name. `span` stands
+    /// for the parameter's own.
+    #[cfg(feature = "rust-import")]
+    fn later_consts(&self, ty: &Ty, span: Span) -> Vec<(Position, ImmutableString)> {
+        let Ty::Host { proof, .. } = ty else {
+            return Vec::new();
+        };
+        let path = proof.definition.path();
+        let tokens = self.input.clone().collect::<Vec<_>>();
+        let mut later = Vec::new();
+        for (at, window) in tokens.windows(4).enumerate() {
+            let [(Token::Identifier(owner), _), (Token::DoubleColon, _), (Token::Identifier(name), named), (next, _)] =
+                window
+            else {
+                continue;
+            };
+            // A path's first segment, read as a value rather than called
+            // or followed by a segment or generic arguments.
+            let behind = at.checked_sub(1).map(|behind| &tokens[behind].0);
+            if matches!(behind, Some(Token::DoubleColon))
+                || matches!(
+                    next,
+                    Token::LeftParen | Token::Unit | Token::DoubleColon | Token::LessThan
+                )
+            {
+                continue;
+            }
+            let parameter = self.parameter_type(&[(owner.as_str().into(), span)], owner.as_str());
+            if parameter.as_ref() != Some(ty)
+                || self.models.host_items(&format!("{path}::{name}")).is_some()
+                || self.sourced_call(*named).is_some()
+            {
+                continue;
+            }
+            later.push((*named, name.as_str().into()));
+        }
+        later
     }
 
     /// The crate traits this instance's param-env bounds `ty` by, each by

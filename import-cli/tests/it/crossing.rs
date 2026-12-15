@@ -4629,6 +4629,72 @@ fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's scroll save at iced's `AutoScrollIcon::draw`, which reads
+/// `Renderer::ICON_FONT` and four arrows: a save first uses a crate
+/// function whose body reads five consts of a crate trait through its
+/// parameter, at a renderer over two backends whose impl gives each as its
+/// first backend's. The build holds none of them at the renderer, so each
+/// runs from its impl's source (D1197.2), and the reveal keeps all five
+/// for the round that declares the first, and the save takes effect in
+/// place.
+#[test]
+fn a_save_that_first_reads_several_consts_of_a_fallback_impl_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            text(events::arrowed::arrows(\"arrows\").as_str()),"),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("arrows 12 ^v<>"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    // The fallback impl's five consts join in one round, before the round
+    // that joins the first backend's they read.
+    let joins = |impl_member: &str| {
+        run.seen[heard..]
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.contains(impl_member) && line.contains("joins the compile"))
+            .map(|(at, _)| at)
+            .collect::<Vec<_>>()
+    };
+    let (fallback, first) = (joins("#Arrows_impl2::"), joins("#Arrows_impl0::"));
+    assert_eq!(fallback.len(), 5, "{}", run.seen.join("\n"));
+    assert!(
+        fallback.iter().max() < first.iter().min(),
+        "{}",
+        run.seen.join("\n")
+    );
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's scroll save at iced's `AutoScrollIcon::draw`, which calls
 /// `renderer.with_layer(bounds, |renderer| ..)`: a save first uses a
 /// widget whose from-source body calls a provided trait method that takes

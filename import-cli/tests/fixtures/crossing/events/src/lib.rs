@@ -10,6 +10,7 @@ use std::fmt::Debug;
 pub use parts::tally;
 
 pub mod aborted;
+pub mod arrowed;
 pub mod batched;
 pub mod booted;
 pub mod buffers;
