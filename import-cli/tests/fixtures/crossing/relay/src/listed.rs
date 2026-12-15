@@ -75,6 +75,13 @@ impl<T> Listed<'_, T> {
     pub fn overlaid<Theme: rolled::Rolls>(&self) -> String {
         Unrolled::<T, Theme>::new(self.option).rolled.overlaid()
     }
+
+    /// What its option's roll lays over it at `Theme`, through a trait of
+    /// another crate.
+    pub fn laid<Theme: rolled::Rolls>(&self) -> String {
+        let mut layer = Unrolled::<T, Theme>::new(self.option);
+        layer.rolled.laid()
+    }
 }
 
 /// A menu's option, private, as iced_widget's `overlay::menu::List`.
@@ -85,6 +92,11 @@ struct Choice<'a, T> {
 /// A menu's option lays nothing over its roll: its impl leaves `overlay`
 /// to the trait, as `List`'s impl of `Widget` does.
 impl<T> rolled::Overlays for Choice<'_, T> {}
+
+/// A menu's option lays nothing either: its impl of another crate's trait
+/// leaves `laid` to the trait, as `List`'s impl of iced_core's `Widget`
+/// leaves `overlay`.
+impl<T> crate::core::laid::Laid for Choice<'_, T> {}
 
 /// A menu's layer over a roll of its option, private, as iced_widget's
 /// `overlay::menu::Overlay`, whose field holds a `Scrollable` of the

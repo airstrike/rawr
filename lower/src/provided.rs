@@ -105,7 +105,11 @@ impl<'a> Parser<'a> {
     /// template: the one the reveal declared for the call (`sourced_call`).
     /// Before the reveal, `None`, and the call is kept for it, which
     /// declares the trait's template (`naming::impl_member`, D1197.2), as
-    /// `provided_function_call` keeps a call with no receiver.
+    /// `provided_function_call` keeps a call with no receiver. A crate type
+    /// the compile runs from source is kept by its crate path, as
+    /// iced_widget's `Scrollable::overlay` calls `overlay` on its private
+    /// `overlay::menu::List`, whose impl of the resident `Widget` leaves
+    /// it to the trait.
     #[cfg(feature = "rust-import")]
     fn unopened_provided(
         &mut self,
@@ -113,9 +117,11 @@ impl<'a> Parser<'a> {
         member: &str,
         member_span: Span,
     ) -> Option<ScriptFunction> {
-        if !matches!(receiver, Ty::Host { .. }) {
-            return None;
-        }
+        let written = match receiver {
+            Ty::Host { .. } => receiver.spelled(&self.models, Spelling::Display),
+            Ty::Script(..) => self.sourced_crate_type_path(receiver)?,
+            _ => return None,
+        };
         let at = member_span.start();
         if let Some(function) = self
             .sourced_call(at)
@@ -138,12 +144,29 @@ impl<'a> Parser<'a> {
         let [trait_path] = leaving.as_slice() else {
             return None;
         };
-        let written = receiver.spelled(&self.models, Spelling::Display);
         self.crate_sources.push((
             at,
             rawr_runtime::naming::impl_member(&written, trait_path, member).into(),
         ));
         None
+    }
+
+    /// The path from its crate of `ty`, a crate type a program module of
+    /// its crate module declares (`naming::name`), as the compile runs it
+    /// from source: `__rawr_source_iced_widget::overlay::menu::List`, its
+    /// arguments left out, which select no other impl of a trait for it.
+    /// `None` for any other type.
+    #[cfg(feature = "rust-import")]
+    fn sourced_crate_type_path(&self, ty: &Ty) -> Option<ImmutableString> {
+        let id = ty.script()?;
+        let key = self.models.definition(id).definition().key();
+        let module = key
+            .modules()
+            .first()
+            .filter(|module| rawr_runtime::naming::is_name(module))?;
+        let mut path = rawr_runtime::naming::path_of(module)?;
+        path.push(key.name());
+        Some(path.join("::").into())
     }
 
     /// `<T as Trait>::member(..)` where the build holds no native item of

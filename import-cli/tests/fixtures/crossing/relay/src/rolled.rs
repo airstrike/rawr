@@ -100,3 +100,20 @@ where
             .unwrap_or_else(|| format!("bare {}", self.height))
     }
 }
+
+impl<'a, Message, W, Theme> Rolled<'a, Message, W, Theme>
+where
+    W: crate::core::laid::Laid,
+    Theme: Rolls,
+{
+    /// What its content lays over it, through a bound on a trait of
+    /// another crate that no `use` of the module names, as iced_widget's
+    /// `Scrollable::overlay` calls iced_core's `Widget::overlay`.
+    pub fn laid(&mut self) -> String {
+        let mut tree = Vec::new();
+        match self.content.laid(&mut tree) {
+            Some(laid) => laid.clone(),
+            None => format!("unlaid {}", self.height),
+        }
+    }
+}

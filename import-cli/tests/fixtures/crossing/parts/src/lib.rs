@@ -662,3 +662,27 @@ pub mod shade {
         const SHADE: u8;
     }
 }
+
+/// What a widget lays over its parent, as iced_core's `Widget::overlay`.
+pub mod laid {
+    /// A provided method another crate's private type may leave to the
+    /// trait, as iced_widget's `overlay::menu::List` leaves iced_core's
+    /// `Widget::overlay`. Its output keeps its `&mut` receiver and its
+    /// `&mut` input borrowed, as `overlay`'s keeps its `tree`, so the
+    /// trait's method over its `Self` doesn't cross.
+    pub trait Laid {
+        /// What it lays over, in `tree`, nothing unless its impl gives it.
+        fn laid<'b>(&'b mut self, tree: &'b mut Vec<String>) -> Option<&'b mut String> {
+            let _ = tree;
+            None
+        }
+    }
+
+    /// A number lays itself.
+    impl Laid for u8 {
+        fn laid<'b>(&'b mut self, tree: &'b mut Vec<String>) -> Option<&'b mut String> {
+            tree.push(format!("laid {self}"));
+            tree.last_mut()
+        }
+    }
+}

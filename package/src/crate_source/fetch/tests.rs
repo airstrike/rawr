@@ -179,3 +179,19 @@ fn a_crate_modules_reexport_of_a_std_macro_is_std_s() {
     });
     assert_eq!(found, [Some("std::format_args".to_owned()), None, None]);
 }
+
+/// The impl a call of a trait's provided member selects for a private
+/// type of another crate than the trait's, spelled through the program's
+/// hidden dependency on its crate as a crate type run from source is
+/// (`__rawr_source_relay::listed::Choice`), is found in that crate, where
+/// the type's own module sees it (D1197.2), and leaves the member to the
+/// trait, as iced_widget's private `overlay::menu::List` leaves iced_core's
+/// `Widget::overlay`.
+#[test]
+fn a_private_types_impl_of_another_crates_trait_leaves_its_member_to_it() {
+    let selected = configured(|configuration| {
+        let trait_path = ["__rawr_source_relay", "core", "laid", "Laid"].map(String::from);
+        configuration.impl_member(&trait_path, "__rawr_source_relay::listed::Choice", "laid")
+    });
+    assert!(matches!(selected, Some(super::Selected::Default)));
+}

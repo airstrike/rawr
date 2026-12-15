@@ -483,3 +483,22 @@ impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Th
         None
     }
 }
+
+/// A widget that shows what a menu's roll lays over it through another
+/// crate's trait, as iced_widget's `Scrollable::overlay` calls iced_core's
+/// `Widget::overlay` on `List`, whose impl leaves it to the trait.
+pub struct Laying<T>(pub T);
+
+impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Theme, R>
+    for Laying<T>
+{
+    fn labels(&self, labels: &mut Vec<String>) {
+        let format = |option: &T| format!("#{option}");
+        let laid = relay::listed::Listed::new(&self.0, &format).laid::<relay::rolled::Plain>();
+        labels.push(format!("{} {laid}", self.0));
+    }
+
+    fn press(&self, _label: &str) -> Option<Message> {
+        None
+    }
+}

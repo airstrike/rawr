@@ -465,6 +465,18 @@ impl Configuration {
         self.crates.resolve(from, path, namespace)
     }
 
+    /// The type at `path` from the program's root, seen from the module
+    /// that holds it, so a private type resolves as its own module's
+    /// bodies name it: `__rawr_source_iced_widget::overlay::menu::List`.
+    fn resolve_within(&self, path: &[String]) -> Option<Resolved> {
+        let (name, module) = path.split_last()?;
+        let Resolved::Module(module) = self.resolve(module, Namespace::Type)? else {
+            return None;
+        };
+        self.crates
+            .resolve(module, std::slice::from_ref(name), Namespace::Type)
+    }
+
     /// The member `name` of the impl of the trait at `trait_path`, from
     /// the program's root, for `self_type`, the type a call fixes, as
     /// `&str` of iced_core's `impl<'a> IntoFragment<'a> for &'a str`, or
@@ -505,12 +517,18 @@ impl Configuration {
             .and_then(|path| {
                 // From the program's root, or from the crate its first
                 // segment names, as a type's path spells it from its own
-                // crate: `iced_widget::renderer::fallback::Renderer`.
-                let resolved = self.resolve(&path, Namespace::Type).or_else(|| {
-                    let (first, rest) = path.split_first()?;
-                    let root = self.crates.library_root(first)?;
-                    self.crates.resolve(root, rest, Namespace::Type)
-                })?;
+                // crate: `iced_widget::renderer::fallback::Renderer`. A
+                // private type is seen from its own module, as its crate's
+                // bodies see it (D1197.2): iced_widget's
+                // `overlay::menu::List`.
+                let resolved = self
+                    .resolve(&path, Namespace::Type)
+                    .or_else(|| {
+                        let (first, rest) = path.split_first()?;
+                        let root = self.crates.library_root(first)?;
+                        self.crates.resolve(root, rest, Namespace::Type)
+                    })
+                    .or_else(|| self.resolve_within(&path))?;
                 match resolved {
                     Resolved::Item(item) => Some(item.module.package),
                     Resolved::Module(_) | Resolved::Member(..) => None,
