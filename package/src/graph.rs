@@ -138,13 +138,19 @@ pub struct Package {
     /// Each recorded call of a trait impl's body the program's adapters
     /// hold at each instance of the trait the start holds
     /// (`crate_source::Prepared::held_calls`, D1157.2, D1159.1).
-    crate_source_held_calls: Vec<(Box<str>, Box<str>, Box<str>, Box<[usize]>)>,
+    crate_source_held_calls: Vec<HeldCall>,
     /// Each crate type this compile runs from source in place of the
     /// native type the build holds, by that native type's identity, with
     /// the program's path to the from-source item
     /// (`crate_source::interpreted::Sourced`).
     crate_source_sourced: BTreeMap<rawr_runtime::host::type_def::Identity, Box<str>>,
 }
+
+/// A recorded call of a trait impl's body that the program's adapters
+/// hold at each instance of the trait the start holds: the trait's and
+/// the callee's type's paths, the callee's name and the trait's argument
+/// each of its type arguments is (D1157.2, D1159.1).
+type HeldCall = (Box<str>, Box<str>, Box<str>, Box<[usize]>);
 
 /// The file of a crate module a program names (`crate_source`).
 #[derive(Clone)]
@@ -578,20 +584,17 @@ impl Package {
             .collect()
     }
 
+    /// Each recorded call of a trait impl's body the program's adapters
+    /// hold at each instance of the trait the start holds ([`HeldCall`]).
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn crate_source_held_calls(&self) -> &[HeldCall] {
+        &self.crate_source_held_calls
+    }
+
     /// The program's paths to the generic items its linked crates'
     /// generic bodies reach, which the crates' API is resolved for from
     /// the first start (D1120.5).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-    /// Each recorded call of a trait impl's body the program's adapters
-    /// hold at each instance of the trait the start holds: the trait's and
-    /// the callee's type's paths, the callee's name and the trait's
-    /// argument each of its type arguments is (D1157.2, D1159.1).
-    pub(crate) fn crate_source_held_calls(
-        &self,
-    ) -> &[(Box<str>, Box<str>, Box<str>, Box<[usize]>)] {
-        &self.crate_source_held_calls
-    }
-
     pub(crate) fn crate_source_demand(&self) -> &[Box<str>] {
         &self.crate_source_demand
     }
@@ -942,11 +945,6 @@ impl Package {
         None
     }
 
-    /// The program module path of the item a program path names through
-    /// another module's re-export, as `iced::widget::container` names
-    /// iced_widget's `helpers::container`, when a module on the path it is
-    /// bound at runs from source (D1152.5): one item, whichever path the
-    /// program writes.
     /// The program's path to the item the compile runs from source in
     /// place of the native type whose identity is `native`
     /// (`crate_source::interpreted::Sourced`).
@@ -957,6 +955,11 @@ impl Package {
         self.crate_source_sourced.get(native).map(AsRef::as_ref)
     }
 
+    /// The program module path of the item a program path names through
+    /// another module's re-export, as `iced::widget::container` names
+    /// iced_widget's `helpers::container`, when a module on the path it is
+    /// bound at runs from source (D1152.5): one item, whichever path the
+    /// program writes.
     pub(crate) fn crate_source_route(
         &self,
         path: &[ImmutableString],

@@ -42,7 +42,7 @@ pub(crate) struct Fetched {
 #[derive(Clone, Debug)]
 pub(crate) enum Selected {
     /// The impl writes the member.
-    Written(ImplMember),
+    Written(Box<ImplMember>),
     /// The impl leaves the trait's provided member to it, which runs at
     /// the call's type (`naming::provided`).
     Default,
@@ -559,7 +559,7 @@ impl Configuration {
         let owner = rawr_runtime::naming::impl_owner(&trait_name, header.id.impl_);
         let mut canonical = self.crates.member_canonical(header.id, name);
         canonical.name = format!("{owner}::{name}");
-        Some(Selected::Written(ImplMember {
+        Some(Selected::Written(Box::new(ImplMember {
             fetched: Fetched {
                 canonical,
                 kind: Kind::Fn,
@@ -571,7 +571,7 @@ impl Configuration {
             },
             owner,
             impl_bytes: block.bytes.clone(),
-        }))
+        })))
     }
 
     fn find(&self, path: &[String], namespace: Namespace) -> Option<Fetched> {

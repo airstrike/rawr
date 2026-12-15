@@ -1192,7 +1192,7 @@ impl Parser<'_> {
     /// `value` as Rust's `IntoIterator` turns it into an iterator, when it
     /// is iterable.
     pub(super) fn iterator_of(&mut self, value: &ParsedExpr) -> Option<ParsedExpr> {
-        let (pipeline, item) = self.into_iter_pipeline(value)?;
+        let (pipeline, item) = self.iterated_pipeline(value)?;
         Some(self.iterator_expr(pipeline, item, value.span))
     }
 
@@ -1202,7 +1202,7 @@ impl Parser<'_> {
         if let Ty::Array { element, .. } = self.inference.resolve(&value.ty) {
             return Some((value.rendered_source(), *element));
         }
-        let (pipeline, item) = self.into_iter_pipeline(value)?;
+        let (pipeline, item) = self.iterated_pipeline(value)?;
         Some((self.materialized(&pipeline), item))
     }
 
@@ -1230,7 +1230,7 @@ impl Parser<'_> {
     /// std's `impl IntoIterator for Option<T>` and `for Result<T, E>`, as
     /// iced's `Scrollable::overlay` chains `icon`, an
     /// `Option<overlay::Element>`, after its content's overlays.
-    fn into_iter_pipeline(&mut self, value: &ParsedExpr) -> Option<(Pipeline, Ty)> {
+    fn iterated_pipeline(&mut self, value: &ParsedExpr) -> Option<(Pipeline, Ty)> {
         let (element, [present, held]) = match self.inference.resolve(&value.ty) {
             Ty::Option(element) => (element, [PreludeOp::IsSome, PreludeOp::Unwrap]),
             Ty::Result(element, _) => (element, [PreludeOp::IsOk, PreludeOp::UnwrapOk]),
@@ -2054,7 +2054,7 @@ impl Parser<'_> {
             }
             "zip" => {
                 arity(1, &arguments)?;
-                let Some((other, other_item)) = self.into_iter_pipeline(&arguments[0]) else {
+                let Some((other, other_item)) = self.iterated_pipeline(&arguments[0]) else {
                     return Err(Error::TypeMismatch {
                         expected: "an iterator or a collection to `zip`".into(),
                         actual: arguments[0].ty.name(&self.models),
@@ -2100,7 +2100,7 @@ impl Parser<'_> {
             }
             "chain" => {
                 arity(1, &arguments)?;
-                let Some((mut other, other_item)) = self.into_iter_pipeline(&arguments[0]) else {
+                let Some((mut other, other_item)) = self.iterated_pipeline(&arguments[0]) else {
                     return Err(Error::TypeMismatch {
                         expected: "an iterator or a collection to `chain`".into(),
                         actual: arguments[0].ty.name(&self.models),

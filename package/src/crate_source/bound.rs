@@ -174,7 +174,6 @@ pub(crate) const CALLED: &str = "called#";
 
 /// The names of the prelude, which a binding written in another module
 /// spells as the defining module does: rustc resolves them alike in both.
-#[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
 const PRELUDE: [&str; 37] = [
     "From",
     "Into",

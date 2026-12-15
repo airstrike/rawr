@@ -1902,7 +1902,7 @@ impl Walk<'_> {
                             )
                     })
                 })
-                .map_or(home.module, |index| index);
+                .unwrap_or(home.module);
             let module = indexed.modules[at].path.clone();
             if touch.kind == "inherent" {
                 if let Some(declared) = self.inherent_declaration(home, name, &touch.member) {

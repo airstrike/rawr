@@ -2235,7 +2235,7 @@ fn declared_aliases(program: &rawr_resolve::Program, module: &str) -> BTreeSet<S
 enum ImplMemberPath {
     /// The impl's own member, and the program's path to it over its
     /// stand-in owner.
-    Written(super::fetch::ImplMember, Vec<String>),
+    Written(Box<super::fetch::ImplMember>, Vec<String>),
     /// The trait's provided member, by the trait's path and its name.
     Default(String),
 }
@@ -2396,6 +2396,10 @@ fn declares(
     })
 }
 
+/// Each crate type a program's calls first use, as the seed that opens it
+/// and the program's path to its module ([`first_used_types_sourced`]).
+pub(crate) type FirstUsed = Vec<(String, Box<[ImmutableString]>)>;
+
 /// The crate types the program's calls of `called`, its paths to crate
 /// functions and members, first use, each as the seed that opens it and
 /// the program's path to its module: each struct, enum or union that runs
@@ -2419,7 +2423,7 @@ pub(crate) fn first_used_types_sourced(
     registry: &rawr_runtime::host::Registry,
     carrier: Option<&rawr_import_model::runner::manifest::Carrier>,
     store: impl FnOnce() -> Option<PathBuf>,
-) -> (Vec<(String, Box<[ImmutableString]>)>, Sourced) {
+) -> (FirstUsed, Sourced) {
     if called.is_empty() {
         return (Vec::new(), Vec::new());
     }

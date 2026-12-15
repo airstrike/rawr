@@ -3219,18 +3219,17 @@ impl<'a> Parser<'a> {
         // `x.f().g(&self.field)`: the receiver whose call ran is bound
         // ahead of the frame, so it runs first, as rustc evaluates it.
         self.bind_receiver_ahead(start);
-        if let Some((statement, effects)) = self.frame_effects.last() {
-            if let Some(&(earlier, _)) = effects.first() {
-                let line = statement.line().unwrap_or_default();
-                return Err(Error::UnsupportedNominalSyntax {
-                    construct: rawr_resolve::Unsupported::said(format!(
-                        "a call or assignment run before a call whose value borrows a local \
-                         it takes, in the statement at line {line}, is not supported in Rawr \
-                         yet"
-                    )),
-                    source: point_span(earlier),
-                });
-            }
+        if let Some((statement, effects)) = self.frame_effects.last()
+            && let Some(&(earlier, _)) = effects.first()
+        {
+            let line = statement.line().unwrap_or_default();
+            return Err(Error::UnsupportedNominalSyntax {
+                construct: rawr_resolve::Unsupported::said(format!(
+                    "a call or assignment run before a call whose value borrows a local it \
+                     takes, in the statement at line {line}, is not supported in Rawr yet"
+                )),
+                source: point_span(earlier),
+            });
         }
         let made = self.temporary("frame");
         let mut frame = Frame {

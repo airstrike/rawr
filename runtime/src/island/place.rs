@@ -14,6 +14,10 @@ use std::ptr::NonNull;
 
 use crate::{Dynamic, EvalAltResult};
 
+/// The callback an [`Access::Reach`] runs on the target where its guard
+/// holds it.
+pub type Visit<'a> = dyn FnMut(&mut dyn Any) -> Result<(), Box<EvalAltResult>> + 'a;
+
 /// What an access through a place does.
 pub enum Access<'a> {
     /// A copy of the target, or the handle a script target is held by.
@@ -27,7 +31,7 @@ pub enum Access<'a> {
     /// place below the target, such as a variant's field, reaches it in
     /// place: no copy of the target is made. A guard whose target is no
     /// `'static` type refuses it.
-    Reach(&'a mut dyn FnMut(&mut dyn Any) -> Result<(), Box<EvalAltResult>>),
+    Reach(&'a mut Visit<'a>),
     /// The shared handle a script target is held by, which a borrow kept
     /// past the access is rooted at (D1199.1). A native target, which has
     /// no handle, and one behind a guard whose drop does work refuse it.
@@ -78,10 +82,7 @@ impl Place {
 
     /// `visit` of the target where the guard holds it, through one call of
     /// the guard's method ([`Access::Reach`]).
-    pub fn reach(
-        &self,
-        visit: &mut dyn FnMut(&mut dyn Any) -> Result<(), Box<EvalAltResult>>,
-    ) -> Result<(), Box<EvalAltResult>> {
+    pub fn reach(&self, visit: &mut Visit<'_>) -> Result<(), Box<EvalAltResult>> {
         (self.0)(Access::Reach(visit)).map(drop)
     }
 }
