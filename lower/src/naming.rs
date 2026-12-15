@@ -37,6 +37,7 @@ pub const DEBUG_DISPATCHER: &str = "__rawr_nominal_dispatch_Debug__fmt";
 /// The `Debug` text of any value: a derive's, a builtin's or a crate
 /// type's. Present when the program formats with `Debug` or a debugger is
 /// registered while it compiles.
+#[cfg(any(test, feature = "test-fixtures", feature = "debugging"))]
 pub const DEBUG_GENERIC: &str = "\0rawr.generic.debug";
 /// The `Debug` text of a local by its declared type, as a debugger reads
 /// it (`format::register_declared_debug`). Present while a debugger is
