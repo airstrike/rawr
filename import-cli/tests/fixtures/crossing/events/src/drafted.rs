@@ -390,7 +390,48 @@ impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Th
 /// `T`: no trait impl's body builds the menu, and no body builds it at a
 /// written type, so the program's adapters hold no call of it. The call
 /// names `new` by its full path into another crate's module.
+/// The menu's style is of the program's theme, which only its class names
+/// at the call, as `Menu::new(.., &self.menu_class)` in `ComboBox::overlay`,
+/// and its pick borrows two fields of a state a `&mut` local names, as
+/// `Menu::new(&mut internal.menu, .., &mut internal.hovered_option, ..)`.
 fn listed_at<T: Display>(option: &T) -> String {
     let format = |option: &T| format!("#{option}");
+    let class: Box<dyn Fn(&crate::Theme) -> u8> = Box::new(|_| 2);
+    let styled = relay::styled::styled(&class);
+    let _: PhantomData<crate::Theme> = styled;
+    let mut picking = Picking {
+        menu: 0,
+        hovered: None,
+        chosen: Vec::new(),
+    };
+    let internal = picking.inner();
+    relay::styled::picked(&mut internal.menu, &mut internal.hovered, |choice| {
+        internal.chosen.push(choice)
+    });
+    if picking.chosen != [1] || picking.hovered != Some(0) {
+        return String::new();
+    }
     relay::listed::Listed::new(option, &format).shown()
+}
+
+/// A combo box's state, as iced_widget's `combo_box::Internal`: its
+/// menu's, the option hovered, and what was chosen.
+struct Picking {
+    menu: u8,
+    hovered: Option<usize>,
+    chosen: Vec<u8>,
+}
+
+impl Picking {
+    /// Itself, as `ComboBox::overlay` reaches its `Internal` through
+    /// `tree.state.downcast_mut()`.
+    fn inner(&mut self) -> &mut Self {
+        self
+    }
+}
+
+/// The program's theme styles a menu, as iced's `Theme` implements
+/// iced_widget's `overlay::menu::Catalog`.
+impl relay::styled::Catalog for crate::Theme {
+    type Class<'a> = Box<dyn Fn(&crate::Theme) -> u8 + 'a>;
 }

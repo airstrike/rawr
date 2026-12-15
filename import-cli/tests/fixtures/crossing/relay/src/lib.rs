@@ -14,6 +14,9 @@ pub mod lamp;
 /// A menu, in a module file of its own, as iced_widget's `overlay::menu`.
 pub mod listed;
 
+/// A menu's styles, as iced_widget's `overlay::menu::Catalog`.
+pub mod styled;
+
 /// A torch, whose impl of parts's `Shaded` is at the crate's root.
 pub struct Torch;
 

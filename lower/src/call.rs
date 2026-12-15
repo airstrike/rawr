@@ -771,6 +771,11 @@ impl<'a> Parser<'a> {
             match step {
                 PlaceStep::Field { slot, .. } => parts.push(Ok(*slot)),
                 PlaceStep::Member(index) => parts.push(Err(*index)),
+                // The place a `&mut` local names, given where it was bound
+                // (`let internal = tree.state.downcast_mut()`): two borrows
+                // below it are apart as their fields are, as iced's
+                // `Menu::new(&mut internal.menu, .., &mut internal.hovered_option, ..)`.
+                PlaceStep::Path { call: None, .. } => {}
                 _ => break,
             }
         }

@@ -5393,7 +5393,13 @@ fn a_save_that_reads_a_field_of_a_crate_struct_with_a_lifetime_takes_effect() {
 /// when its piece joins, after a round revealed `view`'s output: the
 /// models read again keep the outputs the compile revealed, which the base
 /// kept across the rounds digested, where before the runner panicked with
-/// "a carried function's digest is its base's".
+/// "a carried function's digest is its base's". The body calls
+/// `relay::styled::styled(&class)`, whose `Theme` only the class's type
+/// gives, as `Menu::new(.., &self.menu_class)` does, which was refused
+/// with "the type parameter `Theme` of `styled` must be known", and
+/// `relay::styled::picked(&mut internal.menu, &mut internal.hovered, ..)`
+/// with `internal` a `&mut` local a method gave, which was refused as
+/// E0499.
 #[test]
 fn a_save_that_builds_a_crate_struct_the_build_holds_nowhere_takes_effect() {
     let tinted = "text(\"tinted\"),";

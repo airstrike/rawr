@@ -1269,6 +1269,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.fix_by_impls();
+        self.fix_projections_by_value();
         let types = function
             .definition
             .generics
@@ -1398,6 +1399,44 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Fix each pending bound `<ty as Trait>::Name == value` whose `ty`
+    /// is still open and whose `value` is known to the one type whose
+    /// impl gives `value`, before a call's instance is chosen. rustc fixes
+    /// such a `ty` from a later use of the call's result, as iced's
+    /// `ComboBox::overlay` calls `Menu::new(.., &self.menu_class)` and
+    /// takes `Menu`'s `Theme` from the overlay it returns; that use's type
+    /// has an impl giving `value` too, and only one type's does. A case
+    /// whose type is still generic may be any type, so it fixes nothing.
+    #[cfg(feature = "rust-import")]
+    fn fix_projections_by_value(&mut self) {
+        let pending = std::mem::take(&mut self.inference.projections);
+        for projection in &pending {
+            let ty = self.inference.resolve(&projection.ty);
+            let value = self.inference.resolve(&projection.value);
+            if !matches!(ty, Ty::Infer(_)) || contains_inference(&value) {
+                continue;
+            }
+            let mut types = Vec::<Ty>::new();
+            let mut generic = false;
+            for (this, given, _) in projection.cases.iter() {
+                if !self.unifies(given, &value) {
+                    continue;
+                }
+                if contains_inference(this) || names_param(this) {
+                    generic = true;
+                    break;
+                }
+                if !types.contains(this) {
+                    types.push(this.clone());
+                }
+            }
+            if let ([this], false) = (&types[..], generic) {
+                let _ = self.unify_type(&ty, this);
+            }
+        }
+        self.inference.projections.extend(pending);
+    }
+
     /// Give `source`, a literal's open kind, the one kind std's `From`
     /// impls for the number `target` take, if one alone does: `0.5` for
     /// `impl Into<f32>` is an `f32`, and `7` for `impl Into<u8>` a `u8`.
@@ -1524,6 +1563,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.fix_by_impls();
+        self.fix_projections_by_value();
         let types = definition
             .generics()
             .iter()
