@@ -238,8 +238,9 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// new`, which `overlay` re-exports from its private `element`. Format
 /// 100 binds a recorded call of a free generic function at fixed types
 /// (`bound::CALLED`), as iced_widget's `log::trace!` calls log's
-/// `__private_api::log` at `[(), GlobalLogger]`.
-const FORMAT: u32 = 100;
+/// `__private_api::log` at `[(), GlobalLogger]`. Format 101 leaves out a
+/// set naming a type of a crate the callee's crate doesn't depend on.
+const FORMAT: u32 = 101;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

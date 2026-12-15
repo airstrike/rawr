@@ -1198,7 +1198,15 @@ impl Walk<'_> {
                 else {
                     continue;
                 };
-                if fixed.is_empty() {
+                // The callee's module binds the call, so a set naming a type
+                // of a crate the callee's crate doesn't depend on, as a
+                // caller's own theme, fixes none: it runs from source with
+                // its caller.
+                if fixed.is_empty()
+                    || !fixed
+                        .iter()
+                        .all(|ty| self.nameable_from(item.module.package, ty))
+                {
                     continue;
                 }
                 found.insert(CalledFunction {
@@ -1210,6 +1218,34 @@ impl Walk<'_> {
             }
         }
         found.into_iter().collect()
+    }
+
+    /// Whether every item `ty` names is of the package `from` or of one
+    /// it depends on, directly or through its dependencies.
+    fn nameable_from(&self, from: usize, ty: &Fixed) -> bool {
+        match ty {
+            Fixed::Primitive(_) | Fixed::Class => true,
+            Fixed::Std(_, arguments) => arguments
+                .iter()
+                .all(|argument| self.nameable_from(from, argument)),
+            Fixed::Item(canonical, arguments) => {
+                let graph = self.crates.graph();
+                graph.index_of(&canonical.package).is_some_and(|package| {
+                    let mut seen = BTreeSet::from([from]);
+                    let mut next = vec![from];
+                    while let Some(at) = next.pop() {
+                        for (_, dependency) in graph.dependencies_of(at) {
+                            if seen.insert(dependency) {
+                                next.push(dependency);
+                            }
+                        }
+                    }
+                    seen.contains(&package)
+                }) && arguments
+                    .iter()
+                    .all(|argument| self.nameable_from(from, argument))
+            }
+        }
     }
 
     /// Each of `called`, a recorded call of a package of `within`, that is
