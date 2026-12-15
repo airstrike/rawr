@@ -555,10 +555,16 @@ pub fn primitive_module(name: &str, std: &str) -> bool {
 }
 
 /// Whether `member`, after the name `name` a `use` binds to `std`, is the
-/// primitive's own item, which rustc's legacy module repeats: `MAX` of
-/// `isize::MAX` after `use core::isize;` is `isize::MAX`.
+/// primitive's: its own item, which rustc's legacy module repeats (`MAX`
+/// of `isize::MAX` after `use core::isize;`), or one the module lacks,
+/// which rustc then reads as the primitive's, as iced_widget's `f32::
+/// from(height)` after `use std::f32;`.
 pub fn primitive_member(name: &str, std: &str, member: &str) -> bool {
-    primitive_module(name, std) && std_table::item(&format!("{name}::{member}")).is_some()
+    let in_module = format!("{std}::{member}");
+    primitive_module(name, std)
+        && (std_table::item(&format!("{name}::{member}")).is_some()
+            || std_table::path(&in_module, Namespace::Value).is_none()
+                && std_table::path(&in_module, Namespace::Type).is_none())
 }
 
 /// Whether the std path `path` names a macro, as `std::prelude::rust_2024::print`.

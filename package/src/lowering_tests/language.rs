@@ -12578,6 +12578,25 @@ fn language_a_stored_mut_borrow_taken_out_of_a_struct_is_stored_again() {
     assert_eq!(value, 3);
 }
 
+/// A path whose first segment a `use` binds to a module named as a
+/// primitive type is the primitive type where the module lacks the rest,
+/// as rustc resolves it: iced_widget's `List::layout` writes `use
+/// std::f32;` and then `f32::from(text_line_height)`.
+#[test]
+fn language_a_module_named_as_a_primitive_falls_back_to_the_type() {
+    let value = run(r#"
+        struct Pixels(f32);
+        impl From<Pixels> for f32 { fn from(pixels: Pixels) -> f32 { pixels.0 } }
+        pub fn run() -> i64 {
+            use std::f32;
+            let height = f32::from(Pixels(2.5)) + f32::from(3u8);
+            (height * 2.0) as i64 + f32::MAX.is_finite() as i64
+        }
+        run()
+    "#);
+    assert_eq!(value, 12);
+}
+
 #[test]
 fn language_circle_std_string_and_vec_methods() {
     // `rsplitn`, `String::retain`, `Vec::capacity` and the chunk methods
