@@ -890,8 +890,10 @@ impl {path} for {name} {{
 /// What a [`{name}`] calls of the native value it holds: each method of
 /// the trait and its supertraits, named apart, one that takes `self` by
 /// `Box<Self>`, so the value's own method runs, provided, overridden or
-/// moved (D1200.2).
-pub trait {hidden} {{
+/// moved (D1200.2). The trait is its supertrait, so its object carries
+/// the trait's auto traits, as `log::Log: Sync + Send` asks of the
+/// stand-in.
+pub trait {hidden}: {principal} {{
 {declared}}}
 
 #[allow(unused_mut, clippy::all)]
@@ -1981,6 +1983,90 @@ fn main() {
     println!(\"native ok\");
 }
 ";
+
+    /// A trait whose supertraits are auto traits, as `log::Log: Sync +
+    /// Send`, has a stand-in whose native form carries them: its hidden
+    /// trait's object is the trait's, so the stand-in implements the trait
+    /// (E0277 before).
+    #[test]
+    fn a_native_stand_in_carries_its_traits_auto_traits() {
+        let method = Method::new(
+            "area".into(),
+            ImplReceiver::Shared,
+            Box::default(),
+            convert::Type::Unit,
+            false,
+        );
+        let rendered = "    fn area(&self) -> u32 {\n        body\n    }\n";
+        let traits = [(
+            "Shape",
+            vec![super::Forward::of(rendered, &method, None).unwrap()],
+        )];
+        let held = [super::Held {
+            tag: "#square".to_owned(),
+            rust: "Square".to_owned(),
+            hidden: convert::Type::Unit,
+        }];
+        let rendered = super::render_native("Shapes", "Shape", &traits, &held, true).unwrap();
+        let prelude = "
+pub mod __rawr_runtime {
+    pub mod crossing { pub struct Object(pub u32); }
+    pub mod scope { pub struct Region<'r>(pub &'r ()); }
+}
+pub struct Dynamic;
+pub struct NativeHandle;
+impl Dynamic {
+    pub fn try_cast_result<T>(self) -> Result<NativeHandle, ()> { Ok(NativeHandle) }
+}
+pub struct Arena;
+impl Arena {
+    pub fn take<T: 'static>(&mut self, _: NativeHandle) -> Result<T, Error> { Err(Error::TypeMismatch) }
+}
+#[derive(Debug)]
+pub enum Error { TypeMismatch }
+pub trait Shape: Sync + Send {
+    fn area(&self) -> u32;
+}
+pub struct ShapesProgram(pub __rawr_runtime::crossing::Object);
+impl ShapesProgram {
+    pub fn __rawr_area(&self) -> u32 { self.0.0 }
+}
+pub struct Square(pub u32);
+impl Shape for Square {
+    fn area(&self) -> u32 { self.0 * self.0 }
+}
+fn main() {
+    fn shared<T: Shape + 'static>(value: T) -> u32 {
+        std::thread::spawn(move || value.area()).join().unwrap()
+    }
+    assert_eq!(shared(Shapes::native(Square(3))), 9);
+    assert_eq!(shared(Shapes::program(__rawr_runtime::crossing::Object(4))), 4);
+    println!(\"native ok\");
+}
+";
+        let source = format!("{prelude}{rendered}");
+        let root = std::env::temp_dir().join(format!("rawr-stand-in-auto-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("main.rs");
+        let executable = root.join("stand_in");
+        std::fs::write(&path, &source).unwrap();
+        let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let output = std::process::Command::new(compiler)
+            .args(["--edition=2024", "-Awarnings"])
+            .arg(&path)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{source}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let output = std::process::Command::new(&executable).output().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "native ok\n");
+    }
 
     /// A stand-in's method of a trait method with an early-bound lifetime
     /// declares it and writes its `where` clauses, as rustc asks (E0195).
