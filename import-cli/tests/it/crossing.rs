@@ -5331,7 +5331,12 @@ fn a_save_that_reads_a_field_of_a_crate_struct_with_a_lifetime_takes_effect() {
 /// D1156.1), and the save takes effect in place, with nothing rebuilt.
 /// The struct is another crate's, and the body names its `new` by its
 /// full path, which lowers to the piece's function as the call through a
-/// `use` of the type does (D1143.1).
+/// `use` of the type does (D1143.1). The struct's module imports a variant
+/// of std's `Ordering`, so the compile's models read the program again
+/// when its piece joins, after a round revealed `view`'s output: the
+/// models read again keep the outputs the compile revealed, which the base
+/// kept across the rounds digested, where before the runner panicked with
+/// "a carried function's digest is its base's".
 #[test]
 fn a_save_that_builds_a_crate_struct_the_build_holds_nowhere_takes_effect() {
     let tinted = "text(\"tinted\"),";

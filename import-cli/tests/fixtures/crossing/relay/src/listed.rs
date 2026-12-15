@@ -3,8 +3,11 @@
 //! from-source body of that other crate calls by its full path. Its text
 //! types are `parts`' through the crate's re-export of it, as `overlay::menu`
 //! writes `use crate::core::text;`. Its module imports std's `Hash`, which
-//! nothing else the program compiles names.
+//! nothing else the program compiles names, and a variant of std's
+//! `Ordering`, which a compile's models take only by reading the program
+//! again, as they read it again for `overlay::menu`'s `Catalog`.
 
+use std::cmp::Ordering::Equal;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -37,7 +40,7 @@ impl<'a, T> Listed<'a, T> {
     /// Its option, shown at its width, marked where it trims. Nothing
     /// shows where its width hashes apart from the width `new` gives.
     pub fn shown(&self) -> String {
-        if hashed(self.width) != hashed(2) {
+        if hashed(self.width).cmp(&hashed(2)) != Equal {
             return String::new();
         }
         let shown = format!("{:>1$}", (self.format)(self.option), self.width);

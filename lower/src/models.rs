@@ -1195,12 +1195,18 @@ impl Models {
     /// Panics if a parser still holds these models.
     #[cfg(feature = "rust-import")]
     pub(super) fn extend(&mut self, engine: &Engine, program: &Program, instances: &Instances) {
+        // Models read again keep the outputs the compile's reveals named:
+        // the program holds them, and a base kept across rounds marks what
+        // it digested by their count, so one revealed before the reading
+        // is never taken for one revealed since (`interface::Base::extend`).
         let rebuild = |models: &mut Self| {
             let runtime = rawr_resolve::model::mirroring(
                 rawr_resolve::model::new(models.runtime.generation(), program),
                 program,
                 &models.host,
             );
+            let revealed = models.tables.revealed;
+            let revealed_members = models.tables.revealed_members.clone();
             *models = Self::new(
                 program,
                 instances,
@@ -1208,6 +1214,10 @@ impl Models {
                 Shared::clone(&models.host),
                 engine,
             );
+            let tables = Shared::get_mut(&mut models.tables)
+                .expect("models just built are held by no parser");
+            tables.revealed = revealed;
+            tables.revealed_members = revealed_members;
         };
         #[cfg(any(test, feature = "test-fixtures"))]
         if REBUILT.get() {
