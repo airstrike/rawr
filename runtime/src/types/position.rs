@@ -63,6 +63,34 @@ std::thread_local! {
     static SHIFT: std::cell::RefCell<Option<Shift>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Where line `line`, counted from 1, of `text` starts: past its
+/// `line - 1`th newline. `None` when the text has fewer newlines. The
+/// newlines of each 64 bytes are counted at once, so a line far down a
+/// long text is found in a pass the compiler widens, not one search per
+/// line before it.
+#[must_use]
+pub fn line_start(text: &str, line: usize) -> Option<usize> {
+    let mut wanted = line.checked_sub(1)?;
+    if wanted == 0 {
+        return Some(0);
+    }
+    let mut start = 0;
+    for chunk in text.as_bytes().chunks(64) {
+        let newlines = chunk.iter().filter(|&&byte| byte == b'\n').count();
+        if newlines >= wanted {
+            let (at, _) = chunk
+                .iter()
+                .enumerate()
+                .filter(|&(_, &byte)| byte == b'\n')
+                .nth(wanted - 1)?;
+            return Some(start + at + 1);
+        }
+        wanted -= newlines;
+        start += chunk.len();
+    }
+    None
+}
+
 /// Run `read`, which reads positions, each on a line among `lines` moved
 /// `by` lines: what a kept body's lowering holds of the body, read where
 /// the body now is (D1167.2). With whether it read a position outside
@@ -491,13 +519,9 @@ impl Span {
             let (Some(line), Some(column)) = (position.line(), position.position()) else {
                 return text.len();
             };
-            let mut start = 0;
-            for _ in 1..line {
-                match text[start..].find('\n') {
-                    Some(at) => start += at + 1,
-                    None => return text.len(),
-                }
-            }
+            let Some(start) = line_start(text, line) else {
+                return text.len();
+            };
             text[start..]
                 .char_indices()
                 .nth(column.saturating_sub(1))

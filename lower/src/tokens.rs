@@ -331,17 +331,14 @@ impl<'a> Parser<'a> {
 pub(super) fn source_span(source: &str, selected: Span) -> String {
     let first = selected.start().line().unwrap_or(0);
     let last = selected.end().line().unwrap_or(0);
-    let mut output = String::new();
-    let mut line = 1_u16;
-    let mut rest = source;
-    while usize::from(line) < first && line < u16::MAX {
-        let Some(newline) = rest.find('\n') else {
-            return output;
-        };
-        output.push('\n');
-        rest = &rest[newline + 1..];
-        line += 1;
-    }
+    // The lines before the span's are blank: one newline each.
+    let before = first.saturating_sub(1).min(usize::from(u16::MAX - 1));
+    let Some(start) = rawr_runtime::types::position::line_start(source, before + 1) else {
+        return "\n".repeat(source.bytes().filter(|&byte| byte == b'\n').count());
+    };
+    let mut output = "\n".repeat(before);
+    let mut line = u16::try_from(before + 1).unwrap_or(u16::MAX);
+    let rest = &source[start..];
     let mut column = 0_u16;
 
     for character in rest.chars() {

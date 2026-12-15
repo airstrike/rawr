@@ -11,6 +11,8 @@ use super::Error;
 use rawr_runtime::std_table::{self, Missing, Namespace, Resolved, Stability};
 use rawr_runtime::types::never;
 use rawr_runtime::{ImmutableString, Span};
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// The edition whose prelude a program sees.
 pub const EDITION: &str = "2024";
@@ -592,15 +594,28 @@ pub fn qualified(name: &str, binding: Option<&str>) -> Option<String> {
     let base = match binding {
         Some(binding) => binding.to_owned(),
         None if std_table::is_root(first) && rest.is_some() => first.to_owned(),
-        None if rest.is_none() => std_table::prelude(EDITION)
-            .find(|path| path.path.rsplit("::").next() == Some(first))?
-            .path
-            .to_owned(),
+        None if rest.is_none() => (*prelude_names().get(first)?).to_owned(),
         None => return None,
     };
     Some(match rest {
         Some(rest) => format!("{base}::{rest}"),
         None => base,
+    })
+}
+
+/// Each name std's prelude of [`EDITION`] binds, with the first of its
+/// paths that ends in it, read once: a name the program writes alone looks
+/// it up for each use.
+fn prelude_names() -> &'static HashMap<&'static str, &'static str> {
+    static NAMES: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut names = HashMap::new();
+        for found in std_table::prelude(EDITION) {
+            if let Some(name) = found.path.rsplit("::").next() {
+                names.entry(name).or_insert(found.path);
+            }
+        }
+        names
     })
 }
 
