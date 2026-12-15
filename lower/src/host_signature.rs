@@ -794,6 +794,18 @@ impl<'a> Parser<'a> {
             {
                 names.retain(|name| !owned.contains(name));
             }
+            // An argument's `impl Trait` is a parameter no turbofish names,
+            // as rustc takes `tree.diff::<_, _, Renderer>(&mut list)` of
+            // iced_core's `Tree::diff<Message, Theme, Renderer>(&mut self,
+            // new: &mut impl Widget<..>)`.
+            #[cfg(feature = "rust-import")]
+            {
+                use rawr_import_vocabulary::classify::representability::signature;
+                names.retain(|name| {
+                    signature::argument_impl_index(name).is_none()
+                        && !signature::is_object_input(name)
+                });
+            }
             if names.len() != types.len() {
                 return Err(Error::InvalidTypeArguments {
                     ty: item.path().into(),

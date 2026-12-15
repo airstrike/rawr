@@ -2228,6 +2228,50 @@ fn a_borrow_below_a_guard_of_a_program_value_is_stored_and_captured() {
         .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
 }
 
+/// A turbofish on a native method names its declared parameters and none
+/// an argument's `impl Trait` declares, as iced_widget's
+/// `state.tree.diff::<_, _, Renderer>(&mut list)` names three of iced_core's
+/// `Tree::diff<Message, Theme, Renderer>(&mut self, new: &mut impl
+/// Widget<..>)`, where rawr counted four.
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_turbofish_names_no_parameter_of_an_arguments_impl_trait() {
+    use rawr_import_vocabulary::classify::representability::signature::argument_impl_name;
+    let mut engine = Engine::new();
+    let mut builder = facade::Builder::new("tree", facade::Abi::new(1).unwrap()).unwrap();
+    builder
+        .imported_type(
+            "State",
+            host::type_def::import::Identity::new([0x93; 32]),
+            &[],
+            Box::default(),
+            Box::default(),
+            Shared::new(host::type_def::Shape::Opaque),
+            &mut host::TestImportAllocation::default(),
+        )
+        .unwrap();
+    let impl_trait = argument_impl_name(0);
+    let mut diff = signature::Builder::new();
+    diff.type_parameter("Message", &[]).unwrap();
+    diff.type_parameter(&*impl_trait, &[]).unwrap();
+    diff.parameter(type_ref::Type::parameter(&*impl_trait).unwrap());
+    builder
+        .item(
+            item::Definition::method("State::diff", receiver::Mode::Mutable, diff.finish())
+                .unwrap()
+                .imported(rawr_identity::Selector::Unavailable),
+        )
+        .unwrap();
+    engine
+        .register_host_facade(builder.finish().unwrap())
+        .expect("tree facade installs");
+    let source = "use tree::State;\n\
+                  fn diffed(state: &mut State) {\n    state.diff::<u8>(3_i64);\n}\n0\n";
+    let program = imported_program(&engine, source);
+    symbolic_imported(&engine, program)
+        .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
+}
+
 /// A body's text keeps each of its characters at its line and column, its
 /// lines before it newlines alone and nothing after its last line, so a
 /// source's bodies' texts are as long as the bodies, not as the source
