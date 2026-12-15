@@ -64,7 +64,7 @@ where
         hint: hint.into_hint(),
         size: size.into_hint(),
         on_input: None,
-        class: <Theme as looks::Catalog>::default(),
+        class: <Theme as Catalog>::default_picked(),
     }
 }
 

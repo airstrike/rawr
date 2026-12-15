@@ -1032,13 +1032,20 @@ impl<'a> Parser<'a> {
 
     /// The crate trait a path names through a `use`, by its path in the
     /// facades: `natives::looks::Base` for `looks::Base` after `use
-    /// natives::looks;`, or for `Base` after `use natives::looks::Base;`.
+    /// natives::looks;`, whether or not a function shares the module's
+    /// name, or for `Base` after `use natives::looks::Base;`.
     #[cfg(feature = "rust-import")]
     pub(super) fn crate_trait_path(&self, written: &[ImmutableString]) -> Option<String> {
         let (first, rest) = written.split_first()?;
         let binding = self.models.import(first)?;
         let root = binding.qualified.split("::").next().unwrap_or_default();
-        if !matches!(binding.target, item::Import::Module)
+        // A module with a function of its name, as iced_widget's
+        // `text_input` beside its helper `text_input`, is a module too.
+        let module = matches!(
+            binding.target,
+            item::Import::Module | item::Import::ModuleItem { .. }
+        );
+        if !module
             || rawr_runtime::std_table::is_root(root)
             || root == rawr_runtime::std_facade::ROOT
         {
@@ -1051,6 +1058,26 @@ impl<'a> Parser<'a> {
         let parsed = rawr_runtime::host::path::Path::parse(&path).ok()?;
         self.models.host.trait_header(&parsed)?;
         Some(path)
+    }
+
+    /// The path of the crate trait a qualified call names: the path
+    /// `written` names, when it has more than one segment and names a crate
+    /// trait (`crate_trait_path`), else the module `trait_name` imports.
+    #[cfg(feature = "rust-import")]
+    fn written_crate_trait(
+        &self,
+        trait_name: &ImmutableString,
+        written: &[ImmutableString],
+    ) -> Option<String> {
+        if written.len() > 1
+            && let Some(path) = self.crate_trait_path(written)
+        {
+            return Some(path);
+        }
+        self.models
+            .import(trait_name)
+            .filter(|binding| matches!(binding.target, item::Import::Module))
+            .map(|binding| binding.qualified.to_string())
     }
 
     /// The member the next tokens call, as `default` of `::default(..)`
@@ -1284,6 +1311,24 @@ impl<'a> Parser<'a> {
         explicit: Option<Vec<Ty>>,
         start: Position,
     ) -> Result<ParsedExpr, Error> {
+        self.parse_written_trait_path_call(self_ty, trait_name, &[], trait_span, explicit, start)
+    }
+
+    /// [`Self::parse_trait_path_call`] of the trait the path `written`
+    /// names, `trait_name` its last segment: `<Self as text_input::Catalog>`
+    /// names the module's trait, never another `Catalog` the scope knows,
+    /// as rustc reads a qualified path.
+    pub(super) fn parse_written_trait_path_call(
+        &mut self,
+        self_ty: Option<Ty>,
+        trait_name: ImmutableString,
+        written: &[ImmutableString],
+        trait_span: Span,
+        explicit: Option<Vec<Ty>>,
+        start: Position,
+    ) -> Result<ParsedExpr, Error> {
+        #[cfg(not(feature = "rust-import"))]
+        let _ = written;
         let (member, member_span) = self.expect_member_name()?;
         let ufcs = self.ufcs_trait(&trait_name) || self.read_std_function(&trait_name, &member);
         // `Trait::f::<T>(..)`: the function's own type arguments.
@@ -1316,17 +1361,16 @@ impl<'a> Parser<'a> {
         if let Some(Ty::Host { proof, .. }) = self_ty.as_ref().map(|ty| self.inference.resolve(ty))
             && turbofish.is_none()
             && !ufcs
-            && let Some(binding) = self.models.import(&trait_name).cloned()
-            && matches!(binding.target, item::Import::Module)
+            && let Some(qualified) = self.written_crate_trait(&trait_name, written)
             && self
                 .models
-                .host_items(&format!("{}::{member}", binding.qualified))
+                .host_items(&format!("{qualified}::{member}"))
                 .is_none()
         {
             let owner = proof.definition.path().to_string();
             // Only the impl of the written trait holds its member at the
             // type: another trait's member of the name is none (#2698).
-            let trait_identity = rawr_runtime::host::path::Path::parse(&binding.qualified)
+            let trait_identity = rawr_runtime::host::path::Path::parse(&qualified)
                 .ok()
                 .and_then(|path| self.models.host.trait_header(&path))
                 .map(|header| header.identity());
@@ -1342,20 +1386,15 @@ impl<'a> Parser<'a> {
                 || self
                     .models
                     .host_items(&rawr_import_vocabulary::surface::member::path(
-                        &binding.qualified,
-                        &member,
+                        &qualified, &member,
                     ))
                     .is_some();
             if !held {
                 // A provided function the impl leaves to the trait runs the
                 // trait's own body at the written type (D1197.2).
                 if let Some(self_ty) = self_ty.clone()
-                    && let Some(called) = self.provided_function_call(
-                        &self_ty,
-                        &binding.qualified,
-                        &member,
-                        member_span,
-                    )?
+                    && let Some(called) =
+                        self.provided_function_call(&self_ty, &qualified, &member, member_span)?
                 {
                     return Ok(called);
                 }
@@ -1363,7 +1402,7 @@ impl<'a> Parser<'a> {
                 // path, which names it whatever other trait's member the
                 // type holds by the name, as rustc resolves the call.
                 let owner = if trait_identity.is_some() && !at_type {
-                    binding.qualified.to_string()
+                    qualified
                 } else {
                     owner
                 };

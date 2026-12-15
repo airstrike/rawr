@@ -103,6 +103,14 @@ where
 
 /// The classes a theme gives a picker, through the looks' own catalog, as
 /// iced's `combo_box::Catalog: text_input::Catalog + menu::Catalog`.
-pub trait Catalog: looks::Catalog {}
+pub trait Catalog: looks::Catalog {
+    /// The class a picker starts with, through the looks' catalog, as
+    /// iced's `combo_box::Catalog::default_input` calls `<Self as
+    /// text_input::Catalog>::default()`, a supertrait's function of the
+    /// trait's own name.
+    fn default_picked<'a>() -> <Self as looks::Catalog>::Class<'a> {
+        <Self as looks::Catalog>::default()
+    }
+}
 
 impl Catalog for crate::Theme {}

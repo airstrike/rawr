@@ -1085,9 +1085,10 @@ impl<'a> Parser<'a> {
                         position,
                     );
                 }
-                self.parse_trait_path_call(
+                self.parse_written_trait_path_call(
                     Some(self_ty),
                     trait_name,
+                    &written,
                     trait_span,
                     explicit,
                     position,
