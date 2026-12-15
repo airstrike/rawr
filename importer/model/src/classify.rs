@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 386;
+const CLASSIFIER_VERSION: u32 = 387;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -2873,9 +2873,15 @@ impl<'graph> Context<'graph> {
                         }
                     }
                 }
-                // What a parameter's bound binds, as iced's
-                // `Application<P>::presets(impl IntoIterator<Item =
-                // Preset<P::State, P::Message>>)` binds `Item` (#1050).
+                // What the bound of a parameter an argument fills binds, as
+                // iced's `Application<P>::presets(impl IntoIterator<Item =
+                // Preset<P::State, P::Message>>)` binds `Item` (#1050): the
+                // argument gives it. A bound on a parameter no argument
+                // fills by itself, as iced_renderer's fallback renderer's
+                // `B: text::Renderer<Paragraph = A::Paragraph>` on its self
+                // type's `B`, binds a projection its impl's parameters
+                // determine, as rustc's impl selection does: no parameter
+                // of the instance (`filled_by_argument`).
                 model::Predicate::ProjectionEquality {
                     projection:
                         model::Type::Projection {
@@ -2887,7 +2893,10 @@ impl<'graph> Context<'graph> {
                 } if self.definition_name(trait_id) == Some("FnOnce")
                     || matches!(
                         arguments.first(),
-                        Some(model::Argument::Type(model::Type::Parameter { .. }))
+                        Some(model::Argument::Type(model::Type::Parameter { index, .. }))
+                            if signature
+                                .inputs()
+                                .any(|input| filled_by_argument(input) == Some(*index))
                     ) =>
                 {
                     find(ty, true, &mut found);
@@ -20464,6 +20473,17 @@ fn named_parameters(
         | model::Type::Slice(ty)
         | model::Type::Array { element: ty, .. } => named_parameters(ty, owner, found),
         _ => {}
+    }
+}
+
+/// The type parameter an input of type `ty` is by itself, behind any
+/// references: the one its argument fills, as `presets: impl IntoIterator<..>`
+/// is its own parameter. `None` for any other type, as `&mut Renderer<A, B>`.
+fn filled_by_argument(ty: &model::Type) -> Option<u32> {
+    match ty {
+        model::Type::Parameter { index, .. } => Some(*index),
+        model::Type::Reference { ty, .. } => filled_by_argument(ty),
+        _ => None,
     }
 }
 
