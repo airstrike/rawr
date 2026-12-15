@@ -758,6 +758,31 @@ impl<'a> Boundary<'a> {
             }
         };
         let closure = Closure::of(&text, Root::Type(name), needs);
+        // A resident generic of another module that a field of the
+        // piece's types holds at one of them joins first: the build holds
+        // it at no instance whose argument is a type only this piece
+        // declares, so it runs from source there from birth (D1152.5), and
+        // the field names the type the piece's bodies build (D1187.5), as
+        // `overlay::menu`'s private `Overlay` holds a `Scrollable` of its
+        // `List`.
+        let joining = closure
+            .types
+            .iter()
+            .copied()
+            .chain(std::iter::once(name))
+            .collect::<BTreeSet<_>>();
+        for held_type in field_generics(&text, &joining) {
+            let Some(joined) = path
+                .first()
+                .and_then(|root| self.joined_type(configuration, (&item, root), &held_type))
+            else {
+                continue;
+            };
+            if let Some(piece) = self.type_piece(pieces, &joined, program) {
+                self.more.set(true);
+                return Some(piece);
+            }
+        }
         if rawr_resolve::miss::verbose() {
             eprintln!(
                 "rawr: crate type {} is first used at a stand-in: it joins the compile with \
@@ -822,6 +847,34 @@ impl<'a> Boundary<'a> {
             },
             Some(path.join("::").into()),
         )
+    }
+
+    /// The path the build's registry names the struct at that `written`,
+    /// read in the scope of `from`'s module, names, where it runs from
+    /// source and the build holds it natively (as [`Self::built`] names a
+    /// type it joins). `root` is the program's name of the crate's root.
+    fn joined_type(
+        &self,
+        configuration: &Configuration,
+        (from, root): (&Fetched, &String),
+        written: &[String],
+    ) -> Option<String> {
+        let ty = configuration
+            .type_in(from, written)
+            .filter(|ty| ty.from_source && ty.kind == super::index::package::Kind::Struct)?;
+        let spelled = std::iter::once(root)
+            .chain(&ty.canonical.module)
+            .chain(std::iter::once(&ty.canonical.name))
+            .cloned()
+            .collect::<Vec<_>>();
+        let at = self.resident(configuration, (&ty, &spelled), &ty.canonical.name)?;
+        let identity = self
+            .registry
+            .type_(&rawr_runtime::host::path::public(&at))?
+            .identity()
+            .imported()
+            .copied()?;
+        Some(self.registry.imported_type_name(&identity)?.to_string())
     }
 
     /// The piece of the crate module `opened` that declares what its inline
@@ -971,6 +1024,55 @@ impl<'a> Boundary<'a> {
             .find(|at| resident_type(at, self.registry))
     }
 
+    /// Each struct literal's path the body of `item`, the function at
+    /// `path`, writes ([`literal_paths`]), beside the body that writes it:
+    /// its own, and where its path names its owner, that of each member
+    /// of its owner's impls it calls as `Self::name(..)`, and theirs, as
+    /// iced_widget's `Scrollable::new` builds its value through
+    /// `Self::with_direction`, whose literal it is.
+    fn built_literals(
+        &self,
+        configuration: &Configuration,
+        item: &Rc<Fetched>,
+        path: &[String],
+        named_owner: bool,
+    ) -> Vec<(Rc<Fetched>, Vec<String>)> {
+        let mut bodies = vec![Rc::clone(item)];
+        let mut found = Vec::new();
+        let mut index = 0;
+        while let Some(body) = bodies.get(index).map(Rc::clone) {
+            index += 1;
+            let Some(text) = configuration.text(&body) else {
+                continue;
+            };
+            found.extend(
+                literal_paths(&text, body.bytes.clone())
+                    .into_iter()
+                    .map(|written| (Rc::clone(&body), written)),
+            );
+            let Some((_, owner)) = path.split_last().filter(|_| named_owner) else {
+                continue;
+            };
+            if body.impl_.is_none() {
+                continue;
+            }
+            for name in own_calls(&text, body.bytes.clone()) {
+                let mut callee = owner.to_vec();
+                callee.push(name);
+                let Some(called) = self.source_item(&callee, Namespace::Value) else {
+                    continue;
+                };
+                if !bodies
+                    .iter()
+                    .any(|seen| seen.file == called.file && seen.bytes == called.bytes)
+                {
+                    bodies.push(called);
+                }
+            }
+        }
+        found
+    }
+
     /// Each crate struct whose literal the body of `need`'s item writes,
     /// where the build holds it nowhere, by the path the build's registry
     /// names it at (`Sourcing::built_types`). A literal of the struct the
@@ -1010,20 +1112,28 @@ impl<'a> Boundary<'a> {
             let (_, owner) = path.split_last()?;
             configuration.item(owner, Namespace::Type)
         };
-        let text = configuration.text(&item)?;
+        // A use at type arguments that runs from source is one the build
+        // holds no native code of at them: where its body builds its own
+        // type, the build holds that type nowhere there either, whatever
+        // other instance it holds, as M1's floor holds iced_widget's
+        // `Scrollable` at an element and `overlay::menu`'s `Overlay::new`
+        // builds one of its private `List` (D1152.5).
+        let at_instance = matches!(need, rawr_lower::Need::Use(using)
+            if !using.types.is_empty() && !using.open);
         let mut joins = Vec::new();
-        for written in literal_paths(&text, item.bytes.clone()) {
+        for (body, written) in self.built_literals(configuration, &item, &path, named_owner) {
             let ty = match written.as_slice() {
                 [only] if only == "Self" => {
-                    item.impl_.filter(|_| named_owner).and_then(|_| owner())
+                    body.impl_.filter(|_| named_owner).and_then(|_| owner())
                 }
-                _ => configuration.type_in(&item, &written).map(Rc::new),
+                _ => configuration.type_in(&body, &written).map(Rc::new),
             };
             let Some(ty) =
                 ty.filter(|ty| ty.from_source && ty.kind == super::index::package::Kind::Struct)
             else {
                 continue;
             };
+            let own = at_instance && owner().is_some_and(|owner| owner.canonical == ty.canonical);
             let name = ty.canonical.name.as_str();
             let spelled = path
                 .iter()
@@ -1035,7 +1145,7 @@ impl<'a> Boundary<'a> {
             let Some(at) = self.resident(configuration, (&ty, &spelled), name) else {
                 continue;
             };
-            if !held_nowhere((configuration, self.registry, carrier), &ty, &at) {
+            if !own && !held_nowhere((configuration, self.registry, carrier), &ty, &at) {
                 continue;
             }
             let Some(joined) = self
@@ -2859,6 +2969,122 @@ fn literal_paths(text: &str, bytes: std::ops::Range<usize>) -> Vec<Vec<String>> 
         }
     }
     paths.into_iter().collect()
+}
+
+/// The path of each generic type a field of a struct of `text` named in
+/// `structs` writes with one of `structs` among its arguments, as
+/// `Scrollable` of `list: Scrollable<'a, Message, List<'a, 'b, T, Message,
+/// Theme>, Theme>` in `overlay::menu`'s `Overlay`, whose `List` is the
+/// module's too.
+fn field_generics(text: &str, structs: &BTreeSet<&str>) -> Vec<Vec<String>> {
+    use rawr_resolve::project::polyglot::Token;
+    let tokens = rawr_resolve::project::polyglot::placed(text)
+        .into_iter()
+        .map(|(token, _)| token)
+        .collect::<Vec<_>>();
+    let mut paths = BTreeSet::new();
+    let mut index = 0;
+    while index + 1 < tokens.len() {
+        let is_struct = matches!(tokens[index], Token::Ident("struct", _))
+            && matches!(tokens[index + 1], Token::Ident(name, _) if structs.contains(name));
+        index += 1;
+        if !is_struct {
+            continue;
+        }
+        // The struct's body: its fields, from the first `{` or `(` after
+        // its generics and `where` clause, to the one that closes it.
+        let Some(open) = tokens[index..]
+            .iter()
+            .position(|token| matches!(token, Token::Punct(b'{' | b'(' | b';')))
+            .map(|at| at + index)
+        else {
+            break;
+        };
+        let mut depth = 0_usize;
+        let mut end = open;
+        for (at, token) in tokens.iter().enumerate().skip(open) {
+            match token {
+                Token::Punct(b'{' | b'(') => depth += 1,
+                Token::Punct(b'}' | b')') => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        end = at;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let fields = &tokens[open..end];
+        for (at, token) in fields.iter().enumerate() {
+            let Token::Ident(head, _) = token else {
+                continue;
+            };
+            if fields.get(at + 1) != Some(&Token::Punct(b'<')) {
+                continue;
+            }
+            // The path's segments before `head`, each after a `::`.
+            let mut path = vec![(*head).to_owned()];
+            let mut back = at;
+            while back >= 3
+                && fields[back - 1] == Token::Punct(b':')
+                && fields[back - 2] == Token::Punct(b':')
+            {
+                let Token::Ident(segment, _) = fields[back - 3] else {
+                    break;
+                };
+                path.insert(0, segment.to_owned());
+                back -= 3;
+            }
+            let mut depth = 0_usize;
+            let mut names_one = false;
+            for (offset, argument) in fields[at + 1..].iter().enumerate() {
+                // The `>` of a `->` closes no argument list.
+                let arrow = fields[at + offset] == Token::Punct(b'-');
+                match argument {
+                    Token::Punct(b'<') => depth += 1,
+                    Token::Punct(b'>') if !arrow => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    Token::Ident(name, _) if structs.contains(name) => names_one = true,
+                    _ => {}
+                }
+            }
+            if names_one && !structs.contains(head) {
+                paths.insert(path);
+            }
+        }
+        index = end;
+    }
+    paths.into_iter().collect()
+}
+
+/// The name of each function of its own type the body of the function
+/// at `bytes` of `text` calls as `Self::name(..)`, as `Self` of
+/// `Self::with_direction(content, Direction::default())`.
+fn own_calls(text: &str, bytes: std::ops::Range<usize>) -> Vec<String> {
+    use rawr_resolve::project::polyglot::Token;
+    let tokens = rawr_resolve::project::polyglot::placed(text)
+        .into_iter()
+        .filter(|(_, at)| bytes.contains(at))
+        .map(|(token, _)| token)
+        .collect::<Vec<_>>();
+    // The body starts at the first `{`, as in [`literal_paths`].
+    let Some(body) = tokens.iter().position(|token| *token == Token::Punct(b'{')) else {
+        return Vec::new();
+    };
+    let mut names = BTreeSet::new();
+    for window in tokens[body..].windows(5) {
+        if let [Token::Ident("Self", _), Token::Punct(b':'), Token::Punct(b':'), Token::Ident(name, _), Token::Punct(b'(')] =
+            window
+        {
+            names.insert((*name).to_owned());
+        }
+    }
+    names.into_iter().collect()
 }
 
 /// Each path that names a type in the signature of the function at

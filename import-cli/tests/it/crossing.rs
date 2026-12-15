@@ -5559,6 +5559,68 @@ fn a_save_that_builds_a_crate_struct_the_build_holds_nowhere_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_widget's `overlay::menu`, whose from-source
+/// `Menu::overlay` builds a private `Overlay` whose field holds
+/// `Scrollable::new(List { .. }).height(height)`: a save first builds a
+/// crate's menu, whose layer, of its module's private types, holds a
+/// generic struct of another module, with private fields and a bounded
+/// theme, at the module's private content, through the struct's
+/// constructor and a builder method that stores a private field. The
+/// start holds the struct natively at another content, where the program
+/// builds one, as M1's floor holds `Scrollable` at an element, but no
+/// native code holds it at this one, so it isn't resident there: `new`
+/// builds it through `with_height`'s literal, and the type joins from
+/// source before `new` and before the menu's piece, whose layer's field
+/// names it (D1152.5, D1187.5), so the store is to a from-source value.
+#[test]
+fn a_save_that_builds_a_crate_struct_through_its_own_constructor_at_a_new_content_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let unrolled =
+        "text(events::relayed::Rolled::<Message, u8, events::relayed::Plain>::new(2).height(2u16).shown()),";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {unrolled}"));
+    assert!(text.contains(unrolled), "{text}");
+    let shown = unrolled;
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("rolled 2@"));
+    let heard = run.seen.len();
+    fs::write(
+        &main,
+        text.replace(
+            shown,
+            &format!("{shown}\n            events::drafted::Rolling(3u8),"),
+        ),
+    )
+    .unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("3 #3 rolled 3"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `text::input`, which calls
 /// unicode_segmentation's `graphemes` on a `String`: a from-source body
 /// calls the method of a crate's extension trait, implemented for `str`,

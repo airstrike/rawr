@@ -14,6 +14,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use crate::core::widget::text;
+use crate::rolled::{self, Rolled};
 
 /// A menu of an option, as iced_widget's `overlay::menu::Menu`: a crate's
 /// public generic struct whose fields are private, among them a borrowed
@@ -51,6 +52,40 @@ impl<'a, T> Listed<'a, T> {
         } else {
             shown
         }
+    }
+}
+
+impl<T> Listed<'_, T> {
+    /// Its option in a roll at `Theme`, as iced_widget's `Menu::overlay`
+    /// builds its `Overlay` over a `Scrollable` of its `List`.
+    pub fn rolled<Theme: rolled::Rolls>(&self) -> String {
+        let layer = Unrolled::<T, Theme>::new(self.option);
+        format!(
+            "{} {}",
+            (self.format)(layer.rolled.content().option),
+            layer.rolled.shown()
+        )
+    }
+}
+
+/// A menu's option, private, as iced_widget's `overlay::menu::List`.
+struct Choice<'a, T> {
+    option: &'a T,
+}
+
+/// A menu's layer over a roll of its option, private, as iced_widget's
+/// `overlay::menu::Overlay`, whose field holds a `Scrollable` of the
+/// module's private `List`, which `Overlay::new` builds.
+struct Unrolled<'a, T, Theme: rolled::Rolls> {
+    rolled: Rolled<'a, T, Choice<'a, T>, Theme>,
+}
+
+impl<'a, T, Theme: rolled::Rolls> Unrolled<'a, T, Theme> {
+    /// A layer over a roll of `option`, as `Overlay::new` writes
+    /// `Scrollable::new(List { .. }).height(height)`.
+    fn new(option: &'a T) -> Self {
+        let rolled = Rolled::new(Choice { option }).height(3u16);
+        Unrolled { rolled }
     }
 }
 

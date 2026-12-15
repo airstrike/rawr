@@ -435,3 +435,29 @@ impl Picking {
 impl relay::styled::Catalog for crate::Theme {
     type Class<'a> = Box<dyn Fn(&crate::Theme) -> u8 + 'a>;
 }
+
+/// A widget that shows a menu's roll of its label, as iced_widget's
+/// `ComboBox` builds its `Menu` and the menu its `Overlay` in `overlay`: a
+/// first use at the program's types runs from source, and so do the menu,
+/// its layer, the roll's `new` and its `height`, at a content no native
+/// code holds a roll of.
+pub struct Rolling<T>(pub T);
+
+impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Theme, R>
+    for Rolling<T>
+{
+    fn labels(&self, labels: &mut Vec<String>) {
+        labels.push(format!("{} {}", self.0, rolled_at(&self.0)));
+    }
+
+    fn press(&self, _label: &str) -> Option<Message> {
+        None
+    }
+}
+
+/// A menu's roll of `option`, as `ComboBox::overlay` builds its menu and
+/// `Menu::overlay` its layer: no trait impl's body builds the menu.
+fn rolled_at<T: Display>(option: &T) -> String {
+    let format = |option: &T| format!("#{option}");
+    relay::listed::Listed::new(option, &format).rolled::<relay::rolled::Plain>()
+}
