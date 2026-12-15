@@ -4526,7 +4526,7 @@ impl Remembered {
     /// Nothing made yet.
     pub(super) const fn new() -> Self {
         Self {
-            outlined: BTreeMap::new(),
+            outlined: Outlined::new(),
             digests: Memo::new(disk::Kind::Digests),
             instanced: Memo::new(disk::Kind::Instances),
             walks: Memo::new(disk::Kind::Walks),
@@ -7493,7 +7493,30 @@ fn inert_attribute(tokens: &[(Token, Position)]) -> Option<usize> {
 
 /// The outlines a compiler wrote, by their texts and bodies: a text or
 /// bodies that didn't change aren't outlined again.
-type Outlined = BTreeMap<[u8; 32], Outline>;
+struct Outlined {
+    /// Each outline by its key (`Outline::key`).
+    by_key: BTreeMap<[u8; 32], Outline>,
+    /// Each text the last outlines read, framed, by where it is: a text
+    /// the program still holds where it was is the one framed, so its
+    /// outline's key starts from it rather than reading the text again.
+    framed: BTreeMap<usize, Framed>,
+}
+
+/// A text with its digest framed (`framed`), which holds the text, so no
+/// other text is where it is while it is kept.
+struct Framed {
+    text: ImmutableString,
+    digest: Sha256,
+}
+
+impl Outlined {
+    const fn new() -> Self {
+        Self {
+            by_key: BTreeMap::new(),
+            framed: BTreeMap::new(),
+        }
+    }
+}
 
 /// Which text of a source an outline is of, which names its file on disk.
 #[derive(Clone, Copy)]
@@ -7550,10 +7573,29 @@ fn outlines(
         spans.sort_unstable();
         spans.dedup();
     }
-    let mut earlier = std::mem::take(outlined);
-    let mut outline = |identity: &str, of: Text, text: &str, spans: &[Span]| {
-        let mut written = Written(Sha256::new());
-        framed(&mut written.0, text);
+    let mut earlier = std::mem::take(&mut outlined.by_key);
+    let mut was_framed = std::mem::take(&mut outlined.framed);
+    let mut outline = |identity: &str, of: Text, text: &ImmutableString, spans: &[Span]| {
+        // The program holds a text it held before where it was: an
+        // earlier round's of the compile, or a save's whose source is as
+        // it was.
+        let at = text.as_ptr() as usize;
+        let digest = match was_framed.remove(&at) {
+            Some(was) if was.text.ptr_eq(text) => was.digest,
+            _ => {
+                let mut digest = Sha256::new();
+                framed(&mut digest, text);
+                digest
+            }
+        };
+        let mut written = Written(digest.clone());
+        outlined.framed.insert(
+            at,
+            Framed {
+                text: text.clone(),
+                digest,
+            },
+        );
         // A span's `Debug` can't fail to write.
         let _ = write!(written, "{spans:?}");
         let key: [u8; 32] = written.0.finalize().into();
@@ -7564,7 +7606,7 @@ fn outlines(
         };
         let outline = earlier
             .remove(&key)
-            .or_else(|| outlined.get(&key).cloned())
+            .or_else(|| outlined.by_key.get(&key).cloned())
             .or_else(|| disk.as_deref_mut()?.read::<Outline>(engine, entry))
             .unwrap_or_else(|| {
                 let outline = Outline::new(engine, text, spans, key);
@@ -7573,12 +7615,12 @@ fn outlines(
                 }
                 outline
             });
-        outlined.insert(key, outline.clone());
+        outlined.by_key.insert(key, outline.clone());
         outline
     };
     let sources = program
         .source()
-        .texts()
+        .shared_texts()
         .enumerate()
         .map(|(index, text)| {
             let source = source::Id::from_index(index);
@@ -7596,7 +7638,7 @@ fn outlines(
         .iter()
         .map(|script| {
             let identity = program.source().identity_at(script.source());
-            outline(identity, Text::Script, script.text(), &[])
+            outline(identity, Text::Script, script.shared_text(), &[])
         })
         .collect();
     Outlines { sources, scripts }

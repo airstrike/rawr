@@ -21,6 +21,12 @@ impl Map {
         &self.text
     }
 
+    /// [`Self::text`] as the map holds it, which a clone of the map shares.
+    #[must_use]
+    pub const fn shared_text(&self) -> &ImmutableString {
+        &self.text
+    }
+
     pub(crate) fn without(&self, spans: impl IntoIterator<Item = Span>) -> String {
         self.masked(spans, true)
     }

@@ -311,17 +311,17 @@ pub struct Script {
     namespace: Namespace,
     /// The statements outside the items, the body of `fn main` to the
     /// checker.
-    text: String,
+    text: ImmutableString,
 }
 
 impl Script {
     /// The statements outside the items of `source`, the module
     /// `namespace`.
-    pub const fn new(source: program::source::Id, namespace: Namespace, text: String) -> Self {
+    pub fn new(source: program::source::Id, namespace: Namespace, text: String) -> Self {
         Self {
             source,
             namespace,
-            text,
+            text: text.into(),
         }
     }
 
@@ -337,6 +337,12 @@ impl Script {
 
     /// The statements outside the source's items.
     pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// [`Self::text`] as the program holds it, which a clone of the
+    /// program shares.
+    pub const fn shared_text(&self) -> &ImmutableString {
         &self.text
     }
 }
@@ -1219,7 +1225,7 @@ fn resolve_with_evidence_and_namespace(
         scripts: vec![Script {
             source: program::source::Id::ROOT,
             namespace: namespace.clone(),
-            text: statement_source,
+            text: statement_source.into(),
         }]
         .into_boxed_slice(),
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]

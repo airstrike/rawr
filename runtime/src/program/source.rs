@@ -183,6 +183,12 @@ impl Source {
         self.maps.iter().map(source::Map::text)
     }
 
+    /// [`Self::texts`] as the sources hold them, which a clone of the
+    /// sources, or of one appended to, shares.
+    pub fn shared_texts(&self) -> impl Iterator<Item = &crate::ImmutableString> {
+        self.maps.iter().map(source::Map::shared_text)
+    }
+
     pub const fn entry(&self) -> Id {
         self.entry
     }

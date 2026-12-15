@@ -98,7 +98,7 @@ impl Partial {
             .map(|script| {
                 if names_any(&script.text, &dropped) {
                     Script {
-                        text: String::new(),
+                        text: ImmutableString::new(),
                         ..script
                     }
                 } else {
