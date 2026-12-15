@@ -1361,14 +1361,15 @@ mod tests {
         assert_eq!(
             a.stability,
             Stability::Unstable {
-                feature: "allocator_api",
-                issue: Some("32838"),
+                feature: "allocator_ext",
+                issue: Some("163177"),
                 reason: None
             }
         );
+        // `Vec`'s allocator is stable at the pinned nightly.
         assert_eq!(
             item("alloc::vec::Vec").map(|v| v.type_arity()),
-            Some((1, 1))
+            Some((1, 2))
         );
         assert_eq!(
             item("core::result::Result").map(|v| v.type_arity()),

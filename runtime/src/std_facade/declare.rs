@@ -592,12 +592,13 @@ mod tests {
 
     #[test]
     fn std_facade_declarations_are_stds() {
-        // `fs::read<P: AsRef<Path>>`: a `String`, an `OsString` and a
-        // `PathBuf`, each by value or borrowed.
-        assert_eq!(forms("fs::read").len(), 6);
+        // `fs::read<P: AsRef<Path>>`: a `String`, an `OsString`, a
+        // `PathBuf` and the pinned nightly's `!`, each by value or
+        // borrowed.
+        assert_eq!(forms("fs::read").len(), 8);
         // `PathBuf::new()`, and `Path::new<S: AsRef<OsStr> + ?Sized>(s:
-        // &S)` of the `Path` a `PathBuf` stands for.
-        assert_eq!(forms("path::PathBuf::new").len(), 4);
+        // &S)` of the `Path` a `PathBuf` stands for, `!` among its `S`.
+        assert_eq!(forms("path::PathBuf::new").len(), 5);
         // `Stdin::read_line(&self, buf: &mut String)`.
         let read_line = forms("io::Stdin::read_line");
         assert_eq!(read_line.len(), 1);

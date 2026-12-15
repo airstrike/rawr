@@ -8024,6 +8024,7 @@ fn language_every_accepted_float_method_runs() {
             "log10" => format!("{:?}", x.log10()),
             "to_degrees" => format!("{:?}", x.to_degrees()),
             "to_radians" => format!("{:?}", x.to_radians()),
+            "signum" => format!("{:?}", x.signum()),
             other => panic!("`{other}` is accepted on floats but this test does not know it"),
         }
     };

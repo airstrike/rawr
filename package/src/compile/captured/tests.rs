@@ -1597,7 +1597,9 @@ fn an_unbound_use_in_an_appended_source_is_reported_by_name() {
         .report()
         .expect("the report needs no position");
     assert!(
-        report.message().contains("no native code"),
+        report
+            .message()
+            .contains("is not compiled into the running build"),
         "{}",
         report.message()
     );
