@@ -12523,6 +12523,36 @@ fn language_mut_borrows_of_a_tuples_members_are_apart() {
     assert!(error.contains("E0499"), "{error}");
 }
 
+/// Two `&mut` borrows of fields below a `&mut` local that a runtime local
+/// of its own holds where it refers to, as one given a new borrow later
+/// or a lent borrow of a class-held value (`let internal =
+/// tree.state.downcast_mut()` in iced_widget's `ComboBox::overlay`), are
+/// apart as the fields are (E0499).
+#[test]
+fn language_mut_borrows_of_two_fields_through_a_selected_local_are_apart() {
+    let value = run(r#"
+        struct S { x: i64, y: i64 }
+        fn two(a: &mut i64, b: &mut i64) { *a += 1; *b += 10; }
+        pub fn run() -> i64 {
+            let mut first = S { x: 1, y: 2 };
+            let mut second = S { x: 3, y: 4 };
+            let mut r = &mut first;
+            two(&mut r.x, &mut r.y);
+            r = &mut second;
+            two(&mut r.x, &mut r.y);
+            first.x * 1000 + first.y * 100 + second.x * 10 + second.y
+        }
+        run()
+    "#);
+    assert_eq!(value, 2000 + 1200 + 40 + 14);
+    let error = rejected(
+        "struct S { x: i64 } fn two(a: &mut i64, b: &mut i64) { *a += *b; } \
+         pub fn run() -> i64 { let mut s = S { x: 1 }; let mut t = S { x: 2 }; \
+         let mut r = &mut s; two(&mut r.x, &mut r.x); r = &mut t; r.x } run()",
+    );
+    assert!(error.contains("E0499"), "{error}");
+}
+
 #[test]
 fn language_circle_std_string_and_vec_methods() {
     // `rsplitn`, `String::retain`, `Vec::capacity` and the chunk methods

@@ -746,6 +746,16 @@ impl<'a> Parser<'a> {
             .bindings
             .get(binding)
             .map_or(Ty::Unknown, |binding| self.inference.resolve(&binding.ty));
+        // A `&mut` local whose runtime local holds where it refers to, as
+        // one given new borrows or a lent borrow of a class-held value, is
+        // used through that local (`__rawr_through_r`): its parts are those
+        // of what it refers to.
+        if let Some(held) = base.strip_prefix(rawr_runtime::engine::KEYWORD_THROUGH) {
+            rest = &held[held.find('[').unwrap_or(held.len())..];
+            if let Ty::Reference { target, .. } = ty {
+                ty = self.inference.resolve(&target);
+            }
+        }
         while let Some(after) = rest.strip_prefix('[') {
             let Ty::Tuple(members) = ty else {
                 return (binding.clone(), parts);
