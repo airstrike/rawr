@@ -33,7 +33,7 @@ const CONTRACT_SCHEMA: u32 = 8;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 387;
+const CLASSIFIER_VERSION: u32 = 388;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -453,6 +453,11 @@ struct Context<'graph> {
     /// may fill (`regional_inputs`), read before its late-bound lifetimes
     /// are chosen.
     regional: std::cell::RefCell<Box<[u32]>>,
+    /// The inputs of the function being classified that borrow a crate
+    /// type at `'static` as the signature is written (`static_lent_inputs`),
+    /// read before its late-bound lifetimes are chosen: a `Shell<'_, M>`
+    /// chosen at `'static` is lent, never held at `'static`.
+    static_lent: std::cell::RefCell<Box<[u32]>>,
     /// The type parameters of the function being classified that stand for
     /// a function pointer input (`pointer_callables`): only a function item
     /// coerces to one, never a closure that captures.
@@ -1136,6 +1141,7 @@ impl<'graph> Context<'graph> {
             type_argument: Cell::new(false),
             field_projection: Cell::new(false),
             regional: std::cell::RefCell::new(Box::default()),
+            static_lent: std::cell::RefCell::new(Box::default()),
             pointers: std::cell::RefCell::new(Box::default()),
             shared,
             opaque_output: std::cell::RefCell::new(None),
@@ -10309,7 +10315,10 @@ impl<'graph> Context<'graph> {
     /// The inputs of `signature`, by position, that borrow a crate type
     /// whose every lifetime is `'static`, as iced_wgpu's
     /// `configure_surface` takes `surface: &mut Self::Surface`, a `&mut
-    /// wgpu::Surface<'static>` (`Signature::static_lent`).
+    /// wgpu::Surface<'static>` (`Signature::static_lent`). Read before
+    /// `argument_binders_static` chooses a late-bound lifetime: iced's
+    /// `update` takes `shell: &mut Shell<'_, Message>`, which its caller
+    /// lends at its own lifetime.
     fn static_lent_inputs(&self, signature: &model::Signature) -> Box<[u32]> {
         signature
             .inputs()
@@ -11942,6 +11951,7 @@ impl<'graph> Context<'graph> {
         let normalized = self.self_projections(signature);
         let signature = normalized.as_ref().unwrap_or(signature);
         let regional = self.regional.replace(regional_inputs(signature));
+        let static_lent = self.static_lent.replace(self.static_lent_inputs(signature));
         let chosen = argument_binders_static(signature);
         let signature = chosen.as_ref().unwrap_or(signature);
         let opens_copies = self.late_binders_open_copies(signature);
@@ -11957,6 +11967,7 @@ impl<'graph> Context<'graph> {
         self.lent_slices.set(outer_slices);
         self.scope_lifetimes.set(outer_scope);
         *self.regional.borrow_mut() = regional;
+        *self.static_lent.borrow_mut() = static_lent;
         // A plan's signature names only the type parameters it declares, so
         // the facade writes each by its name (#1032).
         match classified {
@@ -12994,7 +13005,7 @@ impl<'graph> Context<'graph> {
         .with_scope(scope)
         .with_lends(lends.into_boxed_slice())
         .with_statics(static_inputs(signature))
-        .with_static_lent(self.static_lent_inputs(signature))
+        .with_static_lent(self.static_lent.borrow().clone())
         .with_lasting(lasting_inputs(signature))
         .with_regional(self.regional.borrow().clone())
         .with_keep_receiver(kept_receiver(signature))
@@ -22176,6 +22187,65 @@ mod tests {
             rejection(context.function(&target(builder(&model::Lifetime::Static)), &empty)),
             Kind::LifetimeOrConstGeneric
         );
+    }
+
+    /// iced_wgpu's `configure_surface` lends a `&mut wgpu::Surface<'static>`,
+    /// whose type is at `'static` as written, and iced's `update` lends a
+    /// `&mut Shell<'_, Message>`, whose lifetime the caller picks: only the
+    /// first is lent at `'static`.
+    #[test]
+    fn only_a_type_written_at_static_is_lent_at_static() {
+        use rawr_import_vocabulary::api::model;
+        use rawr_import_vocabulary::classify::representability::Representability;
+
+        let graph = crate::test_fixture::graph();
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
+        let shared = graph.share();
+        let context = super::Context::new(&shared, super::Authority::production(&limits))
+            .expect("fixture context is bounded");
+        let id = graph
+            .definitions()
+            .next()
+            .expect("fixture retains a definition")
+            .id()
+            .clone();
+        let binders = [
+            model::Binder::new(id.clone(), 0, 0, "'r".into()),
+            model::Binder::new(id.clone(), 0, 1, "'s".into()),
+        ];
+        let late = |index: usize| model::Lifetime::Late {
+            binder: binders[index].clone(),
+            index: binders[index].index(),
+        };
+        let lending = |lifetime: model::Lifetime| {
+            model::Signature::new(
+                model::Safety::Safe,
+                false,
+                false,
+                "\"Rust\"".into(),
+                false,
+                Box::from(binders.clone()),
+                model::Receiver::None,
+                Box::from([model::Type::Reference {
+                    lifetime: late(0),
+                    mutability: model::Mutability::Mutable,
+                    ty: Box::new(model::Type::Definition {
+                        id: id.clone(),
+                        arguments: Box::from([model::Argument::Lifetime(lifetime)]),
+                    }),
+                }]),
+                model::Type::Tuple(Box::default()),
+            )
+        };
+        let empty = model::Generics::new(Box::default(), Box::default());
+        let lent_at_static =
+            |signature: &model::Signature| match context.function(signature, &empty) {
+                Ok(Representability::Function(plan)) => plan.signature().static_lent().to_vec(),
+                Ok(Representability::FunctionItem(item)) => item.signature().static_lent().to_vec(),
+                other => panic!("the lending function is classified: {}", other.is_ok()),
+            };
+        assert_eq!(lent_at_static(&lending(model::Lifetime::Static)), [0]);
+        assert_eq!(lent_at_static(&lending(late(1))), [0u32; 0]);
     }
 
     #[test]
