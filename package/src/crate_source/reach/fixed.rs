@@ -85,6 +85,19 @@ pub(crate) struct FixedType {
     pub(crate) arguments: Vec<(String, Fixed)>,
 }
 
+/// A recorded call of a crate's free generic function at fixed types,
+/// closed under resident types, which the floor holds natively as it holds
+/// a trait impl member's (D1157.2): iced_widget's `log::trace!` calls
+/// log's `__private_api::log` at `[(), GlobalLogger]`. The function by its
+/// package, module and name, and each of its own type arguments.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct CalledFunction {
+    pub(crate) package: usize,
+    pub(crate) module: Vec<String>,
+    pub(crate) name: String,
+    pub(crate) arguments: Vec<Fixed>,
+}
+
 /// One touch of a type's structure (D1157.1) at a fixed instance of the
 /// type: the type by its package, module and name, each of its own
 /// parameters with the fixed type it takes (none for a type that isn't
@@ -1139,6 +1152,64 @@ impl Walk<'_> {
             }
         }
         found
+    }
+
+    /// Each free generic function of a crate at each set of its own
+    /// arguments a recorded call fixes, each read from the caller's crate
+    /// root ([`CalledFunction`], D1157.2): log's `__private_api::log` at
+    /// `[(), GlobalLogger]`, which iced_widget's `log::trace!` calls. The
+    /// function's crate may be one the walk doesn't read: the record names
+    /// it all the same, as log is iced_widget's. A call that gives it a
+    /// caller's parameter, a closure or a program's type fixes none: it
+    /// runs from source with its caller, or at a stand-in (rule C).
+    pub(super) fn called_functions(&self) -> Vec<CalledFunction> {
+        let mut found = BTreeSet::new();
+        let Some(typed) = self.typed.as_ref() else {
+            return Vec::new();
+        };
+        let crates = (0..self.crates.graph().package_ids().count())
+            .filter(|index| !self.crates.is_program(*index))
+            .collect::<BTreeSet<_>>();
+        for (callee, calls) in typed {
+            // A free function's path goes through no impl (`{impl#N}`) and
+            // no function's own items.
+            if callee.contains('{') {
+                continue;
+            }
+            let Some(item) = self.declared_as(&crates, callee, |kind| *kind == Kind::Fn) else {
+                continue;
+            };
+            let declared = &self.crates.package(item.module.package).modules[item.module.module]
+                .items[item.item];
+            if !declared.generic {
+                continue;
+            }
+            let canonical = self.crates.canonical(item);
+            for (caller, arguments) in calls {
+                let root = self.crates.root_of(*caller);
+                let Some(fixed) = arguments
+                    .iter()
+                    .filter(|argument| !argument.starts_with('\''))
+                    .map(|argument| {
+                        self.recorded(root, argument)
+                            .map(|ty| self.canonical_type(&ty))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                if fixed.is_empty() {
+                    continue;
+                }
+                found.insert(CalledFunction {
+                    package: item.module.package,
+                    module: canonical.module.clone(),
+                    name: canonical.name.clone(),
+                    arguments: fixed,
+                });
+            }
+        }
+        found.into_iter().collect()
     }
 
     /// Each of `called`, a recorded call of a package of `within`, that is

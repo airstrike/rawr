@@ -165,6 +165,13 @@ pub(crate) const INHERENT: &str = "inherent#";
 /// other: &Rhs) -> bool` with `Rhs = Self`.
 pub(crate) const PROVIDED: &str = "provided#";
 
+/// What starts the key of a free generic function of the module at the
+/// sets of its own arguments a recorded call fixes, before its name, each
+/// argument by its position (`reach::fixed::CalledFunction`, D1157.2): the
+/// module binds a call of it at each set, as log's `__private_api` binds
+/// `log::<(), GlobalLogger>`, which iced_widget's `log::trace!` calls.
+pub(crate) const CALLED: &str = "called#";
+
 /// The names of the prelude, which a binding written in another module
 /// spells as the defining module does: rustc resolves them alike in both.
 #[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
@@ -976,6 +983,17 @@ pub(crate) fn functions_left_out(
             }
         }
         if item.generic {
+            // A free generic function at each set of its own arguments a
+            // recorded call fixes (D1157.2).
+            if let (Some(name), "fn") = (item.name, item.keyword) {
+                let key = format!("{CALLED}{name}");
+                if wanted(&key)
+                    && let Some(sets) = instances.get(&key)
+                {
+                    bound.key = key;
+                    bound.called_function(&tokens, item, sets, &unnamed);
+                }
+            }
             // A generic impl at each instance the configuration fixes
             // binds as a concrete one does there (D1130.2).
             let at = impls.saturating_sub(1);
@@ -1769,6 +1787,42 @@ impl Bound<'_> {
             return;
         }
         self.write(&binding);
+    }
+
+    /// A call of the free generic function `item` at each set of its own
+    /// arguments of `sets`, as rustc instantiates it there (D1157.2). A
+    /// tuple it borrows may hold `'static` borrows, as log's `&(&str,
+    /// &'static str, &'static Location)`: the adapter copies those into
+    /// the call and the crate borrows the copy for good (#1560). One that
+    /// takes a `'static` borrow itself binds nothing, as [`Self::function`].
+    fn called_function(
+        &mut self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+        sets: &std::collections::BTreeSet<Vec<(String, String)>>,
+        unnamed: &dyn Fn(&str) -> bool,
+    ) {
+        if !public(tokens, item) || returns_opaque(tokens, item) {
+            return;
+        }
+        let Some(binding) = self.binding(tokens, item, None) else {
+            return;
+        };
+        for binding in sets.iter().filter_map(|set| at_own(&binding, set)) {
+            let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
+            if unnamed(&signature)
+                || binding.parameters.iter().any(|parameter| {
+                    parameter
+                        .split_once(": ")
+                        .map_or(parameter.as_str(), |(_, ty)| ty)
+                        .trim_start()
+                        .starts_with("&'static")
+                })
+            {
+                continue;
+            }
+            self.write(&binding);
+        }
     }
 
     /// A call of the method `item` of a trait impl for `owner`, a type at
@@ -3425,6 +3479,31 @@ fn top_colon(written: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    /// A free generic function binds at each set of its own arguments a
+    /// recorded call fixes (D1157.2), as log's `__private_api::log` at
+    /// `[(), GlobalLogger]`, its tuple of `'static` borrows kept; one no
+    /// record fixes binds nothing.
+    #[test]
+    fn a_free_generic_function_binds_at_each_recorded_set() {
+        let text = "pub struct GlobalLogger;\n\
+                    pub fn log<'a, K: KVs<'a>, L: Log>(logger: L, level: Level, \
+                    loc: &(&str, &'static str), kvs: K) where L: Log {}\n\
+                    pub fn unrecorded<T>(value: T) {}\n";
+        let mut instances = super::Instances::new();
+        instances
+            .entry(format!("{}log", super::CALLED))
+            .or_default()
+            .insert(vec![
+                ("0".to_owned(), "()".to_owned()),
+                ("1".to_owned(), "GlobalLogger".to_owned()),
+            ]);
+        let bound = super::functions(text, &[], &|_| true, &instances);
+        let expected = "<'a>(__a0: GlobalLogger, __a1: Level, __a2: &(&str, &'static str), \
+                        __a3: ()) {\n    log::<(), GlobalLogger>(__a0, __a1, __a2, __a3)";
+        assert!(bound.contains(expected), "{expected}\n{bound}");
+        assert!(!bound.contains("unrecorded"), "{bound}");
+    }
+
     /// A concrete impl's generic member binds at each set of its own
     /// arguments a recorded call fixes (D1157.2), beside its concrete
     /// members, which bind once.

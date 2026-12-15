@@ -580,10 +580,70 @@ macro_rules! __joined {
 }
 
 /// std's macros `traced!`'s rules call through the crate, as `log`'s
-/// `__private_api` re-exports them.
+/// `__private_api` re-exports them, and the crate's sending that `sent!`'s
+/// rules call, as `log::trace!`'s call `__private_api::log` at the crate's
+/// own `GlobalLogger`.
 #[doc(hidden)]
 pub mod __private_api {
     pub use std::{format_args, stringify};
+
+    /// The sink a line goes to where the call names none, as log's
+    /// `GlobalLogger`.
+    pub struct GlobalSink;
+
+    impl crate::Sink for GlobalSink {
+        fn sent(&self, line: &str) -> usize {
+            crate::sink().sent(line)
+        }
+    }
+
+    /// `line` sent to `sink`, a free generic function over its sink, as
+    /// log's `log<'a, K, L>` over its logger.
+    pub fn sent<S: crate::Sink>(sink: S, line: std::fmt::Arguments<'_>) -> usize {
+        sent_impl(sink, line)
+    }
+
+    /// What `sent` gives, as log's `log_impl`.
+    fn sent_impl<S: crate::Sink>(sink: S, line: std::fmt::Arguments<'_>) -> usize {
+        sink.sent(&line.to_string())
+    }
+}
+
+/// A line sent to the crate's sink, as `log::trace!` logs one: a macro
+/// whose rules call the free generic `__private_api::sent` at the crate's
+/// own `GlobalSink`, as log's call `__private_api::log` at `[(),
+/// GlobalLogger]`.
+#[macro_export]
+macro_rules! sent {
+    ($($arg:tt)+) => {
+        $crate::__private_api::sent(
+            $crate::__private_api::GlobalSink,
+            $crate::__private_api::format_args!($($arg)+),
+        )
+    };
+}
+
+/// Where a line goes, as log's `Log`.
+pub trait Sink {
+    /// What sending `line` gives.
+    fn sent(&self, line: &str) -> usize;
+}
+
+/// The sink a line goes to, as log's `LOGGER`: the crate's one static.
+static SINK: &(dyn Sink + Sync) = &Counted;
+
+/// A sink that counts a line's bytes.
+struct Counted;
+
+impl Sink for Counted {
+    fn sent(&self, line: &str) -> usize {
+        line.len()
+    }
+}
+
+/// The crate's sink, as log's `logger()`.
+fn sink() -> &'static dyn Sink {
+    SINK
 }
 
 /// What `traced!` gives for `line`: its length.

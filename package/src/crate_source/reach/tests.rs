@@ -1494,3 +1494,97 @@ fn a_touch_at_a_std_type_fixes_it_by_its_path() {
         );
     }
 }
+
+/// A recorded call of another crate's free generic function at that
+/// crate's own concrete type, in an inline module, fixes the function at
+/// it (D1157.2), though the walk reads only the caller's crate, as iced_widget's `log::trace!` calls log's
+/// `__private_api::log` at `[(), GlobalLogger]`; one at a caller's
+/// parameter fixes nothing.
+#[test]
+fn a_recorded_call_fixes_a_free_generic_function_at_its_types() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("rawr-package is a member of rawr's workspace")
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-free", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let crates = [
+        (
+            "sinks",
+            "",
+            "pub trait Sink { fn sent(&self) -> usize; }\n\
+             pub mod __private_api {\n    \
+                 pub struct GlobalSink;\n    \
+                 impl crate::Sink for GlobalSink { fn sent(&self) -> usize { 0 } }\n    \
+                 pub fn sent<K, S: crate::Sink>(sink: S, _: K) -> usize { sink.sent() }\n}\n",
+        ),
+        (
+            "widget",
+            "sinks = { path = \"../sinks\" }\n",
+            "pub fn draw<T>(value: T) -> usize {\n    \
+                 sinks::__private_api::sent(sinks::__private_api::GlobalSink, ())\n}\n",
+        ),
+    ];
+    for (name, dependencies, text) in crates {
+        std::fs::create_dir_all(root.join(name).join("src")).unwrap();
+        std::fs::write(
+            root.join(name).join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                 publish = false\n\n[dependencies]\n{dependencies}"
+            ),
+        )
+        .unwrap();
+        std::fs::write(root.join(name).join("src/lib.rs"), text).unwrap();
+    }
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"free\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nwidget = { path = \"widget\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    let _ = widget::draw(1u8);\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let widget = within
+        .iter()
+        .copied()
+        .find(|index| crates.graph().library(*index).map(|(name, _)| name) == Some("widget"))
+        .unwrap();
+    let mut typed = super::fixed::Typed::new();
+    super::fixed::typed_calls(
+        "widget::draw@src/lib.rs:1:1\tsinks::__private_api::sent@src/lib.rs:5:5\t\
+         (), sinks::__private_api::GlobalSink\t\t\n\
+         widget::draw@src/lib.rs:1:1\tsinks::__private_api::sent@src/lib.rs:5:5\t\
+         T, sinks::__private_api::GlobalSink\t\t\n",
+        widget,
+        &mut typed,
+    );
+    // The walk reads the caller's crate alone, as a configuration's linked
+    // set holds iced_widget and not log.
+    let within = std::collections::BTreeSet::from([widget]);
+    let reach = Reach::prepared(&crates, &within, None, Some(typed));
+    let _ = std::fs::remove_dir_all(&root);
+    let [called] = &reach.functions[..] else {
+        panic!("not one call: {:?}", reach.functions);
+    };
+    assert_eq!(
+        (called.module.as_slice(), called.name.as_str()),
+        (["__private_api".to_owned()].as_slice(), "sent")
+    );
+    assert_eq!(called.arguments.len(), 2, "{called:?}");
+    assert_eq!(
+        called.arguments[0],
+        super::fixed::Fixed::Primitive("()".to_owned())
+    );
+    assert!(
+        format!("{:?}", called.arguments[1]).contains("name: \"GlobalSink\""),
+        "{called:?}"
+    );
+}

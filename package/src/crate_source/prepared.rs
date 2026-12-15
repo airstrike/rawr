@@ -235,8 +235,11 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// `bitflags!`'s `Modifiers::shift`. Format 99 binds an item of a module
 /// no other crate names at its nearest nameable ancestor's re-export
 /// ([`bound_at`]), so a held call holds iced_core's `overlay::Element::
-/// new`, which `overlay` re-exports from its private `element`.
-const FORMAT: u32 = 99;
+/// new`, which `overlay` re-exports from its private `element`. Format
+/// 100 binds a recorded call of a free generic function at fixed types
+/// (`bound::CALLED`), as iced_widget's `log::trace!` calls log's
+/// `__private_api::log` at `[(), GlobalLogger]`.
+const FORMAT: u32 = 100;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -376,6 +379,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
         .filter(|item| !item.generic)
         .filter_map(|item| graph.index_of(&item.canonical.package))
         .chain(reach.instances.iter().map(|instanced| instanced.package))
+        .chain(reach.functions.iter().map(|called| called.package))
         .collect::<BTreeSet<_>>();
     for index in natively {
         if let Some((library, _)) = graph.library(index) {
@@ -584,6 +588,36 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
                     .insert(member.clone());
             }
         }
+    }
+    // Each free generic function at each set of its own arguments a
+    // recorded call fixes, by `called#name` and each argument's position,
+    // bound in its module as a generic member is (D1157.2, D1131.2).
+    for called in &reach.functions {
+        let Some(key) = module_key(called.package, &called.module) else {
+            continue;
+        };
+        let Some(set) = called
+            .arguments
+            .iter()
+            .enumerate()
+            .map(|(at, fixed)| Some((at.to_string(), spelled(&crates, &roots, &direct, fixed)?)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let entry = format!("{}{}", super::bound::CALLED, called.name);
+        prepared
+            .modules
+            .entry(key.clone())
+            .or_default()
+            .insert(entry.clone());
+        prepared
+            .instances
+            .entry(key)
+            .or_default()
+            .entry(entry)
+            .or_default()
+            .insert(set);
     }
     // Each type a recorded touch reaches the structure of (D1157.2): its
     // module binds it, so a concrete type binds a row of each public field

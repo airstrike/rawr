@@ -4686,6 +4686,55 @@ fn a_save_that_first_calls_a_provided_method_taking_a_closure_on_a_native_type_t
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's scroll save at log's `trace!`: a save first uses a crate widget
+/// whose body runs from source and calls a dependency's macro, which
+/// expands to a call of the dependency's free generic function at its own
+/// concrete type, as iced_widget's `log::trace!` calls
+/// `__private_api::log` at `[(), GlobalLogger]`, and no native code calls
+/// it. rustc recorded the call, closed under resident types, so the floor
+/// holds it natively as it holds a trait impl member's (D1157.2, D1159.1),
+/// and the save takes effect in place.
+#[test]
+fn a_save_that_first_calls_a_crates_macro_expanding_to_a_free_generic_function_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            events::sending::sending(7, text(\"sent\")),"),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("sent 7"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's scroll save in the fixture: saves change the type behind the
 /// view's `impl Widget<Message>`, which the from-source `controls::run`
 /// hands to the native `application(..)`, which holds the view for the
