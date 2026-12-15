@@ -7245,6 +7245,41 @@ fn a_native_output_that_borrows_its_receiver_and_a_lent_node_crosses_back_throug
     );
 }
 
+/// Native code asks a program's value for what it hoists out of a node,
+/// as iced's `UserInterface` asks a from-source `Scrollable` for its
+/// `overlay`. The program's impl asks a native holder it keeps at a span
+/// it made itself, which the runner's arena holds, as `Scrollable::overlay`
+/// asks its content at `&(viewport + offset)`. The adapter of that call
+/// lends the arena while it reaches the span, and takes it back inside,
+/// so no adapter holds it across the reach (D1199.5). The output is
+/// `cargo run`'s.
+#[test]
+fn a_native_call_inside_a_stand_ins_lending_call_reads_a_value_the_arena_holds() {
+    let root = lane(Some("tinted_hoisted.rs"));
+    let output = |mut command: Command| {
+        let run = command
+            .current_dir(&*root)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("RUSTFLAGS")
+            .env_remove("RAWR_VERBOSE")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
+        assert!(run.status.success(), "stdout:\n{stdout}\nstderr:\n{stderr}");
+        stdout
+    };
+    let mut rawr = crate::support::rawr_import();
+    rawr.arg("run")
+        .arg(&*root)
+        .env("RAWR_HOME", crate::support::runtime_home());
+    let mut cargo = Command::new("cargo");
+    cargo.args(["run", "-q"]);
+    let (rawr, cargo) = (output(rawr), output(cargo));
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr, "(1, [\"0:pole^1\"])\n");
+}
+
 /// A save that maps a crate's generic layer at the program's message runs
 /// the map from source, since the runner holds no instance of it. The
 /// map's impl names a crate trait in its signature through a module's

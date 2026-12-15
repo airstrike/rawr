@@ -29,6 +29,8 @@ pub enum Rejection {
     Unhandled,
     #[error("a lent arena was missing inside its own lend")]
     Unlent,
+    #[error("the runner arena was reached while an adapter further up its thread held it unlent")]
+    Reentered,
 }
 
 /// Local invocation encoding or validation failure.
@@ -60,6 +62,7 @@ impl Rejection {
             18 => Self::Unwitnessed,
             19 => Self::Unhandled,
             20 => Self::Unlent,
+            21 => Self::Reentered,
             _ => return None,
         })
     }

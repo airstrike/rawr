@@ -143,3 +143,52 @@ pub fn lifted_count<M>(mut item: impl Diffed<M>) -> (usize, Vec<String>) {
     let count = item.lifted(&mut node).len();
     (count, node.listing())
 }
+
+/// The span a holder takes, as iced's `Rectangle`: a crate value a
+/// holder reads for one call alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    depth: usize,
+}
+
+impl Span {
+    /// The span one level deeper, as iced's `Scrollable::overlay` makes
+    /// `viewport + offset` for its content.
+    #[must_use]
+    pub fn deeper(&self) -> Self {
+        Self {
+            depth: self.depth + 1,
+        }
+    }
+}
+
+/// What a holder lifts out of a node, borrowed for as long as the holder
+/// and the node, beside a span it reads for the call alone, as iced's
+/// `Widget::overlay(&'b mut self, tree: &'b mut Tree, .., viewport:
+/// &Rectangle, ..)`.
+pub trait Hoisted {
+    /// The nodes hoisted out of `node` at `span`.
+    fn hoisted<'b>(&'b mut self, node: &'b mut Node, span: &Span) -> Vec<Lifted<'b>>;
+}
+
+/// A holder the crate compiles, as iced's `Column`, whose own `hoisted`
+/// marks the node at the span and lifts it out.
+#[derive(Debug, Clone)]
+pub struct Pole(pub String);
+
+impl Hoisted for Pole {
+    fn hoisted<'b>(&'b mut self, node: &'b mut Node, span: &Span) -> Vec<Lifted<'b>> {
+        node.mark(&format!("{}^{}", self.0, span.depth));
+        vec![Lifted { node }]
+    }
+}
+
+/// How many nodes `holder` hoists out of a node the crate owns at the
+/// root's span, and the node's marks after, as iced's `UserInterface`
+/// asks the root widget for its overlay inside its event loop. The crate
+/// compiles it.
+pub fn hoisted_count(mut holder: impl Hoisted) -> (usize, Vec<String>) {
+    let mut node = Node::default();
+    let count = holder.hoisted(&mut node, &Span { depth: 0 }).len();
+    (count, node.listing())
+}

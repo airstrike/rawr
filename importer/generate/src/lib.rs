@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        593,
+        594,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -1517,7 +1517,7 @@ pub fn take_shared_here<P: Pointer>(
         return make(pointee).map(P::new);
     }
     arena_access(|arena| take_shared::<P>(arena, value, make).map(|(pointer, _)| pointer))
-        .unwrap_or(Err(Error::NoArena))
+        .unwrap_or_else(|| Err(arena_missing()))
 }
 
 /// [`give_shared`] where no adapter's arena is at hand, as a value native
@@ -1534,7 +1534,7 @@ where
         Ok(value) => return give(value).map(__rawr_runtime::crossing::shared),
         Err(pointer) => pointer,
     };
-    arena_access(|arena| give_shared::<P>(arena, pointer, give)).unwrap_or(Err(Error::NoArena))
+    arena_access(|arena| give_shared::<P>(arena, pointer, give)).unwrap_or_else(|| Err(arena_missing()))
 }
 
 /// Copies of a crate's own pointer, one for each rawr pointer but one that
@@ -2080,6 +2080,16 @@ pub fn arena_access<R>(call: impl FnOnce(&mut Arena) -> R) -> Option<R> {
         .flatten()
 }
 
+/// Why [`arena_access`] found no arena on this thread: none is here, as on
+/// a thread the program spawned, or an adapter further up this thread's
+/// stack holds it and lends it to no call, which only a rawr bug does.
+pub fn arena_missing() -> Error {
+    let held = NATIVE_ARENA
+        .try_with(|cell| cell.try_borrow_mut().is_err())
+        .unwrap_or(false);
+    if held { Error::Reentered } else { Error::NoArena }
+}
+
 /// `call` with this thread's arena read, as [`arena_access`] gives it. A
 /// value's `{:?}` that prints a native value it holds, as a program's
 /// `Curve { from: Point, .. }` inside a crate's `Action<Curve>` does, reads
@@ -2108,6 +2118,9 @@ pub enum Error {
     /// A crate's value reached on a thread that holds no crate values: one
     /// the program spawned, where rawr doesn't keep them yet.
     NoArena,
+    /// The arena reached on its own thread while an adapter further up the
+    /// stack holds it and lends it to no call.
+    Reentered,
     /// A call's output reached without the witness of its type.
     Unwitnessed,
     /// A crate value's method reached without its value's handle.
@@ -2148,7 +2161,8 @@ impl std::fmt::Debug for Error {
             | Self::MissingAdapter
             | Self::Unwitnessed
             | Self::Unhandled
-            | Self::Unlent => unreachable!("a rawr bug is written above"),
+            | Self::Unlent
+            | Self::Reentered => unreachable!("a rawr bug is written above"),
             Self::ArenaFull => f.write_str("more than 1000000 values of crate types are alive at once"),
             Self::Allocation => f.write_str("memory allocation failed"),
             Self::Stale => f.write_str("an adapter invocation belongs to a generation the runner no longer runs"),
@@ -2187,6 +2201,9 @@ impl Error {
             Self::Unwitnessed => "a call's output reached its adapter without the witness of its type",
             Self::Unhandled => "a crate value's method ran without its value's handle",
             Self::Unlent => "an arena lent for a call was missing inside its own lend",
+            Self::Reentered => {
+                "a crate's value was reached while an adapter further up this thread held the arena and lent it to no call"
+            }
             _ => return None,
         })
     }
@@ -2223,6 +2240,7 @@ impl Error {
             Self::Unwitnessed => 18,
             Self::Unhandled => 19,
             Self::Unlent => 20,
+            Self::Reentered => 21,
         }
     }
 }
@@ -3398,7 +3416,7 @@ pub fn with_arena<T>(call: impl FnOnce(&mut Arena) -> Result<T, Error>) -> Resul
         arena.release_dropped();
         result
     })
-    .unwrap_or(Err(Error::NoArena))
+    .unwrap_or_else(|| Err(arena_missing()))
 }
 
 /// Native place ownership uses the existing arena's owner thread and release
@@ -6086,7 +6104,7 @@ pub fn runtime_project(
         .try_cast_result::<NativeHandle>()
         .map_err(|_| runtime_error(Error::TypeMismatch))?;
     arena_access(|arena| arena.project(handle, call))
-        .unwrap_or_else(|| Err(runtime_error(Error::NoArena)))
+        .unwrap_or_else(|| Err(runtime_error(arena_missing())))
 }
 
 pub fn native_attestation(
@@ -6663,6 +6681,25 @@ mod native_arena_tests {
             .expect("the thread ends")
             .expect("a new thread has no arena");
         assert_eq!(error, "rawr doesn't run a crate's values on a thread the program spawned yet");
+    }
+
+    /// An adapter that reaches its thread's arena while one further up the
+    /// stack holds it and lends it to no call is a rawr bug, never a
+    /// spawned thread.
+    #[test]
+    fn an_arena_held_unlent_on_its_own_thread_is_a_rawr_bug() {
+        let error = std::thread::spawn(|| {
+            NATIVE_ARENA.with(|cell| *cell.borrow_mut() = Some(Arena::new([7; 32])));
+            arena_access(|_| with_arena(|_| Ok(())).err().map(|error| format!("{error:?}")))
+        })
+        .join()
+        .expect("the thread ends")
+        .flatten()
+        .expect("the held arena is reached again");
+        assert_eq!(
+            error,
+            "rawr bug: a crate's value was reached while an adapter further up this thread held the arena and lent it to no call"
+        );
     }
 
     #[test]
@@ -18799,8 +18836,16 @@ fn render_lending_call(
             .map(|(position, _)| format!("argument_{position}"))
             .collect::<Vec<_>>()
             .join(", ");
+        // The reaches run with the arena lent, since one the arena holds
+        // takes it, and the body takes it back inside, as `nest_lent` does:
+        // no adapter holds it across the reach (D1199.5).
         let mut reach = format!(
-            "(body.take().ok_or(Error::Unhandled).map_err(runtime_error)?)({passed}).map_err(runtime_error)"
+            "__rawr_runtime::island::lend::with(|arena: &mut Arena| {{
+                let arguments = &mut Arguments {{ values: &mut **values, arena }};
+                (body.take().ok_or(Error::Unhandled)?)(arguments, {passed})
+            }})
+            .unwrap_or(Err(Error::Unlent))
+            .map_err(runtime_error)"
         );
         for (position, rust) in shared.iter().rev() {
             reach = format!(
@@ -18808,10 +18853,13 @@ fn render_lending_call(
             );
         }
         (
-            format!("let mut body = Some(|{parameters}| -> Result<Dynamic, Error> {{"),
+            format!(
+                "let mut body = Some(|arguments: &mut Arguments<'_, '_, '_>, {parameters}| -> Result<Dynamic, Error> {{"
+            ),
             format!(
                 "}});
-            {reach}.map_err(unreached)"
+            let Arguments {{ values, arena }} = &mut *arguments;
+            lend(arena, || {reach}).map_err(unreached)"
             ),
         )
     };
