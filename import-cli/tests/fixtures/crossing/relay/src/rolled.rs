@@ -9,6 +9,22 @@ pub trait Rolls {
     type Class<'a>;
 }
 
+/// What a roll's content lays over it, as iced_widget's `Widget::overlay`:
+/// a provided method that an impl may leave to the trait.
+pub trait Overlays {
+    /// The content's overlay, none unless its impl gives one.
+    fn overlay(&self) -> Option<String> {
+        None
+    }
+}
+
+/// A number lays itself over its roll.
+impl Overlays for u8 {
+    fn overlay(&self) -> Option<String> {
+        Some(format!("over {self}"))
+    }
+}
+
 /// A theme, as iced's `Theme`, whose impl of the rolls' catalog is the
 /// catalog's crate's, as iced_widget's `impl Catalog for Theme`.
 pub struct Plain;
@@ -68,5 +84,19 @@ where
             ""
         };
         format!("rolled {}{marked}", self.height)
+    }
+}
+
+impl<'a, Message, W, Theme> Rolled<'a, Message, W, Theme>
+where
+    W: Overlays,
+    Theme: Rolls,
+{
+    /// Its content's overlay, as iced_widget's `Scrollable::overlay` calls
+    /// `self.content.overlay(..)` at its `W`.
+    pub fn overlaid(&self) -> String {
+        self.content
+            .overlay()
+            .unwrap_or_else(|| format!("bare {}", self.height))
     }
 }

@@ -68,10 +68,23 @@ impl<T> Listed<'_, T> {
     }
 }
 
+impl<T> Listed<'_, T> {
+    /// What its option's roll lays over it at `Theme`, as iced_widget's
+    /// `Overlay` calls its `Scrollable`'s `overlay`, which calls its
+    /// `List`'s.
+    pub fn overlaid<Theme: rolled::Rolls>(&self) -> String {
+        Unrolled::<T, Theme>::new(self.option).rolled.overlaid()
+    }
+}
+
 /// A menu's option, private, as iced_widget's `overlay::menu::List`.
 struct Choice<'a, T> {
     option: &'a T,
 }
+
+/// A menu's option lays nothing over its roll: its impl leaves `overlay`
+/// to the trait, as `List`'s impl of `Widget` does.
+impl<T> rolled::Overlays for Choice<'_, T> {}
 
 /// A menu's layer over a roll of its option, private, as iced_widget's
 /// `overlay::menu::Overlay`, whose field holds a `Scrollable` of the

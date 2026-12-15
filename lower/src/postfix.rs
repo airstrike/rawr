@@ -2177,7 +2177,7 @@ fn postfix_steps<'a>(
                 Err(back) => value = back,
             }
             if matches!(parser.peek(), Token::LeftParen | Token::Unit) {
-                match parser.provided_member_call(value, definition_id, &member)? {
+                match parser.provided_member_call(value, definition_id, &member, member_span)? {
                     Ok(called) => {
                         value = called;
                         continue;

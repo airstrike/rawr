@@ -461,3 +461,25 @@ fn rolled_at<T: Display>(option: &T) -> String {
     let format = |option: &T| format!("#{option}");
     relay::listed::Listed::new(option, &format).rolled::<relay::rolled::Plain>()
 }
+
+/// A widget that shows what a menu's roll lays over it, as iced_widget's
+/// `Scrollable::overlay` calls its `List`'s `overlay`, which `List`'s impl
+/// of `Widget` leaves to the trait: a first use at the program's types
+/// runs from source, and so does the trait's provided method at the
+/// menu's private content.
+pub struct Overlaid<T>(pub T);
+
+impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Theme, R>
+    for Overlaid<T>
+{
+    fn labels(&self, labels: &mut Vec<String>) {
+        let format = |option: &T| format!("#{option}");
+        let overlaid =
+            relay::listed::Listed::new(&self.0, &format).overlaid::<relay::rolled::Plain>();
+        labels.push(format!("{} {overlaid}", self.0));
+    }
+
+    fn press(&self, _label: &str) -> Option<Message> {
+        None
+    }
+}

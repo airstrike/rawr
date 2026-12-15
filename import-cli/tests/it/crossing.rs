@@ -5621,6 +5621,62 @@ fn a_save_that_builds_a_crate_struct_through_its_own_constructor_at_a_new_conten
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_widget's `Scrollable::overlay`, which calls
+/// `self.content.overlay(..)` at its `W`, the private `overlay::menu::List`,
+/// whose impl of the resident `Widget` leaves `overlay` to the trait: a
+/// from-source generic body calls a provided method of a resident trait on
+/// a from-source type whose impl leaves it to the trait, which rustc runs
+/// as the trait's own body at that type. The start holds the trait
+/// natively, through a roll of `u8`, whose impl writes the method; the
+/// save's trait body at the private content runs from source (D1197.2).
+#[test]
+fn a_save_that_calls_a_resident_traits_provided_method_on_a_from_source_type_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let overlaid =
+        "text(events::relayed::Rolled::<Message, u8, events::relayed::Plain>::new(2).overlaid()),";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {overlaid}"));
+    assert!(text.contains(overlaid), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("over 2"));
+    let heard = run.seen.len();
+    fs::write(
+        &main,
+        text.replace(
+            overlaid,
+            &format!("{overlaid}\n            events::drafted::Overlaid(3u8),"),
+        ),
+    )
+    .unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("3 bare 3"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `text::input`, which calls
 /// unicode_segmentation's `graphemes` on a `String`: a from-source body
 /// calls the method of a crate's extension trait, implemented for `str`,

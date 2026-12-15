@@ -40,9 +40,26 @@ impl<'a> Parser<'a> {
             },
             _ => return Ok(Err(value)),
         };
+        self.provided_template_call(value, function, member_span)
+            .map(Ok)
+    }
+
+    /// `value.member(..)`, a call of `function`, a trait's template of its
+    /// provided method (`naming::provided`) at `value`'s type, its
+    /// arguments read next: the receiver its first argument, as the
+    /// method's receiver takes it.
+    pub(super) fn provided_template_call(
+        &mut self,
+        mut value: ParsedExpr,
+        function: ScriptFunction,
+        member_span: Span,
+    ) -> Result<ParsedExpr, Error> {
+        let receiver = match self.inference.resolve(&value.ty) {
+            Ty::Reference { target, .. } => self.inference.resolve(&target),
+            ty => ty,
+        };
         self.generic_argument_hints = self.provided_argument_hints(&function, &receiver);
         let (arguments, end) = self.parse_borrowing_arguments("method arguments")?;
-        let mut value = value;
         self.provided_receiver(&mut value, &function)?;
         let mut inputs = Vec::with_capacity(arguments.len() + 1);
         inputs.push(value);
@@ -50,7 +67,6 @@ impl<'a> Parser<'a> {
         self.pending_arguments = Some((inputs, end));
         let name = function.definition.name.text.clone();
         self.parse_script_call(name, Some(function), member_span)
-            .map(Ok)
     }
 
     /// The type each argument after the receiver of a call of the trait's

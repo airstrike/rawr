@@ -2186,7 +2186,7 @@ impl<'a> Parser<'a> {
         let Some(path) = self.spliced_trait_member(member, member_span) else {
             return Ok(Err(value));
         };
-        self.self_member_call(value, &path)
+        self.self_member_call(value, &path, member_span)
     }
 
     /// `value.method(..)` of a program type with no method of the name,
@@ -2201,6 +2201,7 @@ impl<'a> Parser<'a> {
         value: ParsedExpr,
         owner: rawr_runtime::type_def::Id,
         member: &str,
+        member_span: Span,
     ) -> Result<Result<ParsedExpr, ParsedExpr>, Error> {
         let suffix = format!("::__rawr_self::{member}");
         let implemented = |path: &str| {
@@ -2230,7 +2231,7 @@ impl<'a> Parser<'a> {
         let [path] = paths.as_slice() else {
             return Ok(Err(value));
         };
-        self.self_member_call(value, path)
+        self.self_member_call(value, path, member_span)
     }
 
     /// `value.method(..)` through the trait's method over its `Self` at
@@ -2240,12 +2241,25 @@ impl<'a> Parser<'a> {
         &mut self,
         mut value: ParsedExpr,
         path: &str,
+        member_span: Span,
     ) -> Result<Result<ParsedExpr, ParsedExpr>, Error> {
         let Some(items) = self.models.host_items(path).map(<[_]>::to_vec) else {
             return Ok(Err(value));
         };
         let owner = self.models.item_owner(path).cloned();
         let start = value.span.start();
+        // The trait's provided method the value's impl leaves to it, which
+        // the verdict runs from source where the build holds it at no
+        // stand-in, as `List`'s impl of iced's `Widget` leaves `overlay`
+        // (D1197.2, D1159.1): the trait's own body, at the value's type.
+        if let Some(function) = self
+            .sourced_call(start)
+            .filter(|function| rawr_runtime::naming::is_provided(&function.definition.name.text))
+        {
+            return self
+                .provided_template_call(value, function, member_span)
+                .map(Ok);
+        }
         let (arguments, end) = self.parse_borrowing_arguments("trait method arguments")?;
         let mut inputs = Vec::with_capacity(arguments.len() + 1);
         self.take_self_member_receiver(&mut value, &items)?;
