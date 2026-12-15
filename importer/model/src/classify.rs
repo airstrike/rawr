@@ -4788,6 +4788,14 @@ impl DriverAudit {
                 for field in plan.fields() {
                     self.field(field)?;
                 }
+                // Every declared field, private ones too, as `structure`
+                // retains each.
+                self.add(0, std::mem::size_of_val(plan.shape()))?;
+                for declared in plan.shape() {
+                    self.add(0, declared.name().len())?;
+                    self.add(0, declared.written().len())?;
+                    self.span(declared.span())?;
+                }
             }
             R::Enum(plan) => {
                 self.parameters(plan.parameters())?;
