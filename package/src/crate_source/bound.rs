@@ -1196,7 +1196,15 @@ pub(crate) fn impl_members<'a>(text: &str, prepared: impl Iterator<Item = &'a st
                 .get(at)
                 .and_then(Option::as_deref)
                 .map(|path| format!("{path}::{name}"));
-            owner.into_iter().chain(through).collect()
+            // `from` of a std `From<X>` impl for a primitive is `X`'s
+            // `into`, as rustc's `Into` comes from `From`: iced_core's
+            // `impl From<Pixels> for f32` gives `Pixels::into`, which a
+            // from-source `f32::from(pixels)` reads.
+            let converted = (name == "from")
+                .then(|| converted_from(&tokens[impls[at].header.clone()]))
+                .flatten()
+                .map(|source| format!("{source}::into"));
+            owner.into_iter().chain(through).chain(converted).collect()
         })
         .collect::<Vec<_>>();
     // A prepared type's derived members, which its bindings call through
@@ -1221,6 +1229,45 @@ pub(crate) fn impl_members<'a>(text: &str, prepared: impl Iterator<Item = &'a st
     }
     members.extend(traited);
     members
+}
+
+/// The type `X` of the impl whose header is `header`, where the impl is
+/// std's `From<X>` for a primitive and `X` is a path with no arguments:
+/// `Pixels` of `impl From<Pixels> for f32`. The orphan rule puts such an
+/// impl in `X`'s crate.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn converted_from(header: &[(Token<'_>, usize)]) -> Option<String> {
+    if header
+        .first()
+        .is_some_and(|(token, _)| *token == Token::Punct(b'<'))
+    {
+        return None;
+    }
+    let owner = owner_path(header)?;
+    if !PRIMITIVES.contains(&owner.as_str()) {
+        return None;
+    }
+    let trait_path = trait_path(header)?;
+    if !matches!(
+        trait_path.as_str(),
+        "From" | "core::convert::From" | "std::convert::From"
+    ) {
+        return None;
+    }
+    let open = header
+        .iter()
+        .position(|(token, _)| *token == Token::Punct(b'<'))?;
+    let mut source = String::new();
+    for (token, _) in &header[open + 1..] {
+        match token {
+            Token::Ident(name, _) => source.push_str(name),
+            Token::Punct(b':') => source.push(':'),
+            Token::Punct(b'>') => break,
+            _ => return None,
+        }
+    }
+    let first = source.split("::").next()?;
+    (!source.is_empty() && !source.ends_with(':') && !PRIMITIVES.contains(&first)).then_some(source)
 }
 
 /// The path of the trait the impl whose header is `header` implements
@@ -4310,6 +4357,26 @@ mod tests {
         }
         let members = super::impl_members(text, ["impl#0::le"].into_iter());
         assert!(members.contains(&"Level::le".to_owned()), "{members:?}");
+    }
+
+    /// `from` of a std `From<X>` impl for a primitive binds through the
+    /// trait, and its demand names `X`'s `into`, as rustc's `Into` comes
+    /// from `From`: iced_core's `impl From<Pixels> for f32`, which a
+    /// from-source `f32::from(text_line_height)` reads. An impl for a
+    /// crate type names no `into`.
+    #[test]
+    fn a_std_from_impl_for_a_primitive_names_its_sources_into() {
+        let text = "pub struct Pixels(pub f32);\n\
+                    impl From<f32> for Pixels { fn from(amount: f32) -> Self { Pixels(amount) } }\n\
+                    impl From<Pixels> for f32 { fn from(pixels: Pixels) -> f32 { pixels.0 } }\n";
+        let written = super::functions(text, &[], &|_| true, &super::Instances::new());
+        assert!(
+            written.contains("(__a0: Pixels) -> f32 {\n    <f32 as From<Pixels>>::from(__a0)"),
+            "{written}"
+        );
+        let members = super::impl_members(text, ["impl#0::from", "impl#1::from"].into_iter());
+        assert!(members.contains(&"Pixels::into".to_owned()), "{members:?}");
+        assert!(!members.contains(&"f32::into".to_owned()), "{members:?}");
     }
 
     /// An impl's associated type that projects through another impl of the

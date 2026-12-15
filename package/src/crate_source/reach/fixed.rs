@@ -684,7 +684,7 @@ impl Walk<'_> {
                                 .collect::<Vec<_>>()
                         }
                         Type::Primitive(name) if !projected_self => {
-                            self.primitive_impls(*caller, trait_path, name)
+                            self.primitive_impls(*caller, trait_path, std_trait, name, &rest)
                         }
                         _ => continue,
                     };
@@ -796,47 +796,66 @@ impl Walk<'_> {
     }
 
     /// Each impl, with its trait, of the trait at `trait_path`, read as the
-    /// caller's package `caller` writes it, for the primitive `name`, as
-    /// unicode_segmentation's `impl UnicodeSegmentation for str`: only the
-    /// trait's own crate may write one, as no crate declares a primitive.
+    /// caller's package `caller` writes it, for the primitive `name`. No
+    /// crate declares a primitive, so a crate trait's impl is in the
+    /// trait's own crate, as unicode_segmentation's `impl
+    /// UnicodeSegmentation for str`, and a std trait's is in the crate of
+    /// an item among the trait's arguments `rest` (the orphan rule), as
+    /// iced_core's `impl From<Pixels> for f32`.
     fn primitive_impls(
         &self,
         caller: usize,
         trait_path: &str,
+        std_trait: bool,
         name: &str,
+        rest: &[Type],
     ) -> Vec<(ImplId, Option<ItemId>)> {
-        let within = self.within.clone().unwrap_or_default();
-        let Some(trait_item) = self.recorded_trait(&within, caller, trait_path) else {
-            return Vec::new();
+        let (packages, trait_item) = if std_trait {
+            let packages = rest
+                .iter()
+                .filter_map(|argument| match argument {
+                    Type::Item(item, _) if self.reads(item.module.package) => {
+                        Some(item.module.package)
+                    }
+                    _ => None,
+                })
+                .collect::<BTreeSet<_>>();
+            (packages, None)
+        } else {
+            let within = self.within.clone().unwrap_or_default();
+            let Some(trait_item) = self.recorded_trait(&within, caller, trait_path) else {
+                return Vec::new();
+            };
+            (
+                BTreeSet::from([trait_item.module.package]),
+                Some(trait_item),
+            )
         };
-        let package = trait_item.module.package;
-        self.crates
-            .headers(package)
-            .iter()
-            .filter(|header| {
-                if header.trait_item != Some(trait_item)
-                    || header.self_type.is_some()
-                    || header.blanket
-                {
-                    return false;
+        let mut found = Vec::new();
+        for package in packages {
+            for header in self.crates.headers(package).iter() {
+                if header.trait_item != trait_item || header.self_type.is_some() || header.blanket {
+                    continue;
                 }
                 let module = &self.crates.package(package).modules[header.id.module.module];
                 let block = &module.impls[header.id.impl_];
                 let Some(text) = self.crates.text(package, &module.file) else {
-                    return false;
+                    continue;
                 };
                 let Some(written) = text.get(block.header.clone()) else {
-                    return false;
+                    continue;
                 };
                 let tokens = polyglot::placed(written);
-                matches!(
+                if matches!(
                     impl_self(written, &tokens),
                     Some((_, Written::Path(segments, arguments)))
                         if arguments.is_empty() && segments == [name]
-                )
-            })
-            .map(|header| (header.id, header.trait_item))
-            .collect()
+                ) {
+                    found.push((header.id, header.trait_item));
+                }
+            }
+        }
+        found
     }
 
     /// The package at `package` and each package that depends on it, at

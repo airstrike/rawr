@@ -1010,6 +1010,70 @@ fn a_recorded_operator_call_holds_the_impl_member_its_operands_pick() {
     );
 }
 
+/// A recorded call of a std trait's member at a primitive `Self` holds the
+/// member of the impl a crate writes for it, which the orphan rule puts in
+/// the crate of a type among the trait's arguments: iced_core's `impl
+/// From<Pixels> for f32`, which iced_widget's `List::layout` calls as
+/// `f32::from(text_line_height)`. The impl for `f64` no record names stays
+/// out.
+#[test]
+fn a_recorded_call_at_a_primitive_holds_a_std_traits_impl_in_its_arguments_crate() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("rawr-package is a member of rawr's workspace")
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-primitive", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("sizes/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"measured\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nsizes = { path = \"sizes\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("sizes/Cargo.toml"),
+        "[package]\nname = \"sizes\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("sizes/src/lib.rs"),
+        "#[derive(Clone, Copy)]\npub struct Pixels(pub f32);\n\
+         impl From<f32> for Pixels { fn from(amount: f32) -> Self { Pixels(amount) } }\n\
+         impl From<Pixels> for f32 { fn from(pixels: Pixels) -> f32 { pixels.0 } }\n\
+         impl From<Pixels> for f64 { fn from(pixels: Pixels) -> f64 { pixels.0 as f64 } }\n\
+         pub fn measured<T>(value: T, size: Pixels) -> T {\n    let _ = f32::from(size);\n    value\n}\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    let _ = sizes::measured(1, sizes::Pixels(2.0));\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let sizes = *within.first().unwrap();
+    let mut typed = super::fixed::Typed::new();
+    super::fixed::typed_calls(
+        "sizes::measured@src/lib.rs:6:1\tcore::convert::From::from@src/convert.rs:1:1\t\
+         f32, crate::Pixels\t\t\n",
+        sizes,
+        &mut typed,
+    );
+    let reach = Reach::prepared(&crates, &within, None, Some(typed));
+    let _ = std::fs::remove_dir_all(&root);
+    let held = reach
+        .instances
+        .iter()
+        .filter(|instanced| instanced.arguments.is_empty() && instanced.generic.is_empty())
+        .flat_map(|instanced| instanced.members.iter().cloned())
+        .filter(|member| member.ends_with("::from"))
+        .collect::<Vec<_>>();
+    assert_eq!(held, ["impl#1::from"], "{:?}", reach.instances);
+}
+
 /// A recorded call fixes a generic member where rustc writes an argument's
 /// crate the caller reaches only through its dependencies by the crate
 /// that loaded it, then the crate's own name, as iced_widget's

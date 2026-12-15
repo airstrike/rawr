@@ -242,7 +242,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// set naming a type of a crate the callee's crate doesn't depend on.
 /// Format 102 binds a function that takes a `&'static str`, as iced_core's
 /// `Font::new`.
-const FORMAT: u32 = 102;
+/// Format 103 holds a std trait's impl for a primitive in the crate of
+/// an item among the trait's arguments, as iced_core's `impl From<Pixels>
+/// for f32`.
+const FORMAT: u32 = 103;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

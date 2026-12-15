@@ -23,6 +23,22 @@ impl From<u32> for Pixels {
     }
 }
 
+impl From<Pixels> for f32 {
+    fn from(pixels: Pixels) -> Self {
+        pixels.0
+    }
+}
+
+/// `label` and twice `size` in points: a body generic over `T` runs from
+/// source and converts a `Pixels` through the crate's `impl From<Pixels>
+/// for f32`, which the orphan rule puts in `Pixels`'s crate, as
+/// iced_widget's `List::layout` takes `f32::from(text_line_height)`. No
+/// native code calls it.
+pub fn measured<T: std::fmt::Display>(label: T, size: Pixels) -> String {
+    let points = f32::from(size) * 2.0;
+    format!("{label} measured {points}")
+}
+
 /// Text drawn on a canvas, as iced's `canvas::Text`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Caption {
