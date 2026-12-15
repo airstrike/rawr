@@ -5,7 +5,9 @@
 //! writes `use crate::core::text;`. Its module imports std's `Hash`, which
 //! nothing else the program compiles names, and a variant of std's
 //! `Ordering`, which a compile's models take only by reading the program
-//! again, as they read it again for `overlay::menu`'s `Catalog`.
+//! again, as they read it again for `overlay::menu`'s `Catalog`. Its
+//! `picked`, which hashes nothing, joins before `Listed` does, so an earlier
+//! piece of the module imports `Hash` and resolves nothing through it.
 
 use std::cmp::Ordering::Equal;
 use std::collections::hash_map::DefaultHasher;
@@ -50,6 +52,15 @@ impl<'a, T> Listed<'a, T> {
             shown
         }
     }
+}
+
+/// A pick of a menu, as `Menu::new` takes `&mut` borrows of a combo box's
+/// `menu` and `hovered_option` and a closure that changes its `editor`:
+/// the menu is picked once, at its first option.
+pub fn picked(menu: &mut u8, hovered: &mut Option<usize>, mut chosen: impl FnMut(u8)) {
+    *menu += 1;
+    *hovered = Some(0);
+    chosen(*menu);
 }
 
 /// `width`'s hash, as std's `Hash` for `usize` writes it.

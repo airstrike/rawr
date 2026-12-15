@@ -216,6 +216,7 @@ impl Program {
         }
         self.resolutions
             .insert(source, super::stamp::Stamp::of_piece(content));
+        self.piece_sources.insert(source);
         Ok(at)
     }
 

@@ -195,6 +195,8 @@ impl Program {
             source_macros: BTreeMap::new(),
             #[cfg(feature = "rust-import")]
             piece_traits: std::collections::BTreeSet::new(),
+            #[cfg(feature = "rust-import")]
+            piece_sources: std::collections::BTreeSet::new(),
         };
         super::validate_invocation_storage(&program).map_err(Unfinished::Invalid)?;
         super::infinite::Layouts::of(&program)

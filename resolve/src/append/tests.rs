@@ -273,13 +273,10 @@ fn a_std_trait_only_the_batch_names_joins_with_its_std_impls() {
     );
 }
 
-/// A `use` an earlier piece joined with names a std trait the program
-/// doesn't declare, and a lookup through it may have found native code, so
-/// a batch whose std impls of the trait would join is refused (D1187.4).
-#[test]
-fn a_std_trait_an_earlier_use_names_keeps_its_std_impls_out() {
-    let mut appended = program("pub fn work() -> i64 { 1 }");
-    let used = program("use std::fmt::Write;\npub fn more() -> i64 { 2 }");
+/// `appended` with `text`'s `use` and its function `more` admitted as
+/// one source, a piece of this compile's when `pieced`.
+fn admit_use(appended: &mut Program, text: &str, pieced: bool) {
+    let used = program(text);
     let binding = used
         .items()
         .iter()
@@ -299,12 +296,73 @@ fn a_std_trait_an_earlier_use_names_keeps_its_std_impls_out() {
             }),
         )
         .unwrap_or_else(|error| panic!("the use joins: {}", error.into_error()));
+    if pieced {
+        appended
+            .piece_sources
+            .insert(rawr_runtime::program::source::Id::ROOT);
+    }
+}
+
+/// Whether `Kept`'s batch, which brings std's impls of `std::fmt::Write`,
+/// is refused for them in `appended`.
+fn keeps_std_impls_out(appended: &mut Program) -> bool {
     let items = appended.item_count();
     let pieces = program(WRITTEN);
-    let Err(refused) = admit_type(&mut appended, &pieces, "Kept", &[]) else {
-        panic!("std's impls of a trait an earlier use names are refused");
-    };
-    let said = refused.into_error().to_string();
-    assert!(said.contains("std impls"), "{said}");
-    assert_eq!(appended.item_count(), items);
+    match admit_type(appended, &pieces, "Kept", &[]) {
+        Ok(_) => false,
+        Err(refused) => {
+            let said = refused.into_error().to_string();
+            assert!(said.contains("std impls"), "{said}");
+            assert_eq!(appended.item_count(), items);
+            true
+        }
+    }
+}
+
+/// A `use` of the program's own names a std trait the program doesn't
+/// declare, and a lookup through it may have found native code, so a
+/// batch whose std impls of the trait would join is refused (D1187.4).
+#[test]
+fn a_std_trait_an_earlier_use_names_keeps_its_std_impls_out() {
+    let mut appended = program("pub fn work() -> i64 { 1 }");
+    admit_use(
+        &mut appended,
+        "use std::fmt::Write;\npub fn more() -> i64 { 2 }",
+        false,
+    );
+    assert!(keeps_std_impls_out(&mut appended));
+}
+
+/// A `use` an earlier piece of this compile joined with, whose bodies name
+/// none of the trait's methods, made no lookup that std's impls of the
+/// trait change, so they join with a later batch (D1187.4), as a module of
+/// iced_widget joins a function piece and then a type's.
+#[test]
+fn a_std_trait_an_earlier_piece_imports_and_looks_nothing_up_through_joins() {
+    let mut appended = program("pub fn work() -> i64 { 1 }");
+    admit_use(
+        &mut appended,
+        "use std::fmt::Write;\npub fn more() -> i64 { 2 }",
+        true,
+    );
+    assert!(!keeps_std_impls_out(&mut appended));
+}
+
+/// An earlier piece whose body calls a method of the std trait it imports
+/// may have found native code there, so std's impls of it stay out
+/// (D1187.4): by the method's name, and by `write!`, which calls
+/// `write_fmt`.
+#[test]
+fn a_std_trait_an_earlier_piece_looks_up_through_keeps_its_std_impls_out() {
+    let called = "use std::fmt::Write;\n\
+                  pub fn more() -> String { let mut text = String::new(); \
+                  let _ = text.write_str(\"a\"); text }";
+    let written = "use std::fmt::Write;\n\
+                   pub fn more() -> String { let mut text = String::new(); \
+                   let _ = write!(text, \"a\"); text }";
+    for text in [called, written] {
+        let mut appended = program("pub fn work() -> i64 { 1 }");
+        admit_use(&mut appended, text, true);
+        assert!(keeps_std_impls_out(&mut appended), "{text}");
+    }
 }

@@ -405,7 +405,7 @@ fn listed_at<T: Display>(option: &T) -> String {
         chosen: Vec::new(),
     };
     let internal = picking.inner();
-    relay::styled::picked(&mut internal.menu, &mut internal.hovered, |choice| {
+    relay::listed::picked(&mut internal.menu, &mut internal.hovered, |choice| {
         internal.chosen.push(choice)
     });
     if picking.chosen != [1] || picking.hovered != Some(0) {

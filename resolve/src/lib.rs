@@ -297,6 +297,11 @@ pub struct Program {
     /// may bring an impl of it for any type (D1197.2).
     #[cfg(feature = "rust-import")]
     piece_traits: std::collections::BTreeSet<ImmutableString>,
+    /// The sources pieces joined this compile (`Program::append_piece`),
+    /// whose lookups a later piece's std impls change only where a body
+    /// of one names the trait (`appended_methods`, D1187.4).
+    #[cfg(feature = "rust-import")]
+    piece_sources: std::collections::BTreeSet<program::source::Id>,
 }
 
 #[derive(Clone)]
@@ -1230,6 +1235,8 @@ fn resolve_with_evidence_and_namespace(
         source_macros: BTreeMap::new(),
         #[cfg(feature = "rust-import")]
         piece_traits: std::collections::BTreeSet::new(),
+        #[cfg(feature = "rust-import")]
+        piece_sources: std::collections::BTreeSet::new(),
     };
     validate_invocation_storage(&program).map_err(LocatedError::into_error)?;
     infinite::Layouts::of(&program)
@@ -4373,9 +4380,22 @@ pub(crate) fn appended_methods(
         .into_iter()
         .filter(|(name, _)| !std_traits.contains_key(name))
         .collect::<BTreeMap<_, _>>();
-    let earlier = std_trait::uses(context)
-        .into_iter()
-        .filter_map(|(_, qualified)| rawr_runtime::std_table::stable_trait(&qualified))
+    // A `use` of an earlier piece of this compile changed no lookup unless
+    // one of the piece's bodies looked through the trait it names; the
+    // program's own sources' uses count as they are.
+    let earlier = context
+        .iter()
+        .filter_map(|shell| match &shell.kind {
+            item::Kind::Use(used) => Some((shell.source, used)),
+            _ => None,
+        })
+        .flat_map(|(source, used)| used.bindings.iter().map(move |binding| (source, binding)))
+        .filter_map(|(source, binding)| {
+            let definition = rawr_runtime::std_table::stable_trait(&binding.qualified)?;
+            (!program.piece_sources.contains(&source)
+                || looks_through(context, source, &binding.name.text, definition))
+            .then_some(definition)
+        })
         .collect::<std::collections::BTreeSet<_>>();
     if let Some(joining) = impls.iter().find(|shell| {
         matches!(&shell.kind, item::Kind::Impl(implemented)
@@ -4414,6 +4434,55 @@ pub(crate) fn appended_methods(
         },
     )?;
     Ok((defined, named))
+}
+
+/// Whether a body of `source`, an earlier piece's, may look a name up
+/// through the std trait `definition`, which the piece imports as `name`:
+/// it names the trait or one of its methods, by a path or a method call,
+/// as its expansions laid out of its calls do too. std's `write!` and
+/// `writeln!` call `write_fmt`. std's impls of the trait change only such
+/// a lookup (D1187.4).
+#[cfg(feature = "rust-import")]
+fn looks_through(
+    context: &[item::Shell],
+    source: program::source::Id,
+    name: &str,
+    definition: &str,
+) -> bool {
+    use rawr_runtime::item::BodyTokenKind;
+    let mut names = rawr_runtime::std_table::members(definition)
+        .filter(|member| member.kind == "assoc-fn")
+        .map(|member| member.name())
+        .collect::<std::collections::BTreeSet<_>>();
+    let writes = names.contains("write_fmt");
+    names.insert(name);
+    names.extend(definition.rsplit("::").next());
+    let functions = context
+        .iter()
+        .filter(|shell| shell.source == source)
+        .flat_map(|shell| match &shell.kind {
+            item::Kind::Function(function) => std::slice::from_ref(function),
+            item::Kind::Impl(implementation) => &implementation.functions[..],
+            item::Kind::Trait(declared) => &declared.functions[..],
+            item::Kind::Struct(_) | item::Kind::Enum(_) | item::Kind::Use(_) => &[],
+        });
+    functions.into_iter().any(|function| {
+        let tokens = function.body.syntax.tokens();
+        tokens
+            .iter()
+            .enumerate()
+            .any(|(at, token)| match token.kind() {
+                BodyTokenKind::Identifier(named) if names.contains(named.as_str()) => true,
+                BodyTokenKind::Identifier(named) => {
+                    writes
+                        && matches!(named.as_str(), "write" | "writeln")
+                        && tokens
+                            .get(at + 1)
+                            .is_some_and(|next| matches!(next.kind(), BodyTokenKind::Bang))
+                }
+                _ => false,
+            })
+    })
 }
 
 /// Whether `ty` is one of the types `declared`, by reference or not.
