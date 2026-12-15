@@ -1703,6 +1703,25 @@ impl<'a> Parser<'a> {
             self.pending_turbofish = turbofish;
             return self.member_call(receiver, function, (arguments, end), member_span);
         }
+        // A provided method the type's impl leaves to the trait, which the
+        // build holds at no instance the call asks: the trait's own body,
+        // its `Self` the receiver's type, which stays native (D1197.2,
+        // D1156.1).
+        #[cfg(feature = "rust-import")]
+        if !field
+            && let Some(function) = self.sourced_call(end).filter(|function| {
+                rawr_runtime::naming::is_provided(&function.definition.name.text)
+            })
+        {
+            if let Some(turbofish) = turbofish {
+                let owned = match self.inference.resolve(&receiver.ty) {
+                    Ty::Reference { target, .. } => self.inference.resolve(&target),
+                    ty => ty,
+                };
+                self.pending_turbofish = Some(std::iter::once(owned).chain(turbofish).collect());
+            }
+            return self.member_call(receiver, function, (arguments, end), member_span);
+        }
         #[cfg(feature = "rust-import")]
         if !field && self.sourced_method(end).is_some() {
             let owned = match self.inference.resolve(&receiver.ty) {

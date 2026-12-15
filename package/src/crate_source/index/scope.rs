@@ -359,12 +359,9 @@ impl Crates {
         let [through, segment, rest @ ..] = path else {
             return None;
         };
-        let (name, id) = segment
-            .strip_prefix(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)?
-            .rsplit_once('_')?;
-        if id.len() != 16 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
+        // The segment names its crate before its package's version,
+        // `__rawr_crate_iced_widget__0_15_0_dev_<id>` (4c28a234e).
+        let name = rawr_import_vocabulary::api::segment::named(segment)?.name;
         let dependency = self.program_dependency(through)?;
         let package = if through == name {
             dependency

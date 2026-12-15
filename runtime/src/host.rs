@@ -2108,6 +2108,33 @@ impl Registry {
         found
     }
 
+    /// Each crate trait that declares an associated function `name`, by
+    /// its identity, held ones too, each once: a method call `value.name(..)`
+    /// of a crate type may select one of theirs that an impl gives the type
+    /// or leaves to the trait.
+    #[cfg(feature = "rust-import")]
+    pub fn traits_with_method(&self, name: &str) -> Vec<[u8; 32]> {
+        self.ask(
+            || name.to_owned(),
+            |registry, name| reads::digest(&registry.traits_with_method(name)),
+        );
+        let held = self.held.iter().flat_map(|(held, _)| held.trait_headers());
+        let mut found = self
+            .trait_headers
+            .iter()
+            .chain(held)
+            .filter(|header| {
+                header
+                    .methods()
+                    .is_some_and(|methods| methods.iter().any(|own| own.as_str() == name))
+            })
+            .map(|header| header.identity)
+            .collect::<Vec<_>>();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
     /// The path of the crate type `identity`, for a diagnostic: the first,
     /// in order, of the paths the facades hold it at, held ones too, as
     /// [`Self::trait_name`] names a trait.

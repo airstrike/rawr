@@ -524,7 +524,7 @@ impl<'a> Boundary<'a> {
         let crossing = |_: &ImportedUse| impls.clone();
         let resident = |using: &ImportedUse| resident(using, self.registry);
         let build = verdict::Build::new(self.coverage, &crossing, &resident);
-        let path = item_path(using);
+        let mut path = item_path(using);
         let mut item = None;
         let verdict = verdict::of(using, &build, || {
             item = self
@@ -532,6 +532,12 @@ impl<'a> Boundary<'a> {
                 .get_or_init(|| self.program.configuration((self.store)()))
                 .as_ref()
                 .and_then(|configuration| configuration.item(&path, namespace(&using.selector)));
+            if item.is_none()
+                && let Some((provided, at)) = self.provided_left(using)
+            {
+                item = Some(provided);
+                path = at;
+            }
             item.as_ref().is_some_and(|item| item.from_source)
         });
         match verdict {
@@ -545,6 +551,57 @@ impl<'a> Boundary<'a> {
             },
             verdict::Verdict::Native | verdict::Verdict::Refused => Decision::default(),
         }
+    }
+
+    /// The trait's provided member a method use of a crate type calls
+    /// where the type's impl of the trait leaves the member to it, with
+    /// the trait's path to the member (D1197.2): rustc runs the trait's
+    /// own body at the type, as iced's fallback renderer leaves
+    /// `Renderer::with_layer` to iced_core's trait. The build's item at the
+    /// use's path names its trait (`Definition::trait_of`). `None` for any
+    /// other use, and where the impl writes the member.
+    fn provided_left(&self, using: &ImportedUse) -> Option<(Rc<Fetched>, Vec<String>)> {
+        if !matches!(using.selector, Selector::Method { .. }) {
+            return None;
+        }
+        let (owner, member) = using.path.rsplit_once("::")?;
+        let identity = self
+            .registry
+            .overloads(&using.path)?
+            .iter()
+            .find_map(|item| item.trait_of().copied())?;
+        // A path the program names the trait by, one through no module
+        // rawr writes (`__rawr..`) first, else one through the program's
+        // hidden dependency or a crate's segment, which the crates' index
+        // resolves too (`Crates::hidden_crate`, `Crates::macro_crate`).
+        let paths = self
+            .registry
+            .trait_paths(&identity)
+            .iter()
+            .map(|path| {
+                path.to_string()
+                    .split("::")
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let mut path = paths
+            .iter()
+            .find(|path| !path.iter().any(|segment| segment.starts_with("__rawr")))
+            .or_else(|| paths.first())?
+            .clone();
+        let configuration = self.configuration()?;
+        if !matches!(
+            configuration.impl_member(&path, owner, member)?,
+            super::fetch::Selected::Default
+        ) {
+            return None;
+        }
+        path.push(member.to_owned());
+        let item = configuration
+            .item(&path, Namespace::Value)
+            .filter(|item| item.from_source)?;
+        Some((item, path))
     }
 
     /// The boundary of a compile whose reveal joins `carried` again, the
@@ -1372,6 +1429,16 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                 }
                 None => None,
             },
+            // A method its type's impl leaves to the trait is the trait's
+            // template (`provided_left`).
+            rawr_lower::Need::Use(using)
+                if self
+                    .source_item(&item_path(using), namespace(&using.selector))
+                    .is_none()
+                    && let Some((_, provided)) = self.provided_left(using) =>
+            {
+                return self.piece(&rawr_lower::Need::Path(provided.join("::").into()), program);
+            }
             _ => None,
         };
         let (path, namespace) = match need {

@@ -47,6 +47,7 @@ mod kitted;
 pub mod latched;
 pub mod launched;
 pub mod layered;
+pub mod layering;
 pub mod looks;
 mod made;
 pub mod marked;

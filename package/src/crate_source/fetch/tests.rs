@@ -107,6 +107,26 @@ fn an_impl_in_its_self_types_crate_gives_its_associated_const() {
     assert_eq!(written, "const SHADE: u8 = A::SHADE;");
 }
 
+/// A path through a crate's segment, as a facade writes a crate no root
+/// re-exports, `iced::__rawr_crate_iced_core__0_15_0_dev_<id>::renderer::Renderer`,
+/// names the crate before its package's version (4c28a234e), so the impl
+/// a call of the trait's member selects is found: `events::Theme`'s impl of
+/// `layering::Layers` leaves `with_layer` to the trait.
+#[test]
+fn a_path_through_a_versioned_crate_segment_names_its_crate() {
+    let selected = configured(|configuration| {
+        let trait_path = [
+            "events",
+            "__rawr_crate_events__0_1_0_aad00aa3d23c6b8f",
+            "layering",
+            "Layers",
+        ]
+        .map(String::from);
+        configuration.impl_member(&trait_path, "events::Theme", "with_layer")
+    });
+    assert!(matches!(selected, Some(super::Selected::Default)));
+}
+
 /// A path resolves to the item it means, whatever spells it: a generic
 /// function runs from source and a concrete one stays native, a concrete
 /// type's generic inherent method runs from source and its concrete one

@@ -31,9 +31,16 @@ impl<'a> Parser<'a> {
         let mut found = templates
             .into_iter()
             .filter(|(trait_path, _)| self.leaves_to_trait(&receiver, trait_path, member));
-        let (Some((_, function)), None) = (found.next(), found.next()) else {
-            return Ok(Err(value));
+        let function = match (found.next(), found.next()) {
+            (Some((_, function)), None) => function,
+            #[cfg(feature = "rust-import")]
+            (None, None) => match self.unopened_provided(&receiver, member, member_span) {
+                Some(function) => function,
+                None => return Ok(Err(value)),
+            },
+            _ => return Ok(Err(value)),
         };
+        self.generic_argument_hints = self.provided_argument_hints(&function, &receiver);
         let (arguments, end) = self.parse_borrowing_arguments("method arguments")?;
         let mut value = value;
         self.provided_receiver(&mut value, &function)?;
@@ -44,6 +51,83 @@ impl<'a> Parser<'a> {
         let name = function.definition.name.text.clone();
         self.parse_script_call(name, Some(function), member_span)
             .map(Ok)
+    }
+
+    /// The type each argument after the receiver of a call of the trait's
+    /// template `function` is expected to have, its `Self` `receiver`'s
+    /// type and its other parameters fresh: a closure argument takes the
+    /// parameter types its bound gives, as `with_layer(bounds, |renderer|
+    /// ..)` reads `renderer` as `&mut Self` at the receiver's type.
+    fn provided_argument_hints(&mut self, function: &ScriptFunction, receiver: &Ty) -> Vec<Ty> {
+        let substitution: BTreeMap<ImmutableString, Ty> = function
+            .definition
+            .generics
+            .iter()
+            .map(|generic| {
+                let ty = if generic.name.text.as_str() == rawr_runtime::naming::SELF_TYPE {
+                    receiver.clone()
+                } else {
+                    self.inference.fresh()
+                };
+                (generic.name.text.clone(), ty)
+            })
+            .collect();
+        function
+            .definition
+            .parameters
+            .iter()
+            .skip(1)
+            .map(|parameter| {
+                super::generics::instantiate(&Ty::from_resolved(&parameter.ty), &substitution)
+            })
+            .collect()
+    }
+
+    /// The trait's template of the provided method `member` of the crate
+    /// type `receiver`, whose impl of the trait leaves the member to it and
+    /// whose build holds no item of it, where no opened module declares the
+    /// template: the one the reveal declared for the call (`sourced_call`).
+    /// Before the reveal, `None`, and the call is kept for it, which
+    /// declares the trait's template (`naming::impl_member`, D1197.2), as
+    /// `provided_function_call` keeps a call with no receiver.
+    #[cfg(feature = "rust-import")]
+    fn unopened_provided(
+        &mut self,
+        receiver: &Ty,
+        member: &str,
+        member_span: Span,
+    ) -> Option<ScriptFunction> {
+        if !matches!(receiver, Ty::Host { .. }) {
+            return None;
+        }
+        let at = member_span.start();
+        if let Some(function) = self
+            .sourced_call(at)
+            .filter(|function| rawr_runtime::naming::is_provided(&function.definition.name.text))
+        {
+            return Some(function);
+        }
+        let host = self.models.host.clone();
+        let candidates = host
+            .traits_with_method(member)
+            .iter()
+            .filter_map(|identity| written_trait_path(&host, identity))
+            .collect::<Vec<_>>();
+        let mut leaving = Vec::new();
+        for trait_path in candidates {
+            if self.leaves_to_trait(receiver, &trait_path, member) {
+                leaving.push(trait_path);
+            }
+        }
+        let [trait_path] = leaving.as_slice() else {
+            return None;
+        };
+        let written = receiver.spelled(&self.models, Spelling::Display);
+        self.crate_sources.push((
+            at,
+            rawr_runtime::naming::impl_member(&written, trait_path, member).into(),
+        ));
+        None
     }
 
     /// `<T as Trait>::member(..)` where the build holds no native item of
@@ -361,6 +445,28 @@ impl<'a> Parser<'a> {
             None => self.move_local(value),
         }
     }
+}
+
+/// A path the program names the crate trait `identity` by: the first of
+/// the facades' paths to it with no segment rawr writes (`__rawr..`), as
+/// `events::layering::Layers` rather than one through its crate's hidden
+/// module, else the trait's name, through a crate's segment, which the
+/// crates' index resolves from the program's root too.
+#[cfg(feature = "rust-import")]
+fn written_trait_path(
+    host: &rawr_runtime::host::Registry,
+    identity: &[u8; 32],
+) -> Option<ImmutableString> {
+    host.trait_paths(identity)
+        .iter()
+        .map(ToString::to_string)
+        .find(|path| {
+            !path
+                .split("::")
+                .any(|segment| segment.starts_with("__rawr"))
+        })
+        .map(ImmutableString::from)
+        .or_else(|| host.trait_name(identity))
 }
 
 /// Whether `ty` names a projection of the provided method's `Self`

@@ -4629,6 +4629,63 @@ fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's scroll save at iced's `AutoScrollIcon::draw`, which calls
+/// `renderer.with_layer(bounds, |renderer| ..)`: a save first uses a
+/// widget whose from-source body calls a provided trait method that takes
+/// a closure, on a native theme whose impl leaves it to the trait, and no
+/// native code calls it. The build holds no native code of it at the
+/// theme, so the trait's own body runs from source with the theme native
+/// (D1197.2, D1159.1, D1156.1), and the save takes effect in place.
+#[test]
+fn a_save_that_first_calls_a_provided_method_taking_a_closure_on_a_native_type_takes_effect() {
+    let base = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(base.contains(shown), "{base}");
+    // The base names the theme's trait, so the build holds the theme's
+    // impl of it, as M1's base holds the renderer's.
+    let text = base
+        .replace(
+            "use events::via::",
+            "use events::layering::Layers;\nuse events::via::",
+        )
+        .replace(shown, "text(events::Theme.ink(1).as_str()),");
+    let shown = "text(events::Theme.ink(1).as_str()),";
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            events::layering::layered(2, text(\"inked\")),"),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("layered plain@3"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's scroll save in the fixture: saves change the type behind the
 /// view's `impl Widget<Message>`, which the from-source `controls::run`
 /// hands to the native `application(..)`, which holds the view for the
