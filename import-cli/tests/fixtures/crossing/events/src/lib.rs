@@ -32,6 +32,7 @@ pub mod flags;
 pub mod fonts;
 pub mod framed;
 pub mod framing;
+mod gap;
 pub mod gauge;
 pub mod grid;
 pub mod handed;
@@ -94,6 +95,7 @@ pub mod viewed;
 pub mod visits;
 pub mod walks;
 
+pub use gap::Spacing;
 pub use helped::*;
 pub use kitted::*;
 pub use made::*;

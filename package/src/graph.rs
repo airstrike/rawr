@@ -977,6 +977,18 @@ impl Package {
         self.crate_source_module(&bound)
     }
 
+    /// The first program path, by its order, that names the item bound at
+    /// `bound` through a re-export ([`Package::crate_source_route`]), as
+    /// `__rawr_source_iced_core::Pixels` names iced_core's
+    /// `pixels::Pixels`, whose private module no path of the program
+    /// reaches.
+    pub(crate) fn crate_source_spelling(&self, bound: &str) -> Option<&str> {
+        self.crate_source_routes
+            .iter()
+            .find(|(_, routed)| routed.as_ref() == bound)
+            .map(|(spelled, _)| spelled.as_ref())
+    }
+
     /// [`Package::crate_source_module`] by `spelled` as written.
     fn crate_source_module_spelled(
         &self,

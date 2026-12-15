@@ -39,6 +39,18 @@ pub fn measured<T: std::fmt::Display>(label: T, size: Pixels) -> String {
     format!("{label} measured {points}")
 }
 
+/// `label` and `amount` and a half as a gap: a body generic over `T` runs
+/// from source and converts a `Spacing` of the crate's private `gap`
+/// through the module's `impl From<Spacing> for f32`, as iced_widget's
+/// `List::layout` takes `f32::from(text_line_height)` of iced_core's
+/// `Pixels`, which iced_core's private `pixels` declares. No native code
+/// calls it.
+pub fn spaced<T: std::fmt::Display>(label: T, amount: f32) -> String {
+    let spacing = crate::Spacing::from(amount);
+    let points = f32::from(spacing) + 0.5;
+    format!("{label} spaced {points}")
+}
+
 /// Text drawn on a canvas, as iced's `canvas::Text`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Caption {

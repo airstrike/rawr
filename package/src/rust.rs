@@ -537,8 +537,21 @@ impl Graph {
                         member.strip_prefix("self::").unwrap_or(member)
                     ),
                 };
-                if declared(&path.split("::").collect::<Vec<_>>()) {
-                    paths.push(Demanded::new(path, Level::Headers));
+                // A member of a type whose module is private is demanded
+                // through the type's re-export too, where the program
+                // reaches it: `Pixels::into`, which iced_core's `impl
+                // From<Pixels> for f32` gives, at
+                // `__rawr_source_iced_core::Pixels`, beside its private
+                // `pixels::Pixels`.
+                let routed = path.rsplit_once("::").and_then(|(owner, name)| {
+                    entry
+                        .crate_source_spelling(owner)
+                        .map(|spelled| format!("{spelled}::{name}"))
+                });
+                for path in std::iter::once(path).chain(routed) {
+                    if declared(&path.split("::").collect::<Vec<_>>()) {
+                        paths.push(Demanded::new(path, Level::Headers));
+                    }
                 }
             }
         }
