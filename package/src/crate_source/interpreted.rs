@@ -1517,7 +1517,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         };
         // A type of the module the running build doesn't hold is the
         // program's once the compile's load opened it, as a first use found
-        // from its signatures opens it (`first_used_types`, D1187.5).
+        // from its signatures opens it (`first_used_types_sourced`, D1187.5).
         let held = Held::new(program_module.path(), self.registry);
         let aliases = aliases(&text);
         let earlier_aliases = declared_aliases(program, &declaring);
@@ -2410,19 +2410,9 @@ fn declares(
 /// the build doesn't hold is read the same way, as `twice` calls
 /// `crate::boxes::wrap`, which builds `Boxed`. The load opens each beside
 /// the seeds its records hold, so the type is the program's from the
-/// compile's resolution on, and no round grows it (D1187.5).
-pub(crate) fn first_used_types(
-    program: &Program,
-    called: &[Vec<String>],
-    registry: &rawr_runtime::host::Registry,
-    carrier: Option<&rawr_import_model::runner::manifest::Carrier>,
-    store: impl FnOnce() -> Option<PathBuf>,
-) -> Vec<(String, Box<[ImmutableString]>)> {
-    first_used_types_sourced(program, called, registry, carrier, store).0
-}
-
-/// [`first_used_types`], with what each type the build holds natively
-/// runs from source as (`Sourced`).
+/// compile's resolution on, and no round grows it (D1187.5). Beside them,
+/// what each type the build holds natively runs from source as
+/// (`Sourced`).
 pub(crate) fn first_used_types_sourced(
     program: &Program,
     called: &[Vec<String>],
@@ -2554,7 +2544,7 @@ pub(crate) fn first_used_types_sourced(
     (found, build.sourced.into_inner())
 }
 
-/// What [`first_used_types`] decides a type's first use against: the
+/// What [`first_used_types_sourced`] decides a type's first use against: the
 /// crates' index and the running build, its registry and, for a runner,
 /// its carrier.
 struct Build<'b> {
@@ -2733,9 +2723,10 @@ impl Build<'_> {
 /// Whether the carrier holds no member of `ty`'s impls, the resident type
 /// at `at`, at any instance: each such member the registry declares with
 /// its identity (`Carrier::holds`). A type the registry declares no member
-/// of is held nowhere when the runner holds no structural row of it
-/// either, as iced_core's `text::Input`, whose members all run from
-/// source, where M1's base uses no text input.
+/// of is held nowhere when the runner holds no structural row of it and
+/// no held item names it ([`named_by_held`]) either, as iced_core's
+/// `text::Input`, whose members all run from source, where M1's base uses
+/// no text input.
 fn held_nowhere(
     (configuration, registry, carrier): (
         &Configuration,
@@ -2759,7 +2750,52 @@ fn held_nowhere(
             None => {}
         }
     }
-    asked || !registry.holds_rows_of(at)
+    asked || !(registry.holds_rows_of(at) || named_by_held(registry, carrier, at))
+}
+
+/// Whether the carrier holds an item of the module of `at`, or a member of
+/// a type of that module, whose signature names the type at `at`: rustc
+/// compiled the type into the build with it, as a build that holds
+/// `marked::<i32>` of `fn marked<T>(T, Option<Mark<T>>)` holds
+/// `Mark<i32>`.
+fn named_by_held(
+    registry: &rawr_runtime::host::Registry,
+    carrier: &rawr_import_model::runner::manifest::Carrier,
+    at: &str,
+) -> bool {
+    use rawr_runtime::host::type_ref::{Shape, Type};
+    let Some((module, _)) = at.rsplit_once("::") else {
+        return false;
+    };
+    let identity = registry
+        .type_(at)
+        .and_then(|definition| definition.identity().imported())
+        .cloned();
+    let names = |ty: &Type| match ty.shape() {
+        Shape::Registered { path, .. } => path.to_string() == at,
+        Shape::Imported { identity: held, .. } => identity.as_ref() == Some(held),
+        _ => false,
+    };
+    let holds = |path: &str| {
+        registry.overloads(path).into_iter().flatten().any(|item| {
+            let signature = item.signature();
+            item.imported_identity()
+                .is_some_and(|selector| carrier.holds(selector) == Some(true))
+                && signature
+                    .parameters()
+                    .iter()
+                    .chain([signature.output()])
+                    .any(|ty| ty.mentions(&names))
+        })
+    };
+    registry.children(module).iter().any(|name| {
+        let path = format!("{module}::{name}");
+        holds(&path)
+            || registry
+                .children(&path)
+                .iter()
+                .any(|member| holds(&format!("{path}::{member}")))
+    })
 }
 
 /// Each path the body of the function at `bytes` of `text` writes a

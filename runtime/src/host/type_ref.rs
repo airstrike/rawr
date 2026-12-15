@@ -1113,6 +1113,41 @@ impl Type {
         }
     }
 
+    /// Whether this type, or one it is built of, is one `wanted` picks, as
+    /// `Mark<T>` is of `Option<Mark<T>>`.
+    #[cfg(feature = "rust-import")]
+    pub fn mentions(&self, wanted: &impl Fn(&Self) -> bool) -> bool {
+        let each = |types: &[Self]| types.iter().any(|ty| ty.mentions(wanted));
+        wanted(self)
+            || match &self.0 {
+                Shape::Unit | Shape::Builtin(_) | Shape::Constant(_) | Shape::Parameter(_) => false,
+                Shape::Tuple(members) | Shape::Keyed(_, members) => each(members),
+                Shape::Array { element, .. }
+                | Shape::Option(element)
+                | Shape::Reference {
+                    target: element, ..
+                }
+                | Shape::Iter(element)
+                | Shape::Range(element)
+                | Shape::Boxed(element)
+                | Shape::Counted(_, element)
+                | Shape::Weak(_, element)
+                | Shape::JoinHandle(element)
+                | Shape::Cell(_, element)
+                | Shape::RangeInclusive(element) => element.mentions(wanted),
+                Shape::Result(ok, err) => ok.mentions(wanted) || err.mentions(wanted),
+                Shape::Callable { input, output }
+                | Shape::ImportedFunctionItem { input, output } => {
+                    input.mentions(wanted) || output.mentions(wanted)
+                }
+                Shape::Registered { arguments, .. }
+                | Shape::Imported { arguments, .. }
+                | Shape::External { arguments, .. } => each(arguments),
+                Shape::Object(object) => each(&object.arguments),
+                Shape::Projection(projection) => projection.base.mentions(wanted),
+            }
+    }
+
     /// Whether this type holds no native value: a number, `bool`, `char`,
     /// `String` or the unit, alone or in an `Option`, a `Result`, a `Vec`,
     /// an array or a tuple. Rawr holds such a value as its own, so a field

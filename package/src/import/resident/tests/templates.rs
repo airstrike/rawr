@@ -225,8 +225,9 @@ fn at_message(variants: &str) -> String {
 /// of `marked`'s instance at `Message` the save made afresh, and whether
 /// the save compiles the program a fresh runner compiles. `marked<T>`'s
 /// signature names `T` inside the crate type `Mark<T>`, so it is compiled
-/// per instance (D629), and the build holds it at none, so it runs from
-/// source.
+/// per instance (D629), and the build holds it at `i32` alone, so it runs
+/// from source at `Message`. Holding it there holds `Mark`, which the
+/// program's `marked` names as the build's.
 fn variant_added(name: &str, body: &str) -> (Vec<Box<str>>, bool) {
     let growing = Growing::new(name, &at_message("Tick"));
     std::fs::write(
@@ -241,7 +242,7 @@ fn variant_added(name: &str, body: &str) -> (Vec<Box<str>>, bool) {
     let owner = || {
         Owner::new(
             Growing::engine_marking(),
-            account::Native::transform(account::fixtures::carrier()),
+            account::Native::transform(super::holding_marked_at_i32()),
         )
     };
     let runner = owner();

@@ -45,7 +45,8 @@ fn native_miss_and_source_error_release_attempts_without_retry_classification() 
 /// it makes, a new crate function by its import or its path, a new crate
 /// type, a member of a type the build holds and a structural row of one,
 /// is refused at its operation with no source form to run, and releases
-/// its attempt.
+/// its attempt. A path nothing resolves is refused as rustc's own error
+/// (D1157.4).
 #[test]
 fn a_saves_every_native_miss_is_refused_never_prepared() {
     let mut engine = compiler();
@@ -56,25 +57,33 @@ fn a_saves_every_native_miss_is_refused_never_prepared() {
     );
     let mut cache = Cache::new();
     let before = owners(&owner);
-    for source in [
-        "use native::new_function; pub fn sample() -> i64 { new_function() }",
-        "pub fn sample() -> i64 { native::new_function() }",
-        "pub fn sample(value: native::NewType) {}",
-        "use structure::Cell; pub fn sample(value: Cell) { value.new_method(); }",
-        "use structure::Cell; pub fn sample() { Cell::new_associated(); }",
-        "use structure::Cell; pub fn sample() -> i64 { let value = Cell(1); value.0 }",
+    let missing = "is not compiled into the running build";
+    for (source, expected) in [
+        (
+            "use native::new_function; pub fn sample() -> i64 { new_function() }",
+            "unresolved import `native::new_function`",
+        ),
+        ("pub fn sample() -> i64 { native::new_function() }", missing),
+        ("pub fn sample(value: native::NewType) {}", missing),
+        (
+            "use structure::Cell; pub fn sample(value: Cell) { value.new_method(); }",
+            missing,
+        ),
+        (
+            "use structure::Cell; pub fn sample() { Cell::new_associated(); }",
+            missing,
+        ),
+        (
+            "use structure::Cell; pub fn sample() -> i64 { let value = Cell(1); value.0 }",
+            missing,
+        ),
     ] {
         let Err(Error::Source(error)) =
             owner.compile_resident(&native_snapshot(source), &mut cache)
         else {
             panic!("a save's native miss is refused, never prepared: {source}");
         };
-        assert!(
-            error
-                .to_string()
-                .contains("is not compiled into the running build"),
-            "{source}: {error}"
-        );
+        assert!(error.to_string().contains(expected), "{source}: {error}");
         assert_eq!(owners(&owner), before);
     }
 }
@@ -2758,13 +2767,14 @@ fn a_held_transitive_resident_type_stays_native() {
         "make".to_owned(),
     ]];
     let first = |carrier| {
-        crate::crate_source::interpreted::first_used_types(
+        crate::crate_source::interpreted::first_used_types_sourced(
             &crates,
             &called,
             engine.host_registry(),
             Some(carrier),
             || None,
         )
+        .0
     };
     let held = first(&carrier);
     assert!(held.is_empty(), "`Cell` stays the build's: {held:?}");
@@ -2915,13 +2925,14 @@ fn a_resident_type_held_through_another_file_s_impl_stays_native() {
         "make".to_owned(),
     ]];
     let first = |carrier| {
-        crate::crate_source::interpreted::first_used_types(
+        crate::crate_source::interpreted::first_used_types_sourced(
             &crates,
             &called,
             engine.host_registry(),
             Some(carrier),
             || None,
         )
+        .0
     };
     let get = rawr_identity::Selector::Method {
         item: rawr_identity::Definition::authenticated([0x67; 32]),
@@ -3214,10 +3225,10 @@ fn a_mut_member_run_from_source_on_a_lent_crate_field_compiles() {
         engine
     };
     // The build holds `Holder`'s field lender, as a runner whose crate
-    // code names the field does.
+    // code names the field does, found by `Holder`'s definition (#2810).
     let lent = rawr_import_model::runner::manifest::coverage::Use {
         path: "__rawr_source_deep::cells::Holder",
-        definition: None,
+        definition: Some(&[0x48; 32]),
         selector: &field,
         endpoint: None,
         types: &[],

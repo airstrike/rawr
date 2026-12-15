@@ -669,7 +669,8 @@ fn a_type_the_build_holds_where_it_is_re_exported_is_no_first_use() {
     deep.type_::<Tree>("Tree", &["T"], &[]).unwrap();
     engine.register_host_facade(deep.finish().unwrap()).unwrap();
     let called = [vec!["deep".to_owned(), "plant".to_owned()]];
-    let first = super::first_used_types(&program, &called, engine.host_registry(), None, || None);
+    let (first, _) =
+        super::first_used_types_sourced(&program, &called, engine.host_registry(), None, || None);
     let seeds = first
         .iter()
         .map(|(seed, _)| seed.as_str())
