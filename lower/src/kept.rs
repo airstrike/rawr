@@ -751,6 +751,13 @@ struct Scanned {
     /// Whether this reveal read or reused it.
     #[serde(skip)]
     used: bool,
+    /// Whether this reveal read it, or reused it while its names reached
+    /// each declaration as it read them: a later round of the reveal
+    /// reuses it while they still do, beside the declarations a round's
+    /// pieces add (`Lookups::within`). An earlier reveal's or a file's
+    /// reading is reused only while they reach those alone.
+    #[serde(skip)]
+    current: bool,
     /// How many reveals in a row went by since one read or reused it: one
     /// neither this reveal nor the one before used is gone once this one
     /// succeeds (`Readings::succeeded`).
@@ -812,6 +819,7 @@ impl Scanned {
         }
         moved.lines = Some(lines);
         moved.used = self.used;
+        moved.current = self.current;
         moved.unused = self.unused;
         moved.reached = self.reached.clone();
         Ok(moved)
@@ -1293,6 +1301,10 @@ pub(super) struct Readings<'e> {
     listed: BTreeSet<usize>,
     /// What it replays of the last reveal, and what it keeps for the next.
     replay: replay::Replay,
+    /// Each body whose last reading met a use whose item no piece declared
+    /// yet: a later round reuses a reading of it only while its names
+    /// reach each declaration as they did, and no other (`Self::waits`).
+    waiting: BTreeSet<rawr_runtime::item::Key>,
 }
 
 /// A source's file of readings or of bodies' lowerings holds each one's
@@ -1339,7 +1351,10 @@ impl<'e> Readings<'e> {
     /// compiles or checks the program again on each save.
     pub(super) fn open(engine: &'e Engine, lowerings: &'e mut Lowerings) -> Self {
         lowerings.remembered.begin();
-        let earlier = std::mem::take(&mut lowerings.scanned);
+        let mut earlier = std::mem::take(&mut lowerings.scanned);
+        for scanned in earlier.values_mut().flatten() {
+            scanned.current = false;
+        }
         let replay = replay::Replay::new(lowerings.transcript.take());
         Self {
             engine,
@@ -1358,6 +1373,7 @@ impl<'e> Readings<'e> {
             added: Vec::new(),
             listed: BTreeSet::new(),
             replay,
+            waiting: BTreeSet::new(),
         }
     }
 
@@ -1411,6 +1427,17 @@ impl<'e> Readings<'e> {
     /// Record the instances a round added (D1165.1).
     pub(super) fn add(&mut self, added: impl IntoIterator<Item = super::CarriedInstance>) {
         self.added.extend(added);
+    }
+
+    /// Note whether the reading of the body of `key` met a use whose item
+    /// no piece declares yet, which a later round's piece may declare: its
+    /// next reading reuses none read beside the pieces that joined since.
+    pub(super) fn waits(&mut self, key: &rawr_runtime::item::Key, waits: bool) {
+        if waits {
+            self.waiting.insert(key.clone());
+        } else {
+            self.waiting.remove(key);
+        }
     }
 
     /// Begin a pass over `program` as it is now, whose bodies' readings
@@ -1561,15 +1588,22 @@ impl<'e> Readings<'e> {
         if let Some(earlier) = self.earlier.remove(&key) {
             self.kept.entry(key).or_insert(earlier);
         }
-        // Whether a reading kept under the key reads what this one reads.
-        let reads = |scanned: &Scanned| {
+        // Whether a reading kept under the key reads what this one reads:
+        // one this reveal read reads it beside the declarations a later
+        // round's pieces add, which its body's names never looked up
+        // (`Lookups::within`). A body a round's piece gives a call it
+        // missed reads its call's declaration again by its key's calls
+        // (`Input::Sourced`).
+        let waiting = self.waiting.contains(body.key);
+        let reads = |scanned: &Scanned, beside: bool| {
             scanned.stamp == stamp
                 && scanned
                     .instances
                     .iter()
                     .all(|(template, instances)| pass.instances.of(template) == *instances)
                 && pass.instances.holds(&scanned.looked)
-                && scanned.reached.same(&reached)
+                && (scanned.reached.same(&reached)
+                    || beside && !waiting && scanned.current && scanned.reached.within(&reached))
         };
         // A reveal drops from memory the readings of each key it didn't
         // look up, and the readings under a key it did that it and the
@@ -1580,7 +1614,7 @@ impl<'e> Readings<'e> {
         let held = self
             .kept
             .get(&key)
-            .is_some_and(|kept| kept.iter().any(&reads));
+            .is_some_and(|kept| kept.iter().any(|scanned| reads(scanned, true)));
         if !held && self.reread.insert(key) {
             self.lowerings.loaded.forget(Held::Readings, &key);
         }
@@ -1606,9 +1640,11 @@ impl<'e> Readings<'e> {
         let found = self
             .kept
             .get_mut(&key)
-            .into_iter()
-            .flatten()
-            .find(|scanned| reads(scanned))
+            .and_then(|kept| {
+                let at = (kept.iter().position(|scanned| reads(scanned, false)))
+                    .or_else(|| kept.iter().position(|scanned| reads(scanned, true)))?;
+                Some(&mut kept[at])
+            })
             // A body a save moved by whole lines is read where it now is.
             .and_then(|scanned| {
                 if scanned.lines != lines {
@@ -1629,11 +1665,17 @@ impl<'e> Readings<'e> {
         {
             scanned.found.rebase(&rebase);
             scanned.origins.rebase(&rebase);
+            let beside = !scanned.reached.same(&reached);
             // It reads each declaration as the pass's other readings of its
             // place do: it shares their list, so its source's readings file
             // holds the list once however many compiles kept its readings,
-            // rather than once per compile that read one (#2698).
-            scanned.reached = reached.clone();
+            // rather than once per compile that read one (#2698). One
+            // reused beside a later round's pieces keeps what it reached,
+            // and is kept again by what this round reaches, so a later
+            // runner's each round finds its own.
+            if !beside {
+                scanned.reached = reached.clone();
+            }
             misses.reused();
             if let Err(error) = scanned.outside.charge(allocation) {
                 self.replay.unkept();
@@ -1641,9 +1683,26 @@ impl<'e> Readings<'e> {
             }
             scanned.outside.name(&mut self.lowerings.named);
             scanned.used = true;
+            scanned.current = true;
             self.replay
                 .keep(asked, &scanned.found, scanned.outside.clone());
-            return Ok(scanned.found.clone());
+            let found = scanned.found.clone();
+            if beside {
+                let again = Scanned {
+                    reached,
+                    ..scanned.clone()
+                };
+                if checked() {
+                    check_beside(body.key, &found, allocation, read);
+                }
+                let kept = self.kept.entry(key).or_default();
+                match kept.iter_mut().find(|kept| kept.same(&again)) {
+                    Some(kept) => *kept = again,
+                    None => kept.push(again),
+                }
+                self.made.insert(key, body.source);
+            }
+            return Ok(found);
         }
         if miss::verbose() {
             let identity = match body.purpose {
@@ -1779,6 +1838,7 @@ impl<'e> Readings<'e> {
             reached,
             lines,
             used: true,
+            current: true,
             unused: 0,
         };
         self.made.insert(key, body.source);
@@ -1864,6 +1924,61 @@ impl Drop for Readings<'_> {
             .readings_read
             .append(&mut std::mem::take(&mut self.parts));
         self.lowerings.revealed += self.read.len();
+    }
+}
+
+/// Whether a reading a reveal reuses beside the declarations a later
+/// round's pieces add (`Lookups::within`) is read again and checked to
+/// find what it found: under test, and where `RAWR_KEPT_CHECK=1` asks, as
+/// the crossing tests' runs do. A reuse a piece should have woken would
+/// lower a body as it was, silently.
+fn checked() -> bool {
+    static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(test)
+        || *CHECKED
+            .get_or_init(|| std::env::var_os("RAWR_KEPT_CHECK").is_some_and(|value| value == "1"))
+}
+
+/// Read `key`'s body again with `read`, charging nothing to `allocation`,
+/// and panic unless it finds `kept`, what the reveal reused of it beside a
+/// later round's pieces (`checked`).
+fn check_beside(
+    key: &rawr_runtime::item::Key,
+    kept: &Found,
+    allocation: &mut dyn host::ImportAllocation,
+    read: impl FnOnce(
+        &mut dyn host::ImportAllocation,
+        &mut Vec<Read>,
+    ) -> Result<Found, rawr_import_vocabulary::Error>,
+) {
+    let mut uncharged = Uncharged(allocation);
+    let asking = Asking::begin();
+    let fresh = read(&mut uncharged, &mut Vec::new());
+    drop(asking.end());
+    match fresh {
+        Ok(fresh) if replay::same(kept, &fresh) => {}
+        Ok(_) => panic!(
+            "rawr: the reading of {key:?} reused beside a later round's pieces finds otherwise \
+             read again"
+        ),
+        Err(error) => panic!(
+            "rawr: the reading of {key:?} reused beside a later round's pieces fails read \
+             again: {error:?}"
+        ),
+    }
+}
+
+/// An allocation a check's reading charges nothing to (`check_beside`):
+/// the reading it checks charged it already.
+struct Uncharged<'a>(&'a mut dyn host::ImportAllocation);
+
+impl host::ImportAllocation for Uncharged<'_> {
+    fn retain_checked(&mut self, _: Option<usize>, _: Option<usize>) -> Result<(), host::Error> {
+        Ok(())
+    }
+
+    fn support_owner(&self) -> Option<rawr_runtime::keep::Keep> {
+        self.0.support_owner()
     }
 }
 
@@ -3840,6 +3955,7 @@ mod tests {
             reached: reached.clone(),
             lines: Some((4, 6)),
             used: false,
+            current: false,
             unused: 0,
         }
     }
@@ -3943,6 +4059,36 @@ mod tests {
             "with no list, a miss names the declarations together"
         );
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A reading's declarations are within those a later round reaches
+    /// when it reaches each as it was, beside new ones a piece added; a
+    /// changed or a missing one, or a list a file held, is not (#2698).
+    #[test]
+    fn a_reading_is_within_a_later_round_that_adds_declarations() {
+        let lookups = |digests: &[u8]| {
+            Lookups::new(
+                digests
+                    .iter()
+                    .map(|digest| Lookup::new([*digest; 32], "app::item"))
+                    .collect(),
+            )
+        };
+        let read = lookups(&[2, 4]);
+        assert!(read.within(&lookups(&[1, 2, 3, 4, 5])));
+        assert!(
+            !read.within(&lookups(&[1, 2, 3])),
+            "a declaration it read is gone"
+        );
+        assert!(
+            !read.within(&lookups(&[2, 6])),
+            "a declaration it read changed"
+        );
+        let stored = rmp_serde::from_slice::<Stored>(
+            &rmp_serde::to_vec(&Keeping(vec![([7; 32], scanned(&read))])).unwrap(),
+        )
+        .unwrap();
+        assert!(!stored[0].1.reached.within(&lookups(&[2, 3, 4])));
     }
     use crate::entry::{Hidden, Lowered};
     use crate::op::{ExecutableOp, WitnessedOp};

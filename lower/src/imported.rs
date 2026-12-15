@@ -2906,6 +2906,9 @@ struct Deciding<'s> {
     batched: Vec<Need>,
     /// Each body whose reading added to `needs` (`Instances::unsettled`).
     needing: BTreeSet<rawr_runtime::item::Key>,
+    /// Whether the last `decide` met a use whose item nothing declares
+    /// yet.
+    missed: bool,
 }
 
 #[cfg(feature = "rust-import")]
@@ -2919,6 +2922,7 @@ impl<'s> Deciding<'s> {
             needs: BTreeSet::new(),
             batched: Vec::new(),
             needing: BTreeSet::new(),
+            missed: false,
         }
     }
 
@@ -2936,6 +2940,7 @@ impl<'s> Deciding<'s> {
         sourced: &mut Sourced,
     ) -> bool {
         let mut added = false;
+        self.missed = false;
         // A crate function no facade holds runs from source at every
         // instance: its call lowers to its piece's declaration, or the
         // round appends its piece (D1186.2, D1187.3).
@@ -2955,6 +2960,7 @@ impl<'s> Deciding<'s> {
                     }
                 }
                 None => {
+                    self.missed = true;
                     // The type its result first uses, and each its body
                     // builds that the build holds nowhere, joins before it
                     // (`Sourcing::result_types`, `Sourcing::built_types`).
@@ -2980,12 +2986,11 @@ impl<'s> Deciding<'s> {
             else {
                 // A type the use gives at a stand-in joins the program
                 // with its impls (D1186 (d)).
-                self.needs.extend(
+                let stand_ins =
                     self.sourcing
-                        .stand_ins(using, impls, programs.source(using.source))
-                        .into_iter()
-                        .map(Need::Type),
-                );
+                        .stand_ins(using, impls, programs.source(using.source));
+                self.missed |= !stand_ins.is_empty();
+                self.needs.extend(stand_ins.into_iter().map(Need::Type));
                 continue;
             };
             let declared = self.declared.get_or_insert_with(|| Declared::all(program));
@@ -3000,6 +3005,7 @@ impl<'s> Deciding<'s> {
                     }
                 }
                 None => {
+                    self.missed = true;
                     // The crate type its result is, where that is the
                     // body's hidden output, which crosses at a stand-in
                     // holding no native row of it, joins before it
@@ -3129,6 +3135,12 @@ fn read_deciding(
     }
     if deciding.needs.len() > needed {
         deciding.needing.insert(key.clone());
+    }
+    // A body that waits for a piece is read afresh once one joins: the
+    // piece may declare what its reading looked up, as a trait's provided
+    // function its qualified call names (`Readings::waits`).
+    if let Some(readings) = readings.as_deref_mut() {
+        readings.waits(key, deciding.missed);
     }
     if added {
         sourced.insert(key.clone(), calls);

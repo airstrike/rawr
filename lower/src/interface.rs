@@ -403,6 +403,28 @@ impl Lookups {
         self.digest == other.digest
     }
 
+    /// Whether `now` reaches each declaration these reached as these read
+    /// it, beside any these didn't reach: what a reveal's later round
+    /// reaches once its pieces joined, which an earlier round's reading
+    /// read none of, since a piece declares a template by its key alone
+    /// and its imports reach no earlier source (D1187.4). Lookups whose
+    /// declarations a file holds are within only lookups they're the same
+    /// as.
+    pub(super) fn within(&self, now: &Self) -> bool {
+        if self.same(now) {
+            return true;
+        }
+        let (Some(kept), Some(now)) = (&self.list, &now.list) else {
+            return false;
+        };
+        // Each list is in the order of its digests.
+        let mut now = now.iter().map(|lookup| lookup.digest).peekable();
+        kept.iter().all(|read| {
+            while now.next_if(|digest| *digest < read.digest).is_some() {}
+            now.next_if_eq(&read.digest).is_some()
+        })
+    }
+
     /// What first differs between these, the declarations a kept result
     /// read, and `now`, those its names reach now (`Lookup::changed`);
     /// `None` when it reads each as it did. Lookups whose declarations

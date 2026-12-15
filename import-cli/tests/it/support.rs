@@ -42,6 +42,9 @@ pub fn rawr_import() -> Command {
     driver();
     let mut command = Command::new(env!("CARGO_BIN_EXE_rawr-import"));
     command.env("RAWR_RUNTIME_OPT_LEVEL", RUNTIME_OPT_LEVEL);
+    // Each reading a reveal reuses beside a later round's pieces is read
+    // again and checked, so a reuse a piece should have woken fails.
+    command.env("RAWR_KEPT_CHECK", "1");
     command
 }
 
