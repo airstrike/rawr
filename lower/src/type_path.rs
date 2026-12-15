@@ -39,6 +39,37 @@ impl Parser<'_> {
         Some((base, generic))
     }
 
+    /// std's path to the std type the program's alias `name` names, as
+    /// `std::borrow::Cow` of `type Hint<'a> = Cow<'a, str>;`, where std
+    /// declares one struct or enum of its name. `None` for an alias of
+    /// anything else, as a primitive's.
+    pub(super) fn std_alias_path(&self, name: &str) -> Option<&'static str> {
+        let alias = self.models.alias(name)?;
+        let Some(resolved::Type::Path(resolved::Path {
+            name: target,
+            target: resolved::Target::Builtin,
+            ..
+        })) = alias.target.as_deref()
+        else {
+            return None;
+        };
+        // A prelude type, as `Option`, by the prelude's name, which nothing
+        // here shadows.
+        if self.models.get(target).is_none()
+            && self.models.import(target).is_none()
+            && let Some(prelude) = rawr_runtime::std_table::prelude(rawr_resolve::std_path::EDITION)
+                .find(|path| path.path.rsplit("::").next() == Some(target.as_str()))
+        {
+            return prelude.path.rsplit("::").next();
+        }
+        let named =
+            rawr_runtime::std_table::named(target, rawr_runtime::std_table::Namespace::Type);
+        let first = named.first()?;
+        (matches!(first.kind, "struct" | "enum")
+            && named.iter().all(|path| path.definition == first.definition))
+        .then_some(first.path)
+    }
+
     /// `Name::A::m`, `Name::A::B::m` or `S::m` of an alias `S` to a
     /// projection, from `Name` read: the head, when the path is one.
     pub(super) fn type_headed_path(

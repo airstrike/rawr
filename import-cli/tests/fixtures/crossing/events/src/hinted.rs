@@ -20,9 +20,11 @@ pub trait IntoHint<'a> {
     fn into_hint(self) -> Hint<'a>;
 }
 
+// The impl names the enum's variant through the alias, as iced_core's
+// `Fragment::Borrowed(self)`.
 impl<'a> IntoHint<'a> for &'a str {
     fn into_hint(self) -> Hint<'a> {
-        Cow::Borrowed(self)
+        Hint::Borrowed(self)
     }
 }
 

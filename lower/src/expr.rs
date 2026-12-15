@@ -1395,6 +1395,26 @@ impl<'a> Parser<'a> {
             let source = origin::Fragment::plain(witness_variable(&name));
             return Ok(self.operator_expr(source, ty, name_span));
         }
+        // `Hint::Borrowed(text)` of `type Hint<'a> = Cow<'a, str>;`: a value
+        // path through an alias of a std type is the std type's, as rustc
+        // reads it, here by std's path to it, as iced_core's
+        // `Fragment::Borrowed(self)` names `Cow`'s variant.
+        if matches!(self.peek(), Token::DoubleColon)
+            && !self.generics.contains_key(name.as_str())
+            && !self.bindings.contains_key(name.as_str())
+            && let Some(std) = self.std_alias_path(&name)
+        {
+            let at = name_span.start();
+            let mut tokens = Vec::new();
+            for (index, segment) in std.split("::").enumerate() {
+                if index > 0 {
+                    tokens.push((Token::DoubleColon, at));
+                }
+                tokens.push((Token::Identifier(Box::new(segment.into())), at));
+            }
+            self.splice_tokens(tokens);
+            return self.parse_primary();
+        }
         // `P::State::default()` or `S::default()` of an alias to a
         // projection: a value path whose head is a type (D1138.1).
         if let Some(head) = self.type_headed_path(&name, name_span)? {

@@ -17632,3 +17632,24 @@ main();
 "#;
     assert_eq!(printed(source), "3 3\n");
 }
+
+#[test]
+fn language_a_value_path_through_an_alias_of_a_std_type_is_the_types() {
+    let value = run_string(
+        r#"
+        use std::borrow::Cow;
+        type Hint<'a> = Cow<'a, str>;
+        type Maybe = Option<u8>;
+        fn hint(text: &str) -> Hint<'_> {
+            Hint::Borrowed(text)
+        }
+        pub fn run() -> String {
+            let owned: Hint<'static> = Hint::Owned(String::from("b"));
+            let maybe = Maybe::Some(2);
+            format!("{} {} {:?}", hint("a"), owned, maybe)
+        }
+        run()
+    "#,
+    );
+    assert_eq!(value, "a b Some(2)");
+}
