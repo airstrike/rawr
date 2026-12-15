@@ -1387,10 +1387,12 @@ mod tests {
             request.plans[0].operation(),
             surface::adapter::Operation::Declaration { .. }
         ));
+        // A declaration's row is found by its type's definition (#2810).
+        let definition = *request.plans[0].definition().unwrap().as_bytes();
         let carrier = projected_carrier(request);
         let used = Use {
             path: "fixture::item_0",
-            definition: None,
+            definition: Some(&definition),
             selector: &rawr_identity::Selector::Declaration,
             endpoint: None,
             types: &[],
@@ -1406,6 +1408,7 @@ mod tests {
             .cover(
                 Use {
                     path: "fixture::item_1",
+                    definition: Some(&[7; 32]),
                     ..used
                 },
                 std::iter::empty(),
