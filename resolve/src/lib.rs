@@ -6090,12 +6090,11 @@ fn resolve_projections(
                         });
                     }
                     let written = written.split("::").collect::<Vec<_>>();
-                    let mut named = candidates.iter().filter(|candidate| {
+                    let named = candidates.iter().filter(|candidate| {
                         let candidate = candidate.split("::").collect::<Vec<_>>();
                         candidate.ends_with(&written) || written.ends_with(&candidate)
                     });
-                    let found = named.next()?;
-                    named.next().is_none().then_some(found)
+                    written_bound(named, generics, &base_path.name)
                 });
                 match (written, &candidates[..]) {
                     (Some(written), _) if candidates.contains(written) => Ok(written.clone()),
@@ -7203,6 +7202,33 @@ fn bounded_scope(
         resolved.into_boxed_slice(),
         bounds.into_boxed_slice(),
     ))
+}
+
+/// The one trait of `named`, those whose paths end as a projection's
+/// trait is written, that the projection means. Where a supertrait the
+/// bound elaborates to ends so too, as both iced_widget's `menu::Catalog`
+/// and its supertrait `scrollable::Catalog` declare `Class`, it is the one
+/// a bound of `parameter` among `generics` writes, the one in scope.
+fn written_bound<'a>(
+    named: impl Iterator<Item = &'a ImmutableString>,
+    generics: &[item::Generic],
+    parameter: &str,
+) -> Option<&'a ImmutableString> {
+    let named = named.collect::<Vec<_>>();
+    if let [found] = named[..] {
+        return Some(found);
+    }
+    let mut bound = named.into_iter().filter(|found| {
+        generics
+            .iter()
+            .filter(|generic| generic.name.text == parameter)
+            .any(|generic| {
+                generic.traits.iter().any(|name| name.text == **found)
+                    || generic.native_traits.contains(found)
+            })
+    });
+    let found = bound.next()?;
+    bound.next().is_none().then_some(found)
 }
 
 /// The path of each crate trait of `bounds`, written from the crate's

@@ -5368,7 +5368,7 @@ impl<'a> Resolver<'a> {
     fn write_outside_paths(&self, context: &Context, item: &mut rawr_runtime::item::Parsed) {
         use rawr_runtime::item::type_ref::{Path, Segment, DYN_SEGMENT};
         let app = self.tables.rust_crate(context.package);
-        let path = |path: &mut Path, place: Place| {
+        let respell = |path: &mut Path, place: Place| {
             if let [only] = &path.segments[..]
                 && place == Place::Trait
                 && !path.global
@@ -5458,6 +5458,29 @@ impl<'a> Resolver<'a> {
                     }
                 })
                 .collect();
+        };
+        // `dyn crate::core::widget::Operation` names its trait by the
+        // path after `dyn`, which is respelled as a trait's.
+        let path = |path: &mut Path, place: Place| {
+            if path
+                .segments
+                .first()
+                .is_some_and(|first| first.name.text.as_str() == DYN_SEGMENT)
+                && path.segments.len() > 1
+            {
+                let mut segments = path.segments.to_vec();
+                let marker = segments.remove(0);
+                let mut traced = Path {
+                    segments: segments.into_boxed_slice(),
+                    ..path.clone()
+                };
+                respell(&mut traced, Place::Trait);
+                path.segments = std::iter::once(marker)
+                    .chain(traced.segments.into_vec())
+                    .collect();
+                return;
+            }
+            respell(path, place);
         };
         each_signature_path(item, &path);
     }
