@@ -120,6 +120,12 @@ impl Path {
         Some(Self(to.0.iter().chain(rest).cloned().collect()))
     }
 
+    /// The path one segment below this one, at `name`.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn child(&self, name: &ImmutableString) -> Self {
+        Self(self.0.iter().chain([name]).cloned().collect())
+    }
+
     pub(crate) fn parent(&self) -> Option<Self> {
         (self.0.len() > 1).then(|| Self(self.0[..self.0.len() - 1].into()))
     }

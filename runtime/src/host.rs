@@ -13,6 +13,8 @@ pub mod item;
 mod merge;
 #[cfg(feature = "rust-import")]
 pub mod outline;
+#[cfg(feature = "rust-import")]
+mod owner_members;
 pub mod path;
 pub mod projection;
 pub mod reads;
@@ -193,6 +195,10 @@ pub struct Registry {
     /// facade of another image is refused (`Error::ForeignImage`).
     #[cfg(feature = "rust-import")]
     image: Option<crate::Shared<dyn source::Image>>,
+    /// The paths of each imported type that hold a member, by the
+    /// member's name, as [`Self::through_owner`] reads them.
+    #[cfg(feature = "rust-import")]
+    owner_members: owner_members::OwnerMembers,
     /// What it declares: a digest of each declaration in the order it
     /// came, each facade installed by its proof, each Rust type
     /// registered, each family deferred and each root marked exported. An
@@ -369,12 +375,15 @@ impl Registry {
             held: Vec::new(),
             #[cfg(feature = "rust-import")]
             image: None,
+            #[cfg(feature = "rust-import")]
+            owner_members: owner_members::OwnerMembers::new(),
             declared: [0; 32],
         }
     }
 
     /// Mark `root` as an app's exported items.
     pub(crate) fn mark_exported(&mut self, root: &str) {
+        self.changed();
         self.declare(|digest| {
             digest.update(b"exported");
             framed(digest, root.as_bytes());
@@ -393,6 +402,12 @@ impl Registry {
             framed(&mut digest, bound.to_string().as_bytes());
         }
         digest.finalize().into()
+    }
+
+    /// Forget what was read of the registry before it changes.
+    fn changed(&mut self) {
+        #[cfg(feature = "rust-import")]
+        self.owner_members.forget();
     }
 
     /// Add what `declaration` writes to what it declares.
@@ -654,6 +669,7 @@ impl Registry {
         &mut self,
         path: impl Into<ImmutableString>,
     ) -> Result<&mut Self, Error> {
+        self.changed();
         let path = path.into();
 
         if path.is_empty()
@@ -710,6 +726,7 @@ impl Registry {
     /// Atomically install a finished static facade proof.
     pub fn install(&mut self, definition: facade::Definition) -> Result<&mut Self, Error> {
         self.preflight(&definition)?;
+        self.changed();
 
         let module_count = definition
             .modules()
@@ -1105,6 +1122,7 @@ impl Registry {
         definition: structural::Definition,
         allocation: &mut A,
     ) -> Result<(), Error> {
+        self.changed();
         let key = (
             definition.owner(),
             definition.path(),
@@ -1509,6 +1527,7 @@ impl Registry {
 
     #[cfg(feature = "rust-import")]
     pub fn defer_imported(&mut self, families: Vec<family::Pending>) -> Result<(), Error> {
+        self.changed();
         for family in &families {
             // Families stay sorted by path, so a prior one is found by search.
             if self.item_slice(family.path()).is_some()
@@ -1551,6 +1570,7 @@ impl Registry {
         root: &str,
         item: item::Definition,
     ) -> Result<(), Error> {
+        self.changed();
         let owner = self
             .facades
             .iter()
@@ -2382,21 +2402,28 @@ impl Registry {
     #[cfg(feature = "rust-import")]
     fn through_owner(&self, path: &path::Path) -> Option<path::Path> {
         let owner = path.parent()?;
-        let identity = self
+        let identity = *self
             .type_at(&owner)
             .or_else(|| self.type_at(&self.rebased(&owner)?))?
             .identity()
             .imported()?;
-        self.imported_type_paths_anywhere(identity)
-            .filter_map(|other| path::Path::parse(other).ok())
-            .filter(|other| *other != owner)
-            .filter_map(|other| path.rebase(&owner, &other))
-            .find(|candidate| {
-                self.item_slice(candidate)
-                    .is_some_and(|items| items.iter().any(|item| item.trait_of().is_none()))
-                    || self.type_at(candidate).is_some()
-                    || self.type_alias_at(candidate).is_some()
-            })
+        let member = path.name_owned();
+        let holding = self.owner_members.holding(identity, &member, || {
+            self.imported_type_paths_anywhere(&identity)
+                .filter_map(|other| path::Path::parse(other).ok())
+                .filter(|other| {
+                    let candidate = other.child(&member);
+                    self.item_slice(&candidate)
+                        .is_some_and(|items| items.iter().any(|item| item.trait_of().is_none()))
+                        || self.type_at(&candidate).is_some()
+                        || self.type_alias_at(&candidate).is_some()
+                })
+                .collect()
+        });
+        holding
+            .iter()
+            .filter(|other| **other != owner)
+            .find_map(|other| path.rebase(&owner, other))
     }
 
     /// Whether an item, a type or a type alias is at `path`.
