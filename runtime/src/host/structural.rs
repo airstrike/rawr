@@ -366,9 +366,15 @@ impl Proof {
     /// (`island::place::Place`), which a variant field's place takes
     /// (`Kind::Place`): its adapter downcasts the place's target to the
     /// enum's exact type at each access, so no attestation of the operand
-    /// is the type's.
+    /// is the type's. Without crate imports no such place exists.
+    #[cfg(feature = "rust-import")]
     fn guard_place(kind: Kind, value: &Dynamic) -> bool {
         matches!(kind, Kind::Place { .. }) && value.is::<crate::island::place::Place>()
+    }
+
+    #[cfg(not(feature = "rust-import"))]
+    fn guard_place(_kind: Kind, _value: &Dynamic) -> bool {
+        false
     }
 
     pub fn invoke_prepared(
@@ -454,9 +460,7 @@ impl Proof {
         }
         // A variant field's place: each read gives the field at its own
         // type, as the adapter's give converts it from the field itself.
-        if matches!(self.definition.kind, Kind::Place { .. })
-            && result.is::<crate::island::place::Place>()
-        {
+        if Self::guard_place(self.definition.kind, &result) {
             return Ok(result);
         }
         if let Err(error) = self.output.validate(&result, model, runtime) {

@@ -1307,6 +1307,7 @@ pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<resolve
         // The runner's stand-in for a crate trait, which a program
         // callable's output crosses as (D1200.1): the trait's object,
         // marked apart from its boxed one.
+        #[cfg(feature = "rust-import")]
         Ty::Dyn(trait_name, bindings, super::ty::Auto::StandIn) => {
             let mut arguments = super::dyn_arguments(bindings)
                 .iter()
