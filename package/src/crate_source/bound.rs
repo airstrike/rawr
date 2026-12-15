@@ -811,11 +811,12 @@ fn refuses_output(binding: &Binding) -> bool {
 }
 
 /// Whether the parameter `written`, `name: Type`, borrows for `'static`.
+/// A `&'static str` doesn't: the adapter pins Rawr's string for as long
+/// as the runner lives (#1146), as iced_core's `Font::new(name)` takes.
 fn lends_for_static(written: &str) -> bool {
     let ty = written.split_once(": ").map_or(written, |(_, ty)| ty);
-    ty.split_whitespace()
-        .collect::<String>()
-        .contains("&'static")
+    let ty = ty.split_whitespace().collect::<String>();
+    ty != "&'staticstr" && ty.contains("&'static")
 }
 
 /// The functions that bind those of `text`'s concrete items `wanted` names,
@@ -3502,6 +3503,24 @@ mod tests {
                         __a3: ()) {\n    log::<(), GlobalLogger>(__a0, __a1, __a2, __a3)";
         assert!(bound.contains(expected), "{expected}\n{bound}");
         assert!(!bound.contains("unrecorded"), "{bound}");
+    }
+
+    /// A function that takes a `&'static str` binds, as iced_core's
+    /// `Font::new(name)`, which a from-source `ICON_FONT` calls; one that
+    /// takes another `'static` borrow binds nothing.
+    #[test]
+    fn a_function_taking_a_static_str_binds() {
+        let text = "pub struct Font;\n\
+                    impl Font {\n\
+                        pub const fn new(name: &'static str) -> Font { Font }\n\
+                        pub fn bytes(bytes: &'static [u8]) -> Font { Font }\n\
+                    }\n";
+        let bound = super::functions(text, &[], &|_| true, &super::Instances::new());
+        assert!(
+            bound.contains("(__a0: &'static str) -> Font {\n    Font::new(__a0)"),
+            "{bound}"
+        );
+        assert!(!bound.contains("Font::bytes"), "{bound}");
     }
 
     /// A concrete impl's generic member binds at each set of its own

@@ -240,7 +240,9 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// (`bound::CALLED`), as iced_widget's `log::trace!` calls log's
 /// `__private_api::log` at `[(), GlobalLogger]`. Format 101 leaves out a
 /// set naming a type of a crate the callee's crate doesn't depend on.
-const FORMAT: u32 = 101;
+/// Format 102 binds a function that takes a `&'static str`, as iced_core's
+/// `Font::new`.
+const FORMAT: u32 = 102;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
