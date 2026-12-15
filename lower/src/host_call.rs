@@ -2633,6 +2633,13 @@ impl<'a> Parser<'a> {
         if method && member == "into" && matches!(self.peek(), Token::Unit) {
             return None;
         }
+        // `Ord`'s provided `min`, `max` and `clamp` of a type whose crate
+        // implements `Ord` are `Ord`'s (`parse_ord_method`), whatever path
+        // names the type, as iced_core's `Shell::request_redraw_at` keeps
+        // `self.redraw_request.min(..)`.
+        if method && matches!(member, "min" | "max" | "clamp") && self.ord_type(ty).is_some() {
+            return None;
+        }
         // Every alias names the same Rust type: a method any alias has is
         // the type's own, and so is a field, as `frame.area().x` reads
         // `Rect::x` whichever path `Frame::area` names `Rect` by.

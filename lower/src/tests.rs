@@ -539,6 +539,59 @@ fn a_type_of_several_paths_prints_by_one_of_them() {
     );
 }
 
+/// `Ord`'s provided `min`, `max` and `clamp` of a crate type several
+/// paths name, whose order its crate derives, are `Ord`'s whichever path
+/// names it, as iced_core's `Shell::request_redraw_at` keeps
+/// `self.redraw_request.min(..)` of `window::RedrawRequest`: no path holds
+/// a member of the name, and none needs to.
+#[cfg(feature = "rust-import")]
+#[test]
+fn ords_provided_methods_of_a_type_of_several_paths_are_ords() {
+    let mut builder = facade::Builder::new("redraws", facade::Abi::new(1).unwrap()).unwrap();
+    let mut allocation = host::TestImportAllocation::default();
+    let identity = host::type_def::import::Identity::new([0x58; 32]);
+    builder.imported_module("window", &mut allocation).unwrap();
+    for path in ["Redraw", "window::Redraw"] {
+        builder
+            .imported_type(
+                path,
+                identity,
+                &[
+                    rawr_runtime::capability::Kind::Copy,
+                    rawr_runtime::capability::Kind::Clone,
+                    rawr_runtime::capability::Kind::PartialEq,
+                    rawr_runtime::capability::Kind::Eq,
+                    rawr_runtime::capability::Kind::PartialOrd,
+                    rawr_runtime::capability::Kind::Ord,
+                ],
+                Box::default(),
+                Box::default(),
+                host::type_def::Shape::Opaque.into(),
+                &mut allocation,
+            )
+            .unwrap();
+    }
+    let mut make = signature::Builder::new();
+    make.output(type_ref::Type::imported(identity, []));
+    builder
+        .item(
+            item::Definition::function("make", make.finish())
+                .unwrap()
+                .imported(rawr_identity::Selector::Unavailable),
+        )
+        .unwrap();
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(builder.finish().unwrap())
+        .expect("a type under two paths installs");
+    for call in ["min(make())", "max(make())", "clamp(make(), make())"] {
+        let source = format!("use redraws::make; let sooner = make().{call};");
+        let program = imported_program(&engine, &source);
+        symbolic_imported(&engine, program)
+            .unwrap_or_else(|failure| panic!("{call}: {}", failure.into_error()));
+    }
+}
+
 /// A crate type a macro's `$crate` reaches through its crate's hidden
 /// segment prints by a public path when the dependency has one, else
 /// from its own crate's root, as rustc does: no message names the
