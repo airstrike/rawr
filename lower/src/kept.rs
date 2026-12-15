@@ -233,6 +233,19 @@ impl Asking {
         });
     }
 
+    /// Ask again what `read` names a kept result asked, as a parser that
+    /// takes an earlier one's reading asks what the reading asked
+    /// (`Parser::read_native_associated`).
+    pub(super) fn again(read: &Read) {
+        match read {
+            Read::StdTrait { name, runs } => Self::std_trait(name, *runs),
+            Read::TraitFunctions { asked, found } => {
+                Self::trait_functions(|| asked.clone(), |_| *found);
+            }
+            _ => {}
+        }
+    }
+
     /// Note that a kept result looked up the functions of trait impls
     /// `asked` names, which `found` digests (`Models::trait_functions`):
     /// `found` runs only for a result being made that hasn't asked it yet.
@@ -1931,8 +1944,10 @@ impl Drop for Readings<'_> {
 /// round's pieces add (`Lookups::within`) is read again and checked to
 /// find what it found: under test, and where `RAWR_KEPT_CHECK=1` asks, as
 /// the crossing tests' runs do. A reuse a piece should have woken would
-/// lower a body as it was, silently.
-fn checked() -> bool {
+/// lower a body as it was, silently. A parser that would take an earlier
+/// parser's reading of the crate impls' associated types reads them again
+/// there too (`Parser::read_native_associated`).
+pub(super) fn checked() -> bool {
     static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     cfg!(test)
         || *CHECKED

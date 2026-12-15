@@ -45,8 +45,14 @@ pub(super) struct Inference {
     /// `<iced::Theme as container::Catalog>::Class` is the boxed callable
     /// iced's `impl Catalog for Theme` gives (`Models::native_projected`).
     #[cfg(feature = "rust-import")]
-    pub(super) native: BTreeMap<(ImmutableString, ImmutableString), Vec<(Ty, Ty)>>,
+    pub(super) native: Shared<Native>,
 }
+
+/// The associated types the crate's impls of its traits give the crate's
+/// types, by trait and name, each with the type it is for
+/// (`Inference::native`).
+#[cfg(feature = "rust-import")]
+pub(super) type Native = BTreeMap<(ImmutableString, ImmutableString), Vec<(Ty, Ty)>>;
 
 /// The associated types of `impl Trait for Owner` blocks.
 #[derive(Clone, Debug, Default)]
@@ -216,6 +222,27 @@ impl Inference {
             self.set(id, ty);
         }
         self.diverging.extend(patch.diverging);
+    }
+
+    /// Whether nothing has read into the inference yet: no variable taken,
+    /// bound or pending, as a parser's setup finds it.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn untouched(&self) -> bool {
+        self.next == 0 && self.native.is_empty() && self.holds_variables_alone()
+    }
+
+    /// Whether the inference holds nothing beyond its variables taken and
+    /// its crate impls' associated types: no binding, undo, equality, trait
+    /// argument, diverging variable or pending projection.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn holds_variables_alone(&self) -> bool {
+        self.bindings.is_empty()
+            && self.journal.is_empty()
+            && self.depth == 0
+            && self.equalities.is_empty()
+            && self.trait_arguments.is_empty()
+            && self.diverging.is_empty()
+            && self.projections.is_empty()
     }
 
     pub(super) fn fresh(&mut self) -> Ty {

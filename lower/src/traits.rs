@@ -105,9 +105,50 @@ impl<'a> Parser<'a> {
     /// The associated types the crate's impls of each trait of
     /// `Models::native_projected` give a crate type, which a projection on
     /// a parameter is once the parameter is that type (`Inference::native`).
-    /// An impl with parameters of its own gives none here.
+    /// An impl with parameters of its own gives none here. A parser set up
+    /// over tables an earlier one read them from takes that one's reading,
+    /// with the variables it took and what it asked of the program
+    /// (`Models::native_associated`), as reading them again would give.
     #[cfg(feature = "rust-import")]
     pub(super) fn read_native_associated(&mut self) {
+        let shared = Shared::clone(&self.models.native_associated);
+        if let Some(Some(read)) = shared.get()
+            && read.collecting == self.models.collecting
+            && self.inference.untouched()
+        {
+            // Under test, and where `RAWR_KEPT_CHECK=1` asks, the parser
+            // reads them again and must find what the earlier one did.
+            if super::kept::checked() {
+                self.read_native_impls();
+                assert!(
+                    *self.inference.native == *read.native && self.inference.next == read.next,
+                    "a parser's reading of the crate impls' associated types differs from an \
+                     earlier parser's over the same tables: a rawr bug"
+                );
+                return;
+            }
+            self.inference.native = Shared::clone(&read.native);
+            self.inference.next = read.next;
+            read.asked.iter().for_each(super::kept::Asking::again);
+            return;
+        }
+        let untouched = self.inference.untouched();
+        let asking = super::kept::Asking::begin();
+        self.read_native_impls();
+        let asked = asking.end();
+        if untouched && self.inference.holds_variables_alone() {
+            let _ = shared.set(Some(super::models::NativeAssociated {
+                native: Shared::clone(&self.inference.native),
+                next: self.inference.next,
+                asked,
+                collecting: self.models.collecting,
+            }));
+        }
+    }
+
+    /// [`Self::read_native_associated`]'s reading.
+    #[cfg(feature = "rust-import")]
+    fn read_native_impls(&mut self) {
         let traits = Shared::clone(&self.models.native_projected);
         let host = self.models.host.clone();
         for trait_name in traits.iter() {
@@ -148,8 +189,7 @@ impl<'a> Parser<'a> {
                         }
                         value => value,
                     };
-                    self.inference
-                        .native
+                    Shared::make_mut(&mut self.inference.native)
                         .entry((trait_name.clone(), name.clone()))
                         .or_default()
                         .push((this.clone(), value));

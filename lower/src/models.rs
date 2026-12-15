@@ -43,8 +43,25 @@ pub(super) struct Models {
     /// the native build's plan (#2698).
     #[cfg(feature = "rust-import")]
     pub(super) collecting: super::exact::Collecting,
+    /// What a parser's setup reads of the native impls of the crate traits
+    /// a projection names (`Parser::read_native_associated`), made by the
+    /// first parser over these tables and shared by each later one, until
+    /// a round extends or reveals them.
+    #[cfg(feature = "rust-import")]
+    pub(super) native_associated: Shared<std::sync::OnceLock<Option<NativeAssociated>>>,
     #[cfg(any(test, feature = "test-fixtures"))]
     pub(super) _meter: Meter,
+}
+
+/// What `Parser::read_native_associated` made of a compile's tables: the
+/// associated types, how many inference variables the reading took, what it
+/// asked of the program beside its key, and the purpose it read them for.
+#[cfg(feature = "rust-import")]
+pub(super) struct NativeAssociated {
+    pub(super) native: Shared<super::inference::Native>,
+    pub(super) next: usize,
+    pub(super) asked: Vec<super::kept::Read>,
+    pub(super) collecting: super::exact::Collecting,
 }
 
 /// What blocks bind, by source and name, each with its block: a name read
@@ -1158,6 +1175,8 @@ impl Models {
             _imported_owner: None,
             #[cfg(feature = "rust-import")]
             collecting: super::exact::Collecting::of(instances.purpose),
+            #[cfg(feature = "rust-import")]
+            native_associated: Shared::default(),
             #[cfg(any(test, feature = "test-fixtures"))]
             _meter: Meter,
         }
@@ -1195,6 +1214,7 @@ impl Models {
     /// Panics if a parser still holds these models.
     #[cfg(feature = "rust-import")]
     pub(super) fn extend(&mut self, engine: &Engine, program: &Program, instances: &Instances) {
+        self.native_associated = Shared::default();
         // Models read again keep the outputs the compile's reveals named:
         // the program holds them, and a base kept across rounds marks what
         // it digested by their count, so one revealed before the reading
@@ -1294,6 +1314,7 @@ impl Models {
         if revealed.is_empty() {
             return;
         }
+        self.native_associated = Shared::default();
         let tables = Shared::get_mut(&mut self.tables)
             .expect("no parser holds a compile's models between its rounds");
         tables.reveal(program, revealed);
