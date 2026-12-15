@@ -330,14 +330,16 @@ mod tests {
         assert_eq!(named("records"), ["shared-entry"]);
         assert!(named("format").contains(&"protocol 1".to_owned()));
         assert_eq!(named("name"), ["shared"]);
-        // A path package has no shared index: its fields
-        // name its cells, and its table under each protocol they cover.
+        // A path package has no shared index: its fields name its cells,
+        // its kept template rows, and its table under each protocol they
+        // cover.
         let entries = fields.entries(&home);
-        assert_eq!(entries.len(), 4, "{entries:#?}");
+        assert_eq!(entries.len(), 5, "{entries:#?}");
         let protocol = rawr_import_model::extract::PROTOCOL;
         for path in [
             format!("edges/shared-{}.edges", a[0]),
             format!("calls/shared-{}.calls", a[0]),
+            format!("template-rows/shared-{}.templates", a[0]),
             format!("formats/{protocol}/bindings/table"),
             "formats/1/bindings/table".to_owned(),
         ] {

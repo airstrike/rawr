@@ -40,6 +40,8 @@ pub(crate) mod bound;
     )
 )]
 pub(crate) mod fetch;
+#[cfg(all(test, feature = "rust-import", not(target_arch = "wasm32")))]
+mod fixture;
 pub(crate) mod generic;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) mod impl_member;

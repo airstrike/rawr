@@ -7,10 +7,6 @@ use crate::crate_source::located;
 /// A fresh copy of the crossing fixture's crates with `main` as the
 /// program, in a directory of its own.
 fn fixture(name: &str, main: &str) -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("rawr-package is a member of rawr's workspace")
-        .join("import-cli/tests/fixtures/crossing");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("rawr-package is a member of rawr's workspace")
@@ -18,24 +14,10 @@ fn fixture(name: &str, main: &str) -> PathBuf {
         .join(format!("rawr-reach-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
-    for part in ["Cargo.toml", "events", "parts", "relay"] {
-        copy(&source.join(part), &root.join(part));
-    }
+    crate::crate_source::fixture::copy_crossing(&root);
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("src/main.rs"), main).unwrap();
     root
-}
-
-fn copy(from: &Path, to: &Path) {
-    if from.is_dir() {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            copy(&entry.path(), &to.join(entry.file_name()));
-        }
-    } else {
-        std::fs::copy(from, to).unwrap_or_else(|error| panic!("{}: {error}", from.display()));
-    }
 }
 
 /// What the program `main` reaches of the fixture's crates, each item as

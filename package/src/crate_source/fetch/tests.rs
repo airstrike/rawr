@@ -44,10 +44,6 @@ static COPIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::
 /// What `read` reads of the configuration of a copy of the crossing
 /// fixture's crates.
 fn configured<R>(read: impl FnOnce(&Configuration) -> R) -> R {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("rawr-package is a member of rawr's workspace")
-        .join("import-cli/tests/fixtures/crossing");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("rawr-package is a member of rawr's workspace")
@@ -59,9 +55,7 @@ fn configured<R>(read: impl FnOnce(&Configuration) -> R) -> R {
         ));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).unwrap();
-    for part in ["Cargo.toml", "events", "parts", "relay"] {
-        copy(&source.join(part), &root.join(part));
-    }
+    crate::crate_source::fixture::copy_crossing(&root);
     let main = "fn main() {}\n";
     std::fs::write(root.join("src/main.rs"), main).unwrap();
     let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
@@ -111,18 +105,6 @@ fn an_impl_in_its_self_types_crate_gives_its_associated_const() {
         text[member.fetched.bytes.clone()].to_owned()
     });
     assert_eq!(written, "const SHADE: u8 = A::SHADE;");
-}
-
-fn copy(from: &Path, to: &Path) {
-    if from.is_dir() {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            copy(&entry.path(), &to.join(entry.file_name()));
-        }
-    } else {
-        std::fs::copy(from, to).unwrap_or_else(|error| panic!("{}: {error}", from.display()));
-    }
 }
 
 /// A path resolves to the item it means, whatever spells it: a generic

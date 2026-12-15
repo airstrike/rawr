@@ -91,10 +91,7 @@ fn mood() -> Type {
 /// The program of `variant`, a `variants` file of the crossing fixture,
 /// written out at `name` beside the fixture's crates.
 fn crossing_program(name: &str, variant: &str) -> (std::path::PathBuf, Program) {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("rawr-package is a member of rawr's workspace")
-        .join("import-cli/tests/fixtures/crossing");
+    let source = crate::crate_source::fixture::crossing();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("rawr-package is a member of rawr's workspace")
@@ -102,9 +99,7 @@ fn crossing_program(name: &str, variant: &str) -> (std::path::PathBuf, Program) 
         .join(format!("rawr-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).unwrap();
-    for part in ["Cargo.toml", "events", "parts", "relay"] {
-        copy(&source.join(part), &root.join(part));
-    }
+    crate::crate_source::fixture::copy_crossing(&root);
     let main = std::fs::read_to_string(source.join("variants").join(variant)).unwrap();
     std::fs::write(root.join("src/main.rs"), &main).unwrap();
     let program = Program {
@@ -224,18 +219,6 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-fn copy(from: &Path, to: &Path) {
-    if from.is_dir() {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            copy(&entry.path(), &to.join(entry.file_name()));
-        }
-    } else {
-        std::fs::copy(from, to).unwrap_or_else(|error| panic!("{}: {error}", from.display()));
-    }
-}
-
 /// A crate function runs from source by its signature when one of its
 /// type parameters is bound by a trait that makes a value from none, in
 /// its generics or its `where` clause, as `iced::run`'s `State: Default`
@@ -267,10 +250,7 @@ fn a_function_runs_from_source_by_a_bound_the_class_cant_answer() {
 /// D1152.5). A path to no function is no instance.
 #[test]
 fn a_reexported_generic_function_a_save_first_names_runs_from_source() {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("rawr-package is a member of rawr's workspace")
-        .join("import-cli/tests/fixtures/crossing");
+    let source = crate::crate_source::fixture::crossing();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("rawr-package is a member of rawr's workspace")
@@ -278,9 +258,7 @@ fn a_reexported_generic_function_a_save_first_names_runs_from_source() {
         .join(format!("rawr-first-named-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).unwrap();
-    for part in ["Cargo.toml", "events", "parts", "relay"] {
-        copy(&source.join(part), &root.join(part));
-    }
+    crate::crate_source::fixture::copy_crossing(&root);
     let main = std::fs::read_to_string(source.join("variants/via_boxed.rs")).unwrap();
     std::fs::write(root.join("src/main.rs"), &main).unwrap();
     let program = Program {
