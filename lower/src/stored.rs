@@ -428,9 +428,33 @@ impl Parser<'_> {
         let Some(lvalue) = &subject.lvalue else {
             return false;
         };
-        self.inference.resolve(lvalue.ty()) == ty
-            && super::ty::contains(&ty, &|part| {
-                matches!(part, Ty::Reference { mutable: true, .. })
+        self.inference.resolve(lvalue.ty()) == ty && self.holds_mutable_field(&ty, &mut Vec::new())
+    }
+
+    /// Whether `ty` has a `&mut` in it, or in a field of a program type
+    /// in it, as a struct literal stores each `&mut` it is given
+    /// (`parse_stored`): `Menu { hovered_option: &mut .., .. }` holds the
+    /// reference. `seen` holds the program types on the way, so a type
+    /// that holds itself is read once.
+    fn holds_mutable_field(&self, ty: &Ty, seen: &mut Vec<type_def::Id>) -> bool {
+        let nested = std::cell::RefCell::new(Vec::new());
+        let direct = super::ty::contains(ty, &|part| match part {
+            Ty::Reference { mutable: true, .. } => true,
+            Ty::Script(id, arguments) => {
+                nested.borrow_mut().push((*id, arguments.clone()));
+                false
+            }
+            _ => false,
+        });
+        direct
+            || nested.into_inner().into_iter().any(|(id, arguments)| {
+                if seen.contains(&id) {
+                    return false;
+                }
+                seen.push(id);
+                self.field_types(id, &arguments)
+                    .iter()
+                    .any(|field| self.holds_mutable_field(&self.inference.resolve(field), seen))
             })
     }
 

@@ -12553,6 +12553,31 @@ fn language_mut_borrows_of_two_fields_through_a_selected_local_are_apart() {
     assert!(error.contains("E0499"), "{error}");
 }
 
+/// A `&mut` a struct's field holds, bound by a pattern that takes the
+/// struct apart, is stored in another struct as it is, as iced_widget's
+/// `List::new` takes `Menu`'s `hovered_option` by `let Menu { .. } = menu`
+/// and builds `List { hovered_option, .. }`.
+#[test]
+fn language_a_stored_mut_borrow_taken_out_of_a_struct_is_stored_again() {
+    let value = run(r#"
+        struct Menu<'a> { hovered: &'a mut Option<usize>, count: u8 }
+        struct List<'a> { hovered: &'a mut Option<usize> }
+        fn listed<'a>(menu: Menu<'a>) -> List<'a> {
+            let Menu { hovered, count } = menu;
+            *hovered = Some(count as usize);
+            List { hovered }
+        }
+        pub fn run() -> i64 {
+            let mut hovered = None;
+            let list = listed(Menu { hovered: &mut hovered, count: 2 });
+            *list.hovered = list.hovered.map(|at| at + 1);
+            hovered.unwrap() as i64
+        }
+        run()
+    "#);
+    assert_eq!(value, 3);
+}
+
 #[test]
 fn language_circle_std_string_and_vec_methods() {
     // `rsplitn`, `String::retain`, `Vec::capacity` and the chunk methods
