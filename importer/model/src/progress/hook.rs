@@ -24,6 +24,9 @@ pub enum Report<'a> {
     /// at the instances of their traits the start holds (D1157.2,
     /// D1159.1).
     Held(usize),
+    /// Calls at a trait's object the program's adapters hold at a crate
+    /// type a crate's body coerces to it too (D1157.2, D1159.1).
+    Objected(usize),
     /// Members of crates' generic trait impls the contract holds
     /// (D1158.2, D1159).
     GenericMembers(usize),
@@ -78,6 +81,12 @@ pub(crate) fn joined(members: usize) {
 /// adapters hold at the instances of their traits the start holds.
 pub(crate) fn held(calls: usize) {
     report(Report::Held(calls));
+}
+
+/// Report `calls` calls at a trait's object the program's adapters hold at
+/// a crate type a crate's body coerces to it.
+pub(crate) fn objected(calls: usize) {
+    report(Report::Objected(calls));
 }
 
 /// Report `members` members of generic trait impls the contract holds.

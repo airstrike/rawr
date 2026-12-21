@@ -26,7 +26,11 @@
 //! touch is a call of a trait's member at a concrete type, its member the
 //! trait's path and the member's name. An `inherent` touch is a call of
 //! a concrete type's own member that takes no generic argument, its
-//! member the member's name. A body
+//! member the member's name. An `unsize` touch is a coercion of a value of
+//! the type to a crate trait's object, its member the pointer it is behind
+//! (`&`, `&mut`, or the name of the struct that owns it, as `Box`) and the
+//! trait's path, apart by a space: only code compiled for the type makes
+//! its vtable. A body
 //! run from source that touches a type the runner holds natively needs
 //! that type's structural rows, which only code compiled for the type
 //! has.
@@ -187,6 +191,7 @@ impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
                 .map(|def_id| (def_id, self.results.node_args(expr.hir_id), None)),
         };
         self.touched(expr);
+        self.unsized_to_object(expr);
         if let Some((callee, args, _)) = call {
             self.trait_called(callee, args);
             self.inherent_called(callee);
@@ -298,6 +303,62 @@ impl<'tcx> Calls<'tcx, '_> {
                 self.tcx.item_name(callee)
             );
             self.touch("trait", adt.did(), adt_args, &member);
+        }
+    }
+
+    /// The `unsize` touch of each coercion of `expr`'s value, a pointer to a
+    /// struct or enum, to a pointer to a crate trait's object, wherever the
+    /// body writes it, as iced_widget's `ComboBox::operate` passes `&mut
+    /// internal.editor.input` as `&mut dyn Focusable`: rustc records the
+    /// coercion as an adjustment of the expression, and its call names only
+    /// the object. A std trait's object is rawr's own.
+    fn unsized_to_object(&mut self, expr: &'tcx rustc_hir::Expr<'tcx>) {
+        let Some(mut from) = self.results.expr_ty_opt(expr) else {
+            return;
+        };
+        for adjustment in self.results.expr_adjustments(expr) {
+            let source = std::mem::replace(&mut from, adjustment.target);
+            if !matches!(
+                adjustment.kind,
+                ty::adjustment::Adjust::Pointer(ty::adjustment::PointerCoercion::Unsize)
+            ) {
+                continue;
+            }
+            if let Some((pointer, value)) = self.pointee(source)
+                && let Some((_, object)) = self.pointee(adjustment.target)
+                && let ty::Dynamic(predicates, ..) = crate::compat::kind(object)
+                && let Some(principal) = predicates.principal_def_id()
+                && let krate = self.tcx.crate_name(principal.krate)
+                && !matches!(krate.as_str(), "core" | "alloc" | "std")
+            {
+                let member = format!(
+                    "{pointer} {krate}{}",
+                    self.tcx.def_path(principal).to_string_no_crate_verbose()
+                );
+                if let ty::Adt(adt, args) = *crate::compat::kind(value) {
+                    self.touch("unsize", adt.did(), args, &member);
+                }
+            }
+        }
+    }
+
+    /// The pointer `ty` is, as an `unsize` touch writes it, and what it
+    /// points to: `&T`, `&mut T`, or a struct that owns its first argument,
+    /// as `Box<T>`, `Rc<T>` and `Arc<T>`, through a `Pin` of one.
+    fn pointee(&self, ty: ty::Ty<'tcx>) -> Option<(String, ty::Ty<'tcx>)> {
+        match *crate::compat::kind(ty) {
+            ty::Ref(_, value, mutability) => Some((
+                if mutability.is_mut() { "&mut" } else { "&" }.to_owned(),
+                value,
+            )),
+            ty::Adt(adt, args) => {
+                let value = args.types().next()?;
+                if adt.is_pin() {
+                    return self.pointee(value);
+                }
+                Some((self.tcx.item_name(adt.did()).to_string(), value))
+            }
+            _ => None,
         }
     }
 

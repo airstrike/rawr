@@ -842,6 +842,23 @@ impl Arguments {
         }
     }
 
+    /// The instance `identity`, a use a demand holds, is made at, its
+    /// predicates not yet proven.
+    #[must_use]
+    pub fn of(identity: &super::identity::Identity) -> Self {
+        Self {
+            types: identity.types().into(),
+            constants: identity.constants().into(),
+            binders: identity.binders().into(),
+            callable: identity.callable(),
+            functions: identity.function_items().into(),
+            mappers: identity.event_mappers().into(),
+            predicates: Box::default(),
+            slots: identity.slots().into(),
+            impls: identity.impls().into(),
+        }
+    }
+
     /// This instance with the type argument at `position` filled by a
     /// trait's stand-in, `stand_in`, its predicates not yet proven, for
     /// an instance whose arguments are types alone (D1156.3). `None` for

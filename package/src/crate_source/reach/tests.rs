@@ -1636,6 +1636,70 @@ fn a_type_built_at_a_string_slice_holds_what_its_own_methods_touch() {
     );
 }
 
+/// A recorded coercion of a borrow of a crate's type to a crate trait's
+/// object pairs the type with the trait, at whatever arguments the body
+/// writes (D1157.2), as iced_widget's `ComboBox::operate` lends its
+/// `Input<Renderer>` as a `&mut dyn Focusable`. One of a box pairs nothing:
+/// a call that borrows an object takes no box.
+#[test]
+fn a_recorded_unsizing_of_a_borrow_pairs_its_type_with_the_objects_trait() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("rawr-package is a member of rawr's workspace")
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-unsized", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("shapes/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"unsized\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nshapes = { path = \"shapes\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/Cargo.toml"),
+        "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/src/lib.rs"),
+        "pub trait Focus { fn focus(&mut self); }\n\
+         pub struct Input<R>(pub R);\n\
+         impl<R> Focus for Input<R> { fn focus(&mut self) {} }\n\
+         pub struct Boxed;\n\
+         impl Focus for Boxed { fn focus(&mut self) {} }\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    let _ = shapes::Input(1u8);\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let shapes = *within.first().unwrap();
+    let touches = super::fixed::touches(
+        "+\tshapes::shown@src/lib.rs:9:1\tunsize\tshapes::Input@src/lib.rs:2:1\tRenderer\t&mut shapes::Focus\n\
+         +\tshapes::shown@src/lib.rs:9:1\tunsize\tshapes::Boxed@src/lib.rs:4:1\t\tBox shapes::Focus\n",
+    )
+    .into_iter()
+    .map(|touch| (shapes, touch))
+    .collect::<Vec<_>>();
+    let objected = Reach::unsized_to_objects(&crates, &within, &touches);
+    let touched = Reach::touched(&crates, &within, &touches);
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(
+        objected
+            .iter()
+            .map(|objected| (objected.owner.name.as_str(), objected.trait_.name.as_str()))
+            .collect::<Vec<_>>(),
+        [("Input", "Focus")]
+    );
+    assert!(touched.is_empty(), "{touched:?}");
+}
+
 /// A recorded call of another crate's free generic function at that
 /// crate's own concrete type, in an inline module, fixes the function at
 /// it (D1157.2), though the walk reads only the caller's crate, as iced_widget's `log::trace!` calls log's

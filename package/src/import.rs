@@ -359,6 +359,7 @@ impl super::Compiler<'_> {
         #[cfg(not(target_arch = "wasm32"))]
         let crate_reached = graph.entry_package().crate_source_reached().clone();
         let crate_held_calls = graph.entry_package().crate_source_held_calls().to_vec();
+        let crate_objected = graph.entry_package().crate_source_objected().to_vec();
         #[cfg(not(target_arch = "wasm32"))]
         let runner = kept.as_deref().and_then(Kept::runner).cloned();
         // A failure in a unit that binds prepared items goes on to the
@@ -1270,6 +1271,17 @@ impl super::Compiler<'_> {
             })
             .collect::<Vec<_>>();
         compiler.hold_calls(held);
+        // Each type a crate's body coerces a borrow of to a crate trait's
+        // object, by the identities the registry holds both at (D1157.2).
+        compiler.hold_objects(crate_objected.iter().filter_map(|(owner, trait_path)| {
+            let owner = *registry.type_(owner)?.identity().imported()?.as_bytes();
+            Some(rawr_import_model::surface::Objected {
+                owner: rawr_identity::Definition::authenticated(owner),
+                trait_identity: rawr_identity::Definition::authenticated(
+                    rawr_resolve::crate_trait_identity(&registry, trait_path)?,
+                ),
+            })
+        }));
         snapshot
             .revalidate()
             .map_err(Error::from)

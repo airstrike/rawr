@@ -38,8 +38,9 @@ pub const LAYOUT: &str = "RAWR_IMPORT_LAYOUT";
 /// arguments and the member, apart by tabs. The kind is `field` (a field
 /// read, borrowed, lent or stored, by its name), `construct` (a struct
 /// built by its fields), `variant` (an enum's variant built), `match` (a
-/// pattern that tests or binds a variant) or `discriminant` (an enum cast
-/// to its discriminant).
+/// pattern that tests or binds a variant), `discriminant` (an enum cast
+/// to its discriminant) or `unsize` (a pointer to the type coerced to a
+/// crate trait's object, by the pointer and the trait's path).
 pub const TOUCH: &str = "+";
 
 /// The variable a unit of the crate at `manifest` tracks in its env

@@ -250,8 +250,11 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// type's own methods make at each instance a touch fixes
 /// (`Reach::touched_where_built`). Format 106 holds a type a field of such
 /// an instance names at the instance's own arguments there too, as
-/// iced_core's `Preedit<&str>`.
-const FORMAT: u32 = 106;
+/// iced_core's `Preedit<&str>`. Format 107 holds each type a crate's body
+/// coerces a borrow of to a crate trait's object (`Prepared::objected`), as
+/// iced_widget's `ComboBox` lends its `text::Input` as a `&mut dyn
+/// Focusable`.
+const FORMAT: u32 = 107;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -673,6 +676,23 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
                 format!("{FIELD}{}", held.field),
                 held.positions,
             ));
+        }
+    }
+    // Each type a crate's body coerces a borrow of to a crate trait's
+    // object, which each held call that takes the object is held at too
+    // (D1157.2, D1159.1).
+    for objected in Reach::unsized_to_objects(&crates, &within, &touches) {
+        let at = |canonical| {
+            bound_at(
+                &crates,
+                &roots,
+                &direct,
+                canonical,
+                super::index::package::Namespace::Type,
+            )
+        };
+        if let (Some(owner), Some(trait_)) = (at(&objected.owner), at(&objected.trait_)) {
+            prepared.objected.insert((owner, trait_));
         }
     }
     let mut fixed_touches = Reach::touched(&crates, &within, &touches);
@@ -1896,6 +1916,13 @@ fn written(prepared: &Prepared) -> String {
         );
         text.push('\n');
     }
+    for (owner, trait_) in &prepared.objected {
+        text.push(OBJECTED);
+        text.push_str(owner);
+        text.push('\t');
+        text.push_str(trait_);
+        text.push('\n');
+    }
     for (spelled, bound) in &prepared.routes {
         text.push(ROUTE);
         text.push_str(spelled);
@@ -2023,6 +2050,11 @@ const SOURCED: char = '*';
 /// (`Prepared::held_calls`).
 const HELD: char = '#';
 
+/// What starts the line of a type a crate's body coerces a borrow of to a
+/// crate trait's object: the type's path and the trait's, apart by a tab
+/// (`Prepared::objected`).
+const OBJECTED: char = '?';
+
 /// What starts a held call's member where it is a field the callee's
 /// impl's methods touch, which the program's adapters hold beside the
 /// call (`reach::fixed::HeldField`, D1159.3): no member's name starts so.
@@ -2048,6 +2080,15 @@ fn read(text: &str) -> Prepared {
                     positions,
                 ));
             }
+            continue;
+        }
+        if let Some((owner, trait_)) = line
+            .strip_prefix(OBJECTED)
+            .and_then(|rest| rest.split_once('\t'))
+        {
+            prepared
+                .objected
+                .insert((owner.to_owned(), trait_.to_owned()));
             continue;
         }
         if let Some(rest) = line.strip_prefix(SOURCED) {
@@ -2461,7 +2502,14 @@ mod tests {
             "iced::never".to_owned(),
             "__rawr_source_iced_core::never".to_owned(),
         );
+        // A type a crate's body coerces to a trait's object, with the trait
+        // (D1157.2).
+        prepared.objected.insert((
+            "__rawr_source_iced_core::text::Input".to_owned(),
+            "__rawr_source_iced_core::widget::operation::Focusable".to_owned(),
+        ));
         let read = super::read(&super::written(&prepared));
+        assert_eq!(read.objected, prepared.objected);
         assert_eq!(read.sourced, prepared.sourced);
         assert_eq!(read.routes, prepared.routes);
         assert!(read.modules.is_empty());

@@ -269,6 +269,16 @@ impl Reach {
         Walk::new(crates, Follow::Generic).held_calls(within, called)
     }
 
+    /// Each type of `within` a borrow of which `touches` coerce to a crate
+    /// trait's object ([`fixed::Objected`], D1157.2).
+    pub(crate) fn unsized_to_objects(
+        crates: &Crates,
+        within: &BTreeSet<usize>,
+        touches: &[(usize, fixed::Touch)],
+    ) -> BTreeSet<fixed::Objected> {
+        Walk::new(crates, Follow::Generic).unsized_to_objects(within, touches)
+    }
+
     /// Each field a method of an inherent impl touches whose member a call
     /// of `called` the program's adapters hold is ([`fixed::HeldField`],
     /// D1159.3).

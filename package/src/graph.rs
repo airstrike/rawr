@@ -139,6 +139,10 @@ pub struct Package {
     /// hold at each instance of the trait the start holds
     /// (`crate_source::Prepared::held_calls`, D1157.2, D1159.1).
     crate_source_held_calls: Vec<HeldCall>,
+    /// Each type a crate's body coerces a borrow of to a crate trait's
+    /// object, by its path, with the trait's
+    /// (`crate_source::Prepared::objected`, D1157.2).
+    crate_source_objected: Vec<(Box<str>, Box<str>)>,
     /// Each crate type this compile runs from source in place of the
     /// native type the build holds, by that native type's identity, with
     /// the program's path to the from-source item
@@ -599,6 +603,13 @@ impl Package {
     #[cfg(feature = "rust-import")]
     pub(crate) fn crate_source_held_calls(&self) -> &[HeldCall] {
         &self.crate_source_held_calls
+    }
+
+    /// Each type a crate's body coerces a borrow of to a crate trait's
+    /// object, by its path, with the trait's (D1157.2).
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn crate_source_objected(&self) -> &[(Box<str>, Box<str>)] {
+        &self.crate_source_objected
     }
 
     /// The program's paths to the generic items its linked crates'
@@ -2139,6 +2150,7 @@ impl<'a> Builder<'a> {
             crate_source_respellings: BTreeMap::new(),
             crate_source_routes: BTreeMap::new(),
             crate_source_held_calls: Vec::new(),
+            crate_source_objected: Vec::new(),
             crate_source_sourced: BTreeMap::new(),
         });
 
@@ -2481,6 +2493,11 @@ impl<'a> Builder<'a> {
                     positions.clone().into_boxed_slice(),
                 )
             })
+            .collect();
+        self.packages[package.0].crate_source_objected = prepared
+            .objected
+            .iter()
+            .map(|(owner, trait_)| (Box::from(owner.as_str()), Box::from(trait_.as_str())))
             .collect();
         self.packages[package.0].crate_source_routes = prepared
             .routes

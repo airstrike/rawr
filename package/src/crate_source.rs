@@ -224,6 +224,10 @@ pub(crate) struct Prepared {
     /// callee's type's paths as the build binds them, the callee's name
     /// and, for each of its type arguments, the trait's argument it is.
     pub(crate) held_calls: std::collections::BTreeSet<(String, String, String, Vec<usize>)>,
+    /// Each type a crate's body coerces a borrow of to a crate trait's
+    /// object (`reach::fixed::Objected`, D1157.2): the type's and the
+    /// trait's paths as the build binds them.
+    pub(crate) objected: std::collections::BTreeSet<(String, String)>,
 }
 
 /// What a check includes from source with one from-source item, once an

@@ -502,3 +502,85 @@ impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Th
         None
     }
 }
+
+/// What takes focus, as iced_core's `operation::Focusable`.
+pub trait Focusable {
+    /// Whether it has focus.
+    fn is_focused(&self) -> bool;
+
+    /// Gives it focus.
+    fn focus(&mut self);
+}
+
+/// A draft with focus ends in `!`, so a body reads what native code did
+/// through the object.
+impl<R: Renderer> Focusable for Draft<R> {
+    fn is_focused(&self) -> bool {
+        self.text.ends_with('!')
+    }
+
+    fn focus(&mut self) {
+        self.text.push('!');
+    }
+}
+
+/// What operates on a widget's parts, as iced_core's `widget::Operation`.
+pub trait Operated {
+    /// Operates on the part `label` that takes focus, as iced's
+    /// `Operation::focusable`.
+    fn focusable(&mut self, _label: &str, _state: &mut dyn Focusable) {}
+
+    /// Notes whether the part `label` has focus.
+    fn seen(&mut self, _label: &str, _state: &dyn Focusable) {}
+}
+
+/// An operation that gives each part focus and notes what it met.
+#[derive(Debug, Default)]
+struct Focus {
+    notes: Vec<String>,
+}
+
+impl Operated for Focus {
+    fn focusable(&mut self, label: &str, state: &mut dyn Focusable) {
+        let before = state.is_focused();
+        state.focus();
+        self.notes.push(format!("{label} {before}"));
+    }
+
+    fn seen(&mut self, label: &str, state: &dyn Focusable) {
+        self.notes.push(format!("{label} {}", state.is_focused()));
+    }
+}
+
+/// What an operation notes of the parts `each` shows it, as iced's
+/// `UserInterface::operate` lends a widget its operation. The crate
+/// compiles it.
+pub fn operated_with(each: &mut dyn FnMut(&mut dyn Operated)) -> Vec<String> {
+    let mut focus = Focus::default();
+    each(&mut focus);
+    focus.notes
+}
+
+/// A widget that shows an operation its draft at the renderer that draws
+/// it, labelled by `T`, as iced_widget's `ComboBox::operate` passes its
+/// native `text::Input<Renderer>` to `Operation::focusable` as a `&mut dyn
+/// Focusable`: a first use at the program's types runs from source, and
+/// only native code makes the draft's vtable.
+pub struct Focusing<T>(pub T);
+
+impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Theme, R>
+    for Focusing<T>
+{
+    fn labels(&self, labels: &mut Vec<String>) {
+        let mut draft = Draft::<R>::new("draft", "kept");
+        let notes = operated_with(&mut |operation: &mut dyn Operated| {
+            operation.focusable("lent", &mut draft);
+            operation.seen("shared", &draft);
+        });
+        labels.push(format!("{} {} {}", self.0, notes.join(" "), draft.text()));
+    }
+
+    fn press(&self, _label: &str) -> Option<Message> {
+        None
+    }
+}

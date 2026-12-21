@@ -5396,6 +5396,64 @@ fn a_save_that_borrows_a_private_field_of_a_type_the_programs_adapters_hold_take
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_widget's `ComboBox::operate`, which passes its
+/// native `text::Input<Renderer>` to `Operation::focusable` as a `&mut dyn
+/// Focusable`: only code compiled for a type makes its vtable (D874). A
+/// save first uses a widget that runs from source and lends a native
+/// draft, at the program's renderer, to a native operation as an object,
+/// by `&mut` and by `&`. rustc's record holds the coercion (D1157.2), so
+/// the program's adapters hold the operation's methods at the draft
+/// wherever they hold the draft (D1159.1), and the save takes effect in
+/// place. What the operation writes through the object is the draft's.
+#[test]
+fn a_save_that_lends_a_native_value_as_a_crate_traits_object_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let drafting = "events::drafted::Drafting,";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {drafting}"));
+    assert!(text.contains(drafting), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    // What an earlier test's start in this directory demanded would hold
+    // calls this one's runner must hold on its own (D1157.2).
+    for kept in ["cache/demand", "runner-demand.json", "runner-paths"] {
+        let _ = fs::remove_file(root.join("target/rawr").join(kept));
+    }
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("drafting"));
+    let heard = run.seen.len();
+    fs::write(
+        &main,
+        text.replace(drafting, "events::drafted::Focusing(3u8),"),
+    )
+    .unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("3 lent false shared true draft!"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `Input::update<Message>`, which matches
 /// `text::editor::Update<Message>` in its own body and in a nested `fn
 /// apply<Message>`, at the program's message: a save first uses a widget

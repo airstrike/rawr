@@ -87,6 +87,20 @@ pub(crate) struct Header {
     equalities: Box<[(Side, Side)]>,
 }
 
+/// What a generic item's parameters are declared under: its bounds and the
+/// equalities of associated types they fix.
+struct Written {
+    bounds: Box<[Goal]>,
+    equalities: Box<[(Side, Side)]>,
+}
+
+/// The type parameters `generics` declares, in order.
+fn type_parameters_of(generics: &model::Generics) -> impl Iterator<Item = &model::Parameter> {
+    generics
+        .parameters()
+        .filter(|parameter| matches!(parameter.kind(), model::ParameterKind::Type { .. }))
+}
+
 impl Header {
     /// A header with no equalities of associated types.
     #[cfg(test)]
@@ -234,6 +248,8 @@ fn visit(ty: &convert::Type, each: &mut impl FnMut(&convert::Type)) {
 pub(crate) struct Index {
     by_trait: BTreeMap<rawr_identity::Definition, Vec<usize>>,
     by_identity: BTreeMap<identity::Implementation, usize>,
+    /// Each generic struct and enum, by its place in the graph.
+    generic_types: BTreeMap<rawr_identity::Definition, usize>,
     std: BTreeMap<rawr_identity::Definition, Box<str>>,
 }
 
@@ -282,10 +298,23 @@ impl Index {
                     .then(|| (graph.surface_definition(definition.id()), name.into()))
             })
             .collect();
+        let generic_types = graph
+            .definitions()
+            .enumerate()
+            .filter(|(_, definition)| {
+                matches!(
+                    definition.kind(),
+                    model::Kind::Struct { generics, .. } | model::Kind::Enum { generics, .. }
+                        if type_parameters_of(generics).next().is_some()
+                )
+            })
+            .map(|(index, definition)| (graph.surface_definition(definition.id()), index))
+            .collect();
         crate::progress::hook::generic_members(generic);
         Self {
             by_trait,
             by_identity,
+            generic_types,
             std,
         }
     }
@@ -350,9 +379,66 @@ impl<'g> Impls<'g> {
     /// Whether `goal` holds: `Sized` of any type a value has, a std trait
     /// the class implements of a type the runner holds as its class, an
     /// impl the build carries, or a crate's impl whose own bounds hold.
-    #[cfg(test)]
     fn holds(&self, goal: &Goal) -> bool {
         self.holds_within(goal, 0)
+    }
+
+    /// Whether `goal` holds of its own type, an instance the start holds.
+    /// The instance meets each bound its type's declaration writes, as
+    /// rustc compiles no other, so an impl that asks no more holds though
+    /// the contract reads none of its arguments' impls: iced_core's
+    /// `impl<R: Renderer> Focusable for Input<R>`, whose `Input<R:
+    /// Renderer>` the start holds at the program's renderer (D1159.1).
+    pub(crate) fn holds_of_held(&self, goal: &Goal) -> bool {
+        let mut given = Self {
+            graph: self.graph,
+            index: self.index,
+            carried: self.carried.clone(),
+        };
+        for bound in self.declared(&goal.ty) {
+            given.carry(bound);
+        }
+        given.holds(goal)
+    }
+
+    /// The bounds the declaration of the generic struct or enum `ty` is an
+    /// instance of writes, at its arguments. None where one is no bound a
+    /// proof takes.
+    fn declared(&self, ty: &convert::Type) -> Vec<Goal> {
+        let convert::Type::Nominal {
+            definition,
+            arguments,
+        } = ty
+        else {
+            return Vec::new();
+        };
+        let Some(model::Kind::Struct { generics, .. } | model::Kind::Enum { generics, .. }) = self
+            .index
+            .generic_types
+            .get(definition)
+            .and_then(|index| self.graph.definition_at(*index))
+            .map(model::Definition::kind)
+        else {
+            return Vec::new();
+        };
+        let parameters = type_parameters_of(generics).collect::<Vec<_>>();
+        if parameters.len() != arguments.len() {
+            return Vec::new();
+        }
+        let bindings = parameters
+            .into_iter()
+            .map(model::Parameter::index)
+            .zip(arguments.iter().cloned())
+            .collect::<Bindings>();
+        self.written_bounds(generics)
+            .map(|written| {
+                written
+                    .bounds
+                    .iter()
+                    .filter_map(|bound| bound.at(&bindings))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Whether `goal` holds, [`DEPTH`] impls deep at most below `depth`.
@@ -453,7 +539,17 @@ impl<'g> Impls<'g> {
         };
         let ty = self.converted(implementation.self_type())?;
         let arguments = self.trait_arguments(id, arguments, Some(implementation.self_type()))?;
-        let generics = implementation.generics();
+        let Written { bounds, equalities } = self.written_bounds(implementation.generics())?;
+        Some(Header {
+            implemented: Goal::new(ty, self.graph.surface_definition(id), arguments),
+            bounds,
+            equalities,
+        })
+    }
+
+    /// The bounds `generics` writes, in its list and its `where` clause.
+    /// `None` for one with a bound no proof takes.
+    fn written_bounds(&self, generics: &model::Generics) -> Option<Written> {
         let mut bounds = Vec::new();
         let mut equalities = Vec::new();
         let mut bound = |model_self: &model::Type, bound: &model::Bound| -> Option<()> {
@@ -502,8 +598,7 @@ impl<'g> Impls<'g> {
         }
         bounds.sort_unstable();
         bounds.dedup();
-        Some(Header {
-            implemented: Goal::new(ty, self.graph.surface_definition(id), arguments),
+        Some(Written {
             bounds: bounds.into_boxed_slice(),
             equalities: equalities.into_boxed_slice(),
         })
@@ -694,22 +789,11 @@ impl Held {
                     held.crossing.push(implementation.clone());
                 }
             }
-            for ty in types {
-                held.insert(ty);
-            }
+            types_of(contract, identity, &mut |ty| held.insert(ty));
             let outcome = contract.admitted(identity);
             let representability = outcome.representability();
             if let Some(item) = identity.form(representability) {
                 let signature = item.signature();
-                let given = |index| {
-                    super::stand_in::type_position(signature, index)
-                        .and_then(|position| types.get(position).cloned())
-                };
-                for ty in signature.inputs().iter().chain([signature.output()]) {
-                    if let Some(ty) = ty.with_parameters(&given) {
-                        held.insert(&ty);
-                    }
-                }
                 if outcome.trait_of().is_some()
                     && let Some(implementation) = identity.implementation()
                 {
@@ -726,30 +810,6 @@ impl Held {
                         .insert(bindings);
                     held.own.extend(identity.definition());
                 }
-                // A method's own type, which its plan names by none of
-                // its inputs: `Text<Theme>` of `Text::<Theme>::boxed`.
-                if let representability::Representability::Invocation(plan) = representability
-                    && let Some(owner) = contract.owner(identity)
-                    && let Some(definition) = owner.identity().definition()
-                    && let Some(parameters) = type_parameters(owner.representability())
-                    && parameters == plan.container_parameters()
-                    && let Some(arguments) = types.get(..parameters)
-                {
-                    held.insert(&convert::Type::Nominal {
-                        definition,
-                        arguments: arguments.into(),
-                    });
-                }
-            } else if let (
-                representability::Representability::Struct(_)
-                | representability::Representability::Enum(_),
-                Some(definition),
-            ) = (representability, identity.definition())
-            {
-                held.insert(&convert::Type::Nominal {
-                    definition,
-                    arguments: types.into(),
-                });
             }
         }
         held
@@ -1027,6 +1087,77 @@ fn sibling(
         .map(|parameter| bindings.get(&parameter.index()).cloned())
         .collect::<Option<Box<[_]>>>()?;
     (types.iter().any(names_program) && impls.bounds_hold(header, &bindings, 0)).then_some(types)
+}
+
+/// Call `each` with each type the use `identity` holds: its type arguments,
+/// its inputs and output at them, and the type it is of.
+fn types_of(
+    contract: &crate::contract::Contract<crate::contract::Classified>,
+    identity: &identity::Identity,
+    each: &mut impl FnMut(&convert::Type),
+) {
+    let types = identity.types();
+    for ty in types {
+        each(ty);
+    }
+    let outcome = contract.admitted(identity);
+    let representability = outcome.representability();
+    if let Some(item) = identity.form(representability) {
+        let signature = item.signature();
+        let given = |index| {
+            super::stand_in::type_position(signature, index)
+                .and_then(|position| types.get(position).cloned())
+        };
+        for ty in signature.inputs().iter().chain([signature.output()]) {
+            if let Some(ty) = ty.with_parameters(&given) {
+                each(&ty);
+            }
+        }
+        // A method's own type, which its plan names by none of its inputs:
+        // `Text<Theme>` of `Text::<Theme>::boxed`.
+        if let representability::Representability::Invocation(plan) = representability
+            && let Some(owner) = contract.owner(identity)
+            && let Some(definition) = owner.identity().definition()
+            && let Some(parameters) = type_parameters(owner.representability())
+            && parameters == plan.container_parameters()
+            && let Some(arguments) = types.get(..parameters)
+        {
+            each(&convert::Type::Nominal {
+                definition,
+                arguments: arguments.into(),
+            });
+        }
+    } else if let (
+        representability::Representability::Struct(_) | representability::Representability::Enum(_),
+        Some(definition),
+    ) = (representability, identity.definition())
+    {
+        each(&convert::Type::Nominal {
+            definition,
+            arguments: types.into(),
+        });
+    }
+}
+
+/// Each instance `entries` hold of the types `owners`, by its definition.
+pub(crate) fn instances<'e>(
+    contract: &crate::contract::Contract<crate::contract::Classified>,
+    entries: impl IntoIterator<Item = &'e crate::surface::Entry>,
+    owners: &BTreeSet<rawr_identity::Definition>,
+) -> BTreeMap<rawr_identity::Definition, BTreeSet<convert::Type>> {
+    let mut found = BTreeMap::<_, BTreeSet<_>>::new();
+    for entry in entries {
+        types_of(contract, &entry.identity, &mut |ty| {
+            visit(ty, &mut |ty| {
+                if let convert::Type::Nominal { definition, .. } = ty
+                    && owners.contains(definition)
+                {
+                    found.entry(*definition).or_default().insert(ty.clone());
+                }
+            });
+        });
+    }
+    found
 }
 
 /// Whether the trait impl member `member` holds each bound of its impl at

@@ -392,6 +392,9 @@ pub struct Compiler<'contract, B> {
     /// hold at each instance of the trait the start holds
     /// ([`Compiler::hold_calls`], D1157.2, D1159.1).
     held: Vec<HeldCall>,
+    /// The crate types a crate's body coerces a borrow of to a crate
+    /// trait's object ([`Compiler::hold_objects`], D1157.2).
+    objected: Vec<Objected>,
     /// Each stand-in and native type a program callable's output crosses
     /// as it ([`Compiler::hold_rows`], D1200.2).
     rows: Vec<(
@@ -415,6 +418,19 @@ pub struct HeldCall {
     pub member: HeldMember,
     /// For each of the callee's type arguments, the trait's argument it is.
     pub positions: Box<[usize]>,
+}
+
+/// A crate type whose borrow a crate's body coerces to a crate trait's
+/// object, as iced_widget's `ComboBox` passes its `text::Input` as a `&mut
+/// dyn Focusable` (D1157.2): each call the start holds at the trait's
+/// object is held at each instance of the type it holds too, as only code
+/// compiled for the type makes its vtable (D874, D1159.1).
+#[derive(Clone, Copy, Debug)]
+pub struct Objected {
+    /// The type's identity.
+    pub owner: rawr_identity::Definition,
+    /// The identity of the object's trait.
+    pub trait_identity: rawr_identity::Definition,
 }
 
 /// What a [`HeldCall`] holds of its callee's type.
@@ -932,6 +948,7 @@ impl Contract<Classified> {
             stand_ins: std::cell::OnceCell::new(),
             carried: Vec::new(),
             held: Vec::new(),
+            objected: Vec::new(),
             rows: Vec::new(),
         })
     }
@@ -1298,6 +1315,98 @@ impl<'contract, B> Compiler<'contract, B> {
         self.held.extend(held);
     }
 
+    /// Hold each call at a trait's object at the types `objected` pairs
+    /// with the trait too, once the program's own entries are in
+    /// ([`Objected`]).
+    pub fn hold_objects(&mut self, objected: impl IntoIterator<Item = Objected>) {
+        self.objected.extend(objected);
+    }
+
+    /// Each held call that borrows a trait's object, at each held instance
+    /// of a type [`Compiler::hold_objects`] pairs with the trait and that
+    /// `impls` proves implements it, in the object's place. The receiver
+    /// of a method of the object itself stays the object.
+    fn objected_calls(
+        &self,
+        impls: &joined::Impls<'_>,
+    ) -> Vec<(
+        crate::classify::Outcome<'contract>,
+        rawr_identity::Selector,
+        instance::Arguments,
+    )> {
+        use rawr_import_vocabulary::classify::representability::convert;
+        let owners = self
+            .objected
+            .iter()
+            .map(|objected| objected.owner)
+            .collect::<std::collections::BTreeSet<_>>();
+        let entries = || self.entries.iter().chain(&self.anticipated);
+        let held = joined::instances(self.contract, entries(), &owners);
+        let mut found = Vec::new();
+        if held.is_empty() {
+            return found;
+        }
+        for entry in entries() {
+            if !entry
+                .identity
+                .types()
+                .iter()
+                .any(|ty| matches!(ty, convert::Type::Object(_)))
+            {
+                continue;
+            }
+            // The receiver of the object's own method is its first input.
+            let receiver = usize::from(rawr_import_vocabulary::surface::object::of(
+                self.contract.admitted(&entry.identity).representability(),
+            ));
+            let mut calls = vec![instance::Arguments::of(&entry.identity)];
+            for (position, ty) in entry.identity.types().iter().enumerate().skip(receiver) {
+                let convert::Type::Object(object) = ty else {
+                    continue;
+                };
+                // What a trait's impls prove says nothing of an auto trait
+                // or an associated type the object binds.
+                if !matches!(
+                    object.pointer(),
+                    rawr_identity::object::Pointer::Shared
+                        | rawr_identity::object::Pointer::Mutable
+                ) || !object.auto().is_empty()
+                    || !object.bindings().is_empty()
+                {
+                    continue;
+                }
+                let filled = self
+                    .objected
+                    .iter()
+                    .filter(|objected| objected.trait_identity == *object.principal())
+                    .filter_map(|objected| held.get(&objected.owner))
+                    .flatten()
+                    .filter(|ty| {
+                        impls.holds_of_held(&joined::Goal::new(
+                            (*ty).clone(),
+                            *object.principal(),
+                            object.arguments().into(),
+                        ))
+                    })
+                    .flat_map(|ty| {
+                        calls
+                            .iter()
+                            .filter_map(|call| call.standing_in(position, ty.clone()))
+                    })
+                    .collect::<Vec<_>>();
+                calls.extend(filled);
+            }
+            found.extend(calls.into_iter().skip(1).map(|call| {
+                (
+                    self.contract.admitted(&entry.identity),
+                    entry.identity.selector().clone(),
+                    call,
+                )
+            }));
+        }
+        found
+    }
+
     /// Hold the row of each native type in `rows` its stand-in holds it
     /// by, where a program callable's output crosses as the stand-in
     /// (D1200.2): each program use required after it at the stand-in is
@@ -1373,6 +1482,15 @@ impl<'contract, B> Compiler<'contract, B> {
                 );
             }
             crate::progress::hook::held(self.anticipated.len() - before);
+        }
+        // Each held call that borrows a trait's object, at each held type a
+        // crate's body coerces to it (D1157.2, D1159.1).
+        if !self.objected.is_empty() {
+            let before = self.anticipated.len();
+            for (outcome, selector, call) in self.objected_calls(&impls) {
+                self.anticipate(outcome, &selector, call, &origin);
+            }
+            crate::progress::hook::objected(self.anticipated.len() - before);
         }
         // Each trait impl member whose header's types the program's own
         // entries hold at an instance of its types, the program's

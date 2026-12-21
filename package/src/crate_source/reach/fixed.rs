@@ -181,6 +181,20 @@ pub(crate) struct HeldField {
     pub(crate) positions: Vec<usize>,
 }
 
+/// A crate's struct or enum whose borrow a crate's body coerces to a crate
+/// trait's object (D874, D1157.2): the runner holds each call it holds at
+/// the object at each instance of the type it holds too, as only code
+/// compiled for the type makes its vtable (D1159.1). iced_widget's
+/// `ComboBox::operate` passes its `text::Input<Renderer>` to
+/// `Operation::focusable`'s `&mut dyn Focusable`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Objected {
+    /// The type.
+    pub(crate) owner: Canonical,
+    /// The object's trait.
+    pub(crate) trait_: Canonical,
+}
+
 /// One recorded call by its caller, as a crate's cell of calls holds it:
 /// the caller's crate by its package's index, the caller's and the
 /// callee's paths, and the callee's generic arguments as the caller's
@@ -1428,6 +1442,32 @@ impl Walk<'_> {
         found
     }
 
+    /// Each of `touches` that coerces a `&` or `&mut` borrow of a struct or
+    /// enum of a package of `within` to the object of a trait of one
+    /// ([`Objected`]), at whatever arguments the body writes.
+    pub(super) fn unsized_to_objects(
+        &self,
+        within: &BTreeSet<usize>,
+        touches: &[(usize, Touch)],
+    ) -> BTreeSet<Objected> {
+        touches
+            .iter()
+            .filter(|(_, touch)| touch.kind == "unsize")
+            .filter_map(|(_, touch)| {
+                let (pointer, trait_path) = touch.member.split_once(' ')?;
+                if !matches!(pointer, "&" | "&mut") {
+                    return None;
+                }
+                let owner = self.declared_at(within, &touch.ty)?;
+                let trait_ = self.declared_as(within, trait_path, |kind| *kind == Kind::Trait)?;
+                Some(Objected {
+                    owner: self.crates.canonical(owner),
+                    trait_: self.crates.canonical(trait_),
+                })
+            })
+            .collect()
+    }
+
     /// The trait the trait impl whose member `caller`, as rustc writes it,
     /// is implements, and each of its arguments as the impl's header
     /// writes it, by name where it is one of the impl's parameters: of
@@ -1691,8 +1731,9 @@ impl Walk<'_> {
     ) -> BTreeSet<Touched> {
         let mut found = BTreeSet::new();
         for (caller, touch) in touches {
-            // A call touches no structure ([`Self::traited`]).
-            if matches!(touch.kind.as_str(), "trait" | "inherent") {
+            // A call touches no structure ([`Self::traited`]), and neither
+            // does an unsizing ([`Self::unsized_to_objects`]).
+            if matches!(touch.kind.as_str(), "trait" | "inherent" | "unsize") {
                 continue;
             }
             let Some(item) = self.declared_at(within, &touch.ty) else {
