@@ -1040,6 +1040,12 @@ impl Tables {
         self.packages[package.index()].crate_source_piece(module, path)
     }
 
+    /// How many crate modules of `package` pieces joined
+    /// (`Package::crate_source_joined`).
+    pub(super) fn crate_source_joined(&self, package: graph::Id) -> usize {
+        self.packages[package.index()].crate_source_joined()
+    }
+
     /// The program's name for the crate the crate module whose program
     /// module of `package` is `module` names `name` by
     /// (`Package::crate_source_extern`).

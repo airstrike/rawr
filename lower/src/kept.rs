@@ -2218,10 +2218,7 @@ impl Drop for Readings<'_> {
 /// parser's reading of the crate impls' associated types reads them again
 /// there too (`Parser::read_native_associated`).
 pub(super) fn checked() -> bool {
-    static CHECKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    cfg!(test)
-        || *CHECKED
-            .get_or_init(|| std::env::var_os("RAWR_KEPT_CHECK").is_some_and(|value| value == "1"))
+    cfg!(test) || miss::checks_kept()
 }
 
 /// Panic unless `raw`, `key`'s body read again, finds `kept`, what the

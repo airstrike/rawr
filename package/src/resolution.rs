@@ -2,6 +2,7 @@
 
 mod declared;
 mod kept;
+pub(crate) mod pieced;
 mod rebase;
 mod scope;
 mod tables;
@@ -290,6 +291,8 @@ struct Resolver<'a> {
     /// What declaring the unit being declared did, which a compile that
     /// keeps its resolutions keeps.
     recording: declared::Recording,
+    /// Each crate module's `use`s as its last piece bound them.
+    pieced: RefCell<BTreeMap<Box<[ImmutableString]>, pieced::Shared>>,
     /// The last piece resolved, which the program may yet refuse
     /// ([`Resolver::piece`]).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -1001,6 +1004,7 @@ impl<'a> Resolver<'a> {
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             gathering: None,
             recording: declared::Recording::off(),
+            pieced: RefCell::default(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             unadmitted: None,
         };
@@ -3343,16 +3347,17 @@ impl<'a> Resolver<'a> {
         let members = (0..parsed_items.len())
             .filter(|index| parsed_items[*index].scope().is_none())
             .collect::<Vec<_>>();
-        self.bind_uses(
-            context,
-            parsed_items,
-            &members,
-            None,
-            &mut types,
-            &mut bound,
-            &mut occupied,
-            &mut uses,
-        )?;
+        let mut names = pieced::Names {
+            types,
+            bound,
+            occupied,
+        };
+        self.bind_module_uses(context, parsed_items, &members, &mut names, &mut uses)?;
+        let pieced::Names {
+            mut types,
+            mut occupied,
+            ..
+        } = names;
         rawr_resolve::module_header_types(parsed_items, &uses, self.host, &mut types);
         for (name, declaration) in modules {
             occupied.entry(name).or_insert(declaration);
@@ -3387,19 +3392,21 @@ impl<'a> Resolver<'a> {
 
     /// Bind the names the `use`s among `members`, by their indices among
     /// `parsed_items`, import into the scope `scope` (`None` for the
-    /// module), whose names so far are `types`, `bound` and `occupied`.
-    #[allow(clippy::too_many_arguments)]
+    /// module), whose names so far are `names`.
     fn bind_uses(
         &self,
         context: &Context,
         parsed_items: &[rawr_runtime::item::Parsed],
         members: &[usize],
         scope: Option<Span>,
-        types: &mut BTreeMap<ImmutableString, resolved::Target>,
-        bound: &mut Bound,
-        occupied: &mut BTreeMap<ImmutableString, (source::Id, Span)>,
+        names: &mut pieced::Names,
         uses: &mut [Option<item::Use>],
     ) -> Result<(), Failure> {
+        let pieced::Names {
+            types,
+            bound,
+            occupied,
+        } = names;
         // Explicit imports first: a name they or a declaration bind shadows
         // the same name from a glob import, as in Rust.
         let glob = |parsed: &rawr_runtime::item::Parsed| {
@@ -3975,8 +3982,11 @@ impl<'a> Resolver<'a> {
                 .unwrap_or(types)
                 .clone();
             scoped.extend(through);
-            let mut bound = Bound::new();
-            let mut occupied = BTreeMap::new();
+            let mut names = pieced::Names {
+                types: scoped,
+                bound: Bound::new(),
+                occupied: BTreeMap::new(),
+            };
             for (name, (span, target)) in declared.into_iter().flatten() {
                 let namespace = match target {
                     Target::Module | Target::Trait(_) => item::Namespace::Type,
@@ -3984,11 +3994,13 @@ impl<'a> Resolver<'a> {
                     _ => item::Namespace::Both,
                 };
                 for side in namespace.sides() {
-                    bound.insert((name.clone(), *side), (context.source, *span, None));
+                    names
+                        .bound
+                        .insert((name.clone(), *side), (context.source, *span, None));
                 }
-                occupied.insert(name.clone(), (context.source, *span));
+                names.occupied.insert(name.clone(), (context.source, *span));
                 if let Target::Type(target) = target {
-                    scoped.insert(name.clone(), target.clone());
+                    names.types.insert(name.clone(), target.clone());
                 }
             }
             self.bind_uses(
@@ -3996,11 +4008,10 @@ impl<'a> Resolver<'a> {
                 parsed_items,
                 &members,
                 Some(block),
-                &mut scoped,
-                &mut bound,
-                &mut occupied,
+                &mut names,
                 uses,
             )?;
+            let mut scoped = names.types;
             let members = members
                 .iter()
                 .map(|index| &parsed_items[*index])

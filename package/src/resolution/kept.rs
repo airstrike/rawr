@@ -354,7 +354,7 @@ pub(super) struct Memo<T> {
 
 /// What one resolution read and did besides its output.
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
-struct Trace {
+pub(super) struct Trace {
     reads: Reads,
     /// The stamp of each part of the tables it read, when it read them
     /// once the tables were whole. A file keeps none: a stamp is one
@@ -373,9 +373,19 @@ struct Trace {
     miss: Option<rawr_resolve::native::Miss>,
 }
 
+impl Trace {
+    /// Whether it recorded a miss against native code.
+    pub(super) const fn missed(&self) -> bool {
+        #[cfg(feature = "rust-import")]
+        return self.miss.is_some();
+        #[cfg(not(feature = "rust-import"))]
+        false
+    }
+}
+
 /// The first of what a kept resolution read that finds otherwise now
 /// (D1167.1).
-enum Differs<'t> {
+pub(super) enum Differs<'t> {
     Table(Changed<'t>),
     #[cfg(feature = "rust-import")]
     Root(&'t ImmutableString),
@@ -1262,7 +1272,7 @@ impl Resolver<'_> {
     }
 
     /// What `resolve` gives, with what it read and did.
-    fn traced<T>(&self, resolve: impl FnOnce() -> T) -> (T, Trace) {
+    pub(super) fn traced<T>(&self, resolve: impl FnOnce() -> T) -> (T, Trace) {
         #[cfg(feature = "rust-import")]
         let recorded = self
             .native
@@ -1296,7 +1306,7 @@ impl Resolver<'_> {
 
     /// Whether `trace` reads as it did; it does again what it did then.
     /// Else the first read that finds otherwise.
-    fn replayed<'t>(&self, trace: &'t Trace) -> Result<(), Differs<'t>> {
+    pub(super) fn replayed<'t>(&self, trace: &'t Trace) -> Result<(), Differs<'t>> {
         self.tables
             .hold(&trace.reads, trace.stamped.as_ref())
             .map_err(Differs::Table)?;

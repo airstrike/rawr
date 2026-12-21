@@ -725,6 +725,12 @@ impl Package {
         true
     }
 
+    /// How many crate modules pieces joined ([`Self::crate_source_piece`])
+    /// that no load opened.
+    pub(crate) fn crate_source_joined(&self) -> usize {
+        self.crate_source_roots.joined()
+    }
+
     /// `spelled`, the program's path into a crate from the crate's root
     /// ([`Package::crate_source_path`]), through the route by which the
     /// program reaches the items of a module on it no other crate can

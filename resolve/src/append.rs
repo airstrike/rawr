@@ -178,22 +178,31 @@ impl Program {
         } = piece;
         use std::fmt::Write as _;
         // Everything the program holds of the piece, which its stamp is
-        // of: a later compile that joins it as it is keeps its stamp.
-        let mut content = Content(rawr_identity::Framed::new(b"rawr.piece/v1"));
-        write!(
-            content,
-            "{source:?}|{}|{edition:?}|{namespace:?}|{lexical:?}|{placement:?}|{aliases:?}|\
-             {statements}|{uses:?}|{:?}|{declarations:?}|{:?}",
-            map.text(),
-            fragments
-                .iter()
-                .map(Fragment::untokenized)
-                .collect::<Vec<_>>(),
-            macros
-                .iter()
-                .map(|definition| definition.path())
-                .collect::<Vec<_>>()
-        )
+        // of: a later compile that joins it as it is keeps its stamp. A
+        // crate type is written by its path and its identity, and the
+        // facade that owns it by its root, as a unit's stamp writes them:
+        // their shapes and proofs are the registry's, whose digest stands
+        // for them.
+        let mut content = Content(rawr_identity::Framed::new(b"rawr.piece/v2"));
+        let untokenized = fragments
+            .iter()
+            .map(Fragment::untokenized)
+            .collect::<Vec<_>>();
+        host::facade::Fingerprint::rooted(|| {
+            host::type_def::briefly(|| {
+                write!(
+                    content,
+                    "{:?}|{source:?}|{}|{edition:?}|{namespace:?}|{lexical:?}|{placement:?}|\
+                     {aliases:?}|{statements}|{uses:?}|{untokenized:?}|{declarations:?}|{:?}",
+                    host.declared(),
+                    map.text(),
+                    macros
+                        .iter()
+                        .map(|definition| definition.path())
+                        .collect::<Vec<_>>()
+                )
+            })
+        })
         .expect("a digest takes every write, and no value's `Debug` fails");
         if source.index() != self.source.len() {
             return Err(LocatedError::primary(

@@ -124,6 +124,13 @@ impl Drop for Misses {
     }
 }
 
+/// Whether `RAWR_KEPT_CHECK` asks each pass that takes a kept answer to
+/// make it again and compare the two, as the crossing tests' runs do.
+pub fn checks_kept() -> bool {
+    static CHECKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CHECKS.get_or_init(|| std::env::var_os("RAWR_KEPT_CHECK").is_some_and(|value| value == "1"))
+}
+
 /// Whether `RAWR_VERBOSE` asks the compile to say what it did.
 pub fn verbose() -> bool {
     static VERBOSE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

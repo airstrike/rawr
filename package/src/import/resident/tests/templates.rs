@@ -408,6 +408,45 @@ fn a_chain_of_crate_generics_joins_in_one_batch_and_takes_fewer_rounds() {
     assert_eq!(batched.program, fresh);
 }
 
+/// Two functions of one crate module that a save first uses each join as
+/// a piece of the module: the second takes the module's `use`s as the
+/// first bound them, which the piece binds again under test and compares,
+/// and the save compiles what a fresh runner does.
+#[test]
+fn the_pieces_of_one_module_share_its_bindings() {
+    let uses = "// rawr\nuse parts::shapes::{thrice, twice};\n\
+                fn main() { let _ = twice(1i64); let _ = thrice(2i64); }\n";
+    let growing = Growing::new("shared", uses);
+    std::fs::write(
+        growing.root.join("parts/src/shapes.rs"),
+        "use crate::boxes;\nuse more::inner;\n\
+         pub fn twice<T>(value: T) -> T { boxes::again(value) }\n\
+         pub fn thrice<T>(value: T) -> T { inner::once(value) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        growing.root.join("parts/src/boxes.rs"),
+        format!("{BOXED}pub fn again<T>(value: T) -> T {{ value }}\n"),
+    )
+    .unwrap();
+    kept::keep_in(home(&growing, "shared"));
+    let main = growing.root.join("src/main.rs");
+    let owner = owner();
+    let mut cache = Cache::new();
+    std::fs::write(&main, BEFORE).unwrap();
+    let _ = grown(&owner, &mut cache, &growing);
+    std::fs::write(&main, uses).unwrap();
+    crate::resolution::pieced::shared();
+    let (saved, _) = grown(&owner, &mut cache, &growing);
+    assert_eq!(
+        crate::resolution::pieced::shared(),
+        1,
+        "`shapes`'s second piece takes the bindings of its first"
+    );
+    let (fresh, _) = grown(&self::owner(), &mut Cache::new(), &growing);
+    assert_eq!(saved, fresh);
+}
+
 /// A save's bodies are read and lowered on as many threads as the machine
 /// runs, and its program is the one a compile on one thread makes, in as
 /// many rounds.

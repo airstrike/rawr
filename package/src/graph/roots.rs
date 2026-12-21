@@ -98,6 +98,12 @@ impl Roots {
         self.pieces.insert(root.module.clone(), root);
     }
 
+    /// How many program modules a compile's pieces joined with no load
+    /// opening them: what a lookup finds moves only as it grows.
+    pub(super) fn joined(&self) -> usize {
+        self.pieces.len()
+    }
+
     /// The root that runs from source whose crate module `spelled` goes
     /// through, by the crate's own path to it or the one its opener names
     /// it by, with how many of `spelled`'s segments name it: of those it
