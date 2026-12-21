@@ -13,11 +13,11 @@ pub mod item;
 mod merge;
 #[cfg(feature = "rust-import")]
 pub mod outline;
-#[cfg(feature = "rust-import")]
-mod owner_members;
 pub mod path;
 pub mod projection;
 pub mod reads;
+#[cfg(feature = "rust-import")]
+mod remembered;
 pub mod runtime;
 pub mod signature;
 #[cfg(feature = "rust-import")]
@@ -198,7 +198,24 @@ pub struct Registry {
     /// The paths of each imported type that hold a member, by the
     /// member's name, as [`Self::through_owner`] reads them.
     #[cfg(feature = "rust-import")]
-    owner_members: owner_members::OwnerMembers,
+    owner_members: remembered::Remembered<
+        (type_def::import::Identity, ImmutableString),
+        std::sync::Arc<[path::Path]>,
+    >,
+    /// Each path's canonical spelling ([`Self::canonical`]).
+    #[cfg(feature = "rust-import")]
+    canonicals: remembered::Remembered<path::Path, Option<path::Path>>,
+    /// Each other spelling of a type's path ([`Self::reexported`]).
+    #[cfg(feature = "rust-import")]
+    respellings: remembered::Remembered<path::Path, std::sync::Arc<[path::Path]>>,
+    /// The structural rows of each selector, by their places in
+    /// `structural` ([`Self::structural_route`]).
+    #[cfg(feature = "rust-import")]
+    selected: std::sync::OnceLock<std::collections::HashMap<[u8; 32], Vec<usize>>>,
+    /// The path each structural row's use is recorded at, by the type's
+    /// path and the row's selector.
+    #[cfg(feature = "rust-import")]
+    routes: remembered::Remembered<(ImmutableString, [u8; 32]), Option<ImmutableString>>,
     /// What it declares: a digest of each declaration in the order it
     /// came, each facade installed by its proof, each Rust type
     /// registered, each family deferred and each root marked exported. An
@@ -376,7 +393,15 @@ impl Registry {
             #[cfg(feature = "rust-import")]
             image: None,
             #[cfg(feature = "rust-import")]
-            owner_members: owner_members::OwnerMembers::new(),
+            owner_members: remembered::Remembered::new(),
+            #[cfg(feature = "rust-import")]
+            canonicals: remembered::Remembered::new(),
+            #[cfg(feature = "rust-import")]
+            respellings: remembered::Remembered::new(),
+            #[cfg(feature = "rust-import")]
+            selected: std::sync::OnceLock::new(),
+            #[cfg(feature = "rust-import")]
+            routes: remembered::Remembered::new(),
             declared: [0; 32],
         }
     }
@@ -407,7 +432,19 @@ impl Registry {
     /// Forget what was read of the registry before it changes.
     fn changed(&mut self) {
         #[cfg(feature = "rust-import")]
+        {
+            self.selected.take();
+            self.forget_paths();
+        }
+    }
+
+    /// Forget each answer a path was read for.
+    #[cfg(feature = "rust-import")]
+    fn forget_paths(&self) {
         self.owner_members.forget();
+        self.canonicals.forget();
+        self.respellings.forget();
+        self.routes.forget();
     }
 
     /// Add what `declaration` writes to what it declares.
@@ -669,7 +706,6 @@ impl Registry {
         &mut self,
         path: impl Into<ImmutableString>,
     ) -> Result<&mut Self, Error> {
-        self.changed();
         let path = path.into();
 
         if path.is_empty()
@@ -703,6 +739,8 @@ impl Registry {
             .binary_search_by(|definition| definition.path_ref().cmp(&canonical))
             .unwrap_or_else(|index| index);
         self.types.try_reserve(1).map_err(|_| Error::Allocation)?;
+        // Once what precedes it asked the registry as it was.
+        self.changed();
         self.declare(|digest| {
             digest.update(b"type");
             framed(digest, canonical.to_string().as_bytes());
@@ -1060,18 +1098,37 @@ impl Registry {
             || (path.to_owned(), selector.clone()),
             |registry, (path, selector)| reads::digest(&registry.structural_route(path, selector)),
         );
+        let asked = (path.into(), selector.fingerprint());
+        self.routes
+            .answer(&asked, || {
+                self.selected_route(path, &asked.1)
+                    .map(ImmutableString::from)
+            })
+            .map(|route| route.to_string())
+    }
+
+    /// [`Self::structural_route`] of the row whose selector's fingerprint
+    /// is `fingerprint`, read again.
+    #[cfg(feature = "rust-import")]
+    fn selected_route(&self, path: &str, fingerprint: &[u8; 32]) -> Option<String> {
         let route = self.imported_type_path(path)?.to_string();
-        let fingerprint = selector.fingerprint();
-        let mut rows = self
-            .structural
-            .iter()
-            .filter(|definition| definition.selector() == &fingerprint)
-            .peekable();
-        if rows.peek().is_none() {
+        let selected = self.selected.get_or_init(|| {
+            let mut selected = std::collections::HashMap::<_, Vec<usize>>::new();
+            for (index, definition) in self.structural.iter().enumerate() {
+                selected
+                    .entry(*definition.selector())
+                    .or_default()
+                    .push(index);
+            }
+            selected
+        });
+        let Some(rows) = selected.get(fingerprint) else {
             return Some(route);
-        }
+        };
         let wanted = self.type_(path)?.identity().imported()?;
         let held = rows
+            .iter()
+            .map(|index| &self.structural[*index])
             .filter(|definition| {
                 self.type_(definition.path())
                     .and_then(|ty| ty.identity().imported())
@@ -1338,9 +1395,11 @@ impl Registry {
     fn type_paths(&self, aliases: impl Iterator<Item = path::Path>) -> Vec<String> {
         let mut paths = Vec::new();
         for path in aliases {
-            let reexported = self.reexported(&path);
+            let reexported = self
+                .respellings
+                .answer(&path, || self.reexported(&path).into());
             paths.push(path);
-            paths.extend(reexported);
+            paths.extend(reexported.iter().cloned());
         }
         let hidden = |path: &path::Path| {
             path.segments()
@@ -2362,6 +2421,17 @@ impl Registry {
             || path.clone(),
             |registry, path| reads::digest(&registry.canonical(path)),
         );
+        #[cfg(feature = "rust-import")]
+        let found = self
+            .canonicals
+            .answer(path, || self.canonical_unremembered(path));
+        #[cfg(not(feature = "rust-import"))]
+        let found = self.canonical_unremembered(path);
+        found
+    }
+
+    /// [`Self::canonical`], read again.
+    fn canonical_unremembered(&self, path: &path::Path) -> Option<path::Path> {
         let found = self.rebased(path);
         // An associated item named through another path of its owner type,
         // when the path found so far holds nothing.
@@ -2408,7 +2478,7 @@ impl Registry {
             .identity()
             .imported()?;
         let member = path.name_owned();
-        let holding = self.owner_members.holding(identity, &member, || {
+        let holding = self.owner_members.answer(&(identity, member.clone()), || {
             self.imported_type_paths_anywhere(&identity)
                 .filter_map(|other| path::Path::parse(other).ok())
                 .filter(|other| {
@@ -2471,6 +2541,7 @@ impl Registry {
             .collect::<Vec<_>>();
         respelled.sort();
         let _ = self.respelled.set(respelled.into_boxed_slice());
+        self.forget_paths();
     }
 
     /// Whether another path names what `path` names through a re-exported
