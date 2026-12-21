@@ -5,10 +5,6 @@
 use super::*;
 use rawr_runtime::macro_rules;
 
-/// The input after a crate macro call's `!`, as it is ahead.
-#[cfg(feature = "rust-import")]
-type CallInput = std::iter::Peekable<std::vec::IntoIter<(Token, Position)>>;
-
 /// The most expansions one function's parse makes, a bound on a macro that
 /// keeps expanding to more calls without nesting them.
 const EXPANSION_LIMIT: usize = 65_536;
@@ -218,7 +214,7 @@ impl Parser<'_> {
     /// `use` that binds it, and a single name through the `use` that binds
     /// it as a crate macro (#2149).
     #[cfg(feature = "rust-import")]
-    fn crate_call_ahead(&mut self) -> Option<(String, usize, CallInput)> {
+    fn crate_call_ahead(&mut self) -> Option<(String, usize, Cursor)> {
         self.dependency_call_ahead()
             .filter(|(path, ..)| self.crate_macro(path))
     }
@@ -227,7 +223,7 @@ impl Parser<'_> {
     /// is next, how many tokens the path is, and the input after the
     /// call's `!`, whatever kind of macro it is.
     #[cfg(feature = "rust-import")]
-    fn dependency_call_ahead(&mut self) -> Option<(String, usize, CallInput)> {
+    fn dependency_call_ahead(&mut self) -> Option<(String, usize, Cursor)> {
         // Only a path that starts at a dependency or a `use` can name one,
         // which is known before the input is copied to look further.
         let Token::Identifier(first) = self.peek() else {

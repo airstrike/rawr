@@ -488,14 +488,9 @@ impl<'a> Parser<'a> {
             })
     }
 
-    pub(super) fn splice_tokens(&mut self, tokens: Vec<(Token, Position)>) {
-        let rest = std::mem::replace(&mut self.input, Vec::new().into_iter().peekable());
-        self.input = tokens
-            .into_iter()
-            .chain(rest)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .peekable();
+    pub(super) fn splice_tokens(&mut self, mut tokens: Vec<(Token, Position)>) {
+        tokens.extend_from_slice(self.input.rest());
+        self.input = tokens.into();
     }
 
     /// What a function copying `&mut` parameters back out returns for

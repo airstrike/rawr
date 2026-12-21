@@ -399,10 +399,7 @@ fn path_names(tokens: &[(Token, Position)]) -> Vec<&str> {
 
 /// The rest of a group whose opening token was taken, up to its closing
 /// token, into `tokens`.
-fn take_group(
-    ahead: &mut Peekable<impl Iterator<Item = (Token, Position)>>,
-    tokens: &mut Vec<(Token, Position)>,
-) -> Option<()> {
+fn take_group(ahead: &mut Cursor, tokens: &mut Vec<(Token, Position)>) -> Option<()> {
     let mut depth = 1usize;
     while depth > 0 {
         let (token, position) = ahead.next()?;
@@ -420,10 +417,7 @@ fn take_group(
 }
 
 /// Generic arguments `<..>` after a `::`, into `tokens`.
-fn take_angles(
-    ahead: &mut Peekable<impl Iterator<Item = (Token, Position)>>,
-    tokens: &mut Vec<(Token, Position)>,
-) -> Option<()> {
+fn take_angles(ahead: &mut Cursor, tokens: &mut Vec<(Token, Position)>) -> Option<()> {
     let mut depth = 0usize;
     loop {
         let (token, position) = ahead.next()?;

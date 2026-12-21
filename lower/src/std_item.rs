@@ -601,10 +601,10 @@ impl<'a> Parser<'a> {
     /// function and the tokens before its name.
     #[inline(never)]
     pub(super) fn mem_path(&mut self, name: &str) -> Option<(&'static str, usize)> {
-        let mut ahead = self.input.clone();
-        let tokens: Vec<Token> = (0..5)
-            .map(|_| ahead.next().map_or(Token::EOF, |(token, _)| token))
-            .collect();
+        let tokens: [&Token; 5] = std::array::from_fn(|index| {
+            let next = self.input.ahead(index);
+            next.map_or(&Token::EOF, |(token, _)| token)
+        });
         let function = |token: &Token| match token {
             Token::Identifier(name) => ["swap", "replace", "take", "size_of", "size_of_val"]
                 .into_iter()
@@ -641,13 +641,13 @@ impl<'a> Parser<'a> {
         };
         let (function, skip) = match name {
             "std" | "core"
-                if tokens[0] == Token::DoubleColon
-                    && mem(&tokens[1])
-                    && tokens[2] == Token::DoubleColon =>
+                if *tokens[0] == Token::DoubleColon
+                    && mem(tokens[1])
+                    && *tokens[2] == Token::DoubleColon =>
             {
-                (qualified(&tokens[3])?, 4)
+                (qualified(tokens[3])?, 4)
             }
-            "mem" if tokens[0] == Token::DoubleColon && module(self) => (qualified(&tokens[1])?, 2),
+            "mem" if *tokens[0] == Token::DoubleColon && module(self) => (qualified(tokens[1])?, 2),
             name if unbound(self, name) => {
                 (function(&Token::Identifier(Box::new(name.into())))?, 0)
             }
@@ -658,7 +658,7 @@ impl<'a> Parser<'a> {
         } else {
             Token::LeftParen
         };
-        (tokens[skip] == next).then_some((function, skip))
+        (*tokens[skip] == next).then_some((function, skip))
     }
 
     /// A call of `std::thread::sleep` at `name`, by its path or imported
@@ -666,10 +666,10 @@ impl<'a> Parser<'a> {
     /// its name.
     #[inline(never)]
     pub(super) fn sleep_path(&mut self, name: &str) -> Option<usize> {
-        let mut ahead = self.input.clone();
-        let tokens: Vec<Token> = (0..5)
-            .map(|_| ahead.next().map_or(Token::EOF, |(token, _)| token))
-            .collect();
+        let tokens: [&Token; 5] = std::array::from_fn(|index| {
+            let next = self.input.ahead(index);
+            next.map_or(&Token::EOF, |(token, _)| token)
+        });
         let named = |token: &Token, wanted: &str| matches!(token, Token::Identifier(name) if name.as_str() == wanted);
         // Imported from `std::thread`, and not a local item or binding.
         let imported = |this: &Self, name: &str, from: &[&str]| {
@@ -683,16 +683,16 @@ impl<'a> Parser<'a> {
         };
         let skip = match name {
             "std" | "core"
-                if tokens[0] == Token::DoubleColon
-                    && named(&tokens[1], "thread")
-                    && tokens[2] == Token::DoubleColon
-                    && named(&tokens[3], "sleep") =>
+                if *tokens[0] == Token::DoubleColon
+                    && named(tokens[1], "thread")
+                    && *tokens[2] == Token::DoubleColon
+                    && named(tokens[3], "sleep") =>
             {
                 4
             }
             "thread"
-                if tokens[0] == Token::DoubleColon
-                    && named(&tokens[1], "sleep")
+                if *tokens[0] == Token::DoubleColon
+                    && named(tokens[1], "sleep")
                     && imported(self, name, &["std::", "core::"]) =>
             {
                 2

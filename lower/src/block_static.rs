@@ -831,8 +831,8 @@ impl Parser<'_> {
     /// its end, taken out of the input with their attributes; the rest of
     /// the input stays as it is.
     fn take_block_statics(&mut self) -> Vec<Declaration> {
-        let rest: Vec<(Token, Position)> =
-            std::mem::replace(&mut self.input, Vec::new().into_iter().peekable()).collect();
+        let input = self.input.clone();
+        let rest = input.rest();
         let mut declarations = Vec::new();
         let mut kept = Vec::with_capacity(rest.len());
         let mut depth = 0_usize;
@@ -841,7 +841,7 @@ impl Parser<'_> {
         while index < rest.len() {
             if depth == 0
                 && boundary
-                && let Some((attributes, end)) = declaration_at(&rest, index)
+                && let Some((attributes, end)) = declaration_at(rest, index)
             {
                 declarations.push(Declaration {
                     attributes: rest[index..attributes].to_vec(),
@@ -866,8 +866,8 @@ impl Parser<'_> {
             kept.push(rest[index].clone());
             index += 1;
         }
-        kept.extend(rest.into_iter().skip(index));
-        self.input = kept.into_iter().peekable();
+        kept.extend_from_slice(&rest[index..]);
+        self.input = kept.into();
         declarations
     }
 

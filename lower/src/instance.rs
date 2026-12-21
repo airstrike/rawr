@@ -829,8 +829,7 @@ impl Parser<'_> {
         bound: &[Bound],
         text: &str,
     ) {
-        let mut tokens = std::mem::replace(&mut self.input, Vec::new().into_iter().peekable())
-            .collect::<Vec<_>>();
+        let mut tokens = self.input.rest().to_vec();
         let mut bound = bound.iter().collect::<Vec<_>>();
         bound.sort_by_key(|call| std::cmp::Reverse(call.member));
         for call in bound {
@@ -950,7 +949,7 @@ impl Parser<'_> {
             written.push((Token::RightParen, at));
             tokens.splice(receiver..end, written);
         }
-        self.input = tokens.into_iter().peekable();
+        self.input = tokens.into();
     }
 
     /// Write each `T::item` of the body being read, `T` one of the
@@ -966,8 +965,8 @@ impl Parser<'_> {
         parameters: &[ImmutableString],
         text: &str,
     ) {
-        let tokens = std::mem::replace(&mut self.input, Vec::new().into_iter().peekable())
-            .collect::<Vec<_>>();
+        let tokens = self.input.clone();
+        let tokens = tokens.rest();
         let mut written = Vec::with_capacity(tokens.len());
         for (index, (token, at)) in tokens.iter().enumerate() {
             let qualified = match (token, tokens.get(index + 1), tokens.get(index + 2)) {
@@ -998,7 +997,7 @@ impl Parser<'_> {
             written.extend(lexed(engine, &bound, *at));
             written.push((Token::GreaterThan, *at));
         }
-        self.input = written.into_iter().peekable();
+        self.input = written.into();
     }
 
     /// The Self type `<T as bound>::item` names for the parameter `token`:

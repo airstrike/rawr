@@ -65,6 +65,7 @@ mod conversion;
 mod counted;
 mod coverage;
 mod cow;
+mod cursor;
 
 #[cfg(feature = "rust-import")]
 mod demand;
@@ -202,6 +203,7 @@ use conversion::{HostInto, PendingConversion, TextInto};
 use coverage::{
     bool_literals, field_order, reject_empty_range, scalar_text, tuple_members, Scalar,
 };
+use cursor::Cursor;
 #[cfg(feature = "rust-import")]
 pub use disk::Disk;
 pub use dispatch::this_parameter;
@@ -342,8 +344,6 @@ use scope::{
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write;
-use std::iter::Peekable;
-use std::vec::IntoIter;
 #[cfg(feature = "rust-import")]
 use surface::{
     array_length, fix_array_length, fixed_instance_surface_type, fixed_parameter,
@@ -401,7 +401,7 @@ struct Parser<'a> {
     /// The source the tokens were read from, where a diagnostic finds
     /// what a literal's value doesn't show.
     text: &'a str,
-    input: Peekable<IntoIter<(Token, Position)>>,
+    input: Cursor,
     models: Models,
     bindings: BTreeMap<ImmutableString, Binding>,
     output: origin::Fragment,
@@ -1319,7 +1319,7 @@ impl<'a> Parser<'a> {
         let mut parser = Self {
             marker: std::marker::PhantomData,
             text: source,
-            input: tokens.into_iter().peekable(),
+            input: tokens.into(),
             models,
             bindings: BTreeMap::new(),
             output: origin::Fragment::default(),

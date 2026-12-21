@@ -267,9 +267,9 @@ impl<'a> Parser<'a> {
 
     /// The token after the next one.
     pub(super) fn peek_second(&mut self) -> Token {
-        let mut ahead = self.input.clone();
-        ahead.next();
-        ahead.next().map_or(Token::EOF, |(token, _)| token)
+        self.input
+            .ahead(1)
+            .map_or(Token::EOF, |(token, _)| token.clone())
     }
 
     pub(super) fn peek_identifier(&mut self) -> Option<&str> {

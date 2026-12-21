@@ -1151,14 +1151,7 @@ impl<'a> Parser<'a> {
             tokens.push(name(index));
         }
         tokens.push(Token::RightParen);
-        let rest = self.input.by_ref().collect::<Vec<_>>();
-        self.input = tokens
-            .into_iter()
-            .map(|token| (token, position))
-            .chain(rest)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .peekable();
+        self.splice_tokens(tokens.into_iter().map(|token| (token, position)).collect());
         let value = self.parse_primary()?;
         Ok(self.path_value(value))
     }
