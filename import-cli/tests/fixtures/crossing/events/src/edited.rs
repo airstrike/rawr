@@ -82,8 +82,9 @@ impl<R: Renderer> Input<R> {
     /// What two presses make at `Message`, as iced_core's
     /// `Input::update<Message>` calls `editor::State::update` with its
     /// caller's key binding: one the binding answers with the width of
-    /// `label`, which it captures, and one it leaves. `label` is of a type
-    /// the build never held, so the body runs from source.
+    /// `label`, which it captures, and one it leaves. Then the last key and
+    /// the length of the name the presses lend beside the editor. `label` is
+    /// of a type the build never held, so the body runs from source.
     pub fn typed<Message>(&self, label: &impl Display) -> String {
         let mut pressed = Pressed::new();
         let width = label.to_string().len();
@@ -95,7 +96,8 @@ impl<R: Renderer> Input<R> {
             typed.push_str(&shown(update));
             typed.push(' ');
         }
-        format!("{typed}{}", pressed.last())
+        let named = pressed.named(&self.editor).text.len();
+        format!("{typed}{} {named}", pressed.last())
     }
 }
 

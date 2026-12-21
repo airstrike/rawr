@@ -45,7 +45,7 @@ mod written;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        602,
+        603,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -5018,6 +5018,37 @@ pub fn reach_lender_mut<T: 'static>(
     };
     let value = &mut **held.value.as_mut().ok_or_else(|| place_error(Error::StaleHandle))?;
     visit(value)
+}
+
+/// What `call` gives of the value `lender` names, borrowed for the call
+/// alone.
+#[allow(dead_code)]
+pub fn pass<T: 'static, R>(lender: &Lender, call: impl FnOnce(&T) -> Result<R, Error>) -> Result<R, Error> {
+    let mut call = Some(call);
+    let mut made = Err(Error::TypeMismatch);
+    reach_lender::<T>(lender, &mut |value| {
+        if let Some(call) = call.take() {
+            made = call(value);
+        }
+        Ok(Dynamic::UNIT)
+    })
+    .map_err(unreached)?;
+    made
+}
+
+/// [`pass`] of a value the call borrows `&mut`.
+#[allow(dead_code)]
+pub fn pass_mut<T: 'static, R>(lender: &Lender, call: impl FnOnce(&mut T) -> Result<R, Error>) -> Result<R, Error> {
+    let mut call = Some(call);
+    let mut made = Err(Error::TypeMismatch);
+    reach_lender_mut::<T>(lender, &mut |value| {
+        if let Some(call) = call.take() {
+            made = call(value);
+        }
+        Ok(Dynamic::UNIT)
+    })
+    .map_err(unreached)?;
+    made
 }
 
 /// Run `body` with each argument at `lendable` (its index, whether the call
@@ -17212,9 +17243,17 @@ fn render_adapter_steps(
                 }
             }
             let kept_mutable = kept_mutable_inputs(signature, substitutions)?;
+            let passed = passed_inputs(signature, substitutions)?;
             let taken = signature.inputs().iter().enumerate().filter(|_| !closure);
             for (index, ty) in taken {
-                if kept_mutable.iter().any(|input| input.position == index) {
+                if substituted(ty, signature, substitutions)? == borrowed_unit() {
+                    writeln!(output, "    let argument_{index}: &'static () = &();")
+                        .map_err(request::unwritable)?;
+                } else if kept_mutable
+                    .iter()
+                    .chain(passed.iter().map(|(input, _)| input))
+                    .any(|input| input.position == index)
+                {
                     // Reached where it is by the frame (`render_method_opening`).
                     writeln!(
                         output,
@@ -18770,6 +18809,69 @@ fn kept_mutable_inputs(
     Ok(kept)
 }
 
+/// The `&T` and `&mut T` inputs of crate values a scope frame's call
+/// borrows for the call alone, its output keeping the receiver's borrow
+/// without theirs, as iced_core's `editor::State::input_method<'a>(&'a
+/// self, editor: &impl Editor, ..) -> InputMethod<&'a str>` takes its
+/// editor, each with whether it is `&mut`. The frame makes the call, so it
+/// reaches each where it is around the call ([`within_passed`]).
+fn passed_inputs(
+    signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
+    substitutions: &[convert::Type],
+) -> Result<Vec<(KeptInput, bool)>, request::Error> {
+    if signature.scope() != Some(rawr_identity::signature::Scope::Borrows) {
+        return Ok(Vec::new());
+    }
+    let mut passed = Vec::new();
+    for (position, declared) in signature.inputs().iter().enumerate() {
+        let at = |positions: &[u32]| {
+            u32::try_from(position).is_ok_and(|position| positions.contains(&position))
+        };
+        if at(signature.lends()) || at(signature.statics()) {
+            continue;
+        }
+        if let convert::Type::Borrowed { mutable, ty } =
+            substituted(declared, signature, substitutions)?
+            && matches!(declared, convert::Type::Borrowed { .. })
+            && matches!(*ty, convert::Type::Nominal { .. })
+            && !carries_lifetime(&ty)
+            && !is_value(&ty)
+            && !is_facade_value(&ty)
+            && !is_duration(&ty)
+            && !std_pointer(&ty)
+            && !is_copied(&ty)
+            && !is_context(&ty)
+            && std_value(&ty).is_none()
+        {
+            let rust = concrete_type(&ty).ok_or_else(|| request::drift("a passed input's type"))?;
+            passed.push((KeptInput { position, rust }, mutable));
+        }
+    }
+    Ok(passed)
+}
+
+/// `call` made with each of `passed` ([`passed_inputs`]) reached around it
+/// where it is, an expression of what the call gives, or of an [`Error`].
+fn within_passed(passed: &[(KeptInput, bool)], call: String) -> String {
+    passed.iter().rev().fold(
+        format!("Ok::<_, Error>({call})"),
+        |call, (input, mutable)| {
+            let KeptInput { position, rust } = input;
+            let reach = if *mutable { "pass_mut" } else { "pass" };
+            format!("{reach}::<{rust}, _>(&argument_{position}, |argument_{position}| {call})")
+        },
+    )
+}
+
+/// `&()`, which an `impl Trait` a crate implements for `()` takes, as
+/// iced_core's `text::Editor` is.
+fn borrowed_unit() -> convert::Type {
+    convert::Type::Borrowed {
+        mutable: false,
+        ty: Box::new(convert::Type::Unit),
+    }
+}
+
 /// The start of the adapter of a call whose output keeps its `&'a mut`
 /// receiver and `&'a mut` inputs borrowed (`kept_mutable_inputs`), as
 /// `self.content.overlay(tree, ..)` in a program's impl of iced's
@@ -19108,6 +19210,17 @@ fn render_method_opening(
             Receiver::Shared => ("with_ref", family::Reach::Get),
             _ => ("with", family::Reach::GetMut),
         };
+        // Each borrow the output doesn't keep is of the call alone.
+        let passed = passed_inputs(signature, substitutions)?;
+        let (call, call_in_region) = if passed.is_empty() {
+            (call.clone(), call)
+        } else {
+            let call = within_passed(&passed, call);
+            (
+                format!("{call}.map_err(runtime_error)?"),
+                format!("{call}?"),
+            )
+        };
         // Each `&'a T` the output keeps with the receiver is held as long
         // as the frame's own pins, or reached where native code lent it.
         let kept = kept_inputs(signature, substitutions)?;
@@ -19216,7 +19329,7 @@ fn render_method_opening(
             receiver,
             signature,
             &container,
-            &call,
+            &call_in_region,
             &converted,
             (&lent_made, &given),
             &kept,
@@ -19224,7 +19337,14 @@ fn render_method_opening(
             &reached,
             holds,
         )?;
-        let anchored = arena_anchored(receiver, holds, &kept, &container, &call, &converted);
+        let anchored = arena_anchored(
+            receiver,
+            holds,
+            &kept,
+            &container,
+            &call_in_region,
+            &converted,
+        );
         let held = format!("{anchored}{held}");
         return writeln!(
             output,

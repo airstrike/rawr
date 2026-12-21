@@ -5087,6 +5087,8 @@ fn a_save_that_first_calls_a_provided_function_with_no_receiver_takes_effect() {
 /// so the save takes effect in place, and what native code gives back is
 /// the answer of the from-source body's own closure. A body the floor holds
 /// at the class alone answers at the program's message too (D1159.3).
+/// The build holds beside it a member that borrows the editor for its call
+/// alone and gives a borrow of its receiver, as `State::input_method`.
 #[test]
 fn a_save_that_calls_a_crate_method_with_a_closure_at_its_message_takes_effect() {
     let tinted = "text(\"tinted\"),";
@@ -5114,7 +5116,7 @@ fn a_save_that_calls_a_crate_method_with_a_closure_at_its_message_takes_effect()
     );
     fs::write(&main, saved).unwrap();
     run.until_unless(
-        |line| line.contains(" view ") && line.contains("3 pressed 5 typed 41 5 2"),
+        |line| line.contains(" view ") && line.contains("3 pressed 5 typed 41 5 2 4"),
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();

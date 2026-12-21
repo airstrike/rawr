@@ -22,6 +22,25 @@ pub trait Editor: Sized {
     fn line(&self, index: usize) -> Option<Line<'_>>;
 }
 
+/// No editor, as iced_core implements its `text::Editor` for `()`.
+impl Editor for () {
+    fn with_text(_text: &str) -> Self {}
+
+    fn text(&self) -> String {
+        String::new()
+    }
+
+    fn count(&self) -> usize {
+        0
+    }
+
+    fn push(&mut self, _text: &str) {}
+
+    fn line(&self, _index: usize) -> Option<Line<'_>> {
+        None
+    }
+}
+
 /// A line of an editor, as iced_core's `text::editor::Line`.
 pub struct Line<'a> {
     /// Its text.
@@ -32,6 +51,11 @@ pub struct Line<'a> {
 pub trait Renderer {
     /// The editor an input of it holds.
     type Editor: Editor;
+}
+
+/// No renderer, as iced_core's `text::Renderer` for `()`.
+impl Renderer for () {
+    type Editor = ();
 }
 
 /// What a press makes of an editor, as iced_core's
@@ -50,12 +74,16 @@ struct Last(u8);
 /// concrete type that keeps a private type of its module.
 pub struct Pressed {
     last: Option<Last>,
+    name: String,
 }
 
 impl Pressed {
     /// No press.
     pub fn new() -> Self {
-        Self { last: None }
+        Self {
+            last: None,
+            name: "keys".to_owned(),
+        }
     }
 
     /// What the press of `key` makes of `editor`, as `editor::State::update`:
@@ -68,6 +96,14 @@ impl Pressed {
     ) -> Option<Keyed<Message>> {
         self.last = Some(Last(key));
         binding(key).or_else(|| Some(Keyed::Held(editor.count())))
+    }
+
+    /// Its name where `editor` holds text, borrowed from it alone, as
+    /// `editor::State::input_method<'a>(&'a self, editor: &impl Editor, ..)
+    /// -> InputMethod<&'a str>` borrows its state.
+    pub fn named<'a>(&'a self, editor: &impl Editor) -> Line<'a> {
+        let name = if editor.count() > 0 { &self.name } else { "" };
+        Line { text: name.into() }
     }
 
     /// The key pressed last.
