@@ -114,7 +114,6 @@ pub(super) enum Op {
         definition: type_def::Definition,
     },
     Default {
-        value: Dynamic,
         definition: type_def::Definition,
     },
     Validate {
@@ -2358,10 +2357,11 @@ pub(super) enum ExecutableOp {
     Equal {
         definition: type_def::Definition,
     },
+    /// Make a type's `Default`, each part of which folds
+    /// (`Models::default_folds`). The operation holds no value of the type:
+    /// one it held would live as long as the generation's code, and count
+    /// among the values a save rewrites in place (D976.2).
     Default {
-        /// A kept lowering makes it again (`renewed`).
-        #[cfg_attr(feature = "rust-import", serde(skip))]
-        value: Dynamic,
         definition: type_def::Definition,
     },
     Validate {
@@ -2771,7 +2771,7 @@ impl ExecutableOp {
             Self::Clone { definition } => (definition, "clone".to_string()),
             Self::Debug { definition } => (definition, "debug".to_string()),
             Self::Equal { definition } => (definition, "equal".to_string()),
-            Self::Default { definition, .. } => (definition, "default".to_string()),
+            Self::Default { definition } => (definition, "default".to_string()),
             Self::Validate { definition } => (definition, "validate".to_string()),
             Self::MatchSubject { definition, .. } => (definition, "match-subject".to_string()),
         };
@@ -3038,9 +3038,12 @@ impl ExecutableOp {
                 };
                 Ok(comparison.equal(lhs[0], rhs[0])?.into())
             }
-            Self::Default { value, definition } => {
-                validate_dynamic(value, definition, models)?;
-                Ok(value.clone())
+            Self::Default { definition } => {
+                let identity = type_def::Identity::Script(definition.key().clone());
+                Ok(models
+                    .runtime
+                    .materialize_default(&identity, definition.schema())
+                    .map_err(construction_invariant)?)
             }
             Self::Validate { definition } => {
                 let identity = type_def::Identity::Script(definition.key().clone());

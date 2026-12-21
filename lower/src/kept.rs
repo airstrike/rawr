@@ -3823,19 +3823,9 @@ impl ExecutableOp {
             Self::Validate { definition } => Self::Validate {
                 definition: models.nominal(definition)?.definition().clone(),
             },
-            Self::Default { definition, .. } => {
-                let definition = models.nominal(definition)?.definition().clone();
-                Self::Default {
-                    value: models
-                        .runtime
-                        .materialize_default(
-                            &rawr_runtime::type_def::Identity::Script(definition.key().clone()),
-                            definition.schema(),
-                        )
-                        .ok()?,
-                    definition,
-                }
-            }
+            Self::Default { definition } => Self::Default {
+                definition: models.nominal(definition)?.definition().clone(),
+            },
             Self::Intrinsic { proof } => Self::Intrinsic {
                 proof: proof.renewed(&schema)?,
             },

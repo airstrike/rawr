@@ -994,10 +994,9 @@ pub(super) fn write_default_dispatcher(
             format!("{}()", method_name(definition))
         } else if !models.default_folds(&model.ty(), &mut Vec::new()) {
             continue;
-        } else if let Some(value) = default_value(model, models, &mut Vec::new()) {
+        } else if default_value(model, models, &mut Vec::new()).is_some() {
             let helper = format!("{SENTINEL}{}", ops.len());
             ops.push(ExecutableOp::Default {
-                value,
                 definition: model.definition().clone(),
             });
             format!("{helper}()")

@@ -2225,21 +2225,19 @@ impl<'a> Parser<'a> {
                     });
                     return Ok(origin::Fragment::call(&helper, fields));
                 }
-                let value =
-                    default_value(&model, &self.models, &mut Vec::new()).ok_or_else(|| {
-                        Error::MissingCapability {
-                            owner: model.name().into(),
-                            capability: "Default".into(),
-                            operation: span,
-                            derive: true,
-                            declared: None,
-                            required_by: None,
-                            formatted: None,
-                            chain: rawr_resolve::Chain::default(),
-                        }
-                    })?;
+                if default_value(&model, &self.models, &mut Vec::new()).is_none() {
+                    return Err(Error::MissingCapability {
+                        owner: model.name().into(),
+                        capability: "Default".into(),
+                        operation: span,
+                        derive: true,
+                        declared: None,
+                        required_by: None,
+                        formatted: None,
+                        chain: rawr_resolve::Chain::default(),
+                    });
+                }
                 let helper = self.push_op(Op::Default {
-                    value,
                     definition: model.definition().clone(),
                 });
                 origin::Fragment::call(&helper, [])

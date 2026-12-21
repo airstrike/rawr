@@ -268,7 +268,7 @@ impl<'a> Parser<'a> {
             Op::Clone { definition } => ExecutableOp::Clone { definition },
             Op::Debug { definition } => ExecutableOp::Debug { definition },
             Op::Equal { definition } => ExecutableOp::Equal { definition },
-            Op::Default { value, definition } => ExecutableOp::Default { value, definition },
+            Op::Default { definition } => ExecutableOp::Default { definition },
             #[cfg(feature = "rust-import")]
             Op::Sequence { target, span } => {
                 let target = self.inference.resolve(&target);

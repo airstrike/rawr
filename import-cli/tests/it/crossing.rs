@@ -6182,6 +6182,62 @@ fn a_save_that_builds_a_value_around_one_that_borrows_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save adds fields to the program's state and a variant to its
+/// message, which it makes no longer `Copy`. The crate's entry point runs
+/// from source under it, as iced's `run` does, and hands both types to a
+/// native builder that loops. A type is the same type whatever a save makes
+/// of its fields, so the live frame's calls keep their names (D1141.2), the
+/// state migrates in place (D976), and its value goes on.
+#[test]
+fn a_save_that_changes_the_state_and_message_of_a_live_crate_frame_keeps_the_state() {
+    let text = CROSSING.read("variants/launched_looped.rs");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("3 view many"));
+    let mut saved = text;
+    for (from, to) in [
+        (
+            "    value: i64,\n",
+            "    value: i64,\n    picks: Vec<String>,\n    pick: Option<String>,\n",
+        ),
+        ("#[derive(Debug, Clone, Copy)]", "#[derive(Debug, Clone)]"),
+        ("    Increment,\n}", "    Increment,\n    Pick(String),\n}"),
+        (
+            "Message::Increment => self.value += 1,",
+            "Message::Increment => self.value += 1,\n            Message::Pick(pick) => self.pick = Some(pick),",
+        ),
+        (
+            "_ => \"many\",",
+            "_ if self.picks.is_empty() && self.pick.is_none() => \"kept\",\n            _ => \"picked\",",
+        ),
+    ] {
+        assert!(saved.contains(from), "{from}\n{saved}");
+        saved = saved.replace(from, to);
+    }
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view kept"),
+        |line| {
+            line.contains("previous build still running")
+                || line.contains("restarting")
+                || line.contains(" view none")
+                || line.starts_with("200 view ")
+        },
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `text::input`, which calls
 /// unicode_segmentation's `graphemes` on a `String`: a from-source body
 /// calls the method of a crate's extension trait, implemented for `str`,
