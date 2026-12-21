@@ -1152,7 +1152,10 @@ impl<'a> Boundary<'a> {
         // type, the build holds that type nowhere there either, whatever
         // other instance it holds, as M1's floor holds iced_widget's
         // `Scrollable` at an element and `overlay::menu`'s `Overlay::new`
-        // builds one of its private `List` (D1152.5).
+        // builds one of its private `List` (D1152.5). A body that returns
+        // the type by its bare name builds it at its defaults instead, as
+        // iced_core's `Preedit<T>::to_owned` returns `Preedit`, a
+        // `Preedit<String>`.
         let at_instance = matches!(need, rawr_lower::Need::Use(using)
             if !using.types.is_empty() && !using.open);
         let mut joins = Vec::new();
@@ -1168,7 +1171,11 @@ impl<'a> Boundary<'a> {
             else {
                 continue;
             };
-            let own = at_instance && owner().is_some_and(|owner| owner.canonical == ty.canonical);
+            let own = at_instance
+                && owner().is_some_and(|owner| owner.canonical == ty.canonical)
+                && !configuration.text(&body).is_some_and(|text| {
+                    returns_bare(&text, body.bytes.clone(), &ty.canonical.name)
+                });
             let name = ty.canonical.name.as_str();
             let spelled = path
                 .iter()
@@ -2909,7 +2916,8 @@ impl Build<'_> {
 /// of is held nowhere when the runner holds no structural row of it and
 /// no held item names it ([`named_by_held`]) either, as iced_core's
 /// `text::Input`, whose members all run from source, where M1's base uses
-/// no text input.
+/// no text input. A type a field of a type the runner holds names is held
+/// with that type ([`in_held_field`]).
 fn held_nowhere(
     (configuration, registry, carrier): (
         &Configuration,
@@ -2933,7 +2941,97 @@ fn held_nowhere(
             None => {}
         }
     }
+    if in_held_field(registry, at) {
+        return false;
+    }
     asked || !(registry.holds_rows_of(at) || named_by_held(registry, carrier, at))
+}
+
+/// Whether a field of a type of the module of `at` that the runner holds a
+/// structural row of names the type at `at`: rustc compiled the one into
+/// the build with the other, as iced_core's `InputMethod<String>`, which
+/// `Shell` holds, holds `Option<Preedit<String>>`, so it is resident
+/// (D1156.1) and one compile never holds it from source too (D1143.1).
+fn in_held_field(registry: &rawr_runtime::host::Registry, at: &str) -> bool {
+    use rawr_runtime::host::type_def::Shape;
+    let Some((module, _)) = at.rsplit_once("::") else {
+        return false;
+    };
+    let names = names_type(registry, at);
+    registry.children(module).iter().any(|name| {
+        let path = format!("{module}::{name}");
+        path != at
+            && registry.type_(&path).is_some_and(|holder| {
+                let names_it = match holder.shape() {
+                    Shape::Struct { fields, .. } => {
+                        fields.iter().any(|field| field.ty().mentions(&names))
+                    }
+                    Shape::Enum { variants, .. } => variants
+                        .iter()
+                        .flat_map(|variant| variant.fields())
+                        .any(|field| field.ty().mentions(&names)),
+                    Shape::Opaque | Shape::Trait(_) => false,
+                };
+                names_it && registry.holds_rows_of(&path)
+            })
+    })
+}
+
+/// Whether a type of a signature or a shape is the one at `at`, by its
+/// path or its crate's identity of it.
+fn names_type(
+    registry: &rawr_runtime::host::Registry,
+    at: &str,
+) -> impl Fn(&rawr_runtime::host::type_ref::Type) -> bool {
+    use rawr_runtime::host::type_ref::Shape;
+    let identity = registry
+        .type_(at)
+        .and_then(|definition| definition.identity().imported())
+        .cloned();
+    let at = at.to_owned();
+    move |ty| match ty.shape() {
+        Shape::Registered { path, .. } => path.to_string() == at,
+        Shape::Imported { identity: held, .. } => identity.as_ref() == Some(held),
+        _ => false,
+    }
+}
+
+/// Whether the function at `bytes` of `text` returns the type `name` by its
+/// bare name, so at its parameters' defaults: `-> Preedit`, never `->
+/// Self` or `-> Preedit<T>`.
+fn returns_bare(text: &str, bytes: std::ops::Range<usize>, name: &str) -> bool {
+    use rawr_resolve::project::polyglot::Token;
+    let mut depth = 0_usize;
+    let mut output = None;
+    let tokens = rawr_resolve::project::polyglot::placed(text)
+        .into_iter()
+        .filter(|(_, at)| bytes.contains(at))
+        .map(|(token, _)| token)
+        .collect::<Vec<_>>();
+    for (index, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Punct(b'(') => depth += 1,
+            Token::Punct(b')') => depth = depth.saturating_sub(1),
+            Token::Punct(b'>')
+                if depth == 0
+                    && output.is_none()
+                    && index > 0
+                    && tokens[index - 1] == Token::Punct(b'-') =>
+            {
+                output = Some(index + 1);
+            }
+            Token::Punct(b'{') | Token::Ident("where", _) if depth == 0 => {
+                return output.is_some_and(|output| {
+                    (output..index).any(|at| {
+                        matches!(tokens[at], Token::Ident(written, _) if written == name)
+                            && tokens[at + 1] != Token::Punct(b'<')
+                    })
+                });
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Whether the carrier holds an item of the module of `at`, or a member of
@@ -2946,19 +3044,10 @@ fn named_by_held(
     carrier: &rawr_import_model::runner::manifest::Carrier,
     at: &str,
 ) -> bool {
-    use rawr_runtime::host::type_ref::{Shape, Type};
     let Some((module, _)) = at.rsplit_once("::") else {
         return false;
     };
-    let identity = registry
-        .type_(at)
-        .and_then(|definition| definition.identity().imported())
-        .cloned();
-    let names = |ty: &Type| match ty.shape() {
-        Shape::Registered { path, .. } => path.to_string() == at,
-        Shape::Imported { identity: held, .. } => identity.as_ref() == Some(held),
-        _ => false,
-    };
+    let names = names_type(registry, at);
     let holds = |path: &str| {
         registry.overloads(path).into_iter().flatten().any(|item| {
             let signature = item.signature();

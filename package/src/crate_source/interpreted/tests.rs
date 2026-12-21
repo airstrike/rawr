@@ -683,3 +683,24 @@ fn a_type_the_build_holds_where_it_is_re_exported_is_no_first_use() {
     assert!(!seeds.iter().any(|seed| seed.contains("Tree")), "{seeds:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A function that returns its own type by its bare name builds it at its
+/// defaults, whatever instance it is called at, as iced_core's
+/// `Preedit<T>::to_owned` builds a `Preedit<String>`.
+#[test]
+fn a_function_returns_its_own_type_at_its_defaults_by_its_bare_name() {
+    let returns = |text: &str| super::returns_bare(text, 0..text.len(), "Preedit");
+    assert!(returns(
+        "fn to_owned(&self) -> Preedit where T: AsRef<str> { Preedit { content } }"
+    ));
+    assert!(returns(
+        "fn held(&self, f: fn() -> T) -> Option<Preedit> { None }"
+    ));
+    assert!(!returns("fn new() -> Self { Preedit { content } }"));
+    assert!(!returns(
+        "fn with(content: Preedit) -> Preedit<T> { Preedit { content } }"
+    ));
+    assert!(!returns(
+        "fn read(f: fn() -> Preedit) { Preedit { content }; }"
+    ));
+}
