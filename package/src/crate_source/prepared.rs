@@ -1670,9 +1670,7 @@ fn inherent_owner(crates: &Crates, index: usize, module: &[String], at: usize) -
 /// own id, is in it (D1126.3).
 fn key(graph: &super::located::Graph, within: &BTreeSet<usize>, directory: &Path) -> String {
     use sha2::Digest as _;
-    let mut digest = sha2::Sha256::new();
-    digest.update(FORMAT.to_le_bytes());
-    digest.update(super::reach::cell::FORMAT.to_le_bytes());
+    let mut digest = formatted(FORMAT, super::reach::cell::FORMAT);
     let toolchain = toolchain(directory);
     digest.update(toolchain.text().as_bytes());
     for &index in within {
@@ -1701,6 +1699,16 @@ fn key(graph: &super::located::Graph, within: &BTreeSet<usize>, directory: &Path
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// The digest a set's key starts from: the set's format and that of the
+/// cells of rows and calls it is made from.
+fn formatted(set: u32, cells: u32) -> sha2::Sha256 {
+    use sha2::Digest as _;
+    let mut digest = sha2::Sha256::new();
+    digest.update(set.to_le_bytes());
+    digest.update(cells.to_le_bytes());
+    digest
 }
 
 /// What rustc compiles a project's crates with, where rustup picks it for
@@ -2225,6 +2233,17 @@ fn read(text: &str) -> Prepared {
 
 #[cfg(test)]
 mod tests {
+    /// A set made from cells of one format is never read for those of
+    /// another, whose records hold more (D1126.3).
+    #[test]
+    fn a_change_of_the_cells_format_changes_a_sets_key() {
+        use sha2::Digest as _;
+        let key = |set, cells| super::formatted(set, cells).finalize();
+        assert_eq!(key(1, 2), key(1, 2));
+        assert_ne!(key(1, 2), key(1, 3));
+        assert_ne!(key(1, 2), key(2, 2));
+    }
+
     /// A concrete trait impl's member reached only with its whole impl
     /// joins the set only for a type the direct dependencies make
     /// nameable; one a text or record names, a seed type's, and a
