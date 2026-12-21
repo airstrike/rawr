@@ -1123,25 +1123,25 @@ impl Base {
         // program declared is where it was.
         let adding = match (stale, &declared) {
             (Some(_), Some(declared)) => {
-                outlines
-                    .sources
-                    .get(..declared.outlines.len())
-                    .is_some_and(|sources| {
-                        sources
-                            .iter()
-                            .map(|outline| outline.key)
-                            .eq(declared.outlines.iter().copied())
-                    })
-                    && declared.declarations.precede(surface, &holdings)?
+                let was = declared.outlines.iter().copied();
+                let now = outlines.sources.iter().map(|outline| outline.key);
+                let joins = if now.take(was.len()).eq(was) {
+                    declared.declarations.precede(surface, &holdings)?
+                } else {
+                    Err("a source's text or bodies".into())
+                };
+                if let Err(moved) = &joins
+                    && rawr_resolve::miss::verbose()
+                {
+                    eprintln!(
+                        "rawr: a later round of the compile reads every declaration again, for \
+                         {moved}"
+                    );
+                }
+                joins.is_ok()
             }
             _ => false,
         };
-        if stale.is_some() && !adding && rawr_resolve::miss::verbose() {
-            eprintln!(
-                "rawr: a later round of the compile reads every declaration again: what the \
-                 last round read isn't where it was"
-            );
-        }
         let (declared, moves) = match (declared, stale.filter(|_| adding)) {
             (Some(mut declared), Some(stale)) => {
                 let joined = declared.declarations.join(
@@ -3110,8 +3110,9 @@ impl Declarations {
     /// Whether `holdings`, a later round's of the program these are of,
     /// only add to these, as a compile's rounds do: each kind's
     /// declarations then are where they were among its kind's now.
-    /// `None` when what one reads can't be written.
-    fn precede(&self, surface: Surface<'_>, holdings: &Holdings<'_>) -> Option<bool> {
+    /// The first that isn't, by what it is, when they don't. `None` when
+    /// what one reads can't be written.
+    fn precede(&self, surface: Surface<'_>, holdings: &Holdings<'_>) -> Option<Result<(), String>> {
         let Surface {
             program,
             scopes,
@@ -3119,12 +3120,16 @@ impl Declarations {
             ..
         } = surface;
         let (was, now) = (&*self.holders, &holdings.holders);
-        if !now.items.starts_with(&was.items) || !now.members.starts_with(&was.members) {
-            return Some(false);
+        if !now.items.starts_with(&was.items) {
+            return Some(Err("its items".into()));
+        }
+        if !now.members.starts_with(&was.members) {
+            return Some(Err("its impls' functions".into()));
         }
         let held = now.unheld.iter().collect::<HashSet<_>>();
-        if !was.unheld.iter().all(|at| held.contains(at)) {
-            return Some(false);
+        if let Some(offset) = was.unheld.iter().position(|at| !held.contains(at)) {
+            let label = &self.declarations[self.layout.unheld[offset]].label;
+            return Some(Err(label.to_string()));
         }
         let entries = native.entries();
         if self.natives.len() != entries.len()
@@ -3138,7 +3143,7 @@ impl Declarations {
                         && self.declarations[*index].digest.lowering == *entry.digest()
                 })
         {
-            return Some(false);
+            return Some(Err("its own facades' entries".into()));
         }
         let mut definitions = program
             .macros()
@@ -3149,18 +3154,18 @@ impl Declarations {
             .iter()
             .all(|at| definitions.next().as_ref() == Some(at))
         {
-            return Some(false);
+            return Some(Err("its macros".into()));
         }
         if self.layout.mirrors.len() != program.mirrors().len()
             || self.layout.std_traits.len() != program.std_traits().len()
         {
-            return Some(false);
+            return Some(Err("its mirrors or its std traits".into()));
         }
         for (index, mirror) in self.layout.mirrors.iter().zip(program.mirrors()) {
             let (digest, label) = Surface::mirror(mirror)?;
             let was = &self.declarations[*index];
             if was.digest != digest || *was.label != *label {
-                return Some(false);
+                return Some(Err(label));
             }
         }
         for (index, (name, declared)) in self.layout.std_traits.iter().zip(program.std_traits()) {
@@ -3173,10 +3178,10 @@ impl Declarations {
                     .map(|(number, _)| &*self.spelled[*number])
                     .eq(named)
             {
-                return Some(false);
+                return Some(Err(format!("the std trait `{name}`")));
             }
         }
-        Some(true)
+        Some(Ok(()))
     }
 
     /// Add to these what `holdings`, the program's `surface` is of, holds
@@ -7983,7 +7988,7 @@ fn outlines(
             .unwrap_or_else(|| {
                 let outline = Outline::new(engine, text, spans, key);
                 if let Some(disk) = disk.as_deref_mut() {
-                    disk.write(engine, entry, &outline);
+                    disk.write_later(engine, entry, outline.clone());
                 }
                 outline
             });
@@ -8541,6 +8546,7 @@ mod tests {
         let engine = Engine::new();
         let (directory, mut disk) = disk("outlines");
         interface(&engine, SOURCE, &mut Remembered::new(), Some(&mut disk));
+        disk.settle();
         let program = program(&engine, SOURCE);
         let lexed = outlines(&engine, &program, &mut Outlined::new(), None);
         let kept = |identity: &str, of: Text, outline: &Outline, disk: &mut Disk| {
@@ -8606,6 +8612,7 @@ mod tests {
             interface(&engine, &changed, &mut Remembered::new(), Some(&mut disk)),
             interface(&engine, &changed, &mut Remembered::new(), None)
         );
+        disk.settle();
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -8649,6 +8656,7 @@ mod tests {
             interface(&engine, SOURCE, &mut Remembered::new(), Some(&mut disk)),
             written
         );
+        disk.settle();
         std::fs::remove_dir_all(directory).unwrap();
     }
 

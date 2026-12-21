@@ -45,6 +45,24 @@ impl Fragment {
     }
 }
 
+impl Fragment {
+    /// This fragment without its bodies' tokens, which its piece's text
+    /// writes (`Program::append_piece`).
+    fn untokenized(&self) -> Self {
+        let mut fragment = self.clone();
+        let functions = match &mut fragment.shell.kind {
+            item::Kind::Function(function) => std::slice::from_mut(function),
+            item::Kind::Impl(implementation) => &mut implementation.functions[..],
+            item::Kind::Trait(declaration) => &mut declaration.functions[..],
+            item::Kind::Use(_) | item::Kind::Struct(_) | item::Kind::Enum(_) => &mut [],
+        };
+        for function in functions {
+            function.body.syntax = rawr_runtime::item::BodySyntax::default();
+        }
+        fragment
+    }
+}
+
 /// A new piece of a crate module's program module that joins a compiled
 /// program (D1186.3, D1187.3): its own source, the next after the
 /// program's, holding the module's `use` items and the functions the
@@ -165,8 +183,12 @@ impl Program {
         write!(
             content,
             "{source:?}|{}|{edition:?}|{namespace:?}|{lexical:?}|{placement:?}|{aliases:?}|\
-             {statements}|{uses:?}|{fragments:?}|{declarations:?}|{:?}",
+             {statements}|{uses:?}|{:?}|{declarations:?}|{:?}",
             map.text(),
+            fragments
+                .iter()
+                .map(Fragment::untokenized)
+                .collect::<Vec<_>>(),
             macros
                 .iter()
                 .map(|definition| definition.path())
