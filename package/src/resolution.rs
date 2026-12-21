@@ -8593,6 +8593,12 @@ mod tests {
                  pub fn paired() -> Pair {\n    Pair::new()\n}\n",
                 ),
                 ("left#other", "pub fn other() -> i64 {\n    3\n}\n"),
+                // A std trait no earlier source names joins with its piece.
+                (
+                    "left#largest",
+                    "pub fn largest<T: PartialOrd>(one: T, other: T) -> T {\n    \
+                 if one > other { one } else { other }\n}\n",
+                ),
             ];
             for (identity, text) in pieces {
                 let next = super::source::Id::from_index(program.source().len());
@@ -8612,6 +8618,11 @@ mod tests {
                 let (extended, before) = bases.extended(&engine, &program);
                 assert!(before.is_some(), "the base before {identity} joins differs");
                 assert_eq!(extended, None, "the base extended by {identity}");
+                assert_eq!(
+                    program.std_traits().contains_key("PartialOrd"),
+                    identity == "left#largest",
+                    "the piece {identity} and the std traits the program names"
+                );
             }
         }
     }

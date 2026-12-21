@@ -3156,10 +3156,8 @@ impl Declarations {
         {
             return Some(Err("its macros".into()));
         }
-        if self.layout.mirrors.len() != program.mirrors().len()
-            || self.layout.std_traits.len() != program.std_traits().len()
-        {
-            return Some(Err("its mirrors or its std traits".into()));
+        if self.layout.mirrors.len() != program.mirrors().len() {
+            return Some(Err("its mirrors".into()));
         }
         for (index, mirror) in self.layout.mirrors.iter().zip(program.mirrors()) {
             let (digest, label) = Surface::mirror(mirror)?;
@@ -3168,20 +3166,33 @@ impl Declarations {
                 return Some(Err(label));
             }
         }
-        for (index, (name, declared)) in self.layout.std_traits.iter().zip(program.std_traits()) {
+        // A piece may name a std trait the program didn't.
+        for index in &self.layout.std_traits {
             let was = &self.declarations[*index];
-            let named = std_trait_names(name, declared);
+            let held = self
+                .std_trait_name(*index)
+                .and_then(|name| program.std_traits().get_key_value(name));
+            let Some((name, declared)) = held else {
+                return Some(Err(was.label.to_string()));
+            };
             if was.digest != Surface::std_trait(name, declared)?
                 || !was
                     .declares
                     .iter()
                     .map(|(number, _)| &*self.spelled[*number])
-                    .eq(named)
+                    .eq(std_trait_names(name, declared))
             {
-                return Some(Err(format!("the std trait `{name}`")));
+                return Some(Err(was.label.to_string()));
             }
         }
         Some(Ok(()))
+    }
+
+    /// The name of the std trait that is the declaration `index`, the first
+    /// it declares (`std_trait_names`).
+    fn std_trait_name(&self, index: usize) -> Option<&str> {
+        let (number, _) = self.declarations.get(index)?.declares.first()?;
+        self.spelled.get(*number).map(AsRef::as_ref)
     }
 
     /// Add to these what `holdings`, the program's `surface` is of, holds
@@ -3277,11 +3288,24 @@ impl Declarations {
         // an impl of it does. A growth round's crate module that names
         // another std trait keeps what each source that reaches none of
         // it reads (#2698).
-        for (name, declared) in program.std_traits().iter().skip(layout.std_traits.len()) {
+        let known = layout
+            .std_traits
+            .iter()
+            .filter_map(|index| Some((self.std_trait_name(*index)?.to_owned(), *index)))
+            .collect::<HashMap<_, _>>();
+        let mut std_traits = Vec::with_capacity(program.std_traits().len());
+        let mut std_traits_new = Vec::new();
+        for (name, declared) in program.std_traits() {
+            if let Some(index) = known.get(name.as_str()) {
+                std_traits.push(*index);
+                continue;
+            }
+            std_traits_new.push((name, declared));
             let named = std_trait_names(name, declared).map(|name| (name, Declared::Any));
-            let declared = self.declare(index, named);
-            index = put(&mut layout.std_traits, declared);
+            let declares = self.declare(index, named);
+            index = put(&mut std_traits, declares);
         }
+        layout.std_traits = std_traits;
         // Each function of an impl, after them: by its name, which
         // a call writes in any module.
         for (_, _, function) in &holdings.members[members_then..] {
@@ -3396,7 +3420,9 @@ impl Declarations {
                 }
             }
             for (index, (_, declared)) in layout.std_traits.iter().zip(program.std_traits()) {
-                write(*index, Surface::std_trait_writes(declared, &self.names));
+                if *index < from {
+                    write(*index, Surface::std_trait_writes(declared, &self.names));
+                }
             }
             for (offset, (item, span, _)) in holdings.members.iter().enumerate().take(members_then)
             {
@@ -3486,16 +3512,14 @@ impl Declarations {
                 add(&mut self.declarations, read);
             }
         }
-        if from == 0 {
-            for (name, declared) in program.std_traits() {
-                let digest = Surface::std_trait(name, declared)?;
-                let label = format!("the std trait `{name}`");
-                let read = Reading {
-                    writes: Surface::std_trait_writes(declared, &self.names),
-                    ..Reading::unplaced(Category::StdTrait, digest, label)
-                };
-                add(&mut self.declarations, read);
-            }
+        for (name, declared) in std_traits_new {
+            let digest = Surface::std_trait(name, declared)?;
+            let label = format!("the std trait `{name}`");
+            let read = Reading {
+                writes: Surface::std_trait_writes(declared, &self.names),
+                ..Reading::unplaced(Category::StdTrait, digest, label)
+            };
+            add(&mut self.declarations, read);
         }
         for (offset, member) in holdings.members.iter().enumerate().skip(members_then) {
             let (item, span, function) = *member;
