@@ -4218,7 +4218,7 @@ impl<'a> Parser<'a> {
                 }
                 for (index, (member, member_ty)) in members.iter().zip(types.iter()).enumerate() {
                     let mut place = value.clone().surrounded("(", ")");
-                    place.push_text(format!(".{index}"));
+                    place.push_text(format!("[{index}]"));
                     self.host_pattern(member, place, member_ty, out)?;
                 }
                 Ok(())

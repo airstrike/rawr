@@ -3408,7 +3408,7 @@ fn an_enum_with_defaulted_parameters_is_matched_and_made() {
     assert_eq!(rawr, cargo);
     assert_eq!(
         rawr,
-        "back\nforward\nclose\ntyped a\nother\nother\nNamed(Escape)"
+        "back\nforward\nclose\ntyped a\nother\nother\nNamed(Escape)\nup up down"
     );
 }
 
