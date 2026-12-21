@@ -45,7 +45,7 @@ mod written;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        597,
+        598,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -3761,6 +3761,20 @@ pub fn take_text(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<
     let value = arguments.values.get_mut(index).ok_or(Error::MissingArgument)?;
     **value = __rawr_runtime::std_value::cow::text((**value).take());
     take_string(arguments, index)
+}
+
+/// The text `value` lends as a `&str`: a string's own, or a copy of a
+/// native `String` place's, which stays where it is, as `text.as_ref()`
+/// lends a `String` the program holds.
+#[allow(dead_code)]
+pub fn borrowed_text(value: Dynamic) -> Result<ImmutableString, Error> {
+    if __rawr_runtime::place::get(&value).is_some() {
+        __rawr_runtime::place::text::copied(&value)
+            .map(ImmutableString::from)
+            .map_err(|error| Error::Value(error.to_string()))
+    } else {
+        value.try_cast_result::<ImmutableString>().map_err(|_| Error::TypeMismatch)
+    }
 }
 
 #[allow(dead_code)]
@@ -12525,9 +12539,14 @@ fn render_matcher(
     }}"
         )
         .map_err(request::unwritable)?;
-        // A generic enum at an instance that borrows, as iced's `Key<&str>`
-        // from `Key::as_ref`, is only ever a frame's value.
-        if !plan.structural_instance().is_empty() && !carries_lifetimes(&path) {
+        // A generic enum at an instance that borrows is only ever a frame's
+        // value, but for one of text alone, as iced's `Key<&str>` from
+        // `Key::as_ref`: a crate's body builds one of text the runner pins
+        // too, as iced_core's `InputMethod<&str>`, which is in the arena.
+        if !plan.structural_instance().is_empty()
+            && !carries_lifetimes(&path)
+            && !borrows_text_alone(&path, &ty)
+        {
             return output
                 .write_all(b"    Err(Error::TypeMismatch)\n}\n\n")
                 .map_err(request::unwritable);
@@ -12582,6 +12601,12 @@ fn render_matcher(
     output
         .write_all(b"    Ok(__rawr_runtime::option::some(Dynamic::from_array(values)))\n}\n\n")
         .map_err(request::unwritable)
+}
+
+/// Whether every borrow in `ty`, an instance of the type at `path`, is of
+/// text: with owned text in its place, nothing in it borrows.
+fn borrows_text_alone(path: &str, ty: &str) -> bool {
+    container_family(path, &ty.replace("&str", "String")).is_none()
 }
 
 /// The test `name` of the variant `pattern` matches, of a value of the type
@@ -26923,7 +26948,7 @@ fn render_from_dynamic(
         },
         convert::Type::Builtin(convert::Builtin::StaticStr) => write!(
             output,
-            "{value}.try_cast_result::<ImmutableString>().map(|value| static_pins().pin(value)).map_err(|_| Error::TypeMismatch)"
+            "borrowed_text({value}).map(|value| static_pins().pin(value))"
         ),
         convert::Type::Builtin(convert::Builtin::String) => write!(
             output,
@@ -26931,7 +26956,7 @@ fn render_from_dynamic(
         ),
         convert::Type::Builtin(convert::Builtin::Str | convert::Builtin::Text) => write!(
             output,
-            "{value}.try_cast_result::<ImmutableString>().map(|value| value.to_string()).map_err(|_| Error::TypeMismatch)"
+            "borrowed_text({value}).map(|value| value.to_string())"
         ),
         // Formatted where the call takes it (`render_take_input`).
         convert::Type::Builtin(convert::Builtin::Arguments) => {
