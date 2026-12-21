@@ -10,6 +10,9 @@ pub use self::core::Code;
 /// `Scrollable`.
 pub use relay::rolled::{Plain, Rolled};
 
+/// A shelf, as iced re-exports iced_core's `Shell`.
+pub use relay::shelf::Shelf;
+
 /// `messages` and the state's default, and the key that made them. The
 /// message is made by `Default`, so this runs from source (D1137.3).
 pub fn relayed<M: Default>(mut messages: Vec<M>) -> (Vec<M>, self::core::keyboard::Code) {

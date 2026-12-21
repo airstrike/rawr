@@ -17,6 +17,9 @@ pub mod listed;
 /// A roll, as iced_widget's `scrollable`.
 pub mod rolled;
 
+/// A shelf, as iced_core's `Shell`.
+pub mod shelf;
+
 /// A menu's styles, as iced_widget's `overlay::menu::Catalog`.
 pub mod styled;
 

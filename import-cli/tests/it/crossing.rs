@@ -5785,6 +5785,62 @@ fn a_save_that_calls_an_extension_method_of_str_on_a_string_takes_effect() {
 }
 
 /// M1's combo save at iced_widget's `List::layout`, which takes
+}
+
+/// M1's combo save at iced_core's `Shell::write_clipboard`, which assigns
+/// `self.clipboard.write`: a from-source method of a resident generic
+/// struct, at an instance the build holds no native code of, assigns a
+/// field of its private field, a struct that isn't `Copy`. The
+/// field below is lent `&mut` where it is, at the offset rustc recorded,
+/// at any instance (D1193.1, D1197.3), and the store changes it there.
+/// The start holds `write` at `&str`; the save calls it at `String`.
+#[test]
+fn a_save_that_assigns_a_field_of_a_generic_structs_private_field_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let written = "text({ let mut shelf = events::relayed::Shelf::<Message>::new(); shelf.write(\"a\"); shelf.written() }),";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {written}"));
+    assert!(text.contains(written), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("a 0"));
+    let heard = run.seen.len();
+    fs::write(
+        &main,
+        text.replace(
+            written,
+            &format!(
+                "{written}\n            text({{ let mut shelf = events::relayed::Shelf::<Message>::new(); shelf.write(String::from(\"b\")); format!(\"shelf {{}}\", shelf.written()) }}),"
+            ),
+        ),
+    )
+    .unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("shelf b 0"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 /// `f32::from(text_line_height)` of a `Pixels`: a from-source body
 /// converts a crate type to a primitive through the crate's `impl
 /// From<Pixels> for f32`, an impl of a std trait that the orphan rule puts

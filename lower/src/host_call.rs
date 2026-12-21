@@ -3642,8 +3642,12 @@ impl<'a> Parser<'a> {
             if !self.type_provides(&inner_ty, capability::Kind::Copy) {
                 // `theme.colors.accent = error`: the field below is lent
                 // `&mut` for the store, which changes it where it is, as
-                // rustc's place `theme.colors.accent` is (#1893).
-                if !definition.parameters().is_empty() {
+                // rustc's place `theme.colors.accent` is (#1893). A private
+                // field of a generic struct is lent where it is at any
+                // instance, at the offset rustc recorded, as iced_core's
+                // `Shell::write_clipboard` assigns `self.clipboard.write`
+                // (D1193.1, D1197.3).
+                if !definition.parameters().is_empty() && field.public() {
                     return Err(self.unsupported(
                         "assigning a field of a field that isn't `Copy`, of a generic struct",
                     ));
