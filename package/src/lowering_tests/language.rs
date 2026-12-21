@@ -6623,6 +6623,29 @@ fn language_closures_capturing_self() {
     assert_eq!(value, 1);
 }
 
+/// A struct of more than 16 fields whose later ones are of types a value
+/// may take in several forms, as iced_widget's `ComboBox` and its 20.
+#[test]
+fn language_a_struct_of_many_fields_is_built() {
+    let value = run(r#"
+        struct Wide {
+            f0: i64, f1: i64, f2: i64, f3: i64, f4: i64, f5: i64, f6: i64, f7: i64, f8: i64,
+            f9: i64, f10: i64, f11: i64, f12: i64, f13: i64, f14: i64, f15: i64, f16: i64,
+            name: String, items: Vec<i64>, last: Option<i64>,
+        }
+        pub fn run() -> i64 {
+            let wide = Wide {
+                f0: 1, f1: 1, f2: 1, f3: 1, f4: 1, f5: 1, f6: 1, f7: 1, f8: 1,
+                f9: 1, f10: 1, f11: 1, f12: 1, f13: 1, f14: 1, f15: 1, f16: 1,
+                name: "abc".to_string(), items: vec![10, 20], last: Some(100),
+            };
+            wide.f0 + wide.f16 + wide.name.len() as i64 + wide.items[1] + wide.last.unwrap_or(0)
+        }
+        run()
+    "#);
+    assert_eq!(value, 125);
+}
+
 #[test]
 fn language_enum_default_variants() {
     let value = run(r#"

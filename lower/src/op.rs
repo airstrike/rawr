@@ -3240,7 +3240,14 @@ pub(super) fn register(
     op: ExecutableOp,
     models: &Shared<Models>,
 ) {
-    let arg_types = op.argument_types(models);
+    let mut arg_types = op.argument_types(models);
+    // A call finds an operation of more parameters than this only where it
+    // takes each as any value (`Engine::resolve_fn`), as the literal of
+    // iced_widget's `ComboBox` and its 20 fields. The operation checks each
+    // against its type all the same.
+    if arg_types.len() > rawr_runtime::default_limits::MAX_DYNAMIC_PARAMETERS {
+        arg_types.fill(TypeId::of::<Dynamic>());
+    }
     // The exact requirement belongs to this immutable registered operation.
     // Keep it outside the hashed compiler proof and borrow it on every call.
     let requirement = op.runtime_requirement();

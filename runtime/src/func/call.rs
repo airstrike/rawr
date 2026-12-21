@@ -164,6 +164,10 @@ impl Engine {
             Entry::Occupied(entry) => entry.into_mut().as_ref(),
             Entry::Vacant(entry) => {
                 let num_args = args.as_deref().map_or(0, FnCallArgs::len);
+                // Whether to try every parameter as `Dynamic` first: the
+                // bitmask reaches no parameter past its width, so a
+                // function of more is found where it takes each so.
+                let mut wide = num_args > MAX_DYNAMIC_PARAMETERS;
                 let mut max_bitmask = 0; // One above maximum bitmask based on number of parameters.
                                          // Set later when a specific matching function is not found.
                 let mut bitmask = 1usize; // Bitmask of which parameter to replace with `Dynamic`
@@ -235,6 +239,15 @@ impl Engine {
                         if has_dynamic {
                             max_bitmask = 1usize << max_dynamic_count;
                         }
+                    }
+
+                    if wide && max_bitmask > 0 {
+                        wide = false;
+                        hash = calc_fn_hash_full(
+                            hash_base,
+                            std::iter::repeat_n(TypeId::of::<Dynamic>(), num_args),
+                        );
+                        continue;
                     }
 
                     // Stop when all permutations are exhausted
