@@ -202,6 +202,7 @@ fn a_cell_of_another_format_key_or_digest_is_ignored() {
             text.starts_with("pub fn twice"),
             "a cell of {label} is filled again: {text:?}"
         );
+        read.unwritten().write();
     }
     let kept = std::fs::read(templates(&growing, &crates, &home).file(&crates, parts)).unwrap();
     assert!(

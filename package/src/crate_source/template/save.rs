@@ -27,6 +27,16 @@ pub(crate) struct Save {
     audited: RefCell<BTreeMap<String, Option<rawr_lower::Erased>>>,
 }
 
+/// The rows the compile filled join their cells' files once it is done
+/// with them.
+impl Drop for Save {
+    fn drop(&mut self) {
+        if let Some(templates) = self.templates.take() {
+            templates.unwritten().write_in_background();
+        }
+    }
+}
+
 /// Whether this process audits the facts against the parser's reads.
 pub(crate) fn audits() -> bool {
     std::env::var_os("RAWR_TEMPLATES_AUDIT").is_some_and(|audit| audit == "1")

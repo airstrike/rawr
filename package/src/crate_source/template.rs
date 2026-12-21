@@ -150,6 +150,38 @@ pub(crate) struct Templates {
     /// The digest of each file a row is in, read once: none when it
     /// can't be read.
     digests: BTreeMap<PathBuf, Option<span::Digest>>,
+    /// The file of each cell that holds a row no file does yet, by its
+    /// package ([`Self::unwritten`]).
+    unwritten: BTreeMap<usize, PathBuf>,
+}
+
+/// Cells that hold rows their files don't, by their files.
+pub(crate) struct Unwritten(Vec<(PathBuf, Cell)>);
+
+impl Unwritten {
+    /// Writes each cell, with each row another writer kept in its file
+    /// since it was read: a cell only grows.
+    pub(crate) fn write(self) {
+        for (file, mut cell) in self.0 {
+            write(&file, &mut cell);
+        }
+    }
+
+    /// [`Self::write`] on a thread of its own, so a save waits for no file.
+    /// A process that ends first leaves the rows to fill again.
+    pub(crate) fn write_in_background(self) {
+        if self.0.is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        self.write();
+        #[cfg(not(test))]
+        drop(
+            std::thread::Builder::new()
+                .name("rawr-templates".into())
+                .spawn(move || self.write()),
+        );
+    }
 }
 
 impl Templates {
@@ -163,11 +195,13 @@ impl Templates {
             cells: BTreeMap::new(),
             records: BTreeMap::new(),
             digests: BTreeMap::new(),
+            unwritten: BTreeMap::new(),
         }
     }
 
     /// The row of the generic item at `place` of the package at
-    /// `package`, filled and kept when its cell holds none. None when the
+    /// `package`, filled when its cell holds none, and then for
+    /// [`Self::unwritten`] to keep. None when the
     /// package has no such item, or it belongs to the program.
     pub(crate) fn row(&mut self, crates: &Crates, package: usize, place: &Place) -> Option<&Row> {
         if crates.is_program(package) {
@@ -184,7 +218,8 @@ impl Templates {
         if stale {
             let row = self.filled(crates, package, place)?;
             self.cell(crates, package).rows.insert(place.clone(), row);
-            self.write(crates, package);
+            let file = self.file(crates, package);
+            self.unwritten.insert(package, file);
         }
         self.cells.get(&package)?.rows.get(place)
     }
@@ -338,22 +373,34 @@ impl Templates {
         })
     }
 
-    /// Writes the package at `package`'s cell, with each row another
-    /// writer kept in its file since it was read: a cell only grows.
+    /// Writes the package at `package`'s cell ([`write`]).
     fn write(&mut self, crates: &Crates, package: usize) {
         let file = self.file(crates, package);
-        let key = self.key(crates, package);
-        let Some(cell) = self.cells.get_mut(&package) else {
-            return;
-        };
-        if let Some(kept) = read(&file, &key) {
-            for (place, row) in kept.rows {
-                cell.rows.entry(place).or_insert(row);
-            }
+        if let Some(cell) = self.cells.get_mut(&package) {
+            write(&file, cell);
         }
-        if let Ok(bytes) = rawr_import_vocabulary::written::whole(|| rmp_serde::to_vec(cell)) {
-            keep(&file, &bytes);
+    }
+
+    /// Each cell that filled a row on a miss, whose file doesn't hold it.
+    pub(crate) fn unwritten(mut self) -> Unwritten {
+        let cells = std::mem::take(&mut self.unwritten)
+            .into_iter()
+            .filter_map(|(package, file)| Some((file, self.cells.remove(&package)?)))
+            .collect();
+        Unwritten(cells)
+    }
+}
+
+/// Writes `cell` to `file`, with each row another writer kept there since
+/// it was read: a cell only grows.
+fn write(file: &Path, cell: &mut Cell) {
+    if let Some(kept) = read(file, &cell.key) {
+        for (place, row) in kept.rows {
+            cell.rows.entry(place).or_insert(row);
         }
+    }
+    if let Ok(bytes) = rawr_import_vocabulary::written::whole(|| rmp_serde::to_vec(cell)) {
+        keep(file, &bytes);
     }
 }
 
