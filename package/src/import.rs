@@ -339,7 +339,7 @@ impl super::Compiler<'_> {
         // The program as the crate index reads it, for the crate generic
         // instances this round finds the next runs from source (D1120.2).
         #[cfg(not(target_arch = "wasm32"))]
-        let crate_program = super::crate_source::interpreted::Program::of(&graph);
+        let crate_program = graph.crate_program();
         #[cfg(not(target_arch = "wasm32"))]
         let crate_indexes = kept.as_deref().and_then(Kept::crate_indexes);
         // The program modules that bind prepared items, whose failures
@@ -465,7 +465,7 @@ impl super::Compiler<'_> {
                     unincluded: &crate_unincluded,
                     natives: &crate_natives,
                     instances: crate_program
-                        .as_ref()
+                        .as_deref()
                         .map(|program| (program, crate_indexes, &paths)),
                 };
                 #[cfg(not(target_arch = "wasm32"))]

@@ -109,6 +109,7 @@ fn crossing_program(name: &str, variant: &str) -> (std::path::PathBuf, Program) 
             root.join("src/main.rs"),
             Rc::from(main.as_str()),
         )],
+        configurations: std::cell::RefCell::default(),
     };
     (root, program)
 }
@@ -268,6 +269,7 @@ fn a_reexported_generic_function_a_save_first_names_runs_from_source() {
             root.join("src/main.rs"),
             Rc::from(main.as_str()),
         )],
+        configurations: std::cell::RefCell::default(),
     };
     let refused = |path: &str| {
         super::refused(
@@ -497,6 +499,7 @@ fn a_member_the_build_holds_where_its_owner_is_re_exported_is_no_piece() {
     let program = Program {
         manifest: root.join("Cargo.toml"),
         modules: vec![(Vec::new(), root.join("src/main.rs"), Rc::from(main))],
+        configurations: std::cell::RefCell::default(),
     };
     let mut engine = rawr_runtime::Engine::new();
     let mut deep = facade::Builder::new("deep", facade::Abi::new(1).unwrap()).unwrap();
@@ -662,6 +665,7 @@ fn a_type_the_build_holds_where_it_is_re_exported_is_no_first_use() {
     let program = Program {
         manifest: root.join("Cargo.toml"),
         modules: vec![(Vec::new(), root.join("src/main.rs"), Rc::from(main))],
+        configurations: std::cell::RefCell::default(),
     };
     let mut engine = rawr_runtime::Engine::new();
     let mut deep = facade::Builder::new("deep", facade::Abi::new(1).unwrap()).unwrap();

@@ -39,6 +39,10 @@ impl super::Graph {
         if self.hosted {
             return Ok(());
         }
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        {
+            self.crate_program = super::CrateProgram::default();
+        }
         let project = self.entry_package().root().to_path_buf();
         #[cfg(feature = "rust-import")]
         let mut unexpanded = None;

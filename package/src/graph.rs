@@ -360,6 +360,12 @@ pub(crate) struct Unit {
     pub(crate) parsed: parse::Unit,
 }
 
+/// The program as the crate index reads it, once asked: `None` for one that
+/// is no Cargo package's.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+type CrateProgram =
+    std::cell::OnceCell<Option<std::rc::Rc<super::crate_source::interpreted::Program>>>;
+
 /// A canonical, fully parsed static package and file-module graph.
 #[derive(Debug)]
 pub struct Graph {
@@ -395,6 +401,10 @@ pub struct Graph {
     /// ([`Graph::keep_rawr_directory`]).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     rawr: Option<PathBuf>,
+    /// The program as the crate index reads it ([`Graph::crate_program`]).
+    /// An expansion, which may add a source, drops it.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    crate_program: CrateProgram,
 }
 
 impl Id {
@@ -1244,6 +1254,18 @@ impl Graph {
         Builder::new(engine, answers).load(target)
     }
 
+    /// The program as the crate index reads it, which the resolver's index
+    /// and a compile's reveal share, so a compile reads its modules once.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_program(
+        &self,
+    ) -> Option<std::rc::Rc<super::crate_source::interpreted::Program>> {
+        use super::crate_source::interpreted::Program;
+        self.crate_program
+            .get_or_init(|| Program::of(self).map(std::rc::Rc::new))
+            .clone()
+    }
+
     /// Keep `directory` as the project's Rawr directory, which its owner
     /// resolved once, so reading the records kept there resolves it no
     /// more (#1849).
@@ -1902,6 +1924,8 @@ impl<'a> Builder<'a> {
             hosted: false,
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             rawr: None,
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            crate_program: CrateProgram::default(),
         })
     }
 
@@ -1958,6 +1982,8 @@ impl<'a> Builder<'a> {
             hosted,
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             rawr: None,
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            crate_program: CrateProgram::default(),
         };
         Ok((graph, listed))
     }

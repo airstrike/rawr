@@ -181,7 +181,7 @@ fn snapshot_program<T>(
     // The program as the crate index reads it, which the verdict on its
     // crate uses reads (D1186.2).
     #[cfg(not(target_arch = "wasm32"))]
-    let crate_program = super::crate_source::interpreted::Program::of(&graph);
+    let crate_program = graph.crate_program();
     // The scope each piece the reveal appends resolves in (D1187.2).
     #[cfg(not(target_arch = "wasm32"))]
     let mut scope = None;

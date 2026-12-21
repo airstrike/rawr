@@ -45,6 +45,21 @@ pub(crate) struct Instance {
 pub(crate) struct Program {
     manifest: PathBuf,
     modules: Vec<(Vec<String>, PathBuf, Rc<str>)>,
+    /// Each configuration read of it, by where its indexes are kept.
+    configurations: std::cell::RefCell<Vec<Kept>>,
+}
+
+/// Where a configuration's indexes are kept, and the configuration, which
+/// a program outside a readable package graph has none of.
+type Kept = (Option<PathBuf>, Option<Rc<Configuration>>);
+
+impl std::fmt::Debug for Program {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Program")
+            .field("manifest", &self.manifest)
+            .field("modules", &self.modules)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Program {
@@ -67,6 +82,7 @@ impl Program {
         Some(Self {
             manifest: manifest.to_path_buf(),
             modules,
+            configurations: std::cell::RefCell::default(),
         })
     }
 
@@ -99,6 +115,7 @@ impl Program {
         Self {
             manifest: manifest.to_path_buf(),
             modules,
+            configurations: std::cell::RefCell::default(),
         }
     }
 
@@ -117,10 +134,24 @@ impl Program {
     }
 
     /// The configuration of this program's crates, its indexes kept in
-    /// `store` when there is one.
-    fn configuration(&self, store: Option<PathBuf>) -> Option<Configuration> {
-        let graph = super::located::graph(&self.manifest)?;
-        Crates::new(graph, &self.modules(), store).map(Configuration::new)
+    /// `store` when there is one. Read once: the resolution and the reveal
+    /// of a compile ask the same one.
+    fn configuration(&self, store: Option<PathBuf>) -> Option<Rc<Configuration>> {
+        if let Some((_, kept)) = self
+            .configurations
+            .borrow()
+            .iter()
+            .find(|(kept, _)| *kept == store)
+        {
+            return kept.clone();
+        }
+        let configuration = super::located::graph(&self.manifest)
+            .and_then(|graph| Crates::new(graph, &self.modules(), store.clone()))
+            .map(|crates| Rc::new(Configuration::new(crates)));
+        self.configurations
+            .borrow_mut()
+            .push((store, configuration.clone()));
+        configuration
     }
 }
 
@@ -245,8 +276,8 @@ impl Tally {
 /// runs from its source whatever declared it. The index is read the first
 /// time a resolution asks it.
 pub(crate) struct Index {
-    program: Program,
-    configuration: std::cell::OnceCell<Option<Configuration>>,
+    program: Rc<Program>,
+    configuration: std::cell::OnceCell<Option<Rc<Configuration>>>,
 }
 
 impl Index {
@@ -254,7 +285,7 @@ impl Index {
     /// package's.
     pub(crate) fn of(graph: &crate::Graph) -> Option<Self> {
         Some(Self {
-            program: Program::of(graph)?,
+            program: graph.crate_program()?,
             configuration: std::cell::OnceCell::new(),
         })
     }
@@ -329,7 +360,7 @@ pub(crate) struct Boundary<'a> {
     store: &'a dyn Fn() -> Option<PathBuf>,
     coverage: verdict::Coverage<'a>,
     registry: &'a rawr_runtime::host::Registry,
-    configuration: std::cell::OnceCell<Option<Configuration>>,
+    configuration: std::cell::OnceCell<Option<Rc<Configuration>>>,
     /// What the compile reads of its crates' template rows (D1188.1).
     templates: super::template::save::Save,
     /// The piece last resolved for the reveal, which joins `joined` once
@@ -661,7 +692,7 @@ impl<'a> Boundary<'a> {
                 );
                 Some(configuration)
             })
-            .as_ref()
+            .as_deref()
     }
 
     /// Where the program declares `item`, the crate function or member of
