@@ -2595,7 +2595,7 @@ impl<'a> Parser<'a> {
                 }
             }
             Lvalue::Field(field) => {
-                let writer = self.whole_writer(&field.ty);
+                let writer = self.whole_writer(&field.ty, PreludeOp::ReferentStore);
                 source.push(super::lvalue::assigned(
                     field.place(),
                     writer.as_deref(),
@@ -2607,9 +2607,11 @@ impl<'a> Parser<'a> {
             Lvalue::Nested(nested) => {
                 let stored = match opened {
                     Some(parts) => parts.store(replacement.rendered_source()),
-                    None if compound => {
-                        self.store_nested(&nested, replacement.rendered_source())?
-                    }
+                    None if compound => self.store_nested(
+                        &nested,
+                        replacement.rendered_source(),
+                        PreludeOp::ReferentStore,
+                    )?,
                     None => self.assign_nested(&nested, replacement.rendered_source())?,
                 };
                 source.push(stored);
@@ -2619,7 +2621,7 @@ impl<'a> Parser<'a> {
                 let writer = if referent {
                     Some(self.push_op(Op::Prelude(PreludeOp::ReferentStore)).into())
                 } else {
-                    self.whole_writer(&value.ty)
+                    self.whole_writer(&value.ty, PreludeOp::ReferentStore)
                 };
                 source.push(super::lvalue::assigned(
                     place,

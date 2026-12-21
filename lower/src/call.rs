@@ -591,7 +591,7 @@ impl<'a> Parser<'a> {
         if let Some(lvalue @ Lvalue::Nested(nested)) = &place.lvalue {
             self.require_mutable_place(lvalue, place.span)?;
             let nested = (**nested).clone();
-            let mut store = self.store_nested(&nested, value.into())?;
+            let mut store = self.store_nested(&nested, value.into(), PreludeOp::GiveBack)?;
             store.push_text(";");
             return Ok(store);
         }
@@ -604,7 +604,7 @@ impl<'a> Parser<'a> {
             target.push_text(format!(" = {value};"));
             return Ok(target);
         }
-        let helper = self.push_op(Op::Prelude(PreludeOp::ReferentStore));
+        let helper = self.push_op(Op::Prelude(PreludeOp::GiveBack));
         let mut target = self.keyed_place(place)?;
         target.push_text(format!(".{helper}({value});"));
         Ok(target)

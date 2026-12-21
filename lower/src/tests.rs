@@ -2337,3 +2337,73 @@ fn a_span_s_text_is_the_span_at_its_places_and_no_more() {
     let text = super::source_span(source, rawr_runtime::Span::new(start, end));
     assert_eq!(text, "\n\n\n\n       { 2 }");
 }
+
+/// What `lent_memory` and `store_referent` do with a loan of a native
+/// value on each side.
+mod loans {
+    use rawr_runtime::scope::{self, Fixed, Lent, Nonce, Owned, Writes};
+    use rawr_runtime::{Dynamic, RawrResult, RawrResultOf};
+
+    use crate::op::{lent_memory, store_referent};
+
+    struct Number;
+
+    impl Owned for Number {
+        type Value = i64;
+        type Proof = ();
+
+        fn take(value: Dynamic) -> RawrResultOf<(i64, ())> {
+            Ok((value.as_int().expect("a number"), ()))
+        }
+
+        fn give(value: i64, (): ()) -> RawrResult {
+            Ok(Dynamic::from_int(value))
+        }
+    }
+
+    static WRITES: Writes = Writes::of::<Number>();
+    static MUTABLE: u8 = 0;
+
+    fn loan(nonce: Nonce) -> Dynamic {
+        Dynamic::from(Lent::new(nonce, "i64", Some(&MUTABLE), None).with_writes(&WRITES))
+    }
+
+    #[test]
+    fn a_store_and_a_swap_reach_a_loan_on_either_side() {
+        let (mut one, mut two) = (1, 2);
+        let mut local = Dynamic::from_int(3);
+        scope::lend::<Fixed<i64>, _>(&mut one, |first| {
+            scope::lend::<Fixed<i64>, _>(&mut two, |second| {
+                let (mut first, mut second) = (loan(first), loan(second));
+                store_referent(&mut first, Dynamic::from_int(10), false).unwrap();
+                // Both sides: 2 and 10.
+                let both = lent_memory(&mut first, &mut second, true).unwrap();
+                assert!(both.is_some_and(|both| both.is_unit()));
+                // The second side: the local takes 10, the loan 3.
+                let old = lent_memory(&mut local, &mut second, true).unwrap();
+                assert!(old.is_some_and(|old| old.is_unit()));
+                // The first side: the old value is the other's to take.
+                let old = lent_memory(&mut first, &mut Dynamic::from_int(4), true).unwrap();
+                assert_eq!(old.unwrap().as_int(), Ok(2));
+                assert!(first.is::<Lent>() && second.is::<Lent>());
+            });
+        });
+        assert_eq!((one, two, local.as_int()), (4, 3, Ok(10)));
+    }
+
+    /// A call gives back the `&mut` it took, as another loan of the value
+    /// or of one that overlaps it, and nothing is read or written, as
+    /// iced_core's `layout::positioned` gets its `child` back.
+    #[test]
+    fn a_loan_a_call_gives_back_stores_nothing() {
+        let (mut one, mut two) = (1, 2);
+        scope::lend::<Fixed<i64>, _>(&mut one, |first| {
+            scope::lend::<Fixed<i64>, _>(&mut two, |second| {
+                let mut held = loan(first);
+                store_referent(&mut held, loan(second), true).unwrap();
+                assert_eq!(scope::lent(&held).unwrap().nonce(), first);
+            });
+        });
+        assert_eq!((one, two), (1, 2));
+    }
+}

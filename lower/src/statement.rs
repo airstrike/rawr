@@ -561,11 +561,11 @@ impl<'a> Parser<'a> {
                 rendered
             }
             Lvalue::Place { place, .. } => {
-                let writer = self.whole_writer(&value.ty);
+                let writer = self.whole_writer(&value.ty, PreludeOp::ReferentStore);
                 super::lvalue::assigned(place, writer.as_deref(), replacement.rendered_source())
             }
             Lvalue::Field(field) => {
-                let writer = self.whole_writer(&field.ty);
+                let writer = self.whole_writer(&field.ty, PreludeOp::ReferentStore);
                 super::lvalue::assigned(
                     field.place(),
                     writer.as_deref(),
@@ -575,7 +575,11 @@ impl<'a> Parser<'a> {
             Lvalue::Slice(_) => return Err(self.unsupported("assigning to a slice range")),
             Lvalue::Nested(nested) => match opened {
                 Some(parts) => parts.store(replacement.rendered_source()),
-                None if compound => self.store_nested(&nested, replacement.rendered_source())?,
+                None if compound => self.store_nested(
+                    &nested,
+                    replacement.rendered_source(),
+                    PreludeOp::ReferentStore,
+                )?,
                 None => self.assign_nested(&nested, replacement.rendered_source())?,
             },
         };

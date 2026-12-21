@@ -483,6 +483,8 @@ pub(super) enum PreludeOp {
     PathSet,
     /// Store through a checked reference; native places write immediately.
     ReferentStore,
+    /// [`Self::ReferentStore`] of what a call gives back of a `&mut` it took.
+    GiveBack,
     /// Whether a checked argument uses direct native place transport.
     NativePlace,
     /// Whether a `Memory` swap exchanged two native places where they are,
@@ -681,6 +683,7 @@ impl PreludeOp {
             Self::PathGet => "place.get",
             Self::PathSet => "place.set",
             Self::ReferentStore => "place.store",
+            Self::GiveBack => "place.give_back",
             Self::NativePlace => "place.native",
             Self::Swapped => "place.swapped",
             Self::Memory => "place.memory",
@@ -713,6 +716,7 @@ impl PreludeOp {
             | Self::StrChange
             | Self::PathSet
             | Self::ReferentStore
+            | Self::GiveBack
             | Self::CountedMakeMut
             | Self::Memory => Some(true),
             Self::MapGet
@@ -797,7 +801,8 @@ impl PreludeOp {
             | Self::CellReplace
             | Self::ErrorText
             | Self::ObjectNew
-            | Self::ReferentStore => {
+            | Self::ReferentStore
+            | Self::GiveBack => {
                 vec![TypeId::of::<Dynamic>(), TypeId::of::<Dynamic>()]
             }
             Self::Memory => vec![
@@ -1466,22 +1471,9 @@ impl PreludeOp {
                 };
                 return Ok(std::mem::replace(args[0], incoming));
             }
-            Self::ReferentStore => {
+            Self::ReferentStore | Self::GiveBack => {
                 let incoming = args[1].take();
-                // A value native code lent is stored into where native code
-                // holds it (D1193.1).
-                if let Some(loan) = rawr_runtime::scope::lent(args[0]) {
-                    return loan.store(incoming).map(|()| Dynamic::UNIT);
-                }
-                if let Some(place) = rawr_runtime::place::get(args[0]) {
-                    if rawr_runtime::place::get(&incoming)
-                        .is_some_and(|other| place.same_storage(&other))
-                    {
-                        return Ok(Dynamic::UNIT);
-                    }
-                    return place.invoke(rawr_runtime::place::Operation::Store, &mut [incoming]);
-                }
-                *args[0] = incoming;
+                store_referent(args[0], incoming, matches!(self, Self::GiveBack))?;
                 return Ok(Dynamic::UNIT);
             }
             Self::VecCapacity => {
@@ -3347,12 +3339,41 @@ fn static_layout(layout: &Dynamic) -> Option<(usize, Box<[usize]>)> {
     Some((size, offsets))
 }
 
+/// `*target = incoming`, where a value native code holds is written there
+/// (D1193.1). A call that took `target` as a `&mut` gives back what it
+/// holds of it (`given_back`): a loan of the value or its native place, by
+/// which the callee wrote it already, stores nothing.
+pub(super) fn store_referent(
+    target: &mut Dynamic,
+    incoming: Dynamic,
+    given_back: bool,
+) -> Result<(), Box<EvalAltResult>> {
+    use rawr_runtime::{place, scope};
+
+    if let Some(loan) = scope::lent(target) {
+        if given_back && (scope::lent(&incoming).is_some() || place::get(&incoming).is_some()) {
+            return Ok(());
+        }
+        return loan.store(incoming);
+    }
+    if let Some(place) = place::get(target) {
+        if place::get(&incoming).is_some_and(|other| place.same_storage(&other)) {
+            return Ok(());
+        }
+        return place
+            .invoke(place::Operation::Store, &mut [incoming])
+            .map(drop);
+    }
+    *target = incoming;
+    Ok(())
+}
+
 /// `mem::replace`, `mem::take` or, when `swap`, `mem::swap` of `target` and
 /// `incoming`, where either is a value native code lent `&mut`: the write
 /// goes where native code holds it (D1193.1). Gives the target's old value,
 /// or `()` when both sides of a swap are written, and `None` when neither
 /// is lent.
-fn lent_memory(
+pub(super) fn lent_memory(
     target: &mut Dynamic,
     incoming: &mut Dynamic,
     swap: bool,

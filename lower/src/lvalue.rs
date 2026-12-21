@@ -246,14 +246,17 @@ impl<'a> Parser<'a> {
     /// The operation that writes a whole value of type `ty` into a place
     /// below a local: a crate value's place may hold the loan native code
     /// gave, as a struct's `&'a mut Tree` field does, whose value is written
-    /// where native code holds it (D1193.1). A place of any other type is
-    /// assigned.
-    pub(super) fn whole_writer(&mut self, ty: &Ty) -> Option<ImmutableString> {
+    /// where native code holds it (D1193.1). `op` is
+    /// [`PreludeOp::ReferentStore`] for an assignment, and
+    /// [`PreludeOp::GiveBack`] for what a call gives back. A place of any
+    /// other type is assigned.
+    pub(super) fn whole_writer(&mut self, ty: &Ty, op: PreludeOp) -> Option<ImmutableString> {
         matches!(self.inference.resolve(ty), Ty::Host { .. })
-            .then(|| self.push_op(Op::Prelude(PreludeOp::ReferentStore)).into())
+            .then(|| self.push_op(Op::Prelude(op)).into())
     }
 
-    /// The statement storing `value` into `lvalue`.
+    /// The statement storing `value`, which a call gives back, into
+    /// `lvalue`.
     pub(super) fn store_lvalue(
         &mut self,
         lvalue: &Lvalue,
@@ -267,15 +270,15 @@ impl<'a> Parser<'a> {
                 rendered
             }
             Lvalue::Place { place, .. } => {
-                let writer = self.whole_writer(lvalue.ty());
+                let writer = self.whole_writer(lvalue.ty(), PreludeOp::GiveBack);
                 assigned(place.clone(), writer.as_deref(), value)
             }
             Lvalue::Field(field) => {
-                let writer = self.whole_writer(lvalue.ty());
+                let writer = self.whole_writer(lvalue.ty(), PreludeOp::GiveBack);
                 assigned(field.place(), writer.as_deref(), value)
             }
             Lvalue::Slice(_) => return Err(self.unsupported("changing a slice range in place")),
-            Lvalue::Nested(nested) => self.store_nested(nested, value)?,
+            Lvalue::Nested(nested) => self.store_nested(nested, value, PreludeOp::GiveBack)?,
         })
     }
 
@@ -285,11 +288,12 @@ impl<'a> Parser<'a> {
         &mut self,
         nested: &Nested,
         replacement: origin::Fragment,
+        op: PreludeOp,
     ) -> Result<origin::Fragment, Error> {
         let (read, place, store) = self.nested_parts_with(nested, true, None)?;
         let mut rendered = origin::Fragment::plain("{ ");
         rendered.push(read);
-        let writer = self.whole_writer(&nested.ty);
+        let writer = self.whole_writer(&nested.ty, op);
         rendered.push(assigned(place, writer.as_deref(), replacement));
         rendered.push_text(" ");
         rendered.push(store);
@@ -319,7 +323,7 @@ impl<'a> Parser<'a> {
             origin::Fragment::plain(rhs)
         };
         rendered.push(read);
-        let writer = self.whole_writer(&nested.ty);
+        let writer = self.whole_writer(&nested.ty, PreludeOp::ReferentStore);
         rendered.push(assigned(place, writer.as_deref(), value));
         rendered.push_text(" ");
         rendered.push(store);
@@ -369,7 +373,7 @@ impl<'a> Parser<'a> {
         let target = self.operator_expr(place.clone(), nested.ty.clone(), at);
         let mut opening = evaluated;
         opening.push(read);
-        let writer = self.whole_writer(&nested.ty);
+        let writer = self.whole_writer(&nested.ty, PreludeOp::ReferentStore);
         Ok((
             target,
             OpenedPlace {
@@ -595,7 +599,9 @@ impl<'a> Parser<'a> {
                 rendered
             }
             Lvalue::Slice(_) => return Err(self.unsupported("assigning to a slice range")),
-            Lvalue::Nested(nested) => self.store_nested(nested, replacement)?,
+            Lvalue::Nested(nested) => {
+                self.store_nested(nested, replacement, PreludeOp::ReferentStore)?
+            }
         })
     }
 }
