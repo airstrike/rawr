@@ -83,7 +83,7 @@ use super::parts::{Input, Parts};
 use super::rebase::{Identities, Origins, Rebased as _};
 use super::splice::Parsed;
 use super::ty::Ty;
-use super::Parser;
+use super::{wave, Parser};
 use rawr_import_vocabulary::expand::kept::Named;
 use rawr_resolve::imported_use::ImportedUse;
 use rawr_resolve::miss::{self, Family, Misses};
@@ -1359,6 +1359,165 @@ pub(super) enum Purpose<'a> {
     Selection,
 }
 
+/// What reading each of `bodies` with `read` finds, in their order:
+/// `readings`' ([`Readings::read_each`]), or read afresh without them.
+/// `read` reads the body at a place of `bodies`.
+pub(super) fn read_each(
+    readings: Option<&mut Readings<'_>>,
+    bodies: &[(Reading<'_>, &BodySourced)],
+    models: &Models,
+    allocation: &mut dyn host::ImportAllocation,
+    read: &(impl Fn(
+        usize,
+        &mut dyn host::ImportAllocation,
+        &mut Vec<Read>,
+    ) -> Result<Found, rawr_import_vocabulary::Error>
+          + Sync),
+) -> Vec<Result<Found, rawr_import_vocabulary::Error>> {
+    if let Some(readings) = readings {
+        return readings.read_each(bodies, models, allocation, read);
+    }
+    let owner = allocation.support_owner();
+    let places = (0..bodies.len()).collect::<Vec<_>>();
+    wave::each(&places, |&at| {
+        Raw::of(owner.clone(), |allocation, reads| {
+            read(at, allocation, reads)
+        })
+    })
+    .into_iter()
+    .map(|raw| {
+        raw.charged(allocation, &mut Named::default())
+            .map(|(found, _)| found)
+    })
+    .collect()
+}
+
+/// What looking a body's reading up gives (`Readings::look`).
+enum Answer {
+    /// What a kept reading of it found.
+    Kept(Found),
+    /// Nothing kept answers it: it is read, for what this says.
+    Wanted(Wanted),
+}
+
+/// What a body is read for, which `Readings::commit` does with what its
+/// reading finds.
+enum Wanted {
+    /// The reveal replays the last one, whose step this body, which the
+    /// save edited, may still find.
+    Edited {
+        step: std::sync::Arc<replay::Step>,
+        asked: (replay::Asked, [u8; 32]),
+        slot: replay::Slot,
+    },
+    /// Nothing is kept.
+    Unkept,
+    /// A kept reading was reused beside a later round's pieces, which a
+    /// check reads again (`checked`).
+    Checked(Found),
+    /// Nothing kept under its key reads the same: it is kept there.
+    Missed {
+        asked: (replay::Asked, [u8; 32]),
+        slot: replay::Slot,
+        under: Under,
+    },
+}
+
+impl Wanted {
+    const fn edited(&self) -> bool {
+        matches!(self, Self::Edited { .. })
+    }
+}
+
+/// What a reading is kept under (`Scanned`).
+struct Under {
+    key: [u8; 32],
+    stamp: [u8; 32],
+    stamped: Parts,
+    reached: Lookups,
+    lines: Option<(u16, u16)>,
+}
+
+/// What one body's reading, or its lowering, did and gave, apart from the
+/// compile it is of: what it charges and asks are recorded, for the
+/// compile's own thread to take in the program's order.
+pub(super) struct Raw<T = Result<Found, rawr_import_vocabulary::Error>> {
+    made: T,
+    charges: Vec<Charge>,
+    reads: Vec<Read>,
+}
+
+impl<T> Raw<T> {
+    /// What `read` gives, charging an allocation whose support `owner`
+    /// holds.
+    pub(super) fn of(
+        owner: Option<rawr_runtime::keep::Keep>,
+        read: impl FnOnce(&mut dyn host::ImportAllocation, &mut Vec<Read>) -> T,
+    ) -> Self {
+        let mut charging = Charging {
+            charges: Vec::new(),
+            owner,
+        };
+        let mut reads = Vec::new();
+        let asking = Asking::begin();
+        let made = read(&mut charging, &mut reads);
+        reads.extend(asking.end());
+        Self {
+            made,
+            charges: charging.charges,
+            reads,
+        }
+    }
+}
+
+impl<T> Raw<T> {
+    /// What it gave, the allocations it charged and what it read outside
+    /// the program, which the result being made on this thread asks too.
+    pub(super) fn apart(self) -> (T, Vec<Charge>, Vec<Read>) {
+        self.reads.iter().for_each(Asking::again);
+        (self.made, self.charges, self.reads)
+    }
+}
+
+impl Raw {
+    /// What the reading found, with what it read outside the program,
+    /// each kept expansion source among it named in `named`: charged to
+    /// `allocation`, which refuses it as it would have while it was read.
+    pub(super) fn charged(
+        self,
+        allocation: &mut dyn host::ImportAllocation,
+        named: &mut Named,
+    ) -> Result<(Found, Outside), rawr_import_vocabulary::Error> {
+        let (made, charges, reads) = self.apart();
+        name(&reads, named);
+        let outside = Outside::new(charges, reads);
+        outside.charge(allocation)?;
+        Ok((made?, outside))
+    }
+}
+
+/// An allocation that records what is charged to it, which the compile's
+/// own thread charges its allocation ([`Raw`]).
+struct Charging {
+    charges: Vec<Charge>,
+    owner: Option<rawr_runtime::keep::Keep>,
+}
+
+impl host::ImportAllocation for Charging {
+    fn retain_checked(
+        &mut self,
+        items: Option<usize>,
+        bytes: Option<usize>,
+    ) -> Result<(), host::Error> {
+        self.charges.push((items, bytes));
+        Ok(())
+    }
+
+    fn support_owner(&self) -> Option<rawr_runtime::keep::Keep> {
+        self.owner.clone()
+    }
+}
+
 impl<'e> Readings<'e> {
     /// The readings of a reveal lent `lowerings`, a compiler's that
     /// compiles or checks the program again on each save.
@@ -1520,6 +1679,80 @@ impl<'e> Readings<'e> {
             &mut Vec<Read>,
         ) -> Result<Found, rawr_import_vocabulary::Error>,
     ) -> Result<Found, rawr_import_vocabulary::Error> {
+        match self.look(body, sourced, models, allocation)? {
+            Answer::Kept(found) => Ok(found),
+            Answer::Wanted(wanted) => {
+                let raw = Raw::of(allocation.support_owner(), read);
+                self.commit(body, wanted, raw, models, allocation)
+            }
+        }
+    }
+
+    /// What reading each of `bodies` finds ([`Self::read_sourcing`]), in
+    /// their order. Those nothing kept answers are read beside one another
+    /// ([`wave::each`]): each is looked up before any is read, and what
+    /// each finds is kept in their order, so the readings, what they
+    /// charge and what the next save replays are one thread's.
+    pub(super) fn read_each(
+        &mut self,
+        bodies: &[(Reading<'_>, &BodySourced)],
+        models: &Models,
+        allocation: &mut dyn host::ImportAllocation,
+        read: &(impl Fn(
+            usize,
+            &mut dyn host::ImportAllocation,
+            &mut Vec<Read>,
+        ) -> Result<Found, rawr_import_vocabulary::Error>
+              + Sync),
+    ) -> Vec<Result<Found, rawr_import_vocabulary::Error>> {
+        let owner = allocation.support_owner();
+        let run = |at: usize| {
+            Raw::of(owner.clone(), |allocation, reads| {
+                read(at, allocation, reads)
+            })
+        };
+        let mut found = Vec::with_capacity(bodies.len());
+        let mut wanted = Vec::new();
+        for (at, (body, sourced)) in bodies.iter().enumerate() {
+            // What a replay reads of an edited body decides whether the
+            // next body replays: each is read before the next is looked up.
+            let replaying = self.replay.replaying();
+            found.push(match self.look(*body, sourced, models, allocation) {
+                Ok(Answer::Kept(found)) => Some(Ok(found)),
+                Ok(Answer::Wanted(ticket)) if replaying && ticket.edited() => {
+                    let raw = wave::each(&[at], |&at| run(at)).pop();
+                    raw.map(|raw| self.commit(*body, ticket, raw, models, allocation))
+                }
+                Ok(Answer::Wanted(ticket)) => {
+                    wanted.push((at, ticket));
+                    None
+                }
+                Err(error) => Some(Err(error)),
+            });
+        }
+        let places = wanted.iter().map(|(at, _)| *at).collect::<Vec<_>>();
+        let raws = wave::each(&places, |&at| run(at));
+        for ((at, ticket), raw) in wanted.into_iter().zip(raws) {
+            found[at] = Some(self.commit(bodies[at].0, ticket, raw, models, allocation));
+        }
+        found
+            .into_iter()
+            .map(|found| {
+                found.expect("each body is answered as it is looked up or once it is read")
+            })
+            .collect()
+    }
+
+    /// What an earlier reading of `body` found, when each of its reads
+    /// reads the same, charged again to `allocation`; else what to read it
+    /// for ([`Self::commit`]).
+    fn look(
+        &mut self,
+        body: Reading<'_>,
+        sourced: &BodySourced,
+        models: &Models,
+        allocation: &mut dyn host::ImportAllocation,
+    ) -> Result<Answer, rawr_import_vocabulary::Error> {
         let own = body.body.map(|read| Own::of(body.program, read));
         let own = own.as_ref();
         let asked = replay::Replay::asking(body, own, sourced);
@@ -1537,45 +1770,15 @@ impl<'e> Readings<'e> {
                         }
                         outside.name(&mut self.lowerings.named);
                         self.replay.again(step);
-                        return Ok(found);
+                        return Ok(Answer::Kept(found));
                     }
                     _ => self.replay.leave("a read outside the program"),
                 },
                 // An edited body is read again: the replay holds while it
                 // finds what it found.
                 Some(replay::Replayed::Edited(step)) => {
-                    let fresh = replay::read_again(self.lowerings, allocation, read);
-                    self.read.insert(body.source);
-                    let found = match fresh {
-                        Ok((found, outside)) => {
-                            // What it found then, where a save that made
-                            // a line of it longer or shorter put it.
-                            let registry = self.lowerings.registry(self.engine);
-                            let place = (&*registry, self.lowerings.carrier);
-                            let lines = body.body.and_then(|read| read.lines());
-                            let same = step.found().is_some_and(|was| {
-                                replay::same(&was.0, &found)
-                                    || self
-                                        .replay
-                                        .moved(was, (body.source, lines), place)
-                                        .is_some_and(|moved| replay::same(&moved, &found))
-                            });
-                            if !same {
-                                self.replay.leave("an edited body's reading");
-                            }
-                            self.replay.keep(asked, &found, outside);
-                            Ok(found)
-                        }
-                        Err(error) => {
-                            self.replay.leave("an edited body's reading");
-                            self.replay.unkept();
-                            Err(error)
-                        }
-                    };
-                    if !self.replay.replaying() {
-                        self.begin(body.program, models);
-                    }
-                    return found;
+                    let slot = self.replay.reserve();
+                    return Ok(Answer::Wanted(Wanted::Edited { step, asked, slot }));
                 }
                 None => {}
             }
@@ -1583,11 +1786,8 @@ impl<'e> Readings<'e> {
             self.begin(body.program, models);
         }
         let (Some(pass), Some(identities)) = (&mut self.pass, &self.identities) else {
-            let mut reads = Vec::new();
-            let found = read(allocation, &mut reads);
-            name(&reads, &mut self.lowerings.named);
             self.replay.unkept();
-            return found;
+            return Ok(Answer::Wanted(Wanted::Unkept));
         };
         let (key, parts, lines) = pass.key(body, own, sourced);
         let stamped = pass.stamp(body, own);
@@ -1707,17 +1907,17 @@ impl<'e> Readings<'e> {
                     reached,
                     ..scanned.clone()
                 };
-                if checked() {
-                    check_beside(body.key, &found, allocation, read);
-                }
                 let kept = self.kept.entry(key).or_default();
                 match kept.iter_mut().find(|kept| kept.same(&again)) {
                     Some(kept) => *kept = again,
                     None => kept.push(again),
                 }
                 self.made.insert(key, body.source);
+                if checked() {
+                    return Ok(Answer::Wanted(Wanted::Checked(found)));
+                }
             }
-            return Ok(found);
+            return Ok(Answer::Kept(found));
         }
         if miss::verbose() {
             let identity = match body.purpose {
@@ -1804,25 +2004,93 @@ impl<'e> Readings<'e> {
         self.lowerings
             .afresh
             .push(format!("read {:?}", body.key).into());
-        let mut recording = Recording {
-            inner: allocation,
-            charges: Vec::new(),
+        let slot = self.replay.reserve();
+        Ok(Answer::Wanted(Wanted::Missed {
+            asked,
+            slot,
+            under: Under {
+                key,
+                stamp,
+                stamped,
+                reached,
+                lines,
+            },
+        }))
+    }
+
+    /// Keep what reading `body` found, `raw`, as `wanted` says it is
+    /// wanted, and charge `allocation` what it charged.
+    fn commit(
+        &mut self,
+        body: Reading<'_>,
+        wanted: Wanted,
+        raw: Raw,
+        models: &Models,
+        allocation: &mut dyn host::ImportAllocation,
+    ) -> Result<Found, rawr_import_vocabulary::Error> {
+        // The check's reading charges nothing: the reading it checks
+        // charged it already.
+        if let Wanted::Checked(kept) = wanted {
+            check_beside(body.key, &kept, raw);
+            return Ok(kept);
+        }
+        let fresh = raw.charged(allocation, &mut self.lowerings.named);
+        let (asked, slot, under) = match wanted {
+            Wanted::Edited { step, asked, slot } => {
+                self.read.insert(body.source);
+                let found = match fresh {
+                    Ok((found, outside)) => {
+                        // What it found then, where a save that made
+                        // a line of it longer or shorter put it.
+                        let registry = self.lowerings.registry(self.engine);
+                        let place = (&*registry, self.lowerings.carrier);
+                        let lines = body.body.and_then(|read| read.lines());
+                        let same = step.found().is_some_and(|was| {
+                            replay::same(&was.0, &found)
+                                || self
+                                    .replay
+                                    .moved(was, (body.source, lines), place)
+                                    .is_some_and(|moved| replay::same(&moved, &found))
+                        });
+                        if !same {
+                            self.replay.leave("an edited body's reading");
+                        }
+                        self.replay.fill(slot, asked, &found, outside);
+                        Ok(found)
+                    }
+                    Err(error) => {
+                        self.replay.leave("an edited body's reading");
+                        self.replay.unkept();
+                        Err(error)
+                    }
+                };
+                if !self.replay.replaying() {
+                    self.begin(body.program, models);
+                }
+                return found;
+            }
+            Wanted::Missed { asked, slot, under } => (asked, slot, under),
+            Wanted::Unkept | Wanted::Checked(_) => return fresh.map(|(found, _)| found),
         };
-        let mut reads = Vec::new();
-        let asking = Asking::begin();
-        let found = read(&mut recording, &mut reads);
-        reads.extend(asking.end());
-        name(&reads, &mut self.lowerings.named);
-        let found = match found {
-            Ok(found) => found,
+        let (found, outside) = match fresh {
+            Ok(fresh) => fresh,
             Err(error) => {
                 self.replay.unkept();
                 return Err(error);
             }
         };
         self.read.insert(body.source);
-        let outside = Outside::new(recording.charges, reads);
-        self.replay.keep(asked, &found, outside.clone());
+        self.replay.fill(slot, asked, &found, outside.clone());
+        let (Some(pass), Some(identities)) = (&self.pass, &self.identities) else {
+            return Ok(found);
+        };
+        let Under {
+            key,
+            stamp,
+            stamped,
+            reached,
+            lines,
+        } = under;
         let instances = found
             .templates
             .iter()
@@ -1956,23 +2224,10 @@ pub(super) fn checked() -> bool {
             .get_or_init(|| std::env::var_os("RAWR_KEPT_CHECK").is_some_and(|value| value == "1"))
 }
 
-/// Read `key`'s body again with `read`, charging nothing to `allocation`,
-/// and panic unless it finds `kept`, what the reveal reused of it beside a
-/// later round's pieces (`checked`).
-fn check_beside(
-    key: &rawr_runtime::item::Key,
-    kept: &Found,
-    allocation: &mut dyn host::ImportAllocation,
-    read: impl FnOnce(
-        &mut dyn host::ImportAllocation,
-        &mut Vec<Read>,
-    ) -> Result<Found, rawr_import_vocabulary::Error>,
-) {
-    let mut uncharged = Uncharged(allocation);
-    let asking = Asking::begin();
-    let fresh = read(&mut uncharged, &mut Vec::new());
-    drop(asking.end());
-    match fresh {
+/// Panic unless `raw`, `key`'s body read again, finds `kept`, what the
+/// reveal reused of it beside a later round's pieces (`checked`).
+fn check_beside(key: &rawr_runtime::item::Key, kept: &Found, raw: Raw) {
+    match raw.made {
         Ok(fresh) if replay::same(kept, &fresh) => {}
         Ok(_) => panic!(
             "rawr: the reading of {key:?} reused beside a later round's pieces finds otherwise \
@@ -1982,20 +2237,6 @@ fn check_beside(
             "rawr: the reading of {key:?} reused beside a later round's pieces fails read \
              again: {error:?}"
         ),
-    }
-}
-
-/// An allocation a check's reading charges nothing to (`check_beside`):
-/// the reading it checks charged it already.
-struct Uncharged<'a>(&'a mut dyn host::ImportAllocation);
-
-impl host::ImportAllocation for Uncharged<'_> {
-    fn retain_checked(&mut self, _: Option<usize>, _: Option<usize>) -> Result<(), host::Error> {
-        Ok(())
-    }
-
-    fn support_owner(&self) -> Option<rawr_runtime::keep::Keep> {
-        self.0.support_owner()
     }
 }
 

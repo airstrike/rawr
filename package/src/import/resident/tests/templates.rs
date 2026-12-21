@@ -408,6 +408,20 @@ fn a_chain_of_crate_generics_joins_in_one_batch_and_takes_fewer_rounds() {
     assert_eq!(batched.program, fresh);
 }
 
+/// A save's bodies are read and lowered on as many threads as the machine
+/// runs, and its program is the one a compile on one thread makes, in as
+/// many rounds.
+#[test]
+fn a_save_compiles_on_several_threads_what_it_compiles_on_one() {
+    let growing = chained("waves");
+    let home = home(&growing, "waves");
+    let beside = chain_saved(&growing, (&owner, home.clone()), true);
+    let alone = rawr_lower::fixtures::alone(|| chain_saved(&growing, (&owner, home.clone()), true));
+    assert_eq!(beside.program, alone.program);
+    assert_eq!(beside.records, alone.records);
+    assert_eq!(beside.rounds, alone.rounds);
+}
+
 /// A carrier that holds the use of `again` at `i64` a program calling it
 /// makes against [`Growing::engine_chaining`], and nothing else: the
 /// build holds `again` at `i64`, and `twice` at no instance.

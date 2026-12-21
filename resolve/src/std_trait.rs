@@ -8,6 +8,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use super::{host, item, program};
 use rawr_runtime::std_table::{self, Namespace, Stability};
@@ -20,13 +21,15 @@ thread_local! {
     /// The std traits the program being resolved names by a path
     /// (`std::ops::Deref`, `fmt::Write` after `use std::fmt;`), by the
     /// name each is known by (`known`), which its bounds and impls carry.
-    static WRITTEN: RefCell<BTreeMap<rawr_runtime::ImmutableString, &'static str>> =
-        const { RefCell::new(BTreeMap::new()) };
+    static WRITTEN: RefCell<Arc<Names>> = RefCell::default();
 
     /// What each resolution under way that is kept wrote of `WRITTEN`,
     /// innermost last (`writing`).
     static WRITING: RefCell<Vec<Vec<Written>>> = const { RefCell::new(Vec::new()) };
 }
+
+/// The std traits a program names by a path, by the name each is known by.
+type Names = BTreeMap<rawr_runtime::ImmutableString, &'static str>;
 
 /// One path's naming of a std trait: the name it is known by and the
 /// trait's definition.
@@ -34,7 +37,7 @@ pub type Written = (rawr_runtime::ImmutableString, &'static str);
 
 /// Start resolving a program: no std trait is named by a path yet.
 pub fn begin() {
-    WRITTEN.with_borrow_mut(BTreeMap::clear);
+    WRITTEN.with_borrow_mut(|written| *written = Arc::default());
 }
 
 /// The program names the std trait `definition`, known by `name`, by a
@@ -47,8 +50,51 @@ pub fn written(name: &str, definition: &'static str) {
         }
     });
     WRITTEN.with_borrow_mut(|written| {
-        written.entry(name).or_insert(definition);
+        if !written.contains_key(&name) {
+            Arc::make_mut(written).insert(name, definition);
+        }
     });
+}
+
+/// What this module keeps on a thread for the program being resolved,
+/// which another thread that lowers part of it reads too: the std traits
+/// the program names by a path, and the declarations resolved so far.
+#[derive(Clone)]
+pub struct Carried {
+    written: Arc<Names>,
+    declared: Arc<Declared>,
+}
+
+impl Carried {
+    /// What this thread keeps now.
+    pub fn here() -> Self {
+        Self {
+            written: WRITTEN.with_borrow(Arc::clone),
+            declared: DECLARED.with_borrow(Arc::clone),
+        }
+    }
+
+    /// What `lower` gives on this thread with what the other one kept,
+    /// and each naming it wrote, in order. This thread keeps nothing of
+    /// it: whichever thread runs `lower`, and whatever ran there before,
+    /// it reads the names the program had when they were carried.
+    pub fn apart<T>(&self, lower: impl FnOnce() -> T) -> (T, Vec<Written>) {
+        /// Puts back what the thread kept, as `lower` ends or unwinds.
+        struct Restore(Carried, Vec<Vec<Written>>);
+
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                WRITTEN.set(Arc::clone(&self.0.written));
+                DECLARED.set(Arc::clone(&self.0.declared));
+                WRITING.set(std::mem::take(&mut self.1));
+            }
+        }
+
+        let _restore = Restore(Self::here(), WRITING.take());
+        WRITTEN.set(Arc::clone(&self.written));
+        DECLARED.set(Arc::clone(&self.declared));
+        writing(lower)
+    }
 }
 
 /// What `write` gives, with each naming it wrote, in order: a resolution
@@ -125,21 +171,25 @@ pub fn anywhere(name: &str) -> Option<&'static str> {
 }
 
 /// The stable std trait named `name` in the first std module that has
-/// one. std's table never changes, so each name is looked up once a
-/// thread: a crate module's derives ask it of each trait they project,
+/// one. std's table never changes, so each name is looked up once: a crate module's derives ask it of each trait they project,
 /// most of them a crate's, which no std module has.
 fn in_any_module(name: &str) -> Option<&'static str> {
-    thread_local! {
-        static FOUND: std::cell::RefCell<std::collections::HashMap<Box<str>, Option<&'static str>>> =
-            std::cell::RefCell::default();
+    static FOUND: std::sync::LazyLock<RwLock<HashMap<Box<str>, Option<&'static str>>>> =
+        std::sync::LazyLock::new(RwLock::default);
+    // Each write inserts one whole entry, so a panic elsewhere leaves the
+    // table whole.
+    let known = FOUND.read().unwrap_or_else(PoisonError::into_inner);
+    if let Some(found) = known.get(name) {
+        return *found;
     }
-    if let Some(found) = FOUND.with_borrow(|found| found.get(name).copied()) {
-        return found;
-    }
+    drop(known);
     let found = std_table::children("std")
         .filter(|module| module.kind == "mod" && module.stability == Stability::Stable)
         .find_map(|module| std_table::stable_trait(&format!("{}::{name}", module.path)));
-    FOUND.with_borrow_mut(|cached| cached.insert(name.into(), found));
+    FOUND
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(name.into(), found);
     found
 }
 
@@ -189,11 +239,14 @@ pub fn printed(path: &str) -> Option<&'static str> {
 /// carries.
 type Key = (&'static str, Vec<&'static str>);
 
+/// Each std trait's declaration, by its key, once resolved.
+type Declared = RwLock<HashMap<Key, Option<item::Trait>>>;
+
 thread_local! {
     /// Each std trait's declaration, by its definition and the provided
-    /// functions it carries, resolved once per thread.
-    static DECLARED: RefCell<HashMap<Key, Option<item::Trait>>> =
-        RefCell::new(HashMap::new());
+    /// functions it carries, resolved once per thread and the threads that
+    /// lower beside it ([`Carried`]).
+    static DECLARED: RefCell<Arc<Declared>> = RefCell::default();
 }
 
 /// The declaration of the stable std trait `definition`, resolved as a
@@ -223,11 +276,16 @@ pub fn declaration(
         .collect::<Vec<_>>();
     provided.sort_unstable();
     let key = (definition, provided);
-    if let Some(found) = DECLARED.with_borrow(|declared| declared.get(&key).cloned()) {
-        return found;
+    let memo = DECLARED.with_borrow(Arc::clone);
+    let known = memo.read().unwrap_or_else(PoisonError::into_inner);
+    if let Some(found) = known.get(&key) {
+        return found.clone();
     }
+    drop(known);
     let declared = resolve(definition, &key.1, host);
-    DECLARED.with_borrow_mut(|cache| cache.insert(key, declared.clone()));
+    memo.write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key, declared.clone());
     declared
 }
 

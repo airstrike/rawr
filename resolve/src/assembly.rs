@@ -13,7 +13,7 @@ use rawr_runtime::{host, macros, program, type_def, ImmutableString, Span};
 #[derive(Clone)]
 pub struct Parts {
     #[cfg(feature = "rust-import")]
-    pub native: Option<std::rc::Rc<super::native::Capture>>,
+    pub native: Option<std::sync::Arc<super::native::Capture>>,
     pub package: ImmutableString,
     /// The entry's source.
     pub entry: program::source::Id,

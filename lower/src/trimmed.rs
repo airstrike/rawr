@@ -132,16 +132,22 @@ pub(super) fn elided(definition: &'static str, models: &Models) -> Option<String
 /// definition: rustc's visible path of a std type.
 fn public_path(definition: &'static str) -> Option<&'static str> {
     use std::collections::HashMap;
-    thread_local! {
-        static PATHS: std::cell::RefCell<HashMap<&'static str, Option<&'static str>>> =
-            std::cell::RefCell::new(HashMap::new());
+    use std::sync::{LazyLock, PoisonError, RwLock};
+    type Paths = HashMap<&'static str, Option<&'static str>>;
+    static PATHS: LazyLock<RwLock<Paths>> = LazyLock::new(RwLock::default);
+    // Each write inserts one whole entry, so a panic elsewhere leaves the
+    // table whole.
+    let known = PATHS.read().unwrap_or_else(PoisonError::into_inner);
+    if let Some(path) = known.get(definition) {
+        return *path;
     }
-    PATHS.with(|paths| {
-        *paths
-            .borrow_mut()
-            .entry(definition)
-            .or_insert_with(|| std_table::public_path(definition))
-    })
+    drop(known);
+    let path = std_table::public_path(definition);
+    PATHS
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(definition, path);
+    path
 }
 
 /// The names of std's modules a source's glob imports bring in that the

@@ -20,6 +20,7 @@ use rawr_runtime::receiver;
 use rawr_runtime::resolved::{Argument, Path as TypePath, Target, Type};
 use rawr_runtime::std_table::{self, Item, Stability, Written};
 use rawr_runtime::{Position, Span};
+use std::sync::{LazyLock, PoisonError, RwLock};
 
 /// What rawr's iterator value stands for: any iterator std's adapters
 /// make, so it has the methods of `Iterator`, `DoubleEndedIterator`,
@@ -342,15 +343,18 @@ fn impl_key(ty: &Ty) -> Option<&'static str> {
 /// `key` (`impl_key`), which takes `self`: `Clone::clone` of a `Vec`,
 /// `ToString::to_string` of an `i32`.
 fn trait_function(key: &'static str, member: &str) -> Option<Item> {
-    thread_local! {
-        static TRAIT_FUNCTIONS: std::cell::RefCell<
-            std::collections::HashMap<(&'static str, String), Option<Item>>,
-        > = std::cell::RefCell::new(std::collections::HashMap::new());
-    }
+    type Functions = std::collections::HashMap<(&'static str, String), Option<Item>>;
+    static TRAIT_FUNCTIONS: LazyLock<RwLock<Functions>> = LazyLock::new(RwLock::default);
     let cache_key = (key, member.to_owned());
-    if let Some(found) = TRAIT_FUNCTIONS.with_borrow(|found| found.get(&cache_key).copied()) {
-        return found;
+    // Each write inserts one whole entry, so a panic elsewhere leaves the
+    // table whole.
+    let known = TRAIT_FUNCTIONS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(found) = known.get(&cache_key) {
+        return *found;
     }
+    drop(known);
     let found = std_table::trait_functions(member)
         .iter()
         .find(|function| {
@@ -360,7 +364,10 @@ fn trait_function(key: &'static str, member: &str) -> Option<Item> {
                     || std_table::impls(trait_, "_").next().is_some())
         })
         .copied();
-    TRAIT_FUNCTIONS.with_borrow_mut(|functions| functions.insert(cache_key, found));
+    TRAIT_FUNCTIONS
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(cache_key, found);
     found
 }
 

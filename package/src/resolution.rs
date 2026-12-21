@@ -216,7 +216,7 @@ fn unbound(binding: &rawr_runtime::item::Function) -> rawr_runtime::item::Parsed
 
 struct Resolver<'a> {
     #[cfg(feature = "rust-import")]
-    native: Option<std::rc::Rc<rawr_resolve::native::Capture>>,
+    native: Option<std::sync::Arc<rawr_resolve::native::Capture>>,
     host: &'a host::Registry,
     package: ImmutableString,
     evidence: Box<[rawr_runtime::diagnostic::Source]>,
@@ -460,7 +460,7 @@ pub(crate) fn resolve_tolerating(
 pub(crate) fn resolve_captured(
     graph: Graph,
     host: &host::Registry,
-    native: std::rc::Rc<rawr_resolve::native::Capture>,
+    native: std::sync::Arc<rawr_resolve::native::Capture>,
 ) -> Result<Program, Failure> {
     Resolver::new(graph, host, Some(native), None)?.resolve()
 }
@@ -476,7 +476,7 @@ pub(crate) fn resolve_captured(
 pub(crate) fn resolve_gathering(
     graph: Graph,
     host: &host::Registry,
-    native: std::rc::Rc<rawr_resolve::native::Capture>,
+    native: std::sync::Arc<rawr_resolve::native::Capture>,
     kept: Option<&mut Resolutions>,
     tolerated: &dyn Fn(source::Id, &Error, Passing) -> bool,
     others: &RefCell<Vec<Failure>>,
@@ -505,7 +505,7 @@ pub(crate) fn resolve_gathering(
 pub(crate) fn resolve_kept(
     graph: Graph,
     registry: &host::Current,
-    native: Option<std::rc::Rc<rawr_resolve::native::Capture>>,
+    native: Option<std::sync::Arc<rawr_resolve::native::Capture>>,
     kept: &mut Resolutions,
 ) -> Result<Program, Failure> {
     rawr_resolve::steps::next("resolve › declaring units");
@@ -523,7 +523,7 @@ pub(crate) fn resolve_kept(
 pub(crate) fn resolve_scoped<'a>(
     graph: Graph,
     host: &'a host::Registry,
-    native: Option<std::rc::Rc<rawr_resolve::native::Capture>>,
+    native: Option<std::sync::Arc<rawr_resolve::native::Capture>>,
     kept: Option<&'a RefCell<Resolutions>>,
     tolerated: &'a dyn Fn(source::Id, &Error, Passing) -> bool,
     others: &'a RefCell<Vec<Failure>>,
@@ -822,7 +822,9 @@ impl<'a> Resolver<'a> {
     fn new(
         graph: Graph,
         host: &'a host::Registry,
-        #[cfg(feature = "rust-import")] native: Option<std::rc::Rc<rawr_resolve::native::Capture>>,
+        #[cfg(feature = "rust-import")] native: Option<
+            std::sync::Arc<rawr_resolve::native::Capture>,
+        >,
         kept: Option<&'a RefCell<Resolutions>>,
     ) -> Result<Self, Failure> {
         #[cfg(feature = "rust-import")]

@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::{name, Asking, Found, Hashed, Lowerings, Outside, Own, Read, Reading, Recording};
+use super::{Found, Hashed, Lowerings, Outside, Own, Read, Reading};
 use crate::instances::BodySourced;
 use crate::interface::framed;
 use crate::models::Models;
@@ -111,7 +111,9 @@ const OUTPUTS: u8 = u8::MAX;
 pub(super) struct Replay {
     earlier: Option<Transcript>,
     before: Option<Before>,
-    steps: Vec<Arc<Step>>,
+    /// Each step so far, in the order the reveal asked them: `None` for
+    /// one whose body is still being read ([`Self::reserve`]).
+    steps: Vec<Option<Arc<Step>>>,
     /// Whether each step so far could be kept.
     recording: bool,
     /// While it replays, the place of the next of `earlier`'s steps.
@@ -124,6 +126,11 @@ pub(super) struct Replay {
     /// body, which a reading of the body read again finds moved.
     edits: BTreeMap<source::Id, Vec<Edited>>,
 }
+
+/// The place of a step whose body is still being read
+/// (`Replay::reserve`).
+#[derive(Clone, Copy)]
+pub(super) struct Slot(usize);
 
 /// What a step of a replay finds (`Replay::step`).
 pub(super) enum Replayed {
@@ -305,7 +312,7 @@ impl Replay {
     /// Keep `step`, the last reveal's, as this one's too.
     pub(super) fn again(&mut self, step: Arc<Step>) {
         if self.recording {
-            self.steps.push(step);
+            self.steps.push(Some(step));
         }
     }
 
@@ -317,8 +324,30 @@ impl Replay {
         found: &Found,
         outside: Outside,
     ) {
+        let slot = self.reserve();
+        self.fill(slot, (asked, told), found, outside);
+    }
+
+    /// The place among the steps of a body looked up now and read later.
+    pub(super) fn reserve(&mut self) -> Slot {
+        let slot = Slot(self.steps.len());
         if self.recording {
-            self.steps.push(Arc::new(Step {
+            self.steps.push(None);
+        }
+        slot
+    }
+
+    /// Keep, at `slot`, what the reading `asked` of a body whose text's
+    /// digest is `told` found, and read outside the program.
+    pub(super) fn fill(
+        &mut self,
+        Slot(at): Slot,
+        (asked, told): (Asked, [u8; 32]),
+        found: &Found,
+        outside: Outside,
+    ) {
+        if self.recording {
+            self.steps[at] = Some(Arc::new(Step {
                 asked,
                 told,
                 found: Some((found.clone(), outside)),
@@ -348,11 +377,11 @@ impl Replay {
             self.leave("an opaque output");
         }
         if self.recording {
-            self.steps.push(Arc::new(Step {
+            self.steps.push(Some(Arc::new(Step {
                 asked,
                 told,
                 found: None,
-            }));
+            })));
         }
     }
 
@@ -393,10 +422,11 @@ impl Replay {
             }
         }
         self.earlier = None;
-        lowerings.transcript = self.recording.then(|| Transcript {
-            before,
-            steps: std::mem::take(&mut self.steps),
-        });
+        lowerings.transcript = self
+            .recording
+            .then(|| std::mem::take(&mut self.steps).into_iter().collect())
+            .flatten()
+            .map(|steps| Transcript { before, steps });
         replaying
     }
 
@@ -676,34 +706,11 @@ pub(super) fn outputs(
     hashed.0.finalize().into()
 }
 
-/// Read `read` again, as a reading no reveal kept is read, charging
-/// `allocation`: what it found, with what it read outside the program.
-pub(super) fn read_again(
-    lowerings: &mut Lowerings,
-    allocation: &mut dyn host::ImportAllocation,
-    read: impl FnOnce(
-        &mut dyn host::ImportAllocation,
-        &mut Vec<super::Read>,
-    ) -> Result<Found, rawr_import_vocabulary::Error>,
-) -> Result<(Found, Outside), rawr_import_vocabulary::Error> {
-    let mut recording = Recording {
-        inner: allocation,
-        charges: Vec::new(),
-    };
-    let mut reads = Vec::new();
-    let asking = Asking::begin();
-    let found = read(&mut recording, &mut reads);
-    reads.extend(asking.end());
-    name(&reads, &mut lowerings.named);
-    Ok((found?, Outside::new(recording.charges, reads)))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Before, How, Replay, Revealing, Step, Transcript};
+    use super::{Before, How, Replay, Revealing, Transcript};
     use crate::kept::Lowerings;
     use rawr_runtime::host;
-    use std::sync::Arc;
 
     /// What a reveal that carried `carried` instances read beside its
     /// bodies, of a program with none.
@@ -731,7 +738,10 @@ mod tests {
         earlier.recording = true;
         earlier.outputs([1; 32]);
         earlier.outputs([2; 32]);
-        let steps: Vec<Arc<Step>> = std::mem::take(&mut earlier.steps);
+        let steps = std::mem::take(&mut earlier.steps)
+            .into_iter()
+            .flatten()
+            .collect();
         let mut replay = Replay::new(Some(Transcript {
             before: before(&registry, carried),
             steps,

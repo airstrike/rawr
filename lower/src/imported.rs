@@ -1958,6 +1958,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
             readings.begin(program, models);
         }
         let mut promoted = Vec::new();
+        let mut wanted = Vec::new();
         for (key, candidate) in &candidates {
             // A crate function's kept template facts decide its read where
             // they can, against this build (D1188.1).
@@ -1967,117 +1968,43 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                 }
                 continue;
             }
-            let source = match *candidate {
-                Member::Function(index) => program.items()[index].source,
-                Member::Method(id) => program.method(id).source(),
-            };
-            let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
-                        reads: &mut Vec<kept::Read>| {
-                let mut uses = Vec::new();
-                let mut dependencies = BTreeSet::new();
-                // An erased body may fail where a crate's item takes its
-                // parameter; it fails again where it is lowered, if it
-                // isn't compiled per instantiation.
-                let mut allocation_failure = None;
-                let context = ImportedContext {
-                    native: None,
-                    allocation,
-                    failure: &mut allocation_failure,
-                    source,
-                    uses: &mut uses,
-                    dependencies: &mut dependencies,
-                    reads,
-                };
-                let (reaches, templates) = match *candidate {
-                    Member::Function(index) => {
-                        let shell = &program.items()[index];
-                        let item::Kind::Function(definition) = &shell.kind else {
-                            return Ok(kept::Found::default());
-                        };
-                        let body_source = body_source(
-                            definition
-                                .body
-                                .text
-                                .as_deref()
-                                .unwrap_or_else(|| program.source().text_at(shell.source)),
-                            &definition.body,
-                        );
-                        let mut parser = Parser::for_function(
-                            engine,
-                            &body_source,
-                            models.for_source(shell.source),
-                            definition,
-                            key.clone(),
-                            0,
-                            0,
-                            Some(context),
-                        );
-                        parser.symbolic_only = true;
-                        parser.collecting_instances = true;
-                        let _ = parser
-                            .expect_output(definition.output.as_ref())
-                            .and_then(|()| parser.parse_function_body(definition));
-                        let templates = called_templates(&parser);
-                        (reaches_host(&mut parser), templates)
-                    }
-                    Member::Method(id) => {
-                        let definition = program.method(id);
-                        let body_source = source_span(
-                            definition
-                                .body_text()
-                                .unwrap_or_else(|| program.source().text_at(definition.source())),
-                            definition.body(),
-                        );
-                        match Parser::for_method(
-                            engine,
-                            &body_source,
-                            models.for_source(definition.source()),
-                            definition,
-                            0,
-                            0,
-                            Some(context),
-                        ) {
-                            Ok(mut parser) => {
-                                parser.symbolic_only = true;
-                                parser.collecting_instances = true;
-                                let _ = parser
-                                    .expect_output(Some(definition.output()))
-                                    .and_then(|()| parser.parse_method_body(definition));
-                                let templates = called_templates(&parser);
-                                (reaches_host(&mut parser), templates)
-                            }
-                            Err(_) => (false, BTreeSet::new()),
-                        }
-                    }
-                };
-                Ok(kept::Found {
-                    reaches,
-                    templates,
-                    ..kept::Found::default()
-                })
-            };
             let body = match *candidate {
                 Member::Function(index) => {
                     let shell = &program.items()[index];
-                    match &shell.kind {
-                        item::Kind::Function(definition) => Some(Body::Function(shell, definition)),
-                        _ => None,
-                    }
+                    let item::Kind::Function(definition) = &shell.kind else {
+                        continue;
+                    };
+                    Body::Function(shell, definition)
                 }
-                Member::Method(id) => Some(Body::Method(program.method(id))),
+                Member::Method(id) => Body::Method(program.method(id)),
             };
-            let reading = kept::Reading {
-                program,
-                source,
-                key,
-                body,
-                purpose: kept::Purpose::Erased,
-            };
-            let found = match readings.as_deref_mut() {
-                Some(readings) => readings.read(reading, models, allocation, read),
-                None => read(allocation, &mut Vec::new()),
-            }
-            .map_err(rawr_resolve::ImportedFailure::Surface)?;
+            wanted.push((key, body));
+        }
+        let none = Sourced::new();
+        let wave = wanted
+            .iter()
+            .map(|&(key, body)| {
+                let reading = kept::Reading {
+                    program,
+                    source: body.source(),
+                    key,
+                    body: Some(body),
+                    purpose: kept::Purpose::Erased,
+                };
+                (reading, &none)
+            })
+            .collect::<Vec<_>>();
+        let reads = kept::read_each(
+            readings.as_deref_mut(),
+            &wave,
+            models,
+            allocation,
+            &|at, allocation, reads| {
+                read_erased(engine, (program, models), wanted[at], (allocation, reads))
+            },
+        );
+        for ((key, _), found) in wanted.into_iter().zip(reads) {
+            let found = found.map_err(rawr_resolve::ImportedFailure::Surface)?;
             if let Some(sourcing) = sourcing {
                 sourcing.read_erased(key, found.reaches);
             }
@@ -2094,6 +2021,82 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
         candidates.retain(|(key, _)| !promoted.contains(key));
     }
     Ok(!instances.templates.is_empty())
+}
+
+/// Read `body`, `key`'s, with its parameters erased, for whether it
+/// touches a crate's types (`reaches_host`). An erased body may fail where
+/// a crate's item takes its parameter; it fails again where it is lowered,
+/// if it isn't compiled per instantiation.
+#[cfg(feature = "rust-import")]
+fn read_erased(
+    engine: &Engine,
+    (program, models): (&Program, &Models),
+    (key, body): (&rawr_runtime::item::Key, Body<'_>),
+    (allocation, reads): (
+        &mut dyn rawr_runtime::host::ImportAllocation,
+        &mut Vec<kept::Read>,
+    ),
+) -> Result<kept::Found, rawr_import_vocabulary::Error> {
+    let source = body.source();
+    let text = body.text(program);
+    let mut uses = Vec::new();
+    let mut dependencies = BTreeSet::new();
+    let mut allocation_failure = None;
+    let context = ImportedContext {
+        native: None,
+        allocation,
+        failure: &mut allocation_failure,
+        source,
+        uses: &mut uses,
+        dependencies: &mut dependencies,
+        reads,
+    };
+    let none = Sourced::new();
+    let parsed = match body {
+        Body::Function(_, definition) => {
+            let mut parser = Parser::for_function(
+                engine,
+                &text,
+                models.for_source(source),
+                definition,
+                key.clone(),
+                0,
+                0,
+                Some(context),
+            );
+            parser.collect_calls(&none);
+            let _ = parser
+                .expect_output(definition.output.as_ref())
+                .and_then(|()| parser.parse_function_body(definition));
+            Some(parser)
+        }
+        Body::Method(definition) => Parser::for_method(
+            engine,
+            &text,
+            models.for_source(source),
+            definition,
+            0,
+            0,
+            Some(context),
+        )
+        .ok()
+        .map(|mut parser| {
+            parser.collect_calls(&none);
+            let _ = parser
+                .expect_output(Some(definition.output()))
+                .and_then(|()| parser.parse_method_body(definition));
+            parser
+        }),
+        Body::Script(_) | Body::Instance(..) | Body::MethodInstance(..) => None,
+    };
+    Ok(parsed.map_or_else(kept::Found::default, |mut parser| {
+        let templates = called_templates(&parser);
+        kept::Found {
+            reaches: reaches_host(&mut parser),
+            templates,
+            ..kept::Found::default()
+        }
+    }))
 }
 
 /// Whether a body read with its parameters erased touches a crate's types
@@ -2128,7 +2131,7 @@ fn select_templates(
     models: &Models,
     templates: &BTreeSet<rawr_runtime::item::Key>,
     allocation: &mut dyn rawr_runtime::host::ImportAllocation,
-    mut readings: Option<&mut kept::Readings<'_>>,
+    readings: Option<&mut kept::Readings<'_>>,
     ahead: &mut Vec<ImportedUse>,
 ) -> Vec<(rawr_runtime::item::Key, super::instances::Selections)> {
     // Each template not selected yet, found in one walk of the program
@@ -2154,41 +2157,42 @@ fn select_templates(
                 .or_insert(Selected::Function(shell, definition));
         }
     }
-    let mut selected = Vec::new();
-    for (key, template) in found {
-        let source = match template {
-            Selected::Function(shell, _) => shell.source,
-            Selected::Method(definition) => definition.source(),
-        };
-        let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
-                    reads: &mut Vec<kept::Read>| {
-            let (selections, ahead) = select_template(
-                engine,
-                (program, models),
-                (key, template),
-                allocation,
-                reads,
-            )?;
+    let found = found.into_iter().collect::<Vec<_>>();
+    let none = Sourced::new();
+    let wave = found
+        .iter()
+        .map(|&(key, template)| {
+            let body = match template {
+                Selected::Function(shell, definition) => Body::Function(shell, definition),
+                Selected::Method(definition) => Body::Method(definition),
+            };
+            let reading = kept::Reading {
+                program,
+                source: body.source(),
+                key,
+                body: Some(body),
+                purpose: kept::Purpose::Selection,
+            };
+            (reading, &none)
+        })
+        .collect::<Vec<_>>();
+    let reads = kept::read_each(
+        readings,
+        &wave,
+        models,
+        allocation,
+        &|at, allocation, reads| {
+            let (selections, ahead) =
+                select_template(engine, (program, models), found[at], allocation, reads)?;
             Ok(kept::Found {
                 selections: Some(selections),
                 ahead,
                 ..kept::Found::default()
             })
-        };
-        let reading = kept::Reading {
-            program,
-            source,
-            key,
-            body: Some(match template {
-                Selected::Function(shell, definition) => Body::Function(shell, definition),
-                Selected::Method(definition) => Body::Method(definition),
-            }),
-            purpose: kept::Purpose::Selection,
-        };
-        let read = match readings.as_deref_mut() {
-            Some(readings) => readings.read(reading, models, allocation, read),
-            None => read(allocation, &mut Vec::new()),
-        };
+        },
+    );
+    let mut selected = Vec::new();
+    for ((key, _), read) in found.iter().zip(reads) {
         // A read the allocation stopped selects nothing: the program's own
         // check reports what ran out.
         let Ok(kept::Found {
@@ -2200,7 +2204,7 @@ fn select_templates(
             continue;
         };
         ahead.append(&mut uses);
-        selected.push((key.clone(), selections));
+        selected.push(((*key).clone(), selections));
     }
     selected
 }
@@ -2851,16 +2855,6 @@ pub(super) fn sourced_at(
 #[cfg(feature = "rust-import")]
 type Sourced = super::instances::BodySourced;
 
-/// A reveal's reading of one body for its calls, with the calls the
-/// verdict runs from source lowered to their declarations (`Sourced`).
-#[cfg(feature = "rust-import")]
-type BodyReading<'r> = dyn Fn(
-        &mut dyn rawr_runtime::host::ImportAllocation,
-        &mut Vec<kept::Read>,
-        &Sourced,
-    ) -> Result<kept::Found, rawr_import_vocabulary::Error>
-    + 'r;
-
 /// Whether `program` runs crate code from source: it declares a function
 /// in a program module of a crate module, or a method of a crate type's
 /// inherent impl one gives it.
@@ -3079,73 +3073,226 @@ impl<'s> Deciding<'s> {
     }
 }
 
-/// What reading a body of `key` with `read` finds, each of its crate uses
-/// at type arguments decided by `deciding` (D1186.2): the body is read
-/// with the calls an earlier round ran from source, and read again with
-/// each this round adds lowered to its declaration, which `sourced`, the
+/// What reading each of `bodies` finds, by its key, each of its crate uses
+/// at type arguments decided by `deciding` (D1186.2): a body is read with
+/// the calls an earlier round ran from source, and read again with each
+/// this round adds lowered to its declaration, which `sourced`, the
 /// instance tables', keeps for its lowering. `readings` keeps each
 /// reading by the calls it is read with, so each round's and each
 /// compile's reads of the body reuse it.
+///
+/// The bodies are read beside one another (`wave`): no reading takes
+/// anything from another of the round. A wave reads each body with the
+/// calls known so far, the uses it found are decided in the bodies'
+/// order, and the next reads again those that gained calls.
 #[cfg(feature = "rust-import")]
 fn read_deciding(
-    (readings, deciding): (
-        &mut Option<&mut kept::Readings<'_>>,
-        Option<&mut Deciding<'_>>,
-    ),
-    (program, models, key): (&Program, &Models, &rawr_runtime::item::Key),
+    engine: &Engine,
+    (mut readings, mut deciding): (Option<&mut kept::Readings<'_>>, Option<&mut Deciding<'_>>),
+    (program, models): (&Program, &Models),
+    bodies: &[(&rawr_runtime::item::Key, Body<'_>)],
     sourced: &mut super::instances::Sourced,
-    (reading, allocation, read): (
-        kept::Reading<'_>,
-        &mut dyn rawr_runtime::host::ImportAllocation,
-        &BodyReading<'_>,
-    ),
-) -> Result<kept::Found, rawr_resolve::ImportedFailure> {
-    let mut calls = sourced.get(key).cloned().unwrap_or_default();
-    let mut kept = |allocation: &mut dyn rawr_runtime::host::ImportAllocation, calls: &Sourced| {
-        match readings.as_deref_mut() {
-            Some(readings) => {
-                readings.read_sourcing(reading, calls, models, allocation, |allocation, reads| {
-                    read(allocation, reads, calls)
-                })
+    allocation: &mut dyn rawr_runtime::host::ImportAllocation,
+) -> Result<Vec<kept::Found>, rawr_resolve::ImportedFailure> {
+    /// One body's reads so far.
+    struct Read {
+        calls: Sourced,
+        /// Whether deciding added to `calls`.
+        added: bool,
+        found: kept::Found,
+        /// What its uses need that nothing declares yet, and whether the
+        /// last of its reads met one.
+        needs: BTreeSet<Need>,
+        missed: bool,
+    }
+    let mut reads = bodies
+        .iter()
+        .map(|(key, _)| Read {
+            calls: sourced.get(*key).cloned().unwrap_or_default(),
+            added: false,
+            found: kept::Found::default(),
+            needs: BTreeSet::new(),
+            missed: false,
+        })
+        .collect::<Vec<_>>();
+    let mut pending = (0..bodies.len()).collect::<Vec<_>>();
+    while !pending.is_empty() {
+        let wave = pending
+            .iter()
+            .map(|&at| {
+                let (key, body) = bodies[at];
+                let reading = kept::Reading {
+                    program,
+                    source: body.source(),
+                    key,
+                    body: Some(body),
+                    purpose: kept::Purpose::Calls,
+                };
+                (reading, &reads[at].calls)
+            })
+            .collect::<Vec<_>>();
+        let found = kept::read_each(
+            readings.as_deref_mut(),
+            &wave,
+            models,
+            allocation,
+            &|at, allocation, outside| {
+                let (reading, calls) = &wave[at];
+                read_calls(
+                    engine,
+                    (program, models),
+                    (reading.key, bodies[pending[at]].1),
+                    calls,
+                    (allocation, outside),
+                )
+            },
+        );
+        let mut again = Vec::new();
+        for (at, found) in pending.into_iter().zip(found) {
+            let read = &mut reads[at];
+            read.found = found.map_err(rawr_resolve::ImportedFailure::Surface)?;
+            let Some(deciding) = deciding.as_deref_mut() else {
+                continue;
+            };
+            // A reading with more calls lowered to their declarations may
+            // meet more uses, as a call past one the reading failed at:
+            // each is decided in turn (D1187.3).
+            let needs = std::mem::replace(&mut deciding.needs, std::mem::take(&mut read.needs));
+            let added = deciding.decide(
+                (program, models),
+                (
+                    &read.found.natives,
+                    &read.found.crate_sources,
+                    read.found.revealing.as_ref(),
+                ),
+                &mut read.calls,
+            );
+            read.needs = std::mem::replace(&mut deciding.needs, needs);
+            read.missed = deciding.missed;
+            if added {
+                read.added = true;
+                again.push(at);
             }
-            None => read(allocation, &mut Vec::new(), calls),
         }
-        .map_err(rawr_resolve::ImportedFailure::Surface)
+        pending = again;
+    }
+    let mut founds = Vec::with_capacity(reads.len());
+    for ((key, _), read) in bodies.iter().zip(reads) {
+        let key = *key;
+        if let Some(deciding) = deciding.as_deref_mut() {
+            let needed = deciding.needs.len();
+            deciding.needs.extend(read.needs);
+            if deciding.needs.len() > needed {
+                deciding.needing.insert(key.clone());
+            }
+            // A body that waits for a piece is read afresh once one joins:
+            // the piece may declare what its reading looked up, as a
+            // trait's provided function its qualified call names
+            // (`Readings::waits`).
+            if let Some(readings) = readings.as_deref_mut() {
+                readings.waits(key, read.missed);
+            }
+            if read.added {
+                sourced.insert(key.clone(), read.calls);
+            }
+        }
+        founds.push(read.found);
+    }
+    Ok(founds)
+}
+
+/// Read `body`, `key`'s, for the templates it calls and the crate uses it
+/// makes, with its calls in `sourced` lowered to their declarations: a
+/// body that fails here fails again where it is lowered.
+#[cfg(feature = "rust-import")]
+fn read_calls(
+    engine: &Engine,
+    (program, models): (&Program, &Models),
+    (key, body): (&rawr_runtime::item::Key, Body<'_>),
+    sourced: &Sourced,
+    (allocation, reads): (
+        &mut dyn rawr_runtime::host::ImportAllocation,
+        &mut Vec<kept::Read>,
+    ),
+) -> Result<kept::Found, rawr_import_vocabulary::Error> {
+    let source = body.source();
+    let text = body.text(program);
+    let mut uses = Vec::new();
+    let mut dependencies = BTreeSet::new();
+    let mut allocation_failure = None;
+    let context = ImportedContext {
+        native: None,
+        allocation,
+        failure: &mut allocation_failure,
+        source,
+        uses: &mut uses,
+        dependencies: &mut dependencies,
+        reads,
     };
-    let mut found = kept(allocation, &calls)?;
-    let Some(deciding) = deciding else {
-        return Ok(found);
+    // Its output fixes what its calls leave open, as a `-> impl
+    // Widget<Message>` fixes a theme by the trait's defaults.
+    let parsed = match body {
+        Body::Function(_, definition) => {
+            let mut parser = Parser::for_function(
+                engine,
+                &text,
+                models.for_source(source),
+                definition,
+                key.clone(),
+                0,
+                0,
+                Some(context),
+            );
+            parser.collect_calls(sourced);
+            let read = parser
+                .expect_output(definition.output.as_ref())
+                .and_then(|()| parser.parse_function_body(definition));
+            Some((parser, read.is_ok()))
+        }
+        Body::Method(definition) => Parser::for_method(
+            engine,
+            &text,
+            models.for_source(source),
+            definition,
+            0,
+            0,
+            Some(context),
+        )
+        .ok()
+        .map(|mut parser| {
+            parser.collect_calls(sourced);
+            let read = parser
+                .expect_output(Some(definition.output()))
+                .and_then(|()| parser.parse_method_body(definition));
+            (parser, read.is_ok())
+        }),
+        Body::Script(_) | Body::Instance(..) | Body::MethodInstance(..) => None,
     };
-    // A reading with more calls lowered to their declarations may meet
-    // more uses, as a call past one the reading failed at: each is
-    // decided in turn (D1187.3).
-    let mut added = false;
-    let needed = deciding.needs.len();
-    while deciding.decide(
-        (program, models),
-        (
-            &found.natives,
-            &found.crate_sources,
-            found.revealing.as_ref(),
-        ),
-        &mut calls,
-    ) {
-        added = true;
-        found = kept(allocation, &calls)?;
+    let mut found = kept::Found::default();
+    if let Some((mut parser, read)) = parsed {
+        if read {
+            fall_back_open_literals(&mut parser);
+            found.revealing = revealing(&parser);
+        }
+        found.crate_sources = std::mem::take(&mut parser.crate_sources);
+        found.templates = called_templates(&parser);
+        found.calls = take_instance_calls(&mut parser);
+        found.impl_uses = take_impl_uses(&mut parser);
+        found.seeds = std::mem::take(&mut parser.demand_seeds);
     }
-    if deciding.needs.len() > needed {
-        deciding.needing.insert(key.clone());
+    found.natives = generic_uses(uses);
+    allocation_failure.map_or(Ok(found), Err)
+}
+
+#[cfg(feature = "rust-import")]
+impl Parser<'_> {
+    /// Read a body for its calls alone, those in `sourced` lowered to
+    /// their declarations.
+    fn collect_calls(&mut self, sourced: &Sourced) {
+        self.symbolic_only = true;
+        self.collecting_instances = true;
+        self.sourced.clone_from(sourced);
     }
-    // A body that waits for a piece is read afresh once one joins: the
-    // piece may declare what its reading looked up, as a trait's provided
-    // function its qualified call names (`Readings::waits`).
-    if let Some(readings) = readings.as_deref_mut() {
-        readings.waits(key, deciding.missed);
-    }
-    if added {
-        sourced.insert(key.clone(), calls);
-    }
-    Ok(found)
 }
 
 /// The hidden type the body `parser` read binds its opaque output to,
@@ -3214,179 +3361,40 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         let mut impl_uses = Vec::new();
         let mut seeds = Vec::new();
         rawr_resolve::steps::next("reveal › instance round: reading bodies");
-        for shell in program.items().iter() {
-            let item::Kind::Function(definition) = &shell.kind else {
-                continue;
-            };
-            let Some(key) = shell.key.clone() else {
-                continue;
-            };
-            if templates.contains(&key) {
-                continue;
-            }
-            let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
-                        reads: &mut Vec<kept::Read>,
-                        sourced: &Sourced| {
-                let body_source = body_source(
-                    definition
-                        .body
-                        .text
-                        .as_deref()
-                        .unwrap_or_else(|| program.source().text_at(shell.source)),
-                    &definition.body,
-                );
-                let mut uses = Vec::new();
-                let mut dependencies = BTreeSet::new();
-                let mut allocation_failure = None;
-                let mut parser = Parser::for_function(
-                    engine,
-                    &body_source,
-                    models.for_source(shell.source),
-                    definition,
-                    key.clone(),
-                    0,
-                    0,
-                    Some(ImportedContext {
-                        native: None,
-                        allocation,
-                        failure: &mut allocation_failure,
-                        source: shell.source,
-                        uses: &mut uses,
-                        dependencies: &mut dependencies,
-                        reads,
-                    }),
-                );
-                parser.symbolic_only = true;
-                parser.collecting_instances = true;
-                parser.sourced.clone_from(sourced);
-                // A body that fails here fails again where it is lowered.
-                // Its output fixes what its calls leave open, as a `-> impl
-                // Widget<Message>` fixes a theme by the trait's defaults.
-                let read = parser
-                    .expect_output(definition.output.as_ref())
-                    .and_then(|()| parser.parse_function_body(definition));
-                let revealed = read.is_ok().then(|| {
-                    fall_back_open_literals(&mut parser);
-                    revealing(&parser)
-                });
-                let found = kept::Found {
-                    revealing: revealed.flatten(),
-                    crate_sources: std::mem::take(&mut parser.crate_sources),
-                    templates: called_templates(&parser),
-                    calls: take_instance_calls(&mut parser),
-                    impl_uses: take_impl_uses(&mut parser),
-                    reaches: false,
-                    seeds: std::mem::take(&mut parser.demand_seeds),
-                    bound: super::demand::BoundInstances::new(),
-                    demand: None,
-                    ..kept::Found::default()
-                };
-                drop(parser);
-                allocation_failure
-                    .map_or(Ok(found), Err)
-                    .map(|found| kept::Found {
-                        natives: generic_uses(uses),
-                        ..found
-                    })
-            };
-            let reading = kept::Reading {
-                program,
-                source: shell.source,
-                key: &key,
-                body: Some(Body::Function(shell, definition)),
-                purpose: kept::Purpose::Calls,
-            };
-            let read = read_deciding(
-                (&mut readings, deciding.as_mut()),
-                (program, &*models, &key),
-                &mut instances.sourced,
-                (reading, allocation, &read),
-            )?;
+        // A builtin type's methods too, as an impl for every type of a bound
+        // `IntoIterator`, whose instance calls `Content::with_children`.
+        let bodies = program
+            .items()
+            .iter()
+            .filter_map(|shell| match &shell.kind {
+                item::Kind::Function(definition) => {
+                    let key = shell.key.as_ref()?;
+                    Some((key, Body::Function(shell, definition)))
+                }
+                _ => None,
+            })
+            .chain(
+                program
+                    .methods()
+                    .iter()
+                    .chain(program.builtin_methods().iter())
+                    .map(|definition| (definition.key(), Body::Method(definition))),
+            )
+            .filter(|(key, _)| !templates.contains(*key))
+            .collect::<Vec<_>>();
+        let reads = read_deciding(
+            engine,
+            (readings.as_deref_mut(), deciding.as_mut()),
+            (program, &*models),
+            &bodies,
+            &mut instances.sourced,
+            allocation,
+        )?;
+        for ((key, _), read) in bodies.into_iter().zip(reads) {
             found.extend(
                 read.calls
                     .into_iter()
                     .map(|(template, types, call)| (key.clone(), template, types, call)),
-            );
-            impl_uses.extend(read.impl_uses);
-            seeds.extend(read.seeds);
-        }
-        // A builtin type's methods too, as an impl for every type of a bound
-        // `IntoIterator`, whose instance calls `Content::with_children`.
-        for definition in program
-            .methods()
-            .iter()
-            .chain(program.builtin_methods().iter())
-        {
-            if templates.contains(definition.key()) {
-                continue;
-            }
-            let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
-                        reads: &mut Vec<kept::Read>,
-                        sourced: &Sourced| {
-                let body_source = source_span(
-                    definition
-                        .body_text()
-                        .unwrap_or_else(|| program.source().text_at(definition.source())),
-                    definition.body(),
-                );
-                let mut uses = Vec::new();
-                let mut dependencies = BTreeSet::new();
-                let mut allocation_failure = None;
-                let parser = Parser::for_method(
-                    engine,
-                    &body_source,
-                    models.for_source(definition.source()),
-                    definition,
-                    0,
-                    0,
-                    Some(ImportedContext {
-                        native: None,
-                        allocation,
-                        failure: &mut allocation_failure,
-                        source: definition.source(),
-                        uses: &mut uses,
-                        dependencies: &mut dependencies,
-                        reads,
-                    }),
-                );
-                let mut found = kept::Found::default();
-                if let Ok(mut parser) = parser {
-                    parser.symbolic_only = true;
-                    parser.collecting_instances = true;
-                    parser.sourced.clone_from(sourced);
-                    let read = parser
-                        .expect_output(Some(definition.output()))
-                        .and_then(|()| parser.parse_method_body(definition));
-                    if read.is_ok() {
-                        fall_back_open_literals(&mut parser);
-                        found.revealing = revealing(&parser);
-                    }
-                    found.crate_sources = std::mem::take(&mut parser.crate_sources);
-                    found.templates = called_templates(&parser);
-                    found.calls = take_instance_calls(&mut parser);
-                    found.impl_uses = take_impl_uses(&mut parser);
-                    found.seeds = std::mem::take(&mut parser.demand_seeds);
-                }
-                found.natives = generic_uses(uses);
-                allocation_failure.map_or(Ok(found), Err)
-            };
-            let reading = kept::Reading {
-                program,
-                source: definition.source(),
-                key: definition.key(),
-                body: Some(Body::Method(definition)),
-                purpose: kept::Purpose::Calls,
-            };
-            let read = read_deciding(
-                (&mut readings, deciding.as_mut()),
-                (program, &*models, definition.key()),
-                &mut instances.sourced,
-                (reading, allocation, &read),
-            )?;
-            found.extend(
-                read.calls.into_iter().map(|(template, types, call)| {
-                    (definition.key().clone(), template, types, call)
-                }),
             );
             impl_uses.extend(read.impl_uses);
             seeds.extend(read.seeds);

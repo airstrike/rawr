@@ -2,20 +2,22 @@
 
 use super::Error;
 use rawr_runtime::{host, program, ImmutableString, Span};
-use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::mem::{discriminant, size_of, Discriminant};
-use std::rc::Rc;
+use std::mem::{self, discriminant, size_of, Discriminant};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// One compilation's exact declared Rust roots and at most one failed lookup.
 /// This is diagnostic provenance, never executable authority. Its compile
-/// makes it and reads it on the one thread it runs on.
+/// makes it and reads it on the one thread it runs on: what another thread
+/// lowers of the program records in a capture of its own
+/// ([`Capture::apart`]), which joins this one in the program's order
+/// ([`Capture::join`]).
 pub struct Capture {
-    aliases: Box<[ImmutableString]>,
-    terminal: Cell<Terminal>,
+    aliases: Arc<[ImmutableString]>,
+    terminal: Mutex<Terminal>,
     /// The roots each kept resolution under way asked of `aliases`,
     /// innermost last ([`Capture::asking`]).
-    askers: RefCell<Vec<Roots>>,
+    askers: Mutex<Vec<Roots>>,
 }
 
 /// The roots a resolution asked whether the manifest declares, each with
@@ -69,7 +71,7 @@ impl Capture {
     pub fn new<'a>(
         aliases: impl ExactSizeIterator<Item = &'a ImmutableString> + Clone,
         allocation: &mut impl host::ImportAllocation,
-    ) -> Result<Rc<Self>, rawr_import_vocabulary::Error> {
+    ) -> Result<Arc<Self>, rawr_import_vocabulary::Error> {
         let bytes = aliases
             .len()
             .checked_mul(size_of::<ImmutableString>())
@@ -86,11 +88,44 @@ impl Capture {
         kept.try_reserve_exact(aliases.len())
             .map_err(|_| rawr_import_vocabulary::Error::Allocation)?;
         kept.extend(aliases.cloned());
-        Ok(Rc::new(Self {
-            aliases: kept.into_boxed_slice(),
-            terminal: Cell::new(Terminal::default()),
-            askers: RefCell::new(Vec::new()),
+        Ok(Arc::new(Self {
+            aliases: kept.into(),
+            terminal: Mutex::default(),
+            askers: Mutex::default(),
         }))
+    }
+
+    /// A capture of the same roots that has recorded nothing: what one
+    /// body's lowering records its misses in while other bodies' lowerings
+    /// run beside it.
+    #[must_use]
+    pub fn apart(&self) -> Self {
+        Self {
+            aliases: Arc::clone(&self.aliases),
+            terminal: Mutex::default(),
+            askers: Mutex::default(),
+        }
+    }
+
+    /// Record the misses `apart` recorded ([`Capture::apart`]) after this
+    /// one's, as its lowering would have recorded them here.
+    pub fn join(&self, apart: &Self) {
+        let theirs = *apart.terminal();
+        let mut terminal = self.terminal();
+        terminal.recorded += theirs.recorded;
+        if theirs.last.is_some() {
+            terminal.last = theirs.last;
+        }
+    }
+
+    /// The misses recorded so far, which a panic elsewhere leaves whole.
+    fn terminal(&self) -> MutexGuard<'_, Terminal> {
+        self.terminal.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The askers under way, which a panic elsewhere leaves whole.
+    fn askers(&self) -> MutexGuard<'_, Vec<Roots>> {
+        self.askers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn at(&self, source: program::source::Id) -> Site<'_> {
@@ -104,8 +139,7 @@ impl Capture {
     /// Only the error that actually escapes this same pass can classify a miss.
     /// Successful/speculative lookups and different diagnostics cannot inherit it.
     pub fn matches(&self, source: program::source::Id, error: &Error) -> bool {
-        self.terminal
-            .get()
+        self.terminal()
             .last
             .is_some_and(|miss| miss.is(source, error))
     }
@@ -113,8 +147,7 @@ impl Capture {
     /// What the error that escapes did, when it is a miss of a structural
     /// row of a resident type ([`Site::record_resident`]).
     pub fn resident(&self, source: program::source::Id, error: &Error) -> Option<&'static str> {
-        self.terminal
-            .get()
+        self.terminal()
             .last
             .filter(|miss| miss.is(source, error))
             .and_then(|miss| miss.resident)
@@ -124,13 +157,11 @@ impl Capture {
     /// the pass reports for it instead: rustc names a path's unknown type
     /// at the path's last segment.
     pub fn restate(&self, source: program::source::Id, error: &Error, restated: &Error) {
-        let mut terminal = self.terminal.get();
-        if let Some(miss) = terminal.last.as_mut()
+        if let Some(miss) = self.terminal().last.as_mut()
             && miss.is(source, error)
         {
             miss.span = restated.primary_span();
             miss.kind = discriminant(restated);
-            self.terminal.set(terminal);
         }
     }
 
@@ -138,23 +169,18 @@ impl Capture {
     /// declares and what it found (D1167.2).
     pub fn asking<T>(&self, ask: impl FnOnce() -> T) -> (T, Roots) {
         /// Takes the asker back off, as `ask` ends or unwinds.
-        struct Asker<'c>(&'c RefCell<Vec<Roots>>);
+        struct Asker<'c>(&'c Capture);
 
         impl Drop for Asker<'_> {
             fn drop(&mut self) {
-                self.0.borrow_mut().pop();
+                self.0.askers().pop();
             }
         }
 
-        self.askers.borrow_mut().push(Roots::default());
-        let asker = Asker(&self.askers);
+        self.askers().push(Roots::default());
+        let asker = Asker(self);
         let value = ask();
-        let roots = self
-            .askers
-            .borrow_mut()
-            .last_mut()
-            .map(std::mem::take)
-            .unwrap_or_default();
+        let roots = self.askers().last_mut().map(mem::take).unwrap_or_default();
         drop(asker);
         (value, roots)
     }
@@ -170,7 +196,7 @@ impl Capture {
         {
             return Err(root);
         }
-        for asker in self.askers.borrow_mut().iter_mut() {
+        for asker in self.askers().iter_mut() {
             for (root, declared) in &roots.0 {
                 asker.0.entry(root.clone()).or_insert(*declared);
             }
@@ -182,7 +208,7 @@ impl Capture {
     /// way that is kept notes ([`Capture::asking`]).
     fn asked(&self, root: &str) -> bool {
         let declared = self.declares(root);
-        let mut askers = self.askers.borrow_mut();
+        let mut askers = self.askers();
         if let Some((innermost, outer)) = askers.split_last_mut()
             && !innermost.0.contains_key(root)
         {
@@ -201,12 +227,12 @@ impl Capture {
 
     /// How many misses were recorded so far.
     pub fn recorded(&self) -> usize {
-        self.terminal.get().recorded
+        self.terminal().recorded
     }
 
     /// The last miss, when one was recorded after the first `recorded`.
     pub fn since(&self, recorded: usize) -> Option<Miss> {
-        let terminal = self.terminal.get();
+        let terminal = *self.terminal();
         terminal.last.filter(|_| terminal.recorded > recorded)
     }
 
@@ -217,11 +243,9 @@ impl Capture {
     }
 
     fn record(&self, miss: Miss) {
-        let terminal = self.terminal.get();
-        self.terminal.set(Terminal {
-            recorded: terminal.recorded + 1,
-            last: Some(miss),
-        });
+        let mut terminal = self.terminal();
+        terminal.recorded += 1;
+        terminal.last = Some(miss);
     }
 }
 

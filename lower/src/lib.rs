@@ -172,6 +172,8 @@ mod type_path;
 mod unify;
 mod unmovable;
 mod walk;
+#[cfg(feature = "rust-import")]
+mod wave;
 mod wide;
 
 #[cfg(all(test, feature = "rust-import"))]

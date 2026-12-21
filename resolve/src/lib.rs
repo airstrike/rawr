@@ -264,7 +264,7 @@ pub struct Program {
     aliases: BTreeMap<(program::source::Id, ImmutableString), resolved::Alias>,
     scripts: Box<[Script]>,
     #[cfg(feature = "rust-import")]
-    native: Option<std::rc::Rc<native::Capture>>,
+    native: Option<std::sync::Arc<native::Capture>>,
     /// The instances native code calls templates at, as the generated
     /// crate's last check recorded them (D869): each is compiled with the
     /// key its trampoline calls it by.
@@ -840,7 +840,7 @@ impl Program {
     /// What native code holds of the program, when it runs under a native
     /// root.
     #[cfg(feature = "rust-import")]
-    pub const fn native(&self) -> Option<&std::rc::Rc<native::Capture>> {
+    pub const fn native(&self) -> Option<&std::sync::Arc<native::Capture>> {
         self.native.as_ref()
     }
 

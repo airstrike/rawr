@@ -21,7 +21,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
 
@@ -29,11 +29,11 @@ use super::Registry;
 
 /// One query a reader made, which asks it of a registry: the digest of its
 /// answer there.
-type Query = Rc<dyn Fn(&Registry) -> [u8; 32]>;
+type Query = Arc<dyn Fn(&Registry) -> [u8; 32] + Send + Sync>;
 
 /// The queries a recording made of the registry.
 #[derive(Clone, Default)]
-pub struct Reads(Rc<Node>);
+pub struct Reads(Arc<Node>);
 
 /// The queries one recording made, and the reads of each recording nested
 /// in it or read again inside it.
@@ -123,7 +123,7 @@ impl Registry {
     /// `query` asks it of any registry, and gives the digest of its answer
     /// there. `argument` is made only for a recording, and nothing is
     /// answered until a check compares two registries.
-    pub(super) fn ask<A: 'static>(
+    pub(super) fn ask<A: Send + Sync + 'static>(
         &self,
         argument: impl FnOnce() -> A,
         query: fn(&Registry, &A) -> [u8; 32],
@@ -132,7 +132,7 @@ impl Registry {
             return;
         }
         let argument = argument();
-        let query: Query = Rc::new(move |registry| query(registry, &argument));
+        let query: Query = Arc::new(move |registry| query(registry, &argument));
         FRAMES.with_borrow_mut(|frames| {
             if let Some(frame) = frames.last_mut() {
                 frame.queries.push(query);
@@ -160,7 +160,7 @@ impl Registry {
         let frame = FRAMES
             .with_borrow_mut(Vec::pop)
             .expect("a recording ends the frame it began");
-        let reads = Reads(Rc::new(Node {
+        let reads = Reads(Arc::new(Node {
             queries: frame.queries.into(),
             nested: frame.nested.into(),
         }));
@@ -183,7 +183,7 @@ impl Registry {
             let Some(reads) = pending.pop() else {
                 return true;
             };
-            if !seen.insert(Rc::as_ptr(&reads.0)) {
+            if !seen.insert(Arc::as_ptr(&reads.0)) {
                 continue;
             }
             if !reads

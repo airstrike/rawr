@@ -88,6 +88,13 @@ pub(super) fn lower_mirrors(mirrored: std::sync::Arc<Mirrored>) {
     MIRRORED.with_borrow_mut(|current| *current = mirrored);
 }
 
+/// The mirrors this thread reads resolved types with ([`lower_mirrors`]),
+/// for a thread that lowers beside it.
+#[cfg(feature = "rust-import")]
+pub(super) fn mirrors() -> std::sync::Arc<Mirrored> {
+    MIRRORED.with_borrow(std::sync::Arc::clone)
+}
+
 /// The marked type `definition` mirrors in the program being lowered.
 #[cfg(feature = "rust-import")]
 pub(super) fn mirrored(

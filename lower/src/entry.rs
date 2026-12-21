@@ -24,6 +24,8 @@ use super::{
 };
 #[cfg(feature = "rust-import")]
 use super::{kept, splice, ImportedContext};
+#[cfg(feature = "rust-import")]
+use rawr_resolve::imported_use::ImportedUse;
 use rawr_resolve::method;
 use rawr_resolve::{item, Error, LoweringFailure, Program};
 use rawr_runtime::ast::NominalPattern;
@@ -95,7 +97,7 @@ pub fn with_uses<A: rawr_runtime::host::ImportAllocation>(
         optimization_level,
         kept,
         Some(ImportedContext {
-            native: program.native().map(std::rc::Rc::as_ref),
+            native: program.native().map(std::sync::Arc::as_ref),
             allocation,
             failure: &mut allocation_failure,
             source: program.source().entry(),
@@ -198,7 +200,7 @@ impl<'a> Body<'a> {
     }
 
     /// The source the body is in.
-    fn source(&self) -> rawr_runtime::program::source::Id {
+    pub(super) fn source(&self) -> rawr_runtime::program::source::Id {
         match self {
             Self::Function(shell, _) | Self::Instance(shell, ..) => shell.source,
             Self::Method(definition) | Self::MethodInstance(definition, ..) => definition.source(),
@@ -577,178 +579,29 @@ fn lower_part(
     assembly: &mut Assembly,
     bodies: &[Body<'_>],
     #[cfg(feature = "rust-import")] imported: Option<&mut ImportedContext<'_>>,
-    #[cfg(feature = "rust-import")] session: Option<(&mut kept::Session<'_>, kept::Part)>,
+    #[cfg(feature = "rust-import")] mut session: Option<(&mut kept::Session<'_>, kept::Part)>,
 ) -> Result<(), LoweringFailure> {
-    let mut closures = Naming::new(&unit.numbering);
     #[cfg(feature = "rust-import")]
     if let Some(imported) = imported {
-        // What each piece of the part's work takes, summed within the
-        // step: its keys, the kept lowerings it renews and rebases, the
-        // bodies it lowers, what it keeps and where it places them.
-        let mut split = rawr_resolve::steps::Split::begin();
-        let mut session = session;
-        let key = session
-            .as_ref()
-            .and_then(|(session, part)| session.key(*part, unit.source, unit.program, bodies));
-        split.end("keying");
-        if let (Some((session, _)), Some(key)) = (session.as_mut(), key)
-            && let Some(reused) = session.reuse(key, unit.models)
-            && let Some(renewed) = reused
-                .lowered
-                .iter()
-                .map(|lowered| lowered.renewed(unit.models))
-                .collect::<Option<Vec<_>>>()
-        {
-            for &(items, bytes) in &reused.outside.charges {
-                imported
-                    .retain_checked(items, bytes)
-                    .map_err(|error| LoweringFailure::original(unit.source, error.into()))?;
-            }
-            imported.uses.extend(reused.uses.iter().cloned());
-            imported
-                .dependencies
-                .extend(reused.dependencies.iter().cloned());
-            split.end("reusing");
-            for (body, lowered) in bodies.iter().zip(renewed) {
-                assembly.place(unit, &mut closures, *body, lowered);
-            }
-            split.end("placing");
-            return Ok(());
-        }
-        split.end("reusing");
-        let mut charges = Vec::new();
-        let mut uses = Vec::new();
-        let mut dependencies = BTreeSet::new();
-        let mut lowerings = Vec::new();
-        // What this part reads outside the program is kept with it, what it
-        // asks of the std traits the runtime runs among it.
-        let mut reads = Vec::new();
-        let asking = kept::Asking::begin();
-        // The part's text but its bodies', which each body's key writes
-        // with its own text (D1152.2).
-        // A script's part is its one body, its source's whole text, which
-        // the part's key writes.
-        let outline = session
-            .as_ref()
-            .is_some_and(|(_, part)| *part == kept::Part::Bodies)
-            .then(|| outline(unit.program.source().text_at(unit.source), bodies));
-        split.end("keying");
-        for body in bodies {
-            let text = body.text(unit.program);
-            let instance = match body {
-                Body::Instance(_, _, demand, _) | Body::MethodInstance(_, demand, _) => {
-                    Some(demand.key(unit.models))
-                }
-                _ => None,
-            };
-            let body_key =
-                session
-                    .as_ref()
-                    .zip(outline.as_ref())
-                    .and_then(|((session, _), outline)| {
-                        session.body_key(key, outline, *body, &text, instance.as_ref())
-                    });
-            split.end("keying");
-            // A body whose own text and reads are as they were keeps its
-            // lowering, charged again and its reads named again.
-            let reused = match (session.as_mut(), &body_key) {
-                (Some((session, _)), Some(body_key)) => session
-                    .reuse_body(body_key, unit.models)
-                    .and_then(|reused| {
-                        let renewed = reused.lowered.first()?.renewed(unit.models)?;
-                        Some((
-                            renewed,
-                            reused.outside.charges.to_vec(),
-                            reused.outside.reads().to_vec(),
-                            reused.uses.to_vec(),
-                            reused.dependencies.clone(),
-                        ))
-                    }),
-                _ => None,
-            };
-            if let Some((lowered, kept_charges, kept_reads, mut kept_uses, mut kept_dependencies)) =
-                reused
-            {
-                for &(items, bytes) in &kept_charges {
-                    imported
-                        .retain_checked(items, bytes)
-                        .map_err(|error| LoweringFailure::original(unit.source, error.into()))?;
-                }
-                charges.extend(kept_charges);
-                uses.append(&mut kept_uses);
-                dependencies.append(&mut kept_dependencies);
-                reads.extend(kept_reads);
-                split.end("reusing");
-                if key.is_some() {
-                    lowerings.push(lowered.clone());
-                }
-                split.end("keeping");
-                assembly.place(unit, &mut closures, *body, lowered);
-                split.end("placing");
-                continue;
-            }
-            split.end("reusing");
-            let mut recording = kept::Recording {
-                inner: &mut *imported.allocation,
-                charges: Vec::new(),
-            };
-            let mut own_uses = Vec::new();
-            let mut own_dependencies = BTreeSet::new();
-            let mut own_reads = Vec::new();
-            let body_asking = kept::Asking::begin();
-            let lowered = lower_body(
-                unit,
-                *body,
-                &text,
-                Some(ImportedContext {
-                    native: imported.native,
-                    allocation: &mut recording,
-                    failure: &mut *imported.failure,
-                    source: unit.source,
-                    uses: &mut own_uses,
-                    dependencies: &mut own_dependencies,
-                    reads: &mut own_reads,
-                }),
-            )?;
-            own_reads.extend(body_asking.end());
-            let own_charges = recording.charges;
-            if let (Some((session, _)), Some(_)) = (session.as_mut(), &outline) {
-                session.keep_body(
-                    body_key,
-                    &lowered,
-                    &own_uses,
-                    &own_dependencies,
-                    kept::Outside::new(own_charges.clone(), own_reads.clone()),
-                );
-            }
-            charges.extend(own_charges);
-            uses.append(&mut own_uses);
-            dependencies.append(&mut own_dependencies);
-            reads.append(&mut own_reads);
-            split.end("lowering");
-            if key.is_some() {
-                lowerings.push(lowered.clone());
-            }
-            split.end("keeping");
-            assembly.place(unit, &mut closures, *body, lowered);
-            split.end("placing");
-        }
-        reads.extend(asking.end());
-        if let Some((session, _)) = session {
-            session.keep(
-                unit.source,
-                key,
-                lowerings,
-                &uses,
-                &dependencies,
-                kept::Outside::new(charges, reads),
-            );
-        }
-        split.end("keeping");
-        imported.uses.append(&mut uses);
-        imported.dependencies.append(&mut dependencies);
-        return Ok(());
+        let session = &mut session;
+        let looked = look_part(
+            unit,
+            bodies,
+            session
+                .as_mut()
+                .map(|(session, part)| (&mut **session, *part)),
+        );
+        let raws = lower_wanted(imported, [(unit, bodies, &looked)]);
+        return place_part(
+            unit,
+            assembly,
+            bodies,
+            (looked, &mut raws.into_iter()),
+            imported,
+            session.as_mut().map(|(session, _)| &mut **session),
+        );
     }
+    let mut closures = Naming::new(&unit.numbering);
     for body in bodies {
         let text = body.text(unit.program);
         let lowered = lower_body(
@@ -761,6 +614,314 @@ fn lower_part(
         assembly.place(unit, &mut closures, *body, lowered);
     }
     Ok(())
+}
+
+/// What the compile keeps of a source's part, before any of it is lowered
+/// (`look_part`).
+#[cfg(feature = "rust-import")]
+enum LookedPart<'p> {
+    /// Its lowering, each body's renewed.
+    Kept(KeptLowering),
+    /// Each body's, looked up on its own.
+    Bodies {
+        key: Option<kept::Key<'p>>,
+        bodies: Vec<LookedBody>,
+    },
+}
+
+/// What the compile keeps of a body of a part lowered again.
+#[cfg(feature = "rust-import")]
+enum LookedBody {
+    Kept(KeptLowering),
+    /// It is lowered (`lower_wanted`) and kept under the key, when its
+    /// part keeps its bodies.
+    Wanted(Option<Option<kept::BodyKey>>),
+}
+
+/// A kept lowering a compile reuses, renewed from its program.
+#[cfg(feature = "rust-import")]
+struct KeptLowering {
+    lowered: Vec<Lowered>,
+    uses: Vec<ImportedUse>,
+    dependencies: BTreeSet<rawr_runtime::host::facade::Dependency>,
+    charges: Vec<kept::Charge>,
+    reads: Vec<kept::Read>,
+}
+
+#[cfg(feature = "rust-import")]
+impl KeptLowering {
+    /// `kept`, each body's lowering renewed from the program `models`
+    /// model; `None` when one can't be.
+    fn renewed(kept: &kept::Kept, models: &Models) -> Option<Self> {
+        Some(Self {
+            lowered: kept
+                .lowered
+                .iter()
+                .map(|lowered| lowered.renewed(models))
+                .collect::<Option<_>>()?,
+            uses: kept.uses.to_vec(),
+            dependencies: kept.dependencies.clone(),
+            charges: kept.outside.charges.to_vec(),
+            reads: kept.outside.reads().to_vec(),
+        })
+    }
+}
+
+/// What lowering one body apart from the others gave and did
+/// (`lower_wanted`).
+#[cfg(feature = "rust-import")]
+struct RawLowering {
+    lowered: Result<Lowered, LoweringFailure>,
+    uses: Vec<ImportedUse>,
+    dependencies: BTreeSet<rawr_runtime::host::facade::Dependency>,
+    /// What the allocation refused, when it stopped the lowering.
+    failure: Option<rawr_import_vocabulary::Error>,
+    /// The misses it recorded.
+    native: Option<rawr_resolve::native::Capture>,
+}
+
+/// What `session` keeps of `bodies`, a source's part: the part's own
+/// lowering, else each body's.
+#[cfg(feature = "rust-import")]
+fn look_part<'p>(
+    unit: &Unit<'p>,
+    bodies: &[Body<'_>],
+    mut session: Option<(&mut kept::Session<'_>, kept::Part)>,
+) -> LookedPart<'p> {
+    // What each piece of the part's work takes, summed within the step:
+    // its keys, the kept lowerings it renews and rebases, the bodies it
+    // lowers, what it keeps and where it places them.
+    let mut split = rawr_resolve::steps::Split::begin();
+    let key = session
+        .as_ref()
+        .and_then(|(session, part)| session.key(*part, unit.source, unit.program, bodies));
+    split.end("keying");
+    if let (Some((session, _)), Some(key)) = (session.as_mut(), key)
+        && let Some(reused) = session.reuse(key, unit.models)
+        && let Some(renewed) = KeptLowering::renewed(reused, unit.models)
+    {
+        split.end("reusing");
+        return LookedPart::Kept(renewed);
+    }
+    split.end("reusing");
+    // The part's text but its bodies', which each body's key writes
+    // with its own text (D1152.2).
+    // A script's part is its one body, its source's whole text, which
+    // the part's key writes.
+    let outline = session
+        .as_ref()
+        .is_some_and(|(_, part)| *part == kept::Part::Bodies)
+        .then(|| outline(unit.program.source().text_at(unit.source), bodies));
+    split.end("keying");
+    let bodies = bodies
+        .iter()
+        .map(|body| {
+            let Some(((session, _), outline)) = session.as_mut().zip(outline.as_ref()) else {
+                return LookedBody::Wanted(None);
+            };
+            let text = body.text(unit.program);
+            let instance = match body {
+                Body::Instance(_, _, demand, _) | Body::MethodInstance(_, demand, _) => {
+                    Some(demand.key(unit.models))
+                }
+                _ => None,
+            };
+            let key = session.body_key(key, outline, *body, &text, instance.as_ref());
+            split.end("keying");
+            // A body whose own text and reads are as they were keeps its
+            // lowering, charged again and its reads named again.
+            let kept = key.as_ref().and_then(|key| {
+                let kept = session.reuse_body(key, unit.models)?;
+                KeptLowering::renewed(kept, unit.models).filter(|kept| !kept.lowered.is_empty())
+            });
+            split.end("reusing");
+            kept.map_or(LookedBody::Wanted(Some(key)), LookedBody::Kept)
+        })
+        .collect();
+    LookedPart::Bodies { key, bodies }
+}
+
+/// Lower each body nothing kept answers of `parts`, each a source's part
+/// with what `look_part` found of it, in their order. The bodies are
+/// lowered beside one another (`wave::each`): each is numbered by its own
+/// identity (`Body::numbering`) and reads nothing of another's lowering,
+/// and what it does outside itself is `place_part`'s to take in order.
+#[cfg(feature = "rust-import")]
+fn lower_wanted<'u, 'b: 'u>(
+    imported: &ImportedContext<'_>,
+    parts: impl IntoIterator<Item = (&'u Unit<'u>, &'u [Body<'b>], &'u LookedPart<'u>)>,
+) -> Vec<kept::Raw<RawLowering>> {
+    let mut split = rawr_resolve::steps::Split::begin();
+    let wanted = parts
+        .into_iter()
+        .flat_map(|(unit, bodies, looked)| {
+            let looked = match looked {
+                LookedPart::Kept(_) => &[][..],
+                LookedPart::Bodies { bodies, .. } => bodies,
+            };
+            bodies
+                .iter()
+                .zip(looked)
+                .filter(|(_, looked)| matches!(looked, LookedBody::Wanted(_)))
+                .map(move |(body, _)| (unit, *body))
+        })
+        .collect::<Vec<_>>();
+    let owner = imported.allocation.support_owner();
+    let native = imported.native;
+    let raws = super::wave::each(&wanted, |&(unit, body)| {
+        kept::Raw::of(owner.clone(), |allocation, reads| {
+            let native = native.map(rawr_resolve::native::Capture::apart);
+            let mut uses = Vec::new();
+            let mut dependencies = BTreeSet::new();
+            let mut failure = None;
+            let lowered = lower_body(
+                unit,
+                body,
+                &body.text(unit.program),
+                Some(ImportedContext {
+                    native: native.as_ref(),
+                    allocation,
+                    failure: &mut failure,
+                    source: unit.source,
+                    uses: &mut uses,
+                    dependencies: &mut dependencies,
+                    reads,
+                }),
+            );
+            RawLowering {
+                lowered,
+                uses,
+                dependencies,
+                failure,
+                native,
+            }
+        })
+    });
+    split.end("lowering");
+    raws
+}
+
+/// Write `bodies`, a source's part, into `assembly`: what `looked` keeps
+/// of each, else the next of `raws` (`lower_wanted`), which `session`
+/// keeps. What each did outside itself, `imported` takes in their order.
+#[cfg(feature = "rust-import")]
+fn place_part(
+    unit: &Unit<'_>,
+    assembly: &mut Assembly,
+    bodies: &[Body<'_>],
+    (looked, raws): (
+        LookedPart<'_>,
+        &mut dyn Iterator<Item = kept::Raw<RawLowering>>,
+    ),
+    imported: &mut ImportedContext<'_>,
+    mut session: Option<&mut kept::Session<'_>>,
+) -> Result<(), LoweringFailure> {
+    let mut closures = Naming::new(&unit.numbering);
+    let mut split = rawr_resolve::steps::Split::begin();
+    let (key, looked) = match looked {
+        LookedPart::Kept(kept) => {
+            charge(imported, unit.source, &kept.charges)?;
+            imported.uses.extend(kept.uses);
+            imported.dependencies.extend(kept.dependencies);
+            for (body, lowered) in bodies.iter().zip(kept.lowered) {
+                assembly.place(unit, &mut closures, *body, lowered);
+            }
+            split.end("placing");
+            return Ok(());
+        }
+        LookedPart::Bodies { key, bodies } => (key, bodies),
+    };
+    let mut charges = Vec::new();
+    let mut uses = Vec::new();
+    let mut dependencies = BTreeSet::new();
+    let mut lowerings = Vec::new();
+    // What this part reads outside the program is kept with it, what it
+    // asks of the std traits the runtime runs among it.
+    let mut reads = Vec::new();
+    let asking = kept::Asking::begin();
+    for (body, looked) in bodies.iter().zip(looked) {
+        let body_key = match looked {
+            LookedBody::Kept(mut kept) => {
+                charge(imported, unit.source, &kept.charges)?;
+                charges.append(&mut kept.charges);
+                uses.append(&mut kept.uses);
+                dependencies.append(&mut kept.dependencies);
+                reads.append(&mut kept.reads);
+                for lowered in kept.lowered {
+                    if key.is_some() {
+                        lowerings.push(lowered.clone());
+                    }
+                    split.end("keeping");
+                    assembly.place(unit, &mut closures, *body, lowered);
+                    split.end("placing");
+                }
+                continue;
+            }
+            LookedBody::Wanted(key) => key,
+        };
+        let raw = raws
+            .next()
+            .expect("each body no kept lowering answers was lowered in its order");
+        let (made, own_charges, mut own_reads) = raw.apart();
+        charge(imported, unit.source, &own_charges)?;
+        if let Some((native, own)) = imported.native.zip(made.native.as_ref()) {
+            native.join(own);
+        }
+        if let Some(failure) = made.failure {
+            *imported.failure = Some(failure);
+        }
+        let lowered = made.lowered?;
+        let (mut own_uses, mut own_dependencies) = (made.uses, made.dependencies);
+        if let (Some(session), Some(body_key)) = (session.as_mut(), body_key) {
+            session.keep_body(
+                body_key,
+                &lowered,
+                &own_uses,
+                &own_dependencies,
+                kept::Outside::new(own_charges.clone(), own_reads.clone()),
+            );
+        }
+        charges.extend(own_charges);
+        uses.append(&mut own_uses);
+        dependencies.append(&mut own_dependencies);
+        reads.append(&mut own_reads);
+        if key.is_some() {
+            lowerings.push(lowered.clone());
+        }
+        split.end("keeping");
+        assembly.place(unit, &mut closures, *body, lowered);
+        split.end("placing");
+    }
+    reads.extend(asking.end());
+    if let Some(session) = session {
+        session.keep(
+            unit.source,
+            key,
+            lowerings,
+            &uses,
+            &dependencies,
+            kept::Outside::new(charges, reads),
+        );
+    }
+    split.end("keeping");
+    imported.uses.append(&mut uses);
+    imported.dependencies.append(&mut dependencies);
+    Ok(())
+}
+
+/// Charge `imported`'s allocation what a lowering of a body in `source`
+/// charged.
+#[cfg(feature = "rust-import")]
+fn charge(
+    imported: &mut ImportedContext<'_>,
+    source: rawr_runtime::program::source::Id,
+    charges: &[kept::Charge],
+) -> Result<(), LoweringFailure> {
+    charges.iter().try_for_each(|&(items, bytes)| {
+        imported
+            .retain_checked(items, bytes)
+            .map_err(|error| LoweringFailure::original(source, error.into()))
+    })
 }
 
 /// The digest of `source`, the text of a part whose bodies are `bodies`,
@@ -1437,42 +1598,86 @@ pub(super) fn lower_with_context(
     // numbered after the source's name.
     let names = source_names(program);
     rawr_resolve::steps::next("lower › sources");
-    for group in bodies.chunk_by(|body, next| body.source() == next.source()) {
-        let lowerable = group
-            .iter()
-            .filter(|body| !body.is_template(&models.instances))
-            .copied()
-            .collect::<Vec<_>>();
-        let Some(first) = lowerable.first() else {
-            continue;
-        };
-        let source = first.source();
-        let start = first.written_at();
-        while let Some(definition) =
-            checks.next_if(|definition| Body::Method(definition).written_at() < start)
-        {
-            check_default(engine, program, &models, definition)?;
-        }
-        lower_part(
-            &Unit {
+    let groups = bodies
+        .chunk_by(|body, next| body.source() == next.source())
+        .filter_map(|group| {
+            let lowerable = group
+                .iter()
+                .filter(|body| !body.is_template(&models.instances))
+                .copied()
+                .collect::<Vec<_>>();
+            let source = lowerable.first()?.source();
+            let unit = Unit {
                 engine,
                 program,
                 models: &models,
                 scope,
                 source,
                 numbering: part_numbering(&names[source.index()], '_'),
-            },
+            };
+            Some((unit, lowerable))
+        })
+        .collect::<Vec<_>>();
+    // Each part is looked up, then the bodies nothing kept answers are
+    // lowered at once, then each part is placed in the program's order.
+    #[cfg(feature = "rust-import")]
+    let mut ahead = imported.as_ref().map(|imported| {
+        let looked = groups
+            .iter()
+            .map(|(unit, bodies)| {
+                let session = session
+                    .as_mut()
+                    .map(|session| (session, kept::Part::Bodies));
+                look_part(unit, bodies, session)
+            })
+            .collect::<Vec<_>>();
+        let raws = lower_wanted(
+            imported,
+            groups
+                .iter()
+                .zip(&looked)
+                .map(|((unit, bodies), looked)| (unit, &bodies[..], looked)),
+        );
+        (looked.into_iter(), raws.into_iter())
+    });
+    for (unit, lowerable) in &groups {
+        let start = lowerable[0].written_at();
+        while let Some(definition) =
+            checks.next_if(|definition| Body::Method(definition).written_at() < start)
+        {
+            check_default(engine, program, &models, definition)?;
+        }
+        #[cfg(feature = "rust-import")]
+        if let (Some((looked, raws)), Some(imported)) = (ahead.as_mut(), imported.as_mut()) {
+            let looked = looked.next().expect("each part was looked up");
+            place_part(
+                unit,
+                &mut assembly,
+                lowerable,
+                (looked, raws),
+                imported,
+                session.as_mut(),
+            )?;
+            pieces.written(
+                assembly.generated.len(),
+                Some((unit.source, kept::Part::Bodies)),
+            );
+            continue;
+        }
+        lower_part(
+            unit,
             &mut assembly,
-            &lowerable,
+            lowerable,
             #[cfg(feature = "rust-import")]
-            imported.as_mut(),
+            None,
             #[cfg(feature = "rust-import")]
-            session
-                .as_mut()
-                .map(|session| (session, kept::Part::Bodies)),
+            None,
         )?;
         #[cfg(feature = "rust-import")]
-        pieces.written(assembly.generated.len(), Some((source, kept::Part::Bodies)));
+        pieces.written(
+            assembly.generated.len(),
+            Some((unit.source, kept::Part::Bodies)),
+        );
     }
 
     for definition in checks {

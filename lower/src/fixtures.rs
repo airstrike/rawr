@@ -10,6 +10,8 @@ use rawr_runtime::{host, receiver, Shared};
 
 #[cfg(feature = "rust-import")]
 pub use super::exact::{forget_kept_cells, kept_cell_paths, mark_kept_cells};
+#[cfg(feature = "rust-import")]
+pub use super::wave::alone;
 
 #[derive(Clone)]
 pub struct RequiredValue;

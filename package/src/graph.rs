@@ -1441,7 +1441,7 @@ impl Graph {
     pub(crate) fn native_capture(
         &self,
         allocation: &mut impl rawr_runtime::host::ImportAllocation,
-    ) -> Result<std::rc::Rc<rawr_resolve::native::Capture>, rawr_import_vocabulary::Error> {
+    ) -> Result<std::sync::Arc<rawr_resolve::native::Capture>, rawr_import_vocabulary::Error> {
         rawr_resolve::native::Capture::new(self.entry_package().dependency_aliases(), allocation)
     }
 

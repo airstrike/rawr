@@ -364,7 +364,7 @@ impl Parser<'_> {
             return;
         };
         let registry = self.models.host.clone();
-        let kept = CELLS.with_borrow_mut(|cells| {
+        let kept = cells(|cells| {
             // A crate type the program marks is its mirror where an impl
             // header names it, so the cells hold while the marks do.
             if cells.mirrors != self.models.mirrors {
@@ -403,18 +403,22 @@ impl Parser<'_> {
                 uses: uses.into_boxed_slice(),
                 inherent,
             });
-            CELLS.with_borrow_mut(|cells| {
-                cells.made += 1;
-                cells.by.insert(
-                    key.clone(),
-                    Kept {
-                        cell: cell.clone(),
-                        reads,
-                        made: registry,
-                    },
-                );
-            });
-            cell
+            // Another thread's reading may have made it meanwhile, from the
+            // same reads: the first stands.
+            cells(|cells| match cells.by.entry(key.clone()) {
+                std::collections::btree_map::Entry::Occupied(kept) => kept.get().cell.clone(),
+                std::collections::btree_map::Entry::Vacant(vacant) => {
+                    cells.made += 1;
+                    vacant
+                        .insert(Kept {
+                            cell,
+                            reads,
+                            made: registry,
+                        })
+                        .cell
+                        .clone()
+                }
+            })
         });
         self.demand_bound.extend(cell.inherent.iter().cloned());
         // A demand read names the cell, which its pass replays once
@@ -1683,9 +1687,10 @@ pub(super) struct Key {
     reach: Reach,
 }
 
-/// The cells a thread's compiles made, against the marks they read.
+/// The cells a thread's compiles made, the readings its waves run on
+/// other threads among them (`wave::each`), against the marks they read.
 #[derive(Default)]
-struct Cells {
+pub(super) struct Cells {
     /// The crate types the program marked, which it holds as its mirrors.
     mirrors: std::collections::BTreeSet<Box<[ImmutableString]>>,
     by: BTreeMap<Key, Kept>,
@@ -1703,14 +1708,36 @@ struct Kept {
     made: rawr_runtime::Shared<rawr_runtime::host::Registry>,
 }
 
+/// A thread's cells, as the threads that read beside it hold them.
+pub(super) type Shelf = std::sync::Arc<std::sync::Mutex<Cells>>;
+
 thread_local! {
-    static CELLS: std::cell::RefCell<Cells> = std::cell::RefCell::default();
+    static CELLS: std::cell::RefCell<Shelf> = std::cell::RefCell::default();
+}
+
+/// What `read` gives of this thread's cells.
+fn cells<T>(read: impl FnOnce(&mut Cells) -> T) -> T {
+    let shelf = shelf();
+    let mut cells = shelf
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    read(&mut cells)
+}
+
+/// This thread's cells, for a thread that reads beside it (`share`).
+pub(super) fn shelf() -> Shelf {
+    CELLS.with_borrow(Shelf::clone)
+}
+
+/// Take `shelf`, another thread's cells, as this thread's.
+pub(super) fn share(shelf: Shelf) {
+    CELLS.set(shelf);
 }
 
 /// How many crate trait instances this thread's compiles bound rather than
 /// reading their cells (D1152.1).
 pub fn instances_bound() -> usize {
-    CELLS.with_borrow(|cells| cells.made)
+    cells(|cells| cells.made)
 }
 
 /// Write `mark` after the path of each use of each cell this thread's
@@ -1718,7 +1745,7 @@ pub fn instances_bound() -> usize {
 /// how many cells it marked.
 #[cfg(any(test, feature = "test-fixtures"))]
 pub fn mark_kept_cells(mark: &str) -> usize {
-    CELLS.with_borrow_mut(|cells| {
+    cells(|cells| {
         for kept in cells.by.values_mut() {
             let uses = kept
                 .cell
@@ -1742,14 +1769,14 @@ pub fn mark_kept_cells(mark: &str) -> usize {
 /// thread starts with none while the lowerings it reads from disk hold.
 #[cfg(any(test, feature = "test-fixtures"))]
 pub fn forget_kept_cells() {
-    CELLS.with_borrow_mut(|cells| cells.by.clear());
+    cells(|cells| cells.by.clear());
 }
 
 /// The path of each use the cells this thread's compiles keep bind,
 /// sorted: what a reading bound of the trait instances its calls fixed.
 #[cfg(any(test, feature = "test-fixtures"))]
 pub fn kept_cell_paths() -> Vec<String> {
-    CELLS.with_borrow(|cells| {
+    cells(|cells| {
         let mut paths = cells
             .by
             .values()
