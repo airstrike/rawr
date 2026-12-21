@@ -1649,7 +1649,8 @@ fn inherent_owner(crates: &Crates, index: usize, module: &[String], at: usize) -
 }
 
 /// The key of the prepared set of the packages `within` of `graph`: the
-/// set's format, the toolchain rustc names from
+/// set's format, that of the cells of rows and calls it is made from, so a
+/// record of more makes the set again, the toolchain rustc names from
 /// `directory` ([`Toolchain`]), and each package's id, the profile flags
 /// it compiles with, the features Cargo resolved for it and each of its
 /// dependencies by alias and id, with the text of each file of a path
@@ -1660,6 +1661,7 @@ fn key(graph: &super::located::Graph, within: &BTreeSet<usize>, directory: &Path
     use sha2::Digest as _;
     let mut digest = sha2::Sha256::new();
     digest.update(FORMAT.to_le_bytes());
+    digest.update(super::reach::cell::FORMAT.to_le_bytes());
     let toolchain = toolchain(directory);
     digest.update(toolchain.text().as_bytes());
     for &index in within {
