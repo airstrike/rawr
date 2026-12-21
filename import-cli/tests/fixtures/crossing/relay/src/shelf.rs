@@ -83,6 +83,7 @@ impl<M> Shelf<M> {
         self.asked.merge(&Asked::On {
             shown: Some(Shown {
                 content: content.as_ref(),
+                width: 1,
             }),
         });
     }
@@ -117,6 +118,8 @@ impl<M> Default for Shelf<M> {
 pub struct Shown<T = String> {
     /// Its text.
     pub content: T,
+    /// How wide it is, which the type at `&str` holds too.
+    pub width: u32,
 }
 
 impl<T> Shown<T> {
@@ -127,6 +130,7 @@ impl<T> Shown<T> {
     {
         Shown {
             content: self.content.as_ref().to_owned(),
+            width: self.width,
         }
     }
 }

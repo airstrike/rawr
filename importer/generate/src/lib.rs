@@ -45,7 +45,7 @@ mod written;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        598,
+        599,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -13192,7 +13192,7 @@ fn render_field_accessors(
 /// arguments, `Preedit<&str>`, whose elided lifetime `field!` can't name
 /// (E0106).
 fn lent_field_read(path: &str, name: &str, read: &str) -> String {
-    if carries_lifetimes(path) || path.contains('&') {
+    if elides_lifetime(path) {
         format!(
             "let access: fn(u64, &mut dyn FnMut(&{path})) -> Result<(), u8> = lent
             .accessor(false).map_err(|error| Error::Lent(lent.name(), error))?;
@@ -13205,6 +13205,13 @@ fn lent_field_read(path: &str, name: &str, read: &str) -> String {
             field_token(path, name)
         )
     }
+}
+
+/// Whether the type spelled `path` elides a lifetime, its own or one of a
+/// borrow among its arguments, as iced_core's `Text<&str>` does, so
+/// `field!` can't name a field of it (E0106).
+fn elides_lifetime(path: &str) -> bool {
+    carries_lifetimes(path) || path.contains('&')
 }
 
 /// The token of the field `name` of the struct `path`, which only
@@ -14346,9 +14353,9 @@ fn render_store(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request::Error>
         )
         .map_err(request::unwritable)?;
     }
-    // A field of a struct that carries no lifetime is stored through its
-    // own frame in a value native code lent (D1161).
-    if carries_lifetimes(&path) {
+    // A field of a struct whose type `field!` can name is stored through
+    // its own frame in a value native code lent (D1161).
+    if elides_lifetime(&path) {
         writeln!(
             output,
             "    store_field::<{path}, _>(arguments, argument_0, |receiver, value| receiver.{name} = value)
