@@ -63,6 +63,35 @@ impl<A: Renderer> Renderer for Fallback<A> {
 pub struct Input<R: Renderer> {
     editor: R::Editor,
     secure: Option<R::Editor>,
+    focused: bool,
+}
+
+/// What takes focus, as iced_core's `operation::Focusable`.
+pub trait Focusable {
+    /// Whether it has focus.
+    fn is_focused(&self) -> bool;
+
+    /// Its focus taken away.
+    fn unfocus(&mut self);
+}
+
+impl<R: Renderer> Focusable for Input<R> {
+    fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    fn unfocus(&mut self) {
+        self.focused = false;
+    }
+}
+
+/// `label` and whether `input` has focus before and after it is taken
+/// away, as iced_widget's `ComboBox::update` asks its input at the
+/// renderer it is generic over.
+pub fn blurred<R: Renderer, T: Display>(mut input: Input<R>, label: T) -> String {
+    let before = input.is_focused();
+    input.unfocus();
+    format!("{label} {before} {}", input.is_focused())
 }
 
 impl<R: Renderer> Input<R> {
@@ -71,6 +100,7 @@ impl<R: Renderer> Input<R> {
         Self {
             editor: R::Editor::with_text(text),
             secure: Some(R::Editor::with_text(secret)),
+            focused: true,
         }
     }
 

@@ -5241,6 +5241,58 @@ fn a_save_that_borrows_a_private_option_field_in_place_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_widget's `ComboBox::update`, which calls
+/// `is_focused` of iced_core's `text::Input<Renderer>`: a from-source body
+/// generic over a renderer calls the members of a crate trait that a held
+/// generic type's impl writes. rustc's record fixes the call at no
+/// instance, so the floor binds neither member, and each runs from the
+/// impl's source over the native value (D1197.2, D1156.1).
+#[test]
+fn a_save_that_first_calls_a_trait_member_a_generic_types_impl_writes_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let secret = "text(events::secured::input().secret().as_str()),";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {secret}"));
+    assert!(text.contains(secret), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    // What an earlier test's start in this directory demanded would hold
+    // members this one's runner must hold on its own (D1157.2).
+    for kept in ["cache/demand", "runner-demand.json", "runner-paths"] {
+        let _ = fs::remove_file(root.join("target/rawr").join(kept));
+    }
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("****"));
+    let heard = run.seen.len();
+    let blurred = "text(events::secured::blurred(events::secured::input(), 6u8).as_str()),";
+    fs::write(&main, text.replace(secret, blurred)).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("6 true false"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `Input::update`, which borrows
 /// `self.secure`: the base holds a generic crate struct natively at one
 /// instance only through a crate body that calls some of its methods, as

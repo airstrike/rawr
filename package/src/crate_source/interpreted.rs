@@ -567,9 +567,13 @@ impl<'a> Boundary<'a> {
                 .as_ref()
                 .and_then(|configuration| configuration.item(&path, namespace(&using.selector)));
             if item.is_none()
-                && let Some((provided, at)) = self.provided_left(using)
+                && let Some(selected) = self.trait_member(using)
             {
-                item = Some(provided);
+                let (selected, at) = match selected {
+                    TraitMember::Written(found, at) => (Rc::new(found.fetched), at),
+                    TraitMember::Provided(provided, at) => (provided, at),
+                };
+                item = Some(selected);
                 path = at;
             }
             item.as_ref().is_some_and(|item| item.from_source)
@@ -587,14 +591,16 @@ impl<'a> Boundary<'a> {
         }
     }
 
-    /// The trait's provided member a method use of a crate type calls
-    /// where the type's impl of the trait leaves the member to it, with
-    /// the trait's path to the member (D1197.2): rustc runs the trait's
-    /// own body at the type, as iced's fallback renderer leaves
-    /// `Renderer::with_layer` to iced_core's trait. The build's item at the
-    /// use's path names its trait (`Definition::trait_of`). `None` for any
-    /// other use, and where the impl writes the member.
-    fn provided_left(&self, using: &ImportedUse) -> Option<(Rc<Fetched>, Vec<String>)> {
+    /// What a method use of a crate type that calls a trait's member runs
+    /// from source (D1197.2): the member the type's impl of the trait
+    /// writes, as iced_core's `impl<R> Focusable for text::Input<R>` writes
+    /// `is_focused`, or the trait's provided one where the impl leaves it
+    /// to the trait, as iced's fallback renderer leaves
+    /// `Renderer::with_layer` to iced_core's. Each comes with the program's
+    /// path to it: the written member's over its impl's stand-in owner
+    /// ([`Self::impl_member`]). The build's item at the use's path names
+    /// its trait (`Definition::trait_of`). `None` for any other use.
+    fn trait_member(&self, using: &ImportedUse) -> Option<TraitMember> {
         if !matches!(using.selector, Selector::Method { .. }) {
             return None;
         }
@@ -625,17 +631,17 @@ impl<'a> Boundary<'a> {
             .or_else(|| paths.first())?
             .clone();
         let configuration = self.configuration()?;
-        if !matches!(
-            configuration.impl_member(&path, owner, member)?,
-            super::fetch::Selected::Default
-        ) {
-            return None;
+        if let super::fetch::Selected::Written(found) =
+            configuration.impl_member(&path, owner, member)?
+        {
+            let at = over_owner(&path, &found, member)?;
+            return Some(TraitMember::Written(found, at));
         }
         path.push(member.to_owned());
         let item = configuration
             .item(&path, Namespace::Value)
             .filter(|item| item.from_source)?;
-        Some((item, path))
+        Some(TraitMember::Provided(item, path))
     }
 
     /// The boundary of a compile whose reveal joins `carried` again, the
@@ -1333,10 +1339,7 @@ impl<'a> Boundary<'a> {
                 )));
             }
         };
-        let (_, module) = trait_path.split_last()?;
-        let mut segments = module.to_vec();
-        segments.push(found.owner.clone());
-        segments.push(member.to_owned());
+        let segments = over_owner(&trait_path, &found, member)?;
         Some(ImplMemberPath::Written(found, segments))
     }
 
@@ -1581,15 +1584,21 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                 }
                 None => None,
             },
-            // A method its type's impl leaves to the trait is the trait's
-            // template (`provided_left`).
+            // A method of a trait is its impl's own, or the trait's
+            // template where the impl leaves it (`trait_member`).
             rawr_lower::Need::Use(using)
                 if self
                     .source_item(&item_path(using), namespace(&using.selector))
                     .is_none()
-                    && let Some((_, provided)) = self.provided_left(using) =>
+                    && let Some(selected) = self.trait_member(using) =>
             {
-                return self.piece(&rawr_lower::Need::Path(provided.join("::").into()), program);
+                match selected {
+                    TraitMember::Written(found, segments) => Some((found, segments)),
+                    TraitMember::Provided(_, provided) => {
+                        let provided = provided.join("::").into();
+                        return self.piece(&rawr_lower::Need::Path(provided), program);
+                    }
+                }
             }
             _ => None,
         };
@@ -2398,6 +2407,30 @@ enum ImplMemberPath {
     Written(Box<super::fetch::ImplMember>, Vec<String>),
     /// The trait's provided member, by the trait's path and its name.
     Default(String),
+}
+
+/// What a method use of a trait's member at a crate type runs from source,
+/// with the program's path to it ([`Boundary::trait_member`]).
+enum TraitMember {
+    /// The impl's own member, over its stand-in owner.
+    Written(Box<super::fetch::ImplMember>, Vec<String>),
+    /// The trait's provided member.
+    Provided(Rc<Fetched>, Vec<String>),
+}
+
+/// The program's path to `member` of the impl `found` of the trait at
+/// `trait_path`, over the impl's stand-in owner: the trait's module's path,
+/// then the owner and the member.
+fn over_owner(
+    trait_path: &[String],
+    found: &super::fetch::ImplMember,
+    member: &str,
+) -> Option<Vec<String>> {
+    let (_, module) = trait_path.split_last()?;
+    let mut segments = module.to_vec();
+    segments.push(found.owner.clone());
+    segments.push(member.to_owned());
+    Some(segments)
 }
 
 /// The trait's name and the member's of `item` when it is a trait's
