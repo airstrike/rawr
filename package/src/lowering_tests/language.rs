@@ -17708,3 +17708,44 @@ fn language_a_patterns_path_takes_generic_arguments() {
     );
     assert!(error.contains("mismatched types"), "{error}");
 }
+
+/// `content.as_ref()` in a body compiled per instance lends what the
+/// parameter's own bound names, as rustc reads the generic body, where
+/// nothing else fixes it: before a member, and in a generic field. Another
+/// value's `as_ref` keeps the target its use gives.
+#[test]
+fn language_an_instances_bound_fixes_what_as_ref_lends() {
+    let value = run_string(
+        r#"
+        use std::fmt::Display;
+        trait Named { fn name(&self) -> &'static str; }
+        impl Named for &str { fn name(&self) -> &'static str { "slice" } }
+        impl Named for String { fn name(&self) -> &'static str { "string" } }
+        struct Shown<T> { content: T }
+        fn owned<T: AsRef<str> + Named>(content: T) -> Shown<String> {
+            Shown { content: format!("{} {}", content.name(), content.as_ref().to_owned()) }
+        }
+        fn hold<T>(_: &Shown<T>) -> usize {
+            1
+        }
+        fn length(content: impl AsRef<str> + Named) -> usize {
+            content.name().len() + hold(&Shown { content: content.as_ref() })
+        }
+        fn bytes<T: AsRef<str> + Named>(content: T, other: String) -> usize {
+            let bytes: &[u8] = other.as_ref();
+            content.name().len() + content.as_ref().len() + bytes.len()
+        }
+        fn shown(value: impl Display) -> String { value.to_string() }
+        pub fn run() -> String {
+            shown(format!(
+                "{} {} {} {} {} {}",
+                owned("a").content, owned(String::from("bc")).content,
+                length("abc"), length(String::from("d")),
+                bytes("ab", String::from("xyz")), bytes(String::from("ab"), String::from("xyz")),
+            ))
+        }
+        run()
+    "#,
+    );
+    assert_eq!(value, "slice a string bc 6 7 10 11");
+}

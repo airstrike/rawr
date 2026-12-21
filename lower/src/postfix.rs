@@ -566,6 +566,9 @@ fn postfix_steps<'a>(
         if parser.spliced_traits.contains_key(&member_span.start()) {
             parser.settle_spliced_lending(&value.ty);
         }
+        // `self.content.as_ref().to_owned()` of a `T: AsRef<str>`: the
+        // member needs the lending's target, which the bound gives.
+        parser.settle_bound_lending(&value.ty);
         // `visitor.by_name::<String>(v)`: a program method's turbofish,
         // which its generic parameters take, as `f::<T>(..)`'s do.
         if matches!(parser.peek(), Token::DoubleColon)

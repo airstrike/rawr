@@ -62,15 +62,7 @@ impl<'a> Parser<'a> {
     /// for as any text receiver's is.
     #[cfg(feature = "rust-import")]
     pub(super) fn settle_spliced_lending(&mut self, receiver: &Ty) {
-        let resolved = self.inference.resolve(receiver);
-        if !matches!(resolved, Ty::Infer(_)) {
-            return;
-        }
-        let Some((definition, source)) = self.pending_conversions.iter().find_map(|pending| {
-            let lending = pending.lending?;
-            (self.inference.resolve(&pending.target) == resolved)
-                .then(|| (lending.definition, pending.source.clone()))
-        }) else {
+        let Some((definition, source)) = self.open_lending(receiver) else {
             return;
         };
         let checkpoint = self.inference.checkpoint();
@@ -80,6 +72,61 @@ impl<'a> Parser<'a> {
         if lends_text {
             self.unify_type(receiver, &Ty::Str);
         }
+    }
+
+    /// The pending lending whose target `receiver` is, while nothing has
+    /// fixed it: its std trait and what it lends a view of.
+    fn open_lending(&mut self, receiver: &Ty) -> Option<(&'static str, Ty)> {
+        let resolved = self.inference.resolve(receiver);
+        if !matches!(resolved, Ty::Infer(_)) {
+            return None;
+        }
+        self.pending_conversions.iter().find_map(|pending| {
+            let lending = pending.lending?;
+            (self.inference.resolve(&pending.target) == resolved)
+                .then(|| (lending.definition, pending.source.clone()))
+        })
+    }
+
+    /// `text.as_ref().member`, where the lending's target must be known, in
+    /// a body compiled per instance: the target the instance's own bound
+    /// gives (`lending_bound`).
+    pub(super) fn settle_bound_lending(&mut self, receiver: &Ty) {
+        if let Some((definition, source)) = self.open_lending(receiver)
+            && let Some(target) = self.lending_bound(definition, &source)
+        {
+            self.unify_type(receiver, &target);
+        }
+    }
+
+    /// The reference a bound of this body's instance on the type of
+    /// `source` lends through `definition`: `&str` for `T: AsRef<str>` at
+    /// `T = &str`. rustc checks the generic body, where that bound alone
+    /// gives `as_ref` its target, as iced_core's `Preedit<T>::to_owned`
+    /// calls `self.content.as_ref().to_owned()`.
+    fn lending_bound(&mut self, definition: &'static str, source: &Ty) -> Option<Ty> {
+        let trait_name = std_method::trait_name(definition);
+        let lent = match self.inference.resolve(source) {
+            Ty::UnsizedStr => Ty::Str,
+            ty => ty,
+        };
+        let borrowed = Ty::Reference {
+            mutable: false,
+            target: Box::new(lent.clone()),
+        };
+        let arguments = [lent, borrowed]
+            .iter()
+            .find_map(|bounded| self.instance_bound(bounded, trait_name))?;
+        let [target] = &arguments[..] else {
+            return None;
+        };
+        Some(match self.inference.resolve(target) {
+            Ty::UnsizedStr | Ty::Str => Ty::Str,
+            target => Ty::Reference {
+                mutable: false,
+                target: Box::new(target),
+            },
+        })
     }
 
     /// The helper that lends `conversion`'s view through its std trait
@@ -93,6 +140,12 @@ impl<'a> Parser<'a> {
         conversion: &PendingConversion,
     ) -> Result<String, Error> {
         let Lending { definition, method } = lending;
+        // No use fixed it: the instance's own bound does.
+        if matches!(self.inference.resolve(&conversion.target), Ty::Infer(_))
+            && let Some(target) = self.lending_bound(definition, &conversion.source)
+        {
+            self.unify_type(&conversion.target, &target);
+        }
         let borrowed = match self.inference.resolve(&conversion.target) {
             Ty::Infer(_) => {
                 return Err(Error::StdPath {
