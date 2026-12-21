@@ -84,6 +84,7 @@ impl<M> Shelf<M> {
             shown: Some(Shown {
                 content: content.as_ref(),
                 width: 1,
+                selection: None,
             }),
         });
     }
@@ -120,6 +121,8 @@ pub struct Shown<T = String> {
     pub content: T,
     /// How wide it is, which the type at `&str` holds too.
     pub width: u32,
+    /// What of it is selected, which isn't `Copy`.
+    pub selection: Option<std::ops::Range<usize>>,
 }
 
 impl<T> Shown<T> {
@@ -131,6 +134,7 @@ impl<T> Shown<T> {
         Shown {
             content: self.content.as_ref().to_owned(),
             width: self.width,
+            selection: self.selection.clone(),
         }
     }
 }

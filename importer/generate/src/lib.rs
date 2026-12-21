@@ -45,7 +45,7 @@ mod written;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        599,
+        600,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -13951,8 +13951,11 @@ fn field_part(
         .map(|index| format!("Some(Box::new(field_{index}) as Box<dyn std::any::Any>)"))
         .collect::<Vec<_>>()
         .join(", ");
+    // The call it goes to names the struct, at `'static`. Spelled here, a
+    // borrow among its arguments, as in iced_core's `Preedit<&str>`, would
+    // be one of any lifetime, whose fields no `dyn Any` holds.
     let split = format!(
-        "(|value: {whole}| {{ let {} {{ {bound} }} = value; vec![{boxed}] }}) as fn({whole}) -> Vec<Option<Box<dyn std::any::Any>>>",
+        "(|value| {{ let {} {{ {bound} }} = value; vec![{boxed}] }}) as fn(_) -> Vec<Option<Box<dyn std::any::Any>>>",
         rust_path(plan)
     );
     Some(Part { index, split })
