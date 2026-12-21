@@ -704,3 +704,30 @@ fn a_function_returns_its_own_type_at_its_defaults_by_its_bare_name() {
         "fn read(f: fn() -> Preedit) { Preedit { content }; }"
     ));
 }
+
+/// A trait's path is the first the crates' index resolves, the program's
+/// own before one through a module rawr writes, as the registry lists
+/// iced_core's `Focusable` first through two of them, which names nothing
+/// in the index.
+#[test]
+fn a_traits_path_is_the_first_the_index_resolves() {
+    let paths = [
+        "__rawr_a::__rawr_b::Focusable",
+        "__rawr_a::Focusable",
+        "a::Focusable",
+    ]
+    .map(|path| path.split("::").map(String::from).collect::<Vec<_>>());
+    let picked = |resolves: &[&str]| {
+        super::resolved_path(paths.to_vec(), |path| resolves.contains(&&*path.join("::")))
+            .map(|path| path.join("::"))
+    };
+    assert_eq!(
+        picked(&["__rawr_a::Focusable", "a::Focusable"]).as_deref(),
+        Some("a::Focusable")
+    );
+    assert_eq!(
+        picked(&["__rawr_a::Focusable"]).as_deref(),
+        Some("__rawr_a::Focusable")
+    );
+    assert_eq!(picked(&[]), None);
+}

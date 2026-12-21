@@ -610,10 +610,6 @@ impl<'a> Boundary<'a> {
             .overloads(&using.path)?
             .iter()
             .find_map(|item| item.trait_of().copied())?;
-        // A path the program names the trait by, one through no module
-        // rawr writes (`__rawr..`) first, else one through the program's
-        // hidden dependency or a crate's segment, which the crates' index
-        // resolves too (`Crates::hidden_crate`, `Crates::macro_crate`).
         let paths = self
             .registry
             .trait_paths(&identity)
@@ -625,12 +621,10 @@ impl<'a> Boundary<'a> {
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
-        let mut path = paths
-            .iter()
-            .find(|path| !path.iter().any(|segment| segment.starts_with("__rawr")))
-            .or_else(|| paths.first())?
-            .clone();
         let configuration = self.configuration()?;
+        let mut path = resolved_path(paths, |path| {
+            configuration.item(path, Namespace::Type).is_some()
+        })?;
         if let super::fetch::Selected::Written(found) =
             configuration.impl_member(&path, owner, member)?
         {
@@ -2407,6 +2401,20 @@ enum ImplMemberPath {
     Written(Box<super::fetch::ImplMember>, Vec<String>),
     /// The trait's provided member, by the trait's path and its name.
     Default(String),
+}
+
+/// The path of `paths`, a trait's in the build's registry, the crates'
+/// index resolves (`resolves`): one the program names the trait by, through
+/// no module rawr writes (`__rawr..`), first, else one through the
+/// program's hidden dependency or a crate's segment (`Crates::hidden_crate`,
+/// `Crates::macro_crate`). It resolves no path through both, as the
+/// registry's `__rawr_source_iced_core::__rawr_crate_iced_core..::Focusable`.
+fn resolved_path(
+    mut paths: Vec<Vec<String>>,
+    resolves: impl Fn(&[String]) -> bool,
+) -> Option<Vec<String>> {
+    paths.sort_by_key(|path| path.iter().any(|segment| segment.starts_with("__rawr")));
+    paths.into_iter().find(|path| resolves(path))
 }
 
 /// What a method use of a trait's member at a crate type runs from source,
