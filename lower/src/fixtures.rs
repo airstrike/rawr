@@ -515,6 +515,13 @@ impl Bases {
     ) -> (Option<String>, Option<String>) {
         let models = Self::models(engine, program);
         let native = super::interface::Native::new(program, &models.host);
+        let mut anew = super::interface::Remembered::new();
+        let fresh =
+            super::interface::Base::new(engine, program, &models, &mut anew, None, &native, None)
+                .expect("the base is written");
+        let before = self
+            .remembered
+            .differs(&self.base, (&fresh, &anew), (program, &models));
         let extended = self
             .base
             .extend(
@@ -524,18 +531,13 @@ impl Bases {
                 (&native, None),
             )
             .expect("the extended base is written");
-        let fresh = super::interface::Base::new(
-            engine,
-            program,
-            &models,
-            &mut super::interface::Remembered::new(),
-            None,
-            &native,
-            None,
-        )
-        .expect("the base is written");
-        let differs = extended.differs(&fresh, (program, &models));
-        let before = self.base.differs(&fresh, (program, &models));
+        assert!(
+            self.remembered.joined(),
+            "a piece adds to the declarations that were"
+        );
+        let differs = self
+            .remembered
+            .differs(&extended, (&fresh, &anew), (program, &models));
         self.base = extended;
         (differs, before)
     }

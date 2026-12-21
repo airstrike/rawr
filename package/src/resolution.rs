@@ -8568,46 +8568,51 @@ mod tests {
             ],
         )
         .unwrap();
-        let graph = crate::Graph::load_snapshot(
-            &engine,
-            &snapshot,
-            &mut rawr_resolve::project::cargo::Answers::new(),
-        )
-        .unwrap();
-        let none = |_: super::source::Id, _: &super::Error, _: super::Passing| false;
-        let others = RefCell::new(Vec::new());
-        let (mut program, scope) =
-            super::resolve_scoped(graph, engine.host_registry(), None, None, &none, &others)
-                .unwrap_or_else(|failure| panic!("{:?}", failure.error));
-        let mut bases = rawr_lower::fixtures::Bases::new(&engine, &program);
-        let pieces = [
-            (
-                "left#Pair",
-                "pub struct Pair {\n    pub side: i64,\n}\n\
+        // A check keeps no resolution and so stamps no source; a runner's
+        // compile stamps each, and its walks are kept by them.
+        let resolutions = RefCell::new(super::Resolutions::new());
+        for kept in [None, Some(&resolutions)] {
+            let graph = crate::Graph::load_snapshot(
+                &engine,
+                &snapshot,
+                &mut rawr_resolve::project::cargo::Answers::new(),
+            )
+            .unwrap();
+            let none = |_: super::source::Id, _: &super::Error, _: super::Passing| false;
+            let others = RefCell::new(Vec::new());
+            let (mut program, scope) =
+                super::resolve_scoped(graph, engine.host_registry(), None, kept, &none, &others)
+                    .unwrap_or_else(|failure| panic!("{:?}", failure.error));
+            let mut bases = rawr_lower::fixtures::Bases::new(&engine, &program);
+            let pieces = [
+                (
+                    "left#Pair",
+                    "pub struct Pair {\n    pub side: i64,\n}\n\
                  impl Pair {\n    pub fn new() -> Self {\n        Pair { side: 2 }\n    }\n\
                  \x20   pub fn wide(&self) -> i64 {\n        self.side\n    }\n}\n\
                  pub fn paired() -> Pair {\n    Pair::new()\n}\n",
-            ),
-            ("left#other", "pub fn other() -> i64 {\n    3\n}\n"),
-        ];
-        for (identity, text) in pieces {
-            let next = super::source::Id::from_index(program.source().len());
-            let piece = scope
-                .piece(
-                    &engine,
-                    next,
-                    super::PieceText {
-                        module: "left".into(),
-                        path: Box::new(["left".into()]),
-                        identity: identity.into(),
-                        text: text.into(),
-                    },
-                )
-                .expect("the piece resolves");
-            assert!(program.append_piece(piece, engine.host_registry()).is_ok());
-            let (extended, before) = bases.extended(&engine, &program);
-            assert!(before.is_some(), "the base before {identity} joins differs");
-            assert_eq!(extended, None, "the base extended by {identity}");
+                ),
+                ("left#other", "pub fn other() -> i64 {\n    3\n}\n"),
+            ];
+            for (identity, text) in pieces {
+                let next = super::source::Id::from_index(program.source().len());
+                let piece = scope
+                    .piece(
+                        &engine,
+                        next,
+                        super::PieceText {
+                            module: "left".into(),
+                            path: Box::new(["left".into()]),
+                            identity: identity.into(),
+                            text: text.into(),
+                        },
+                    )
+                    .expect("the piece resolves");
+                assert!(program.append_piece(piece, engine.host_registry()).is_ok());
+                let (extended, before) = bases.extended(&engine, &program);
+                assert!(before.is_some(), "the base before {identity} joins differs");
+                assert_eq!(extended, None, "the base extended by {identity}");
+            }
         }
     }
 }

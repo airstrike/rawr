@@ -90,7 +90,8 @@ use std::sync::{Arc, OnceLock};
 
 /// What each source's lowering reads of the program, the other sources'
 /// bodies aside.
-#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug, PartialEq))]
+#[derive(PartialEq)]
+#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug))]
 pub(super) struct Interface {
     /// What every source's lowering reads, by its named inputs (D1167.1).
     every: Parts,
@@ -123,7 +124,8 @@ pub(super) struct Interface {
 
 /// What one function of a crate-source module reads of the program and of
 /// its module (`Interface::items`), as a source's reads are.
-#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug, PartialEq))]
+#[derive(PartialEq)]
+#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug))]
 struct ItemParts {
     /// Its item's text outside its own body and its impl's or trait's
     /// other functions.
@@ -150,7 +152,6 @@ pub(super) enum Site {
 /// (`Interface::reached`): each declaration's digests as a lowering reads
 /// it, seen and from outside its module, with what a miss calls it, by
 /// its number, and each source's walk.
-#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug, PartialEq))]
 struct Reads {
     declarations: Box<[Readable]>,
     walked: Walked,
@@ -159,6 +160,64 @@ struct Reads {
     places: BTreeMap<(source::Id, Span), usize>,
     /// Each walk's lookups as each reader reads them, made once asked.
     lists: Lists,
+    /// Each declaration's place in the order a build of the whole program
+    /// numbers them, by its number (`Layout::ranks`).
+    ranks: Arc<[usize]>,
+}
+
+/// Two reads are equal when each declaration and each walk is, in the
+/// order a build of the whole program numbers the declarations: a base a
+/// round extended numbers what the round added last (`Layout`).
+impl PartialEq for Reads {
+    fn eq(&self, other: &Self) -> bool {
+        self.places == other.places
+            && self.ranked().eq(other.ranked())
+            && self.walked.asked == other.walked.asked
+            && self.ranked_walks() == other.ranked_walks()
+    }
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+impl std::fmt::Debug for Reads {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Reads")
+            .field("declarations", &self.ranked().collect::<Vec<_>>())
+            .field("walks", &self.ranked_walks())
+            .field("asked", &self.walked.asked)
+            .field("places", &self.places)
+            .finish()
+    }
+}
+
+impl Reads {
+    /// Each declaration, by its rank (`Layout::ranks`).
+    fn ranked(&self) -> impl Iterator<Item = &Readable> {
+        let mut order = (0..self.ranks.len()).collect::<Vec<_>>();
+        order.sort_unstable_by_key(|index| self.ranks[*index]);
+        order.into_iter().map(|index| &self.declarations[index])
+    }
+
+    /// Each walk, the sources' then the functions', each declaration it
+    /// reached by its rank, in order.
+    fn ranked_walks(&self) -> Vec<[Vec<u64>; 2]> {
+        let ranked = |reached: &Reached| {
+            let mut entries = reached
+                .0
+                .iter()
+                .map(|entry| {
+                    let (index, unseen) = Reached::split(*entry);
+                    Reached::entry(self.ranks[index], unseen)
+                })
+                .collect::<Vec<_>>();
+            entries.sort_unstable();
+            entries
+        };
+        let walks = self.walked.sources.iter().chain(&self.walked.items);
+        walks
+            .map(|(lowering, reveal)| [ranked(lowering), ranked(reveal)])
+            .collect()
+    }
 }
 
 /// Each walk's lookups for each reader (`Interface::reached_at`), made
@@ -260,14 +319,6 @@ impl Reads {
     }
 }
 
-/// A memo is no part of what an interface reads.
-#[cfg(any(test, feature = "test-fixtures"))]
-impl PartialEq for Lists {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
 #[cfg(any(test, feature = "test-fixtures"))]
 impl std::fmt::Debug for Lists {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -276,7 +327,8 @@ impl std::fmt::Debug for Lists {
 }
 
 /// One declaration as a lowering reads it (`Reads`).
-#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug, PartialEq))]
+#[derive(PartialEq)]
+#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug))]
 struct Readable {
     /// Its digest as a lowering in its module or below reads it.
     lowering: [u8; 32],
@@ -744,9 +796,6 @@ pub(super) struct Base {
     /// What a later round that reveals outputs updates, rather than
     /// reading the program again (`Base::revealed`).
     digested: Kept,
-    /// What it read of each declaration, which a later round's build
-    /// carries over for each declaration as it was (`Base::extend`).
-    prior: rawr_runtime::Shared<Prior>,
 }
 
 /// Each declaration's digest and kind of input as a `Base` read them, with
@@ -757,11 +806,9 @@ pub(super) struct Base {
 struct Kept {
     digests: Vec<Digest>,
     kinds: Vec<Input>,
-    /// How many items there were, and where the declarations of the
-    /// functions of impls and of the holdings of no item start.
-    items: usize,
-    functions: usize,
-    unheld_at: usize,
+    /// Which declaration each item, function of an impl and holding of no
+    /// item is.
+    layout: rawr_runtime::Shared<Layout>,
     /// The declarations no name reaches, and the digest of what the
     /// program holds of no item and no name (`Declarations::everywhere`).
     unnamed: Vec<usize>,
@@ -790,11 +837,8 @@ impl Kept {
                     Member::Method(id) => holders.methods.get(&id).copied(),
                 };
                 match holder? {
-                    Holder::Declaration(at) => Some(match at.checked_sub(self.items) {
-                        None => at,
-                        Some(offset) => self.functions + offset,
-                    }),
-                    Holder::Unheld(offset) => Some(self.unheld_at + offset),
+                    Holder::Declaration(at) => self.layout.held(at),
+                    Holder::Unheld(offset) => self.layout.unheld.get(offset).copied(),
                     Holder::Residual => None,
                 }
             })
@@ -848,15 +892,14 @@ impl Base {
         })
     }
 
-    /// This base of a compile's last round, built again for `program` a
-    /// later round of the compile grew, as [`Self::new`] builds it: each
-    /// declaration of a source as it was, whose holdings are where they
-    /// were and none of whose outputs the models revealed since, is
-    /// carried over with what it writes and its shape, rather than read
-    /// again, and the sources a piece appended (D1187.3, D1187.4) and the
-    /// holdings a round moved are read (#2698). A piece only adds items,
-    /// reachable by key, so no earlier lookup changes: what the round
-    /// reads is what it added. `None` when it can't be written.
+    /// This base of a compile's last round, built for `program` a later
+    /// round of the compile grew, as [`Self::new`] builds it: the round's
+    /// declarations join those `remembered` holds of the last
+    /// (`Declarations::join`), and only they, those that hold an output the
+    /// models revealed since, those whose holdings the round moved and
+    /// those that write a name only new ones declare are read (#2698). A
+    /// piece only adds items, reachable by key, so no earlier lookup
+    /// changes (D1187.3, D1187.4). `None` when it can't be written.
     pub(super) fn extend(
         &self,
         engine: &Engine,
@@ -864,22 +907,15 @@ impl Base {
         (remembered, disk): (&mut Remembered, Option<&mut Disk>),
         (native, carrier): (&Native, Option<[u8; 32]>),
     ) -> Option<Self> {
-        let drops = models.std_traits.contains("Drop");
-        // What the last build kept for the next is this base's, and every
-        // walk reads what it read beside the declarations.
-        let kept = remembered.earlier.as_ref().is_some_and(|earlier| {
-            rawr_runtime::Shared::ptr_eq(&earlier.walked, &self.reads.walked)
-        }) && self.prior.walking == walking(program, native, drops);
-        let revealed = models.revealed_members.get(self.prior.revealed..);
-        let extending = kept
-            .then_some(revealed)
-            .flatten()
-            .map(|revealed| Extending {
-                prior: &self.prior,
-                digests: &self.digested.digests,
-                holders: &self.digested.holders,
-                stale: self.digested.holding(revealed),
-            });
+        // What the last build kept for the next is this base's.
+        let stale = remembered
+            .earlier
+            .as_ref()
+            .filter(|earlier| {
+                rawr_runtime::Shared::ptr_eq(&earlier.read.walked, &self.reads.walked)
+            })
+            .and_then(|earlier| models.revealed_members.get(earlier.declared.revealed..))
+            .map(|revealed| self.digested.holding(revealed));
         let names = super::naming::source_names(program).into();
         let extended = rawr_runtime::program::source::named(names, || {
             rawr_runtime::host::facade::Fingerprint::rooted(|| {
@@ -888,24 +924,25 @@ impl Base {
                     (program, models),
                     (remembered, disk),
                     (native, carrier),
-                    extending.as_ref(),
+                    stale.as_ref(),
                 )
             })
         });
-        #[cfg(any(test, feature = "test-fixtures"))]
-        if super::models::checking() {
-            let fresh = Self::new(
-                engine,
-                program,
-                models,
-                &mut Remembered::new(),
-                None,
-                native,
-                carrier,
-            );
+        #[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
+        let checked = super::models::checking() || super::kept::checked();
+        #[cfg(not(all(any(test, feature = "test-fixtures"), feature = "rust-import")))]
+        let checked = super::kept::checked();
+        if checked {
+            let mut anew = Remembered::new();
+            let fresh = Self::new(engine, program, models, &mut anew, None, native, carrier);
             match (&extended, &fresh) {
                 (Some(extended), Some(fresh)) => {
-                    if let Some(part) = extended.differs(fresh, (program, models)) {
+                    let differs = extended.differs(
+                        remembered.earlier.as_ref(),
+                        (fresh, anew.earlier.as_ref()),
+                        (program, models),
+                    );
+                    if let Some(part) = differs {
                         panic!("the extended base differs from the one built afresh: {part}");
                     }
                 }
@@ -920,67 +957,64 @@ impl Base {
     }
 
     /// The first part of this base, of `program` and `models`, that isn't
-    /// as in `fresh`, built afresh of them (`Base::extend`).
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub(super) fn differs(
+    /// as in `fresh`, built afresh of them (`Base::extend`), with the
+    /// declarations each read, each in the order a build of the whole
+    /// program numbers them.
+    fn differs(
         &self,
-        fresh: &Self,
+        read: Option<&Earlier>,
+        (fresh, anew): (&Self, Option<&Earlier>),
         (program, models): (&Program, &Models),
     ) -> Option<String> {
-        let (now, then) = (&self.prior, &fresh.prior);
-        if now.declarations.len() != then.declarations.len() {
-            return Some(format!(
-                "{} declarations, not {}",
-                now.declarations.len(),
-                then.declarations.len()
-            ));
+        let (now, then) = (&self.reads.declarations, &fresh.reads.declarations);
+        if now.len() != then.len() {
+            return Some(format!("{} declarations, not {}", now.len(), then.len()));
         }
-        let writes = |prior: &Prior, declaration: &Declaration| {
-            let mut writes = declaration
-                .writes
+        let (Some(read), Some(anew)) = (read, anew) else {
+            return Some("whether its declarations are kept".into());
+        };
+        let (now, then) = (&read.declared.declarations, &anew.declared.declarations);
+        let written = |declarations: &Declarations, names: &[(usize, By)]| {
+            let mut writes = names
                 .iter()
-                .map(|(number, by)| (prior.names.get(*number).cloned(), *by))
+                .map(|(number, by)| (Arc::clone(&declarations.spelled[*number]), *by))
                 .collect::<Vec<_>>();
             writes.sort_unstable();
             writes
         };
-        for (index, (one, other)) in now.declarations.iter().zip(&then.declarations).enumerate() {
-            if one.label != other.label {
+        for (index, other) in now.layout.order().zip(then.layout.order()) {
+            let (one, fresh_one) = (&now.declarations[index], &then.declarations[other]);
+            if one.label != fresh_one.label {
                 return Some(format!(
-                    "declaration {index}: `{}`, not `{}`",
-                    one.label, other.label
+                    "declaration {other}: `{}`, not `{}`",
+                    one.label, fresh_one.label
                 ));
             }
-            if one.digest != other.digest {
+            if self.digested.digests[index] != fresh.digested.digests[other] {
                 return Some(format!("the digest of {}", one.label));
             }
             if (one.source, one.std_trait, one.category)
-                != (other.source, other.std_trait, other.category)
+                != (fresh_one.source, fresh_one.std_trait, fresh_one.category)
             {
                 return Some(format!("what {} is", one.label));
             }
-            if writes(now, one) != writes(then, other) {
+            if written(now, &one.writes) != written(then, &fresh_one.writes) {
                 return Some(format!("what {} writes", one.label));
             }
-        }
-        // A shape as it is but for the names only new declarations
-        // declare is of what the build before it declared, which a base
-        // built afresh has none of.
-        for (index, (one, other)) in now.shapes.iter().zip(&then.shapes).enumerate() {
-            let part = if one.digest != other.digest {
+            // A shape as it is but for the names only new declarations
+            // declare is of what the build before it declared, which a
+            // base built afresh has none of.
+            let (shape, fresh_shape) = (&read.declared.shapes[index], &anew.declared.shapes[other]);
+            let part = if shape.digest != fresh_shape.digest {
                 "what it writes"
-            } else if one.declares != other.declares {
+            } else if shape.declares != fresh_shape.declares {
                 "what it declares"
-            } else if one.owned != other.owned {
+            } else if shape.owned != fresh_shape.owned {
                 "whether the program owns it"
             } else {
                 continue;
             };
-            let label = now
-                .declarations
-                .get(index)
-                .map(|declaration| &declaration.label);
-            return Some(format!("the shape of {label:?}: {part}"));
+            return Some(format!("the shape of {}: {part}", one.label));
         }
         if self.digested.residual != fresh.digested.residual || self.everywhere != fresh.everywhere
         {
@@ -990,21 +1024,23 @@ impl Base {
         (finish(self) != finish(fresh)).then(|| "the interface it finishes".into())
     }
 
-    /// [`Self::new`], each facade's proof written as its root, carrying
-    /// over what `extending` read where it holds (`Self::extend`).
+    /// [`Self::new`], each facade's proof written as its root. With
+    /// `stale`, of a later round of the compile whose last base's
+    /// declarations `remembered` holds: the round adds to those, and reads
+    /// each of `stale` again (`Self::extend`).
     fn rooted(
         engine: &Engine,
         (program, models): (&Program, &Models),
         (remembered, mut disk): (&mut Remembered, Option<&mut Disk>),
         (native, carrier): (&Native, Option<[u8; 32]>),
-        extending: Option<&Extending<'_>>,
+        stale: Option<&HashSet<usize>>,
     ) -> Option<Self> {
-        let outlines = outlines(
+        let outlines = rawr_runtime::Shared::new(outlines(
             engine,
             program,
             &mut remembered.outlined,
             disk.as_deref_mut(),
-        );
+        ));
         // Each source by its name, which the inline modules of one file
         // each have of their own: what a build keeps of a source is never
         // another's of its file (D1167.4, #2698).
@@ -1014,9 +1050,13 @@ impl Base {
         let files = (0..outlines.sources.len())
             .map(|index| program.source().identity_at(source::Id::from_index(index)))
             .collect::<Vec<_>>();
-        // What the last first build read of each source whose resolution
-        // and text are as they were, which this one keeps (#2698).
-        let earlier = remembered.earlier.take();
+        // What the last build read of each source whose resolution and
+        // text are as they were, which this one keeps (#2698).
+        let (earlier, declared) = remembered
+            .earlier
+            .take()
+            .map(|earlier| (earlier.read, earlier.declared))
+            .unzip();
         let kept = identities
             .iter()
             .zip(&outlines.sources)
@@ -1040,39 +1080,17 @@ impl Base {
                 .collect();
         }
         let scopes = Scopes::new((program, &models.instances), &outlines, native);
-        let mut reusing = Reusing {
-            kept: kept
-                .iter()
-                .map(|kept| kept.map(|kept| &kept.digested))
-                .collect(),
-            made: vec![SourceDigests::default(); outlines.sources.len()],
-        };
-        let declarations = Declarations::new(
-            (program, &models.instances),
-            &outlines,
-            &scopes,
+        let surface = Surface {
+            program,
+            tables: &models.instances,
+            outlines: &outlines,
+            scopes: &scopes,
             native,
-            (
-                Digesting {
-                    engine,
-                    digests: &mut remembered.digests,
-                    disk: disk.as_deref_mut(),
-                },
-                &mut reusing,
-            ),
-            extending,
-        )?;
-        // A runner's compiler reads the facades its own registry holds as
-        // its image holds them; a check reads its registry's facades alone,
-        // which the facades below write whole. Neither reads another
-        // engine's, which a test or a runner's replacement compile
-        // registers in the same process: what one runner keeps on disk
-        // keys as another's does (#1850, #2698).
-        let registered = carrier.is_some().then(|| models.host.facades().len());
-        let compiler = every(program, registered, models, native)?;
-        // A program with an `impl Drop` writes each drop's glue by its
-        // value's fields, private ones too: each source's lowering reads
-        // every struct whole (#1885).
+        };
+        let holdings = Holdings::of((program, &models.instances));
+        // Each walk reads every struct whole of a program with an `impl
+        // Drop`, which writes each drop's glue by its value's fields,
+        // private ones too (#1885).
         let drops = models.std_traits.contains("Drop");
         let namespaces = program
             .scripts()
@@ -1085,7 +1103,6 @@ impl Base {
             .filter(|script| opened(script.namespace()))
             .map(|script| script.source())
             .collect::<HashSet<_>>();
-        let scoped = scoped(program, &opened, &outlines);
         let walking = walking(program, native, drops);
         let placed = Modules::of(program, &identities);
         // A program no resolution stamped walks by the key of what its
@@ -1095,33 +1112,134 @@ impl Base {
             .as_ref()
             .filter(|_| stamped)
             .and_then(|earlier| earlier.under(&walking, &placed));
-        // Which declarations are new, and so which names only new ones
-        // declare, which a declaration that was may now write.
-        let added = following.map_or_else(Vec::new, |earlier| earlier.added(&declarations));
-        let shapes = declarations.shapes(
-            &identities,
-            &opened,
-            (
-                &declarations.only_in(&added),
-                extending.map(|extending| &extending.prior.shapes[..]),
-            ),
-        );
+        let mut digesting = Digesting {
+            engine,
+            digests: &mut remembered.digests,
+            disk: disk.as_deref_mut(),
+        };
+        let naming = (&identities[..], &opened);
+        // A later round of the compile adds to the declarations of the
+        // last, while each of its sources is as it was and what the
+        // program declared is where it was.
+        let adding = match (stale, &declared) {
+            (Some(_), Some(declared)) => {
+                outlines
+                    .sources
+                    .get(..declared.outlines.len())
+                    .is_some_and(|sources| {
+                        sources
+                            .iter()
+                            .map(|outline| outline.key)
+                            .eq(declared.outlines.iter().copied())
+                    })
+                    && declared.declarations.precede(surface, &holdings)?
+            }
+            _ => false,
+        };
+        if stale.is_some() && !adding && rawr_resolve::miss::verbose() {
+            eprintln!(
+                "rawr: a later round of the compile reads every declaration again: what the \
+                 last round read isn't where it was"
+            );
+        }
+        let (declared, moves) = match (declared, stale.filter(|_| adding)) {
+            (Some(mut declared), Some(stale)) => {
+                let joined = declared.declarations.join(
+                    surface,
+                    holdings,
+                    (&mut digesting, &mut Reusing::default()),
+                    stale,
+                )?;
+                let moves = Moves::joined(
+                    &declared.declarations,
+                    &joined,
+                    &mut declared.shapes,
+                    naming,
+                );
+                scoped(
+                    program,
+                    (&opened, &outlines),
+                    declared.scoped_items,
+                    &mut declared.scoped,
+                );
+                (declared, following.map(|_| moves))
+            }
+            (was, _) => {
+                let mut digested = was
+                    .as_ref()
+                    .map(|was| was.declarations.digested())
+                    .unwrap_or_default();
+                let mut reusing = Reusing(
+                    kept.iter()
+                        .map(|kept| digested.remove(&(*kept)?.source))
+                        .map(|digests| (digests.unwrap_or_default(), Taken::default()))
+                        .collect(),
+                );
+                let mut declarations = Declarations::default();
+                declarations.join(
+                    surface,
+                    holdings,
+                    (&mut digesting, &mut reusing),
+                    &HashSet::new(),
+                )?;
+                let (moves, shapes) = match (following, &was) {
+                    (Some(_), Some(was)) => {
+                        let (moves, shapes) =
+                            Moves::between((&was.declarations, &was.shapes), &declarations, naming);
+                        (Some(moves), shapes)
+                    }
+                    _ => {
+                        let shapes = (0..declarations.declarations.len())
+                            .map(|index| declarations.shape(index, naming, |_| false))
+                            .collect();
+                        (None, shapes)
+                    }
+                };
+                let mut found = Vec::new();
+                scoped(program, (&opened, &outlines), 0, &mut found);
+                let declared = EarlierDeclared {
+                    declarations,
+                    shapes,
+                    scoped: found,
+                    scoped_items: 0,
+                    outlines: Vec::new(),
+                    revealed: 0,
+                };
+                (declared, moves)
+            }
+        };
+        #[cfg(any(test, feature = "test-fixtures"))]
+        {
+            remembered.joined = adding;
+        }
+        let declared = EarlierDeclared {
+            scoped_items: program.items().len(),
+            outlines: outlines.sources.iter().map(|outline| outline.key).collect(),
+            revealed: models.revealed,
+            ..declared
+        };
+        let declarations = &declared.declarations;
+        let scoped = &declared.scoped[..];
+        // A runner's compiler reads the facades its own registry holds as
+        // its image holds them; a check reads its registry's facades alone,
+        // which the facades below write whole. Neither reads another
+        // engine's, which a test or a runner's replacement compile
+        // registers in the same process: what one runner keeps on disk
+        // keys as another's does (#1850, #2698).
+        let registered = carrier.is_some().then(|| models.host.facades().len());
+        let compiler = every(program, registered, models, native)?;
         #[cfg(any(test, feature = "test-fixtures"))]
         {
             remembered.grown = (0, 0);
         }
-        let (walked, followed) = match following {
+        let (walked, followed) = match following.zip(moves) {
             // A source's walk is walked again when its stamp or its text
             // moved, or a name it asked is one a declaration it may reach
             // that moved declares (#2698). A source that joins declares
             // only declarations that weren't: a walk that asked a name
             // they declare grows by what they reach (`Declarations::grown`).
-            Some(earlier) => {
-                let (walks, places) = earlier.walks(
-                    (&identities, &kept),
-                    (&scoped, &opened),
-                    (&declarations, &shapes, &added),
-                );
+            Some((earlier, moves)) => {
+                let walks = earlier.walks((&identities, &kept), (scoped, &opened), &moves);
                 remembered.rewalked = files
                     .iter()
                     .zip(&walks)
@@ -1140,11 +1258,11 @@ impl Base {
                     })
                     .collect();
                 let (walked, grown) = declarations.walked(
-                    (&outlines, &scoped),
+                    (&outlines, scoped),
                     &scopes,
                     &namespaces,
                     drops,
-                    (walks, &added),
+                    (walks, &moves.new),
                 );
                 #[cfg(any(test, feature = "test-fixtures"))]
                 {
@@ -1154,19 +1272,19 @@ impl Base {
                     was: &earlier.walked,
                     from,
                     grew: grown.walks,
-                    places,
+                    places: moves.places,
                 };
                 (walked, Some(followed))
             }
             None => {
-                let key = declarations.key(program, (&outlines, &scoped), &scopes, native, drops);
+                let key = declarations.key(program, (&outlines, scoped), &scopes, native, drops);
                 let walks = &mut remembered.walks_made;
                 let mut walked = false;
                 let made = remembered.walks.get_or_make(engine, disk, &key, || {
                     *walks += 1;
                     walked = true;
                     let (walked, _) = declarations.walked(
-                        (&outlines, &scoped),
+                        (&outlines, scoped),
                         &scopes,
                         &namespaces,
                         drops,
@@ -1219,7 +1337,7 @@ impl Base {
                 lowering: declaration.digest.lowering,
                 lowered: declaration.digest.lowered,
                 outside: declaration.digest.outside,
-                label: Arc::from(&*declaration.label),
+                label: Arc::clone(&declaration.label),
             })
             .collect::<Box<[_]>>();
         let lists = remembered.reads.take().map_or_else(
@@ -1248,7 +1366,7 @@ impl Base {
             // Its own text outside its items, and its module's `use`s that
             // bind no name, which no other source reads (`binding_free`).
             let script = scripts.get(&source).copied().unwrap_or_default();
-            let script = match declarations.own_uses.get(&source) {
+            let script = match declarations.own_uses(source) {
                 Some(uses) => section(|written| {
                     written.0.update(script);
                     written.0.update(uses);
@@ -1290,7 +1408,7 @@ impl Base {
                             "{:?}|{:?}|{:?}|",
                             namespaces.get(&source),
                             outline.globs,
-                            declarations.own_uses.get(&source)
+                            declarations.own_uses(source)
                         )
                     })?)
                 }
@@ -1345,33 +1463,18 @@ impl Base {
         let made = identities
             .iter()
             .zip(&outlines.sources)
-            .zip(reusing.made)
             .zip(made_items)
             .enumerate()
-            .filter_map(|(index, (((identity, outline), digested), items))| {
+            .filter_map(|(index, ((identity, outline), items))| {
                 let source = source::Id::from_index(index);
                 let earliest = Earliest {
                     stamp: program.resolution(source)?,
+                    source,
                     outline: outline.key,
-                    digested,
                     resolved: sources.get(index)?.resolved,
                     items,
                 };
                 Some((Box::from(*identity), earliest))
-            })
-            .collect();
-        let prior_shapes = shapes.clone().into_boxed_slice();
-        let shaped = declarations
-            .idents()
-            .into_iter()
-            .zip(shapes)
-            .map(|((category, label, ordinal), shape)| {
-                let ident = Ident {
-                    category,
-                    label: label.into(),
-                    ordinal,
-                };
-                (ident, shape)
             })
             .collect();
         let mut place = HashMap::<source::Id, usize>::new();
@@ -1384,7 +1487,7 @@ impl Base {
                 (item.source.index(), at)
             })
             .collect();
-        remembered.earlier = Some(Earlier {
+        let read = EarlierReads {
             walking,
             modules: placed,
             identities: identities
@@ -1392,12 +1495,11 @@ impl Base {
                 .map(|identity| Box::from(*identity))
                 .collect(),
             sources: made,
-            declarations: shaped,
             walked: walked.clone(),
             items: scoped_places,
-        });
-        drop(earlier);
+        };
         let reads = rawr_runtime::Shared::new(Reads {
+            ranks: declarations.layout.ranks().into(),
             declarations: readable,
             lists,
             walked: walked.clone(),
@@ -1410,46 +1512,17 @@ impl Base {
         remembered.sums = Some(sums);
         remembered.reads = Some(reads.clone());
         let everywhere = declarations.everywhere;
-        let mut prior_names = vec![Box::<str>::default(); declarations.declaring.len()];
-        for (name, number) in &declarations.names {
-            if let Some(slot) = prior_names.get_mut(*number) {
-                *slot = Box::from(*name);
-            }
-        }
-        let Declarations {
-            unnamed,
-            residual,
-            items: item_count,
-            functions,
-            unheld_at,
-            holders,
-            declarations: read,
-            layout,
-            natives,
-            ..
-        } = declarations;
-        drop(scopes);
-        let prior = rawr_runtime::Shared::new(Prior {
-            names: prior_names.into(),
-            declarations: read.into(),
-            shapes: prior_shapes,
-            layout,
-            natives: natives.into(),
-            revealed: models.revealed,
-            walking,
-        });
         let digested = Kept {
             digests,
             kinds,
-            items: item_count,
-            functions,
-            unheld_at,
-            unnamed,
-            residual,
+            layout: declarations.layout.clone(),
+            unnamed: declarations.unnamed.clone(),
+            residual: declarations.residual,
             types: type_declarations,
-            outlines: rawr_runtime::Shared::new(outlines),
-            holders: rawr_runtime::Shared::new(holders),
+            outlines: outlines.clone(),
+            holders: declarations.holders.clone(),
         };
+        remembered.earlier = Some(Earlier { read, declared });
         Some(Self {
             compiler,
             // Every path a body resolves is its source's (`own`).
@@ -1461,7 +1534,6 @@ impl Base {
             types,
             reads,
             digested,
-            prior,
         })
     }
 
@@ -1537,20 +1609,21 @@ impl Base {
         };
         for at in changed {
             let held = HeldIn::all(holders.held.get(at)?, (program, tables))?;
-            match at.checked_sub(kept.items) {
+            let index = kept.layout.held(at)?;
+            match at.checked_sub(kept.layout.items.len()) {
                 None => {
                     let shell = shell(at)?;
                     let outline = kept.outlines.sources.get(shell.source.index());
-                    *digests.get_mut(at)? =
+                    *digests.get_mut(index)? =
                         item_digest(&mut digesting, (program, tables), outline, shell, &held)?;
                 }
                 Some(offset) => {
-                    let (index, span) = *holders.members.get(offset)?;
-                    let shell = shell(index)?;
+                    let (item, span) = *holders.members.get(offset)?;
+                    let shell = shell(item)?;
                     let (functions, _) = named_functions(&shell.kind)?;
                     let function = functions.iter().find(|function| whole(function) == span)?;
                     let outline = kept.outlines.sources.get(shell.source.index());
-                    *digests.get_mut(kept.functions + offset)? = member_digest(
+                    *digests.get_mut(index)? = member_digest(
                         &mut digesting,
                         (program, tables),
                         outline,
@@ -1562,7 +1635,7 @@ impl Base {
         }
         for offset in unheld {
             let held = holders.unheld.get(offset)?.held((program, tables))?;
-            *digests.get_mut(kept.unheld_at + offset)? =
+            *digests.get_mut(*kept.layout.unheld.get(offset)?)? =
                 holding_digest(std::slice::from_ref(&held), tables)?;
         }
         let residual = if residual_read {
@@ -1645,6 +1718,7 @@ impl Base {
             declarations,
             walked: walked.clone(),
             places: self.reads.places.clone(),
+            ranks: self.reads.ranks.clone(),
         });
         remembered.reads = Some(reads.clone());
         Some(Self {
@@ -1661,7 +1735,6 @@ impl Base {
                 residual,
                 ..kept.clone()
             },
-            prior: self.prior.clone(),
         })
     }
 
@@ -2369,17 +2442,26 @@ fn binding_free(kind: &item::Kind) -> bool {
     matches!(kind, item::Kind::Use(declaration) if declaration.bindings.is_empty())
 }
 
+/// The number of each declared name (`Declarations::names`).
+type Numbers = HashMap<Arc<str>, usize, ahash::RandomState>;
+
 /// The program's declarations, each digested on its own, by the names that
-/// reach them.
-struct Declarations<'p> {
+/// reach them. A build of a compile's later round only adds to them
+/// (`Declarations::join`, #2698): a declaration keeps its index and a name
+/// its number for the compile, so what a walk reached stays where it was.
+#[derive(Default)]
+struct Declarations {
     /// Each name some declaration declares, by its number.
-    names: HashMap<&'p str, usize>,
+    names: Numbers,
+    /// Each of those names, by its number, and its hash (`name_hash`).
+    spelled: Vec<Arc<str>>,
+    hashes: Vec<u64>,
     /// The declarations that declare each name, by its number, each with
     /// which texts' names reach it (`Declared`).
     declaring: Vec<Vec<(usize, Declared)>>,
     /// Each source with each declared name its own items declare, which a
     /// `Declared::Native` entry of that name may be the native side of.
-    declares: HashSet<(source::Id, usize)>,
+    declares: HashSet<(source::Id, usize), ahash::RandomState>,
     declarations: Vec<Declaration>,
     /// What every source reads of them: the declarations no name reaches,
     /// and what the program holds of no item and no name.
@@ -2391,192 +2473,330 @@ struct Declarations<'p> {
     residual: [u8; 32],
     /// Each module's `use`s that bind no name, a glob as the `use
     /// registry::*;` a made crate module ends with or a trait's `as _`, by
-    /// their source: the digests of their declarations, in order, which
-    /// only that module's own readings read (`binding_free`).
-    own_uses: HashMap<source::Id, [u8; 32]>,
-    /// How many items it declares, and where the declarations of the
-    /// functions of impls and of the holdings of no item start.
-    items: usize,
-    functions: usize,
-    unheld_at: usize,
+    /// their source, in order, which only that module's own readings read
+    /// (`binding_free`).
+    own_uses: HashMap<source::Id, Vec<usize>>,
+    /// Which declaration each thing the program declares is.
+    layout: rawr_runtime::Shared<Layout>,
     /// Where each holding is in the program (`Base::revealed`).
-    holders: Holders,
-    /// Where each kind of declaration starts.
-    layout: Layout,
+    holders: rawr_runtime::Shared<Holders>,
     /// How each facade entry is declared (`Scopes::entry`).
     natives: Vec<Declared>,
-    /// Each declaration a build of the compile's last round read as it is
-    /// now, the names it declares and writes and how, by its index then
-    /// (`Base::extend`): a walk reads it as it did.
-    carried: Vec<Option<usize>>,
+    /// Where each `macro_rules!` definition is.
+    macros: Vec<(source::Id, Span)>,
 }
 
-/// Where the kinds of declaration a later build carries over start among
-/// a build's declarations (`Declarations::new`): the items first, then
-/// the facade entries, the mirrors, the `macro_rules!` definitions and the
-/// std traits, then the functions of impls, what the program holds of no
-/// item and the bindings of `use`s, to the end.
-#[derive(Clone, Copy)]
+/// Which declaration each thing the program declares is, each kind's in
+/// the program's order: the items first, then the facade entries, the
+/// mirrors, the `macro_rules!` definitions and the std traits, then the
+/// functions of impls, what the program holds of no item and the bindings
+/// of `use`s. A first build numbers them in that order, and a later round's
+/// numbers what it adds after them (`Declarations::join`).
+#[derive(Clone, Default)]
 struct Layout {
-    natives: usize,
-    mirrors: usize,
-    functions: usize,
-    unheld: usize,
-    bindings: usize,
-    end: usize,
+    items: Vec<usize>,
+    natives: Vec<usize>,
+    mirrors: Vec<usize>,
+    macros: Vec<usize>,
+    std_traits: Vec<usize>,
+    members: Vec<usize>,
+    unheld: Vec<usize>,
+    bindings: Vec<usize>,
 }
 
-/// What a build of an interface's `Base` read of each declaration, which
-/// the next build of the same compile carries over for each declaration
-/// as it was rather than reading it again (`Base::extend`, #2698): each
-/// name declared then, by its number then, each declaration with its
-/// shape, and how each facade entry was declared.
-struct Prior {
-    names: Box<[Box<str>]>,
-    declarations: Box<[Declaration]>,
-    shapes: Box<[Shape]>,
-    layout: Layout,
-    natives: Box<[Declared]>,
-    /// How many outputs the models had revealed (`Models::revealed`): a
-    /// declaration that holds one revealed since is read again.
-    revealed: usize,
-    /// What every walk read beside the declarations (`walking`).
-    walking: [u8; 32],
-}
+impl Layout {
+    /// Each declaration, in the order a build of the whole program numbers
+    /// them.
+    fn order(&self) -> impl Iterator<Item = usize> + '_ {
+        [
+            &self.items,
+            &self.natives,
+            &self.mirrors,
+            &self.macros,
+            &self.std_traits,
+            &self.members,
+            &self.unheld,
+            &self.bindings,
+        ]
+        .into_iter()
+        .flatten()
+        .copied()
+    }
 
-/// What a build of a compile's later round carries over from the last
-/// build (`Base::extend`): that build's `Prior`, its declarations'
-/// digests as its base holds them now, which a round that revealed
-/// outputs updated (`Base::revealed`), where each holding was, and each
-/// declaration of it, by its index then, that holds a member whose output
-/// was revealed since `Prior` was read.
-struct Extending<'e> {
-    prior: &'e Prior,
-    digests: &'e [Digest],
-    holders: &'e Holders,
-    stale: HashSet<usize>,
-}
-
-/// What `Declarations::new` carries over of the last build's
-/// declarations (`Extending`): one of the items, the functions of impls
-/// and the bindings is carried while each kind's then is a prefix of its
-/// kind's now.
-struct Carry<'e> {
-    extending: &'e Extending<'e>,
-    /// Each name then's number now; `None` for one no declaration declares
-    /// now.
-    numbers: Vec<Option<usize>>,
-    /// Each source whose text writes a name no declaration declared then,
-    /// by its index: its declarations' names are written again.
-    fresh: Vec<bool>,
-    /// A name is declared now that none was then.
-    grew: bool,
-}
-
-impl<'e> Carry<'e> {
-    /// What `declarations` carry over of `extending`'s, whose names are
-    /// now `names` and whose items, by their places among the program's,
-    /// and impls' functions are now `indices` and `members`, of sources
-    /// whose outlines are `outlines`. `None` when a kind's declarations
-    /// then are no prefix of its declarations now.
-    fn of(
-        extending: &'e Extending<'e>,
-        names: &HashMap<&str, usize>,
-        (indices, members): (&[usize], &[(usize, Span, &item::Function)]),
-        outlines: &Outlines,
-    ) -> Option<Self> {
-        let holders = extending.holders;
-        let prefix = indices.get(..holders.items.len())? == &holders.items[..]
-            && members.len() >= holders.members.len()
-            && members
-                .iter()
-                .zip(&holders.members)
-                .all(|((index, span, _), was)| (*index, *span) == *was);
-        if !prefix {
-            return None;
+    /// Each declaration's place in [`Self::order`], by its index.
+    fn ranks(&self) -> Vec<usize> {
+        let mut ranks = vec![0; self.order().count()];
+        for (rank, index) in self.order().enumerate() {
+            ranks[index] = rank;
         }
-        let prior = extending.prior;
-        let numbers = prior
-            .names
-            .iter()
-            .map(|name| names.get(name.as_ref()).copied())
-            .collect::<Vec<_>>();
-        let then = prior
-            .names
-            .iter()
-            .map(AsRef::as_ref)
-            .collect::<HashSet<&str>>();
-        let new = names
-            .keys()
-            .copied()
-            .filter(|name| !then.contains(name))
-            .collect::<HashSet<&str>>();
-        let fresh = outlines
-            .sources
-            .iter()
-            .map(|outline| {
-                !new.is_empty()
-                    && outline
-                        .mentioned
-                        .iter()
-                        .any(|(name, _)| new.contains(name.as_ref()))
-            })
-            .collect();
-        Some(Self {
-            extending,
-            numbers,
-            fresh,
-            grew: !new.is_empty(),
-        })
+        ranks
     }
 
-    /// The names the declaration `then` wrote, numbered now, in order;
-    /// `None` when one of them no declaration declares now.
-    fn writes(&self, then: usize) -> Option<Vec<(usize, By)>> {
-        let declaration = self.extending.prior.declarations.get(then)?;
-        let mut writes = declaration
-            .writes
-            .iter()
-            .map(|(number, by)| Some(((*self.numbers.get(*number)?)?, *by)))
-            .collect::<Option<Vec<_>>>()?;
-        writes.sort_unstable();
-        Some(writes)
+    /// The declaration of the item or the impl's function `place`, counted
+    /// among the items then the functions (`Holder::Declaration`).
+    fn held(&self, place: usize) -> Option<usize> {
+        match place.checked_sub(self.items.len()) {
+            None => self.items.get(place).copied(),
+            Some(offset) => self.members.get(offset).copied(),
+        }
+    }
+}
+
+/// What the declarations of a program are read from
+/// (`Declarations::join`).
+#[derive(Clone, Copy)]
+struct Surface<'p> {
+    program: &'p Program,
+    tables: &'p instances::Instances,
+    outlines: &'p Outlines,
+    scopes: &'p Scopes<'p>,
+    native: &'p Native,
+}
+
+impl<'p> Surface<'p> {
+    fn outline(&self, source: source::Id) -> Option<&'p Outline> {
+        self.outlines.sources.get(source.index())
     }
 
-    /// The names a declaration of `source`, which was `then`, writes now:
-    /// those it wrote, numbered now, while its source's text writes no
-    /// name declared since, else what `write` writes; with whether they
-    /// are the ones it wrote.
-    fn written(
+    /// The names `shell`, whose impl's functions are at `own`, writes. An
+    /// impl's functions write their own names, and a `use`'s bindings its.
+    fn item_writes(
         &self,
-        (source, then): (Option<source::Id>, usize),
-        write: impl FnOnce() -> Vec<(usize, By)>,
-    ) -> (Vec<(usize, By)>, bool) {
-        let fresh = source.map_or(self.grew, |source| {
-            self.fresh.get(source.index()).copied().unwrap_or(true)
+        shell: &item::Shell,
+        own: &[(Span, usize)],
+        names: &Numbers,
+    ) -> Vec<(usize, By)> {
+        if let item::Kind::Use(_) = &shell.kind {
+            return Vec::new();
+        }
+        let own = own.iter().map(|(span, _)| *span).collect::<Vec<_>>();
+        self.scopes.writes(
+            shell.source,
+            self.outline(shell.source)
+                .into_iter()
+                .flat_map(|outline| outline.identifiers_but(shell.span, &own)),
+            names,
+        )
+    }
+
+    /// The names the function at `span` of an impl of `source` writes.
+    fn member_writes(&self, source: source::Id, span: Span, names: &Numbers) -> Vec<(usize, By)> {
+        self.scopes.writes(
+            source,
+            self.outline(source)
+                .into_iter()
+                .flat_map(|outline| outline.identifiers(span)),
+            names,
+        )
+    }
+
+    /// The names the path of `bound`, a binding of a `use`, writes, but
+    /// the other bindings'.
+    fn binding_writes(&self, bound: Bound<'_>, names: &Numbers) -> Vec<(usize, By)> {
+        let others = bound
+            .declaration
+            .bindings
+            .iter()
+            .filter(|other| other.name.span != bound.binding.name.span)
+            .map(|other| other.name.span)
+            .collect::<Vec<_>>();
+        self.scopes.writes(
+            bound.shell.source,
+            self.outline(bound.shell.source)
+                .into_iter()
+                .flat_map(|outline| outline.identifiers_but(bound.shell.span, &others)),
+            names,
+        )
+    }
+
+    /// The names `definition` writes. A call expands it in its own module:
+    /// what it writes may name any module's.
+    fn macro_writes(
+        &self,
+        definition: &rawr_runtime::macros::Definition,
+        names: &Numbers,
+    ) -> Vec<(usize, By)> {
+        open(
+            self.outline(definition.source())
+                .into_iter()
+                .flat_map(|outline| outline.identifiers(definition.span()))
+                .map(|(name, _)| name),
+            names,
+        )
+    }
+
+    /// The names `declared`, a std trait, writes: its supertraits and the
+    /// traits its associated types are bound by, whose declarations a
+    /// source that reaches it reads too.
+    fn std_trait_writes(declared: &item::Trait, names: &Numbers) -> Vec<(usize, By)> {
+        open(
+            declared
+                .supertraits
+                .1
+                .iter()
+                .chain(
+                    declared
+                        .associated_bounds
+                        .iter()
+                        .flat_map(|(_, traits)| traits.iter()),
+                )
+                .map(|name| name.text.as_str()),
+            names,
+        )
+    }
+
+    /// What `path`, a marked type the runner holds as its mirror, reads.
+    fn mirror(
+        mirror: (&Box<[ImmutableString]>, &Box<[ImmutableString]>),
+    ) -> Option<(Digest, String)> {
+        let digest = digest(None, |written| write!(written, "{mirror:?}"))?;
+        Some((Digest::plain(digest), format!("the mirror {mirror:?}")))
+    }
+
+    /// The digest of the std trait `name`, declared `declared`.
+    fn std_trait(name: &str, declared: &item::Trait) -> Option<Digest> {
+        let declared = required(declared);
+        digest(None, |written| write!(written, "{name:?}|{declared:?}")).map(Digest::plain)
+    }
+
+    /// The digest of `definition`, whose sources' names are `sources`.
+    fn definition(
+        &self,
+        definition: &rawr_runtime::macros::Definition,
+        sources: &[impl AsRef<str>],
+    ) -> Option<Digest> {
+        let span = definition.span();
+        let places = self
+            .outline(definition.source())
+            .map(|outline| outline.places.between(span.start(), span.end()));
+        let source = self.program.source();
+        // Its text alone: `source_span` keeps the lines before it, which
+        // a declaration a save adds above it would change.
+        let text = super::tokens::source_span(source.text_at(definition.source()), span);
+        let text = text.trim();
+        digest(places.as_ref(), |written| {
+            write!(written, "{}|", source.identity_at(definition.source()))?;
+            self.program.macros().write_definition(
+                definition,
+                |source| sources[source.index()].as_ref(),
+                written,
+            )?;
+            write!(written, "{}|{text}", text.len())
+        })
+        .map(Digest::plain)
+    }
+
+    /// The digest of `bound`, a binding of a `use`: its own text, from its
+    /// name's place, and the traits the `use` puts in scope by its name.
+    fn binding(&self, bound: Bound<'_>) -> Option<Digest> {
+        let Bound {
+            shell,
+            declaration,
+            binding,
+        } = bound;
+        let identity = self.program.source().identity_at(shell.source);
+        let places = self.outline(shell.source).map(|outline| {
+            outline
+                .places
+                .between(binding.name.span.start(), binding.name.span.end())
         });
-        let carried = self.writes(then);
-        match carried {
-            Some(carried) if !fresh => (carried, true),
-            carried => {
-                let writes = write();
-                let same = carried.as_ref() == Some(&writes);
-                (writes, same)
-            }
+        let traits = declaration
+            .traits
+            .iter()
+            .filter(|name| last(name) == binding.name.text.as_str())
+            .collect::<Vec<_>>();
+        let mut attributes = declaration.header.attributes.clone();
+        meaningful(&mut attributes);
+        digest(places.as_ref(), |written| {
+            write!(
+                written,
+                "binding|{identity}|{:?}|{attributes:?}|{:?}|{binding:?}|{traits:?}|",
+                shell.key, declaration.header.visibility,
+            )
+        })
+        .map(Digest::plain)
+    }
+}
+
+/// One binding of a `use`, a declaration of its own, which its name
+/// reaches as it reaches the `use`, whose own declaration is its header
+/// alone: a body that names `Element` reads `Element`'s binding, not the
+/// binding of each other name the `use` lists, which a growth round's made
+/// module resolves otherwise (#2698).
+#[derive(Clone, Copy)]
+struct Bound<'p> {
+    shell: &'p item::Shell,
+    declaration: &'p item::Use,
+    binding: &'p item::Binding,
+}
+
+impl<'p> Bound<'p> {
+    /// Each binding of the `use`s of `items`, in order.
+    fn all(items: &[&'p item::Shell]) -> Vec<Self> {
+        items
+            .iter()
+            .copied()
+            .filter_map(|shell| match &shell.kind {
+                item::Kind::Use(declaration) => Some((shell, declaration)),
+                _ => None,
+            })
+            .flat_map(|(shell, declaration)| {
+                declaration.bindings.iter().map(move |binding| Self {
+                    shell,
+                    declaration,
+                    binding,
+                })
+            })
+            .collect()
+    }
+}
+
+/// What `program` holds of its declarations, as a build reads it
+/// (`Declarations::join`): of each item and each function of an impl, of
+/// no item, by the names it is known by, and of neither.
+struct Holdings<'p> {
+    items: Vec<&'p item::Shell>,
+    members: Vec<(usize, Span, &'p item::Function)>,
+    members_of: HashMap<usize, Vec<(Span, usize)>>,
+    held: Vec<Vec<Held<'p>>>,
+    /// What the program holds of no item, each a declaration of its own,
+    /// which the names it is known by reach: a method by its name, its
+    /// type's and its trait's, a type, a template or a native call by its
+    /// own. A growth round that adds one keeps what each source that names
+    /// none of them reads, rather than what every source reads (#2698).
+    unheld: Vec<NamedHeld<'p>>,
+    /// What it holds of no item and no name, an impl's instances held by no
+    /// item, which every source reads.
+    unnamed: Vec<Held<'p>>,
+    holders: Holders,
+}
+
+impl<'p> Holdings<'p> {
+    fn of((program, tables): (&'p Program, &'p instances::Instances)) -> Self {
+        let Holding {
+            items,
+            indices,
+            members,
+            members_of,
+            held: Holds { held, at, unheld },
+        } = Holding::of((program, tables));
+        let (unheld, unnamed) = named_holdings(unheld, tables);
+        let holders = Holders::new(&indices, &members, (&held, at), (&unheld, &unnamed));
+        Self {
+            items,
+            members,
+            members_of,
+            held,
+            unheld,
+            unnamed: unnamed.into_iter().map(|(_, held)| held).collect(),
+            holders,
         }
     }
 
-    /// The last build's declaration `then`, and its digest as its base
-    /// holds it, while no output it holds was revealed since.
-    fn declaration(&self, then: usize) -> Option<(&'e Declaration, Digest)> {
-        let extending = self.extending;
-        if extending.stale.contains(&then) {
-            return None;
-        }
-        Some((
-            extending.prior.declarations.get(then)?,
-            *extending.digests.get(then)?,
-        ))
+    /// The functions of the impl that is the item `index`, each with its
+    /// place.
+    fn functions(&self, index: usize) -> &[(Span, usize)] {
+        self.members_of.get(&index).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -2619,7 +2839,7 @@ impl Digest {
 struct Declaration {
     digest: Digest,
     /// What a miss calls it: its name and where it is (`Lookup`).
-    label: Box<str>,
+    label: Arc<str>,
     /// The source that declares it, whose module and those below it see
     /// its private fields.
     source: Option<source::Id>,
@@ -2632,6 +2852,50 @@ struct Declaration {
     writes: Vec<(usize, By)>,
     /// Which kind of declaration it is (`Ident`).
     category: Category,
+    /// The numbers of the names it declares, each with which texts' names
+    /// reach it.
+    declares: Box<[(usize, Declared)]>,
+    /// Where an item, an impl's function or a binding is and what the
+    /// program holds of it, by which a later first build reuses its digest
+    /// (`Reusing`).
+    held: Option<HeldAt>,
+}
+
+/// One new declaration as `Declarations::join` reads it.
+struct Reading {
+    digest: Digest,
+    label: String,
+    source: Option<source::Id>,
+    writes: Vec<(usize, By)>,
+    category: Category,
+    held: Option<HeldAt>,
+}
+
+impl Reading {
+    /// One of `category` no source declares, which writes no name.
+    fn unplaced(category: Category, digest: Digest, label: String) -> Self {
+        Self {
+            digest,
+            label,
+            source: None,
+            writes: Vec::new(),
+            category,
+            held: None,
+        }
+    }
+}
+
+/// The names the std trait `name`, declared `declared`, is reached by: its
+/// own and those of its functions and associated types.
+fn std_trait_names<'n>(name: &'n str, declared: &'n item::Trait) -> impl Iterator<Item = &'n str> {
+    std::iter::once(name)
+        .chain(
+            declared
+                .functions
+                .iter()
+                .map(|function| function.name.text.as_str()),
+        )
+        .chain(declared.associated.iter().map(|name| name.text.as_str()))
 }
 
 /// Which texts' names reach a declaration that declares them (#1886).
@@ -2723,79 +2987,210 @@ impl Declared {
     }
 }
 
-impl<'p> Declarations<'p> {
-    /// The program's declarations, whose sources' outlines are `outlines`,
-    /// and the entries of its own facades, `native`'s. An item whose digest
-    /// `digesting` holds as it is now isn't digested again, and a
-    /// declaration `extending`'s build read as it is now is carried over
-    /// from it rather than read again (`Base::extend`).
-    fn new(
-        (program, tables): (&'p Program, &'p instances::Instances),
-        outlines: &'p Outlines,
-        scopes: &Scopes<'p>,
-        native: &'p Native,
-        (digesting, reusing): (Digesting<'_, '_>, &mut Reusing<'_>),
-        extending: Option<&Extending<'_>>,
-    ) -> Option<Self> {
-        let mut digesting = digesting;
-        let Holding {
-            items,
-            indices,
-            members,
-            members_of,
-            held: Holds { held, at, unheld },
-        } = Holding::of((program, tables));
+/// What a build of a compile's later round added to the declarations of
+/// the last (`Declarations::join`).
+struct Joined {
+    /// The first declaration it added: each from it on is new.
+    from: usize,
+    /// The first name it numbered: each from it on is one only new
+    /// declarations declare.
+    names: usize,
+    /// Each declaration that was and that now writes a name only new ones
+    /// declare, in order.
+    rewritten: Vec<usize>,
+}
 
-        let mut names = HashMap::<&str, usize>::new();
-        let mut declaring = Vec::<Vec<(usize, Declared)>>::new();
-        let mut everywhere = Written(Sha256::new());
-        let mut unnamed = Vec::with_capacity(items.len());
-        for (index, shell) in items.iter().enumerate() {
-            let named = declared_names(&shell.kind, shell.source, scopes.namespace(shell.source));
-            for (name, declared) in &named {
-                let number = *names.entry(name).or_insert_with(|| {
-                    declaring.push(Vec::new());
-                    declaring.len() - 1
-                });
-                declaring[number].push((index, *declared));
+impl Declarations {
+    /// The number of the declared name `name`, numbered now when no
+    /// declaration declared it.
+    fn number(&mut self, name: &str) -> usize {
+        if let Some(number) = self.names.get(name) {
+            return *number;
+        }
+        let number = self.spelled.len();
+        let spelled = Arc::<str>::from(name);
+        self.names.insert(Arc::clone(&spelled), number);
+        self.spelled.push(spelled);
+        self.hashes.push(name_hash(name));
+        self.declaring.push(Vec::new());
+        number
+    }
+
+    /// The declaration `index` declares `names`, each with which texts'
+    /// names reach it: each by its number.
+    fn declare<'n>(
+        &mut self,
+        index: usize,
+        names: impl IntoIterator<Item = (&'n str, Declared)>,
+    ) -> Box<[(usize, Declared)]> {
+        names
+            .into_iter()
+            .map(|(name, declared)| {
+                let number = self.number(name);
+                self.declaring[number].push((index, declared));
+                (number, declared)
+            })
+            .collect()
+    }
+
+    /// Whether `holdings`, a later round's of the program these are of,
+    /// only add to these, as a compile's rounds do: each kind's
+    /// declarations then are where they were among its kind's now.
+    /// `None` when what one reads can't be written.
+    fn precede(&self, surface: Surface<'_>, holdings: &Holdings<'_>) -> Option<bool> {
+        let Surface {
+            program,
+            scopes,
+            native,
+            ..
+        } = surface;
+        let (was, now) = (&*self.holders, &holdings.holders);
+        if !now.items.starts_with(&was.items) || !now.members.starts_with(&was.members) {
+            return Some(false);
+        }
+        let held = now.unheld.iter().collect::<HashSet<_>>();
+        if !was.unheld.iter().all(|at| held.contains(at)) {
+            return Some(false);
+        }
+        let entries = native.entries();
+        if self.natives.len() != entries.len()
+            || !self
+                .natives
+                .iter()
+                .zip(&self.layout.natives)
+                .zip(entries)
+                .all(|((declared, index), entry)| {
+                    *declared == scopes.entry(entry)
+                        && self.declarations[*index].digest.lowering == *entry.digest()
+                })
+        {
+            return Some(false);
+        }
+        let mut definitions = program
+            .macros()
+            .definitions()
+            .map(|definition| (definition.source(), definition.span()));
+        if !self
+            .macros
+            .iter()
+            .all(|at| definitions.next().as_ref() == Some(at))
+        {
+            return Some(false);
+        }
+        if self.layout.mirrors.len() != program.mirrors().len()
+            || self.layout.std_traits.len() != program.std_traits().len()
+        {
+            return Some(false);
+        }
+        for (index, mirror) in self.layout.mirrors.iter().zip(program.mirrors()) {
+            let (digest, label) = Surface::mirror(mirror)?;
+            let was = &self.declarations[*index];
+            if was.digest != digest || *was.label != *label {
+                return Some(false);
             }
-            unnamed.push(named.is_empty() && !binding_free(&shell.kind));
+        }
+        for (index, (name, declared)) in self.layout.std_traits.iter().zip(program.std_traits()) {
+            let was = &self.declarations[*index];
+            let named = std_trait_names(name, declared);
+            if was.digest != Surface::std_trait(name, declared)?
+                || !was
+                    .declares
+                    .iter()
+                    .map(|(number, _)| &*self.spelled[*number])
+                    .eq(named)
+            {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
+    /// Add to these what `holdings`, the program's `surface` is of, holds
+    /// beside them: every declaration, when there are none yet. These
+    /// precede it ([`Self::precede`]), and each that is as it was is as it
+    /// was read; one of `stale`, whose outputs were revealed since, one
+    /// whose holdings moved, and one that writes a name only new ones
+    /// declare are read again (`Base::extend`). An item whose digest
+    /// `digesting` holds as it is now isn't digested again.
+    fn join(
+        &mut self,
+        surface: Surface<'_>,
+        holdings: Holdings<'_>,
+        (digesting, reusing): (&mut Digesting<'_, '_>, &mut Reusing),
+        stale: &HashSet<usize>,
+    ) -> Option<Joined> {
+        let Surface {
+            program,
+            tables,
+            outlines,
+            scopes,
+            native,
+        } = surface;
+        let from = self.declarations.len();
+        let names = self.spelled.len();
+        let mut layout = rawr_runtime::Shared::unwrap_or_clone(std::mem::take(&mut self.layout));
+        let was = std::mem::take(&mut self.holders);
+        let then = |kind: &[usize]| kind.len();
+        let (items_then, members_then, bindings_then, macros_then) = (
+            then(&layout.items),
+            then(&layout.members),
+            then(&layout.bindings),
+            then(&layout.macros),
+        );
+
+        // Each new declaration's number and the names it declares, before
+        // any is read: one writes a name another declares.
+        let mut declares = Vec::new();
+        let mut next = from;
+        let mut put = |kind: &mut Vec<usize>, declared: Box<[(usize, Declared)]>| {
+            kind.push(next);
+            declares.push(declared);
+            next += 1;
+            next
+        };
+        let mut index = from;
+        for shell in &holdings.items[items_then..] {
+            let named = declared_names(&shell.kind, shell.source, scopes.namespace(shell.source));
+            if named.is_empty() && !binding_free(&shell.kind) {
+                self.unnamed.push(index);
+            } else if binding_free(&shell.kind) {
+                self.own_uses.entry(shell.source).or_default().push(index);
+            }
+            let declared = self.declare(index, named);
+            // The name of its source's own item, which a facade entry of
+            // that name may be the native side of.
+            if let item::Kind::Struct(_)
+            | item::Kind::Enum(_)
+            | item::Kind::Trait(_)
+            | item::Kind::Function(_) = &shell.kind
+                && let Some((number, _)) = declared.first()
+            {
+                self.declares.insert((shell.source, *number));
+            }
+            index = put(&mut layout.items, declared);
         }
         // Each entry of the program's own facades, after the items. One no
         // name reaches is in what every source reads of them.
-        for (offset, entry) in native.entries().iter().enumerate() {
-            let declared = scopes.entry(entry);
-            for name in entry.names() {
-                let number = *names.entry(name).or_insert_with(|| {
-                    declaring.push(Vec::new());
-                    declaring.len() - 1
-                });
-                declaring[number].push((items.len() + offset, declared));
-            }
+        for entry in &native.entries()[layout.natives.len()..] {
+            let how = scopes.entry(entry);
+            self.natives.push(how);
+            let declared = self.declare(index, entry.names().map(|name| (name, how)));
+            index = put(&mut layout.natives, declared);
         }
         // Each marked type the runner holds as its mirror, after them: by
         // its name, as a source that holds a value of it names the type or
         // reaches a declaration that does (#1740).
-        let mirrors = items.len() + native.entries().len();
-        for (offset, (path, rust)) in program.mirrors().iter().enumerate() {
+        for (path, rust) in program.mirrors().iter().skip(layout.mirrors.len()) {
             let named = path.last().into_iter().chain(rust.last());
-            for name in named {
-                let number = *names.entry(name.as_str()).or_insert_with(|| {
-                    declaring.push(Vec::new());
-                    declaring.len() - 1
-                });
-                declaring[number].push((mirrors + offset, Declared::Any));
-            }
+            let declared = self.declare(index, named.map(|name| (name.as_str(), Declared::Any)));
+            index = put(&mut layout.mirrors, declared);
         }
         // Each `macro_rules!` definition, after them: by its name, as a
         // call writes it (#1730).
-        let macros = mirrors + program.mirrors().len();
-        for (offset, definition) in program.macros().definitions().enumerate() {
-            let number = *names.entry(definition.name()).or_insert_with(|| {
-                declaring.push(Vec::new());
-                declaring.len() - 1
-            });
-            declaring[number].push((macros + offset, Declared::Any));
+        for definition in program.macros().definitions().skip(macros_then) {
+            self.macros.push((definition.source(), definition.span()));
+            let declared = self.declare(index, [(definition.name(), Declared::Any)]);
+            index = put(&mut layout.macros, declared);
         }
         // Each std trait the program's items name, after them: by its
         // name and those of its functions and associated types, as a
@@ -2803,535 +3198,329 @@ impl<'p> Declarations<'p> {
         // an impl of it does. A growth round's crate module that names
         // another std trait keeps what each source that reaches none of
         // it reads (#2698).
-        let std_traits = macros + program.macros().definitions().count();
-        for (offset, (name, declared)) in program.std_traits().iter().enumerate() {
-            let named = std::iter::once(name.as_str())
-                .chain(
-                    declared
-                        .functions
-                        .iter()
-                        .map(|function| function.name.text.as_str()),
-                )
-                .chain(declared.associated.iter().map(|name| name.text.as_str()));
-            for name in named {
-                let number = *names.entry(name).or_insert_with(|| {
-                    declaring.push(Vec::new());
-                    declaring.len() - 1
-                });
-                declaring[number].push((std_traits + offset, Declared::Any));
-            }
+        for (name, declared) in program.std_traits().iter().skip(layout.std_traits.len()) {
+            let named = std_trait_names(name, declared).map(|name| (name, Declared::Any));
+            let declared = self.declare(index, named);
+            index = put(&mut layout.std_traits, declared);
         }
         // Each function of an impl, after them: by its name, which
         // a call writes in any module.
-        let functions = std_traits + program.std_traits().len();
-        for (offset, (_, _, function)) in members.iter().enumerate() {
-            let number = *names.entry(function.name.text.as_str()).or_insert_with(|| {
-                declaring.push(Vec::new());
-                declaring.len() - 1
-            });
-            declaring[number].push((functions + offset, Declared::Any));
+        for (_, _, function) in &holdings.members[members_then..] {
+            let declared = self.declare(index, [(function.name.text.as_str(), Declared::Any)]);
+            index = put(&mut layout.members, declared);
         }
-        // What the program holds of no item, each a declaration of its
-        // own, after them, which the names it is known by reach: a method
-        // by its name, its type's and its trait's, a type, a template or a
-        // native call by its own. A growth round that adds one keeps what
-        // each source that names none of them reads, rather than what
-        // every source reads (#2698). One known by no name, an impl's
-        // instances held by no item, is what every source reads.
-        let (unheld, unnamed_held) = named_holdings(unheld, tables);
-        let holders = Holders::new(&indices, &members, (&held, at), (&unheld, &unnamed_held));
-        let unnamed_held = unnamed_held
-            .into_iter()
-            .map(|(_, held)| held)
-            .collect::<Vec<_>>();
-        let unheld_at = functions + members.len();
-        for (offset, (named, ..)) in unheld.iter().enumerate() {
-            for name in named {
-                let number = *names.entry(name).or_insert_with(|| {
-                    declaring.push(Vec::new());
-                    declaring.len() - 1
-                });
-                declaring[number].push((unheld_at + offset, Declared::Any));
-            }
-        }
-        // Each binding of a `use`, after them, a declaration of its own,
-        // which its name reaches as it reaches the `use`, whose own
-        // declaration is its header alone: a body that names `Element`
-        // reads `Element`'s binding, not the binding of each other name
-        // the `use` lists, which a growth round's made module resolves
-        // otherwise (#2698).
-        let bindings = items
+        // What the program holds of no item, in the program's order, each
+        // that was where it was.
+        let mut unheld = Vec::with_capacity(holdings.unheld.len());
+        let mut unheld_new = Vec::new();
+        let known = was
+            .unheld
             .iter()
-            .enumerate()
-            .filter_map(|(index, shell)| match &shell.kind {
-                item::Kind::Use(declaration) => Some((index, declaration)),
-                _ => None,
-            })
-            .flat_map(|(index, declaration)| {
-                declaration
-                    .bindings
-                    .iter()
-                    .map(move |binding| (index, declaration, binding))
-            })
-            .collect::<Vec<_>>();
-        let bindings_at = unheld_at + unheld.len();
-        for (offset, (index, _, binding)) in bindings.iter().enumerate() {
-            let number = *names.entry(binding.name.text.as_str()).or_insert_with(|| {
-                declaring.push(Vec::new());
-                declaring.len() - 1
-            });
-            declaring[number].push((bindings_at + offset, Declared::In(items[*index].source)));
-        }
-        let declares = scopes.declares(&names);
-        let layout = Layout {
-            natives: items.len(),
-            mirrors,
-            functions,
-            unheld: unheld_at,
-            bindings: bindings_at,
-            end: bindings_at + bindings.len(),
-        };
-        let carry = extending
-            .and_then(|extending| Carry::of(extending, &names, (&indices, &members), outlines));
-        // Each declaration carried over, by its index then.
-        let mut carried = Vec::with_capacity(layout.end);
-        let mut unnamed_at = Vec::new();
-        let mut own_uses = HashMap::<source::Id, Written>::new();
-        let mut declarations = Vec::with_capacity(layout.end);
-        for ((index, shell), held) in items.iter().enumerate().zip(&held) {
-            let outline = outlines.sources.get(shell.source.index());
-            // An impl's functions write their own names.
-            let own = || {
-                members_of
-                    .get(&index)
-                    .map_or(&[][..], Vec::as_slice)
-                    .iter()
-                    .map(|(span, _)| *span)
-                    .collect::<Vec<_>>()
-            };
-            // A `use`'s bindings write its names.
-            let write = || {
-                if let item::Kind::Use(_) = &shell.kind {
-                    return Vec::new();
-                }
-                let own = own();
-                scopes.writes(
-                    shell.source,
-                    outline
-                        .into_iter()
-                        .flat_map(|outline| outline.identifiers_but(shell.span, &own)),
-                    &names,
-                )
-            };
-            // An item of the last build, whose holdings are where they
-            // were, is carried over with its digest (`Base::extend`).
-            let was = carry.as_ref().and_then(|carry| {
-                let extending = carry.extending;
-                (index < extending.prior.layout.natives).then_some(())?;
-                let (was, digest) = carry.declaration(index)?;
-                let holds = extending.holders.held.get(index)?;
-                if holders.held.get(index)? != holds {
-                    return None;
-                }
-                let found =
-                    reusing.carry((shell.source, Category::Item), || rekeyed(held, tables))?;
-                assert!(found == digest, "a carried item's digest is its base's");
-                let (writes, same) = carry.written((Some(shell.source), index), write);
-                Some((was, found, writes, same))
-            });
-            let (found, label, writes) = match was {
-                Some((was, found, writes, same)) => {
-                    carried.push(same.then_some(index));
-                    (found, was.label.clone(), writes)
-                }
-                None => {
-                    let identity = program.source().identity_at(shell.source);
-                    let held_key = (shell.span, held_key(held, tables)?);
-                    let found = reusing.digest((shell.source, Category::Item), held_key, || {
-                        item_digest(&mut digesting, (program, tables), outline, shell, held)
-                    })?;
-                    let named = shell
-                        .key
-                        .as_ref()
-                        .map_or_else(|| unkeyed(&shell.kind), |key| format!("`{}`", key.name()));
-                    carried.push(None);
-                    (found, format!("{named} in {identity}").into(), write())
-                }
-            };
-            if unnamed[index] {
-                everywhere.0.update(found.lowering);
-                unnamed_at.push(index);
-            } else if binding_free(&shell.kind) {
-                own_uses
-                    .entry(shell.source)
-                    .or_insert_with(|| Written(Sha256::new()))
-                    .0
-                    .update(found.lowering);
-            }
-            declarations.push(Declaration {
-                digest: found,
-                label,
-                source: Some(shell.source),
-                std_trait: false,
-                writes,
-                category: Category::Item,
-            });
-        }
-        // The facade entries are the last build's while each is as it was
-        // and declared as it was.
-        let natives = native
-            .entries()
-            .iter()
-            .map(|entry| scopes.entry(entry))
-            .collect::<Vec<_>>();
-        let same_natives = carry.as_ref().filter(|carry| {
-            let prior = carry.extending.prior;
-            prior.natives.len() == natives.len()
-                && prior.layout.mirrors - prior.layout.natives == natives.len()
-        });
-        for (offset, (entry, declared)) in native.entries().iter().zip(&natives).enumerate() {
-            let digest = Digest::plain(*entry.digest());
-            let was = same_natives.and_then(|carry| {
-                let prior = carry.extending.prior;
-                let then = prior.layout.natives + offset;
-                let was = prior.declarations.get(then)?;
-                (was.digest == digest && prior.natives.get(offset) == Some(declared))
-                    .then_some((carry, then, was))
-            });
-            let write = || open(entry.writes(), &names);
-            let (label, writes) = match was {
-                Some((carry, then, was)) => {
-                    let (writes, same) = carry.written((None, then), write);
-                    carried.push(same.then_some(then));
-                    (was.label.clone(), writes)
-                }
-                None => {
-                    carried.push(None);
-                    let label = format!(
-                        "the facade entry `{}`",
-                        entry.names().next().unwrap_or_default()
-                    );
-                    (label.into(), write())
-                }
-            };
-            declarations.push(Declaration {
-                digest,
-                label,
-                source: None,
-                std_trait: false,
-                writes,
-                category: Category::Native,
-            });
-        }
-        for mirror in program.mirrors() {
-            carried.push(None);
-            declarations.push(Declaration {
-                digest: Digest::plain(digest(None, |written| write!(written, "{mirror:?}"))?),
-                label: format!("the mirror {mirror:?}").into(),
-                source: None,
-                std_trait: false,
-                writes: Vec::new(),
-                category: Category::Mirror,
-            });
-        }
-        let sources = super::naming::source_names(program);
-        for definition in program.macros().definitions() {
-            let span = definition.span();
-            let outline = outlines.sources.get(definition.source().index());
-            let places = outline.map(|outline| outline.places.between(span.start(), span.end()));
-            // Its text alone: `source_span` keeps the lines before it, which
-            // a declaration a save adds above it would change.
-            let text =
-                super::tokens::source_span(program.source().text_at(definition.source()), span);
-            let text = text.trim();
-            let digest = digest(places.as_ref(), |written| {
-                write!(
-                    written,
-                    "{}|",
-                    program.source().identity_at(definition.source())
-                )?;
-                program.macros().write_definition(
-                    definition,
-                    |source| &sources[source.index()],
-                    written,
-                )?;
-                write!(written, "{}|{text}", text.len())
-            })?;
-            // A call expands it in its own module: what it writes may name
-            // any module's.
-            let writes = open(
-                outline
-                    .into_iter()
-                    .flat_map(|outline| outline.identifiers(span))
-                    .map(|(name, _)| name),
-                &names,
-            );
-            carried.push(None);
-            declarations.push(Declaration {
-                digest: Digest::plain(digest),
-                label: format!(
-                    "`{}!` in {}",
-                    definition.name(),
-                    program.source().identity_at(definition.source())
-                )
-                .into(),
-                source: Some(definition.source()),
-                std_trait: false,
-                writes,
-                category: Category::Macro,
-            });
-        }
-        // A std trait writes its supertraits and the traits its
-        // associated types are bound by, whose declarations a source that
-        // reaches it reads too.
-        for (name, declared) in program.std_traits() {
-            let writes = open(
-                declared
-                    .supertraits
-                    .1
-                    .iter()
-                    .chain(
-                        declared
-                            .associated_bounds
-                            .iter()
-                            .flat_map(|(_, traits)| traits.iter()),
-                    )
-                    .map(|name| name.text.as_str()),
-                &names,
-            );
-            let declared = required(declared);
-            carried.push(None);
-            declarations.push(Declaration {
-                digest: Digest::plain(digest(None, |written| {
-                    write!(written, "{name:?}|{declared:?}")
-                })?),
-                label: format!("the std trait `{name}`").into(),
-                source: None,
-                std_trait: true,
-                writes,
-                category: Category::StdTrait,
-            });
-        }
-        for (offset, (index, span, function)) in members.iter().enumerate() {
-            let shell = items[*index];
-            let held = &held[items.len() + offset];
-            let outline = outlines.sources.get(shell.source.index());
-            let write = || {
-                scopes.writes(
-                    shell.source,
-                    outline
-                        .into_iter()
-                        .flat_map(|outline| outline.identifiers(*span)),
-                    &names,
-                )
-            };
-            // A function of the last build's impl, whose holdings are
-            // where they were, is carried over with its digest.
-            let was = carry.as_ref().and_then(|carry| {
-                let extending = carry.extending;
-                let layout = extending.prior.layout;
-                let then = layout.functions + offset;
-                (then < layout.unheld).then_some(())?;
-                let (was, digest) = carry.declaration(then)?;
-                let holds = extending
-                    .holders
-                    .held
-                    .get(extending.holders.items.len() + offset)?;
-                if holders.held.get(items.len() + offset)? != holds {
-                    return None;
-                }
-                let found =
-                    reusing.carry((shell.source, Category::Member), || rekeyed(held, tables))?;
-                assert!(found == digest, "a carried function's digest is its base's");
-                let (writes, same) = carry.written((Some(shell.source), then), write);
-                Some((then, was, found, writes, same))
-            });
-            let (found, label, writes) = match was {
-                Some((then, was, found, writes, same)) => {
-                    carried.push(same.then_some(then));
-                    (found, was.label.clone(), writes)
-                }
-                None => {
-                    let identity = program.source().identity_at(shell.source);
-                    let held_key = (*span, held_key(held, tables)?);
-                    let found =
-                        reusing.digest((shell.source, Category::Member), held_key, || {
-                            member_digest(
-                                &mut digesting,
-                                (program, tables),
-                                outline,
-                                (shell, *span, function),
-                                held,
-                            )
-                        })?;
-                    carried.push(None);
-                    let label = format!("`{}` in {identity}", function.name.text);
-                    (found, label.into(), write())
-                }
-            };
-            declarations.push(Declaration {
-                digest: found,
-                label,
-                source: Some(shell.source),
-                std_trait: false,
-                writes,
-                category: Category::Member,
-            });
-        }
-        // What the program held of no item then, by where it held it.
-        let held_then = carry.as_ref().map(|carry| {
-            carry
-                .extending
-                .holders
-                .unheld
-                .iter()
-                .enumerate()
-                .map(|(offset, at)| (at, offset))
-                .collect::<HashMap<_, _>>()
-        });
-        for (offset, (named, _, held)) in unheld.iter().enumerate() {
-            // What the program held of no item then at the same place, whose
-            // output wasn't revealed since, is carried over with its digest.
-            let was = carry
-                .as_ref()
-                .zip(held_then.as_ref())
-                .and_then(|(carry, then)| {
-                    let at = holders.unheld.get(offset)?;
-                    let then = carry.extending.prior.layout.unheld + then.get(at)?;
-                    let (was, digest) = carry.declaration(then)?;
-                    Some((then, was, digest))
-                });
-            let held = std::slice::from_ref(held);
-            let (digest, label) = match was {
-                Some((then, was, digest)) => {
-                    carried.push(Some(then));
-                    (digest, was.label.clone())
-                }
-                None => {
-                    carried.push(None);
-                    let label = format!("what the program holds of no item, `{}`", named[0]);
-                    (holding_digest(held, tables)?, label.into())
-                }
-            };
-            declarations.push(Declaration {
-                digest,
-                label,
-                source: match held {
-                    [Held::Method(definition)] => Some(definition.source()),
-                    _ => None,
-                },
-                std_trait: false,
-                writes: Vec::new(),
-                category: Category::Unheld,
-            });
-        }
-        for (offset, (index, declaration, binding)) in bindings.iter().enumerate() {
-            let shell = items[*index];
-            let outline = outlines.sources.get(shell.source.index());
-            // A binding of the last build's `use`: its own text and its
-            // `use`'s, as it was.
-            let was = carry.as_ref().and_then(|carry| {
-                let layout = carry.extending.prior.layout;
-                let then = layout.bindings + offset;
-                (then < layout.end).then_some(())?;
-                let (was, digest) = carry.declaration(then)?;
-                // Kept for the next build too, where this source is stamped.
-                let kept = reusing.carry((shell.source, Category::Binding), || Some(None));
-                assert!(
-                    kept.is_none_or(|kept| kept == digest),
-                    "a carried binding's digest is its base's"
-                );
-                Some((carry, then, was, digest))
-            });
-            // The names its path writes, but the other bindings'.
-            let write = || {
-                let others = declaration
-                    .bindings
-                    .iter()
-                    .filter(|other| other.name.span != binding.name.span)
-                    .map(|other| other.name.span)
-                    .collect::<Vec<_>>();
-                scopes.writes(
-                    shell.source,
-                    outline
-                        .into_iter()
-                        .flat_map(|outline| outline.identifiers_but(shell.span, &others)),
-                    &names,
-                )
-            };
-            if let Some((carry, then, was, digest)) = was {
-                let (writes, same) = carry.written((Some(shell.source), then), write);
-                carried.push(same.then_some(then));
-                declarations.push(Declaration {
-                    digest,
-                    label: was.label.clone(),
-                    source: Some(shell.source),
-                    std_trait: false,
-                    writes,
-                    category: Category::Binding,
-                });
+            .zip(&layout.unheld)
+            .map(|(at, index)| (at, *index))
+            .collect::<HashMap<_, _>>();
+        for (offset, (named, at, _)) in holdings.unheld.iter().enumerate() {
+            if let Some(index) = known.get(at) {
+                unheld.push(*index);
                 continue;
             }
-            let identity = program.source().identity_at(shell.source);
+            unheld_new.push(offset);
+            let declared = self.declare(index, named.iter().map(|name| (*name, Declared::Any)));
+            index = put(&mut unheld, declared);
+        }
+        layout.unheld = unheld;
+        let bindings = Bound::all(&holdings.items);
+        for bound in &bindings[bindings_then..] {
+            let how = Declared::In(bound.shell.source);
+            let declared = self.declare(index, [(bound.binding.name.text.as_str(), how)]);
+            index = put(&mut layout.bindings, declared);
+        }
+
+        // Each declaration that was whose holdings aren't where they were
+        // or hold an output revealed since is digested again.
+        let moved = |place_then: usize, place: usize, index: usize| {
+            stale.contains(&index) || was.held.get(place_then) != holdings.holders.held.get(place)
+        };
+        for (offset, shell) in holdings.items.iter().enumerate().take(items_then) {
+            let index = layout.items[offset];
+            if moved(offset, offset, index) {
+                let held = &holdings.held[offset];
+                let outline = surface.outline(shell.source);
+                let digest = item_digest(digesting, (program, tables), outline, shell, held)?;
+                self.declarations[index].digest = digest;
+                self.declarations[index].held = Some((shell.span, held_key(held, tables)?));
+            }
+        }
+        for (offset, member) in holdings.members.iter().enumerate().take(members_then) {
+            let index = layout.members[offset];
+            let place = holdings.items.len() + offset;
+            if moved(items_then + offset, place, index) {
+                let (item, span, function) = *member;
+                let shell = holdings.items[item];
+                let held = &holdings.held[place];
+                let digest = member_digest(
+                    digesting,
+                    (program, tables),
+                    surface.outline(shell.source),
+                    (shell, span, function),
+                    held,
+                )?;
+                self.declarations[index].digest = digest;
+                self.declarations[index].held = Some((span, held_key(held, tables)?));
+            }
+        }
+        for (offset, index) in layout.unheld.iter().enumerate() {
+            if stale.contains(index) {
+                let (_, _, held) = &holdings.unheld[offset];
+                self.declarations[*index].digest =
+                    holding_digest(std::slice::from_ref(held), tables)?;
+            }
+        }
+
+        // Each that was and whose text writes a name only new ones declare
+        // writes it too.
+        let mut rewritten = Vec::new();
+        if from > 0 && self.spelled.len() > names {
+            let fresh = outlines
+                .sources
+                .iter()
+                .map(|outline| {
+                    self.spelled[names..]
+                        .iter()
+                        .any(|name| !outline.mentions(name).is_empty())
+                })
+                .collect::<Vec<_>>();
+            let fresh = |source: source::Id| fresh.get(source.index()) == Some(&true);
+            let mut write = |index: usize, writes: Vec<(usize, By)>| {
+                let declaration = &mut self.declarations[index];
+                if declaration.writes != writes {
+                    declaration.writes = writes;
+                    rewritten.push(index);
+                }
+            };
+            for (offset, shell) in holdings.items.iter().enumerate().take(items_then) {
+                if fresh(shell.source) {
+                    let own = holdings.functions(offset);
+                    let writes = surface.item_writes(shell, own, &self.names);
+                    write(layout.items[offset], writes);
+                }
+            }
+            for (index, entry) in layout.natives.iter().zip(native.entries()) {
+                write(*index, open(entry.writes(), &self.names));
+            }
+            for (index, definition) in layout.macros[..macros_then]
+                .iter()
+                .zip(program.macros().definitions())
+            {
+                if fresh(definition.source()) {
+                    write(*index, surface.macro_writes(definition, &self.names));
+                }
+            }
+            for (index, (_, declared)) in layout.std_traits.iter().zip(program.std_traits()) {
+                write(*index, Surface::std_trait_writes(declared, &self.names));
+            }
+            for (offset, (item, span, _)) in holdings.members.iter().enumerate().take(members_then)
+            {
+                let source = holdings.items[*item].source;
+                if fresh(source) {
+                    let writes = surface.member_writes(source, *span, &self.names);
+                    write(layout.members[offset], writes);
+                }
+            }
+            for (offset, bound) in bindings.iter().enumerate().take(bindings_then) {
+                if fresh(bound.shell.source) {
+                    let writes = surface.binding_writes(*bound, &self.names);
+                    write(layout.bindings[offset], writes);
+                }
+            }
+            rewritten.sort_unstable();
+        }
+
+        // Each new declaration, in the order of its number.
+        let mut declares = declares.into_iter();
+        let mut add = |declarations: &mut Vec<Declaration>, read: Reading| {
+            let declares = declares
+                .next()
+                .expect("each new declaration was numbered as it is read");
+            declarations.push(Declaration {
+                digest: read.digest,
+                label: read.label.into(),
+                source: read.source,
+                std_trait: read.category == Category::StdTrait,
+                writes: read.writes,
+                category: read.category,
+                declares,
+                held: read.held,
+            });
+        };
+        let identity = |source: source::Id| program.source().identity_at(source);
+        for (offset, shell) in holdings.items.iter().enumerate().skip(items_then) {
+            let held = &holdings.held[offset];
+            let at = (shell.span, held_key(held, tables)?);
+            let digest = reusing.digest((shell.source, Category::Item), at, || {
+                let outline = surface.outline(shell.source);
+                item_digest(digesting, (program, tables), outline, shell, held)
+            })?;
+            let named = shell
+                .key
+                .as_ref()
+                .map_or_else(|| unkeyed(&shell.kind), |key| format!("`{}`", key.name()));
+            let read = Reading {
+                digest,
+                label: format!("{named} in {}", identity(shell.source)),
+                source: Some(shell.source),
+                writes: surface.item_writes(shell, holdings.functions(offset), &self.names),
+                category: Category::Item,
+                held: Some(at),
+            };
+            add(&mut self.declarations, read);
+        }
+        if from == 0 {
+            for entry in native.entries() {
+                let label = format!(
+                    "the facade entry `{}`",
+                    entry.names().next().unwrap_or_default()
+                );
+                let read = Reading {
+                    writes: open(entry.writes(), &self.names),
+                    ..Reading::unplaced(Category::Native, Digest::plain(*entry.digest()), label)
+                };
+                add(&mut self.declarations, read);
+            }
+            for mirror in program.mirrors() {
+                let (digest, label) = Surface::mirror(mirror)?;
+                let read = Reading::unplaced(Category::Mirror, digest, label);
+                add(&mut self.declarations, read);
+            }
+        }
+        if macros_then < layout.macros.len() {
+            let sources = super::naming::source_names(program);
+            for definition in program.macros().definitions().skip(macros_then) {
+                let source = definition.source();
+                let label = format!("`{}!` in {}", definition.name(), identity(source));
+                let digest = surface.definition(definition, &sources)?;
+                let read = Reading {
+                    source: Some(source),
+                    writes: surface.macro_writes(definition, &self.names),
+                    ..Reading::unplaced(Category::Macro, digest, label)
+                };
+                add(&mut self.declarations, read);
+            }
+        }
+        if from == 0 {
+            for (name, declared) in program.std_traits() {
+                let digest = Surface::std_trait(name, declared)?;
+                let label = format!("the std trait `{name}`");
+                let read = Reading {
+                    writes: Surface::std_trait_writes(declared, &self.names),
+                    ..Reading::unplaced(Category::StdTrait, digest, label)
+                };
+                add(&mut self.declarations, read);
+            }
+        }
+        for (offset, member) in holdings.members.iter().enumerate().skip(members_then) {
+            let (item, span, function) = *member;
+            let shell = holdings.items[item];
+            let held = &holdings.held[holdings.items.len() + offset];
+            let at = (span, held_key(held, tables)?);
+            let digest = reusing.digest((shell.source, Category::Member), at, || {
+                member_digest(
+                    digesting,
+                    (program, tables),
+                    surface.outline(shell.source),
+                    (shell, span, function),
+                    held,
+                )
+            })?;
+            let read = Reading {
+                digest,
+                label: format!("`{}` in {}", function.name.text, identity(shell.source)),
+                source: Some(shell.source),
+                writes: surface.member_writes(shell.source, span, &self.names),
+                category: Category::Member,
+                held: Some(at),
+            };
+            add(&mut self.declarations, read);
+        }
+        for offset in unheld_new {
+            let (named, _, held) = &holdings.unheld[offset];
+            let label = format!("what the program holds of no item, `{}`", named[0]);
+            let digest = holding_digest(std::slice::from_ref(held), tables)?;
+            let read = Reading {
+                source: match held {
+                    Held::Method(definition) => Some(definition.source()),
+                    _ => None,
+                },
+                ..Reading::unplaced(Category::Unheld, digest, label)
+            };
+            add(&mut self.declarations, read);
+        }
+        for bound in &bindings[bindings_then..] {
+            let source = bound.shell.source;
             // What a source whose resolution and text are as they were
             // binds is as it was.
-            let at = (binding.name.span, [0; 32]);
-            let found = reusing.digest((shell.source, Category::Binding), at, || {
-                // Its own text: from its name's place, and the traits the
-                // `use` puts in scope by its name.
-                let places = outline.map(|outline| {
-                    outline
-                        .places
-                        .between(binding.name.span.start(), binding.name.span.end())
-                });
-                let traits = declaration
-                    .traits
-                    .iter()
-                    .filter(|name| last(name) == binding.name.text.as_str())
-                    .collect::<Vec<_>>();
-                let mut attributes = declaration.header.attributes.clone();
-                meaningful(&mut attributes);
-                digest(places.as_ref(), |written| {
-                    write!(
-                        written,
-                        "binding|{identity}|{:?}|{attributes:?}|{:?}|{binding:?}|{traits:?}|",
-                        shell.key, declaration.header.visibility,
-                    )
-                })
-                .map(Digest::plain)
-            })?;
-            carried.push(None);
-            declarations.push(Declaration {
-                digest: found,
-                label: format!("the import `{}` in {identity}", binding.name.text).into(),
-                source: Some(shell.source),
-                std_trait: false,
-                writes: write(),
+            let at = (bound.binding.name.span, [0; 32]);
+            let digest =
+                reusing.digest((source, Category::Binding), at, || surface.binding(*bound))?;
+            let read = Reading {
+                digest,
+                label: format!(
+                    "the import `{}` in {}",
+                    bound.binding.name.text,
+                    identity(source)
+                ),
+                source: Some(source),
+                writes: surface.binding_writes(*bound, &self.names),
                 category: Category::Binding,
-            });
+                held: Some(at),
+            };
+            add(&mut self.declarations, read);
         }
-        let residual = digest(None, |written| write_held(&unnamed_held, tables, written))?;
-        everywhere.0.update(residual);
-        Some(Self {
+
+        self.residual = digest(None, |written| {
+            write_held(&holdings.unnamed, tables, written)
+        })?;
+        let mut everywhere = Sha256::new();
+        for index in &self.unnamed {
+            everywhere.update(self.declarations[*index].digest.lowering);
+        }
+        everywhere.update(self.residual);
+        self.everywhere = everywhere.finalize().into();
+        self.layout = rawr_runtime::Shared::new(layout);
+        self.holders = rawr_runtime::Shared::new(holdings.holders);
+        Some(Joined {
+            from,
             names,
-            declaring,
-            declares,
-            declarations,
-            everywhere: everywhere.0.finalize().into(),
-            unnamed: unnamed_at,
-            residual,
-            own_uses: own_uses
-                .into_iter()
-                .map(|(source, written)| (source, written.0.finalize().into()))
-                .collect(),
-            items: items.len(),
-            functions,
-            unheld_at,
-            holders,
-            layout,
-            natives,
-            carried,
+            rewritten,
         })
+    }
+
+    /// The digests of the declarations of `source`'s own `use`s that bind
+    /// no name, in order; `None` when it has none.
+    fn own_uses(&self, source: source::Id) -> Option<[u8; 32]> {
+        let uses = self.own_uses.get(&source)?;
+        let mut written = Sha256::new();
+        for index in uses {
+            written.update(self.declarations[*index].digest.lowering);
+        }
+        Some(written.finalize().into())
+    }
+
+    /// Each source's items', impls' functions' and bindings' digests, by
+    /// the source, which a later first build reuses (`Reusing`).
+    fn digested(&self) -> HashMap<source::Id, SourceDigests> {
+        let mut digested = HashMap::<source::Id, SourceDigests>::new();
+        for index in self.layout.order() {
+            let declaration = &self.declarations[index];
+            if let Some((source, held)) = declaration.source.zip(declaration.held) {
+                digested
+                    .entry(source)
+                    .or_default()
+                    .of_mut(declaration.category)
+                    .push((held, declaration.digest));
+            }
+        }
+        digested
     }
 
     /// Each source's walks, by its index: what its lowering reaches, and
@@ -3352,14 +3541,10 @@ impl<'p> Declarations<'p> {
         scopes: &Scopes<'_>,
         namespaces: &BTreeMap<source::Id, &rawr_resolve::Namespace>,
         drops: bool,
-        (mut kept, added): (Vec<Option<KeptWalk>>, &[bool]),
+        (mut kept, added): (Vec<Option<KeptWalk>>, &[usize]),
     ) -> (Walked, Grown) {
         let mut walk = Walk::new(self);
         let mut closures = Closures::default();
-        let mut hashes = vec![0; self.declaring.len()];
-        for (name, number) in &self.names {
-            hashes[*number] = name_hash(name);
-        }
         let growing = Growing::of(self, added, &kept);
         let mentioned = outlines
             .sources
@@ -3407,7 +3592,7 @@ impl<'p> Declarations<'p> {
                 if let (Some(kept), Some(growing)) = (kept, growing.as_ref()) {
                     let (walked, grew) = self.grown(
                         start,
-                        (&mut walk, &hashes, &mut closures),
+                        (&mut walk, &mut closures),
                         (growing, kept),
                         ((!drops).then_some(&outside), &outside),
                     );
@@ -3419,13 +3604,9 @@ impl<'p> Declarations<'p> {
                     .iter()
                     .map(|(name, _)| name_hash(name))
                     .collect::<Vec<_>>();
-                let lowering = self.reached(
-                    start,
-                    (&mut walk, (&hashes, &mut asked)),
-                    (!drops).then_some(&outside),
-                );
-                let reveal =
-                    self.reached(start, (&mut walk, (&hashes, &mut asked)), Some(&outside));
+                let lowering =
+                    self.reached(start, (&mut walk, &mut asked), (!drops).then_some(&outside));
+                let reveal = self.reached(start, (&mut walk, &mut asked), Some(&outside));
                 asked.sort_unstable();
                 asked.dedup();
                 (((lowering, reveal), asked.into()), None)
@@ -3463,7 +3644,7 @@ impl<'p> Declarations<'p> {
     fn grown(
         &self,
         start: Start<'_, '_>,
-        (walk, hashes, closures): (&mut Walk, &[u64], &mut Closures),
+        (walk, closures): (&mut Walk, &mut Closures),
         (growing, kept): (&Growing, KeptWalk),
         (lowering, reveal): (Option<Outside<'_>>, Outside<'_>),
     ) -> (Reaches, Grew) {
@@ -3480,12 +3661,10 @@ impl<'p> Declarations<'p> {
         let mut seen = Vec::new();
         for &number in &growing.names {
             // Its text's names are each among those it asked.
-            if kept.asked.binary_search(&hashes[number]).is_ok() {
-                let name = growing.spelled[number];
-                for (written, head) in mentioned {
-                    if written.as_ref() == name {
-                        seen.push((number, scopes.reach(source, name, head).by(source)));
-                    }
+            if kept.asked.binary_search(&self.hashes[number]).is_ok() {
+                let name = &*growing.spelled[number];
+                for (_, head) in named(mentioned, name) {
+                    seen.push((number, scopes.reach(source, name, head).by(source)));
                 }
             }
             // Each way a declaration it reached writes the name, once.
@@ -3536,12 +3715,12 @@ impl<'p> Declarations<'p> {
         }
         hit.sort_unstable();
         hit.dedup();
-        let closure = closures.of(self, (walk, hashes), (hit, within));
+        let closure = closures.of(self, walk, (hit, within));
         // What it reaches now that it didn't: the closure's declarations
         // it didn't reach. Both are in order, so one pass over each finds
         // them.
         let found = was_lowering.missing(&closure.reached);
-        let mut names: Vec<u64> = seen.iter().map(|(name, _)| hashes[*name]).collect();
+        let mut names: Vec<u64> = seen.iter().map(|(name, _)| self.hashes[*name]).collect();
         names.sort_unstable();
         names.dedup();
         let asked = merged(&merged(&kept.asked, &names), &closure.names);
@@ -3610,11 +3789,7 @@ impl<'p> Declarations<'p> {
         }
         let _ = write_crates(&mut written, program);
         let _ = write!(written, "{:?}|{:?}|", program.own(), native.roots);
-        let mut names = vec![""; self.declaring.len()];
-        for (name, number) in &self.names {
-            names[*number] = name;
-        }
-        for (name, declaring) in names.iter().zip(&self.declaring) {
+        for (name, declaring) in self.spelled.iter().zip(&self.declaring) {
             framed(&mut written.0, name);
             written.0.update(declaring.len().to_le_bytes());
             for (index, declared) in declaring {
@@ -3643,11 +3818,11 @@ impl<'p> Declarations<'p> {
     /// The declarations `start` reaches, each with whether `outside` says
     /// the text's module doesn't see its private items. The walk touches
     /// only what it reaches (#1850). Each name it follows goes into
-    /// `asked`, by its hash among `hashes`.
+    /// `asked`, by its hash.
     fn reached(
         &self,
         start: Start<'_, '_>,
-        (walk, (hashes, asked)): (&mut Walk, (&[u64], &mut Vec<u64>)),
+        (walk, asked): (&mut Walk, &mut Vec<u64>),
         outside: Option<&dyn Fn(source::Id) -> bool>,
     ) -> Reached {
         let Start {
@@ -3684,7 +3859,7 @@ impl<'p> Declarations<'p> {
                 }
             }
         }
-        asked.extend(walk.seen.iter().map(|(name, _)| hashes[*name]));
+        asked.extend(walk.seen.iter().map(|(name, _)| self.hashes[*name]));
         walk.clear();
         found.sort_unstable();
         Reached(found.into())
@@ -3715,145 +3890,124 @@ impl<'p> Declarations<'p> {
             .collect()
     }
 
-    /// Which declaration each is, in order (`Ident`).
-    fn idents(&self) -> Vec<IdentKey<'_>> {
-        let mut ordinals = HashMap::<(Category, &str), usize>::new();
-        self.declarations
-            .iter()
-            .map(|declaration| {
-                let next = ordinals
-                    .entry((declaration.category, &declaration.label))
-                    .or_default();
-                let ordinal = *next;
-                *next += 1;
-                (declaration.category, &*declaration.label, ordinal)
-            })
-            .collect()
+    /// Which declaration each is, by its index (`Ident`): its place among
+    /// those of its kind called so is the one a build of the whole program
+    /// gives it.
+    fn idents(&self) -> Vec<Ident<'_>> {
+        let mut ordinals = HashMap::<(Category, &str), usize, ahash::RandomState>::default();
+        let mut idents = vec![
+            Ident {
+                category: Category::Item,
+                label: "",
+                ordinal: 0,
+            };
+            self.declarations.len()
+        ];
+        for index in self.layout.order() {
+            let declaration = &self.declarations[index];
+            let (category, label) = (declaration.category, &*declaration.label);
+            let next = ordinals.entry((category, label)).or_default();
+            idents[index] = Ident {
+                category,
+                label,
+                ordinal: *next,
+            };
+            *next += 1;
+        }
+        idents
     }
 
-    /// What a walk reads of each declaration, in order (#2698): the digest
+    /// What a walk reads of the declaration `index` (#2698): the digest
     /// of its source, whether it is a std trait, the names it declares with
     /// which texts' names reach it, and the names it writes with how, each
     /// source written by its identity among `identities`, with the hashes
     /// of the names it declares (`name_hash`), and whether a source outside
     /// `opened`, the crate-source modules, declares it. A walk that reaches
-    /// the same declarations of the same shapes walks the same. A
-    /// declaration carried over from the last build (`carried`), which
-    /// writes no name only `new` declarations declare, has the shape it
-    /// had then, of `prior`'s.
-    fn shapes(
+    /// the same declarations of the same shapes walks the same. `new` says
+    /// of a name whether only new declarations declare it.
+    fn shape(
         &self,
-        identities: &[&str],
-        opened: &HashSet<source::Id>,
-        (new, prior): (&[bool], Option<&[Shape]>),
-    ) -> Vec<Shape> {
-        let mut names = vec![""; self.declaring.len()];
-        for (name, number) in &self.names {
-            names[*number] = name;
-        }
+        index: usize,
+        (identities, opened): (&[&str], &HashSet<source::Id>),
+        new: impl Fn(usize) -> bool,
+    ) -> Shape {
+        let declaration = &self.declarations[index];
         let identity = |source: source::Id| identities.get(source.index()).copied();
-        let mut declares = vec![Vec::new(); self.declarations.len()];
-        for (number, declaring) in self.declaring.iter().enumerate() {
-            for (index, declared) in declaring {
+        let mut writes = declaration
+            .writes
+            .iter()
+            .map(|(number, by)| {
+                let (how, source) = match by {
+                    By::Open => (0, None),
+                    By::Local(source) => (1, identity(*source)),
+                    By::Foreign => (2, None),
+                };
+                ((&*self.spelled[*number], how, source), new(*number))
+            })
+            .collect::<Vec<_>>();
+        writes.sort_unstable();
+        let digest = |but_new: bool| {
+            let mut digest = Sha256::new();
+            digest.update(b"rawr.lowering.shape/v2");
+            let write = |digest: &mut Sha256, name: Option<&str>| match name {
+                Some(name) => {
+                    digest.update([1]);
+                    framed(digest, name);
+                }
+                None => digest.update([0]),
+            };
+            write(&mut digest, declaration.source.and_then(identity));
+            digest.update([u8::from(declaration.std_trait)]);
+            let writes = writes
+                .iter()
+                .filter(|(_, new)| !(but_new && *new))
+                .collect::<Vec<_>>();
+            digest.update(writes.len().to_le_bytes());
+            for ((name, how, source), _) in writes {
+                framed(&mut digest, name);
+                digest.update([*how]);
+                write(&mut digest, *source);
+            }
+            <[u8; 32]>::from(digest.finalize())
+        };
+        let whole = digest(false);
+        let grown = writes.iter().any(|(_, new)| *new).then(|| digest(true));
+        // Each name it declares, by its hash, with that of how.
+        let mut declares = declaration
+            .declares
+            .iter()
+            .map(|(number, declared)| {
                 let (how, source) = match declared {
                     Declared::In(source) => (0, identity(*source)),
                     Declared::Native => (1, None),
                     Declared::Any => (2, None),
                 };
-                declares[*index].push((names[number], how, source));
-            }
-        }
-        let new_name = |number: &usize| new.get(*number).copied().unwrap_or_default();
-        self.declarations
-            .iter()
-            .zip(declares)
-            .zip(&self.carried)
-            .map(|((declaration, declares), carried)| {
-                let was = prior
-                    .zip(*carried)
-                    .and_then(|(prior, then)| prior.get(then));
-                // It writes no name only new declarations declare: as it
-                // is but for those is as it is.
-                if let Some(was) = was
-                    && !declaration
-                        .writes
-                        .iter()
-                        .any(|(number, _)| new_name(number))
-                {
-                    return Shape {
-                        but_new: was.digest,
-                        ..was.clone()
-                    };
-                }
-                let mut writes = declaration
-                    .writes
-                    .iter()
-                    .map(|(number, by)| {
-                        let (how, source) = match by {
-                            By::Open => (0, None),
-                            By::Local(source) => (1, identity(*source)),
-                            By::Foreign => (2, None),
-                        };
-                        let new = new.get(*number).copied().unwrap_or_default();
-                        ((names[*number], how, source), new)
-                    })
-                    .collect::<Vec<_>>();
-                writes.sort_unstable();
-                let digest = |but_new: bool| {
-                    let mut digest = Sha256::new();
-                    digest.update(b"rawr.lowering.shape/v2");
-                    let write = |digest: &mut Sha256, name: Option<&str>| match name {
-                        Some(name) => {
-                            digest.update([1]);
-                            framed(digest, name);
-                        }
-                        None => digest.update([0]),
-                    };
-                    write(&mut digest, declaration.source.and_then(identity));
-                    digest.update([u8::from(declaration.std_trait)]);
-                    let writes = writes
-                        .iter()
-                        .filter(|(_, new)| !(but_new && *new))
-                        .collect::<Vec<_>>();
-                    digest.update(writes.len().to_le_bytes());
-                    for ((name, how, source), _) in writes {
-                        framed(&mut digest, name);
-                        digest.update([*how]);
-                        write(&mut digest, *source);
-                    }
-                    <[u8; 32]>::from(digest.finalize())
-                };
-                let whole = digest(false);
-                let grown = writes.iter().any(|(_, new)| *new).then(|| digest(true));
-                // Each name it declares, by its hash, with that of how.
-                let mut declares = declares
-                    .into_iter()
-                    .map(|(name, how, source)| {
-                        let entry = format!("{name}|{how}|{}", source.unwrap_or_default());
-                        (name_hash(name), name_hash(&entry))
-                    })
-                    .collect::<Vec<_>>();
-                declares.sort_unstable();
-                Shape {
-                    digest: whole,
-                    but_new: grown.unwrap_or(whole),
-                    declares: declares.into(),
-                    owned: declaration
-                        .source
-                        .is_some_and(|source| !opened.contains(&source)),
-                }
+                let name = &self.spelled[*number];
+                let entry = format!("{name}|{how}|{}", source.unwrap_or_default());
+                (self.hashes[*number], name_hash(&entry))
             })
-            .collect()
+            .collect::<Vec<_>>();
+        declares.sort_unstable();
+        Shape {
+            digest: whole,
+            but_new: grown.unwrap_or(whole),
+            declares: declares.into(),
+            owned: declaration
+                .source
+                .is_some_and(|source| !opened.contains(&source)),
+        }
     }
 
     /// Each name a struct or an enum of a source outside `opened` has,
-    /// with the declarations that declare it: the type's, its impls', and
-    /// any other of that name (`types_of`).
+    /// with the declarations that declare it, in the order a build of the
+    /// whole program numbers them: the type's, its impls', and any other
+    /// of that name (`types_of`).
     fn type_declarations(
         &self,
         program: &Program,
         opened: &HashSet<source::Id>,
     ) -> BTreeMap<Box<str>, Box<[usize]>> {
+        let ranks = self.layout.ranks();
         let mut types = BTreeMap::new();
         for shell in program.items().iter() {
             let name = match &shell.kind {
@@ -3867,10 +4021,11 @@ impl<'p> Declarations<'p> {
             let Some(number) = self.names.get(name.as_str()) else {
                 continue;
             };
-            let declaring = self.declaring[*number]
+            let mut declaring = self.declaring[*number]
                 .iter()
                 .map(|(index, _)| *index)
-                .collect();
+                .collect::<Box<[usize]>>();
+            declaring.sort_unstable_by_key(|index| ranks[*index]);
             types.insert(Box::from(name.as_str()), declaring);
         }
         types
@@ -3977,8 +4132,8 @@ fn types_of(
 
 /// What a reading reads of the declarations of a program type's name
 /// (`types_of`): the type's, its impls' and any other of that name.
-#[derive(Clone, Copy)]
-#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug, PartialEq))]
+#[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(any(test, feature = "test-fixtures"), derive(Debug))]
 pub(super) struct Typed {
     /// Each read whole.
     declared: [u8; 32],
@@ -4156,12 +4311,11 @@ struct Closure {
 
 impl Closures {
     /// What `hit`, new declarations in order, reach of `declarations`,
-    /// each one `within` keeps when it is given, walked with `walk`,
-    /// whose names' hashes are `hashes`.
+    /// each one `within` keeps when it is given, walked with `walk`.
     fn of(
         &mut self,
-        declarations: &Declarations<'_>,
-        (walk, hashes): (&mut Walk, &[u64]),
+        declarations: &Declarations,
+        walk: &mut Walk,
         (hit, within): (Vec<usize>, Option<&dyn Fn(source::Id) -> bool>),
     ) -> Rc<Closure> {
         if hit.is_empty() {
@@ -4205,7 +4359,11 @@ impl Closures {
                 }
             }
         }
-        let mut names: Vec<u64> = walk.seen.iter().map(|(name, _)| hashes[*name]).collect();
+        let mut names: Vec<u64> = walk
+            .seen
+            .iter()
+            .map(|(name, _)| declarations.hashes[*name])
+            .collect();
         names.sort_unstable();
         names.dedup();
         let mut reached = walk.found.clone();
@@ -4442,12 +4600,7 @@ impl<'w> Followed<'w> {
                     .is_none_or(|now| differs(then, now))
             })
             .collect::<Vec<_>>();
-        let indices = marks
-            .iter()
-            .enumerate()
-            .filter_map(|(index, changed)| changed.then_some(index))
-            .collect();
-        Changed { marks, indices }
+        Changed::of(marks)
     }
 }
 
@@ -4459,6 +4612,16 @@ struct Changed {
 }
 
 impl Changed {
+    /// Those `marks` marks, by their index.
+    fn of(marks: Vec<bool>) -> Self {
+        let indices = marks
+            .iter()
+            .enumerate()
+            .filter_map(|(index, changed)| changed.then_some(index))
+            .collect();
+        Self { marks, indices }
+    }
+
     /// Whether `reached`, a walk of the last interface, reaches one.
     fn reached_by(&self, reached: &Reached) -> bool {
         reached.reaches((&self.marks, &self.indices))
@@ -4525,6 +4688,10 @@ pub(super) struct Remembered {
     /// read of them (`Earlier`).
     #[cfg(any(test, feature = "test-fixtures"))]
     kept: Vec<Box<str>>,
+    /// Whether the last build added to the declarations of the one before
+    /// (`Declarations::join`).
+    #[cfg(any(test, feature = "test-fixtures"))]
+    joined: bool,
     /// How many walks the last first build grew, and how many sets of new
     /// declarations it walked the closure of for them (`Closures`).
     #[cfg(any(test, feature = "test-fixtures"))]
@@ -4550,6 +4717,8 @@ impl Remembered {
             #[cfg(any(test, feature = "test-fixtures"))]
             kept: Vec::new(),
             #[cfg(any(test, feature = "test-fixtures"))]
+            joined: false,
+            #[cfg(any(test, feature = "test-fixtures"))]
             grown: (0, 0),
             #[cfg(any(test, feature = "test-fixtures"))]
             summed: 0,
@@ -4561,6 +4730,29 @@ impl Remembered {
     #[cfg(any(test, feature = "test-fixtures"))]
     pub(super) const fn grown(&self) -> (usize, usize) {
         self.grown
+    }
+
+    /// Whether the last build added to the declarations of the one before.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(super) const fn joined(&self) -> bool {
+        self.joined
+    }
+
+    /// The first part of `base`, which these were kept of last, that isn't
+    /// as in `fresh`, a base built afresh of the same `program` and
+    /// `models` that `anew` were kept of (`Base::extend`).
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(super) fn differs(
+        &self,
+        base: &Base,
+        (fresh, anew): (&Base, &Self),
+        program: (&Program, &Models),
+    ) -> Option<String> {
+        base.differs(
+            self.earlier.as_ref(),
+            (fresh, anew.earlier.as_ref()),
+            program,
+        )
     }
 
     /// How many walks the last build's sums read whole.
@@ -4623,6 +4815,12 @@ struct Shape {
 }
 
 impl Shape {
+    /// It writes a name only new declarations declare beside what `was`,
+    /// the same declaration's then, wrote, and is otherwise as it was.
+    fn writes_beside(&self, was: &Self) -> bool {
+        self.digest != was.digest && self.but_new == was.digest && self.declares == was.declares
+    }
+
     /// The hash of each name a walk reaches otherwise through `self` than
     /// through `was`, the same declaration's then: each name of either
     /// when it writes otherwise, else each it declares otherwise. A
@@ -4654,7 +4852,7 @@ type Outside<'o> = &'o dyn Fn(source::Id) -> bool;
 /// order.
 struct Growing<'d> {
     names: Vec<usize>,
-    spelled: Vec<&'d str>,
+    spelled: &'d [Arc<str>],
     declaring: HashMap<usize, Vec<(usize, Declared)>>,
     writers: HashMap<usize, BTreeMap<By, Vec<usize>>>,
 }
@@ -4663,38 +4861,29 @@ impl<'d> Growing<'d> {
     /// What `declarations`' walks that grow read of the new ones, `added`
     /// by their places; `None` when no walk of `kept` grows.
     fn of(
-        declarations: &'d Declarations<'_>,
-        added: &[bool],
+        declarations: &'d Declarations,
+        added: &[usize],
         kept: &[Option<KeptWalk>],
     ) -> Option<Self> {
         if !kept.iter().flatten().any(|kept| kept.grows) {
             return None;
         }
-        let new = |index: &usize| added.get(*index).copied().unwrap_or(true);
-        let declaring: HashMap<usize, Vec<(usize, Declared)>> = declarations
-            .declaring
-            .iter()
-            .enumerate()
-            .filter_map(|(number, declaring)| {
-                let new: Vec<(usize, Declared)> = declaring
-                    .iter()
-                    .filter(|(index, _)| new(index))
-                    .copied()
-                    .collect();
-                (!new.is_empty()).then_some((number, new))
-            })
-            .collect();
+        let mut declaring = HashMap::<usize, Vec<(usize, Declared)>>::new();
+        for &index in added {
+            for &(number, declared) in &declarations.declarations[index].declares {
+                declaring.entry(number).or_default().push((index, declared));
+            }
+        }
         let mut names: Vec<usize> = declaring.keys().copied().collect();
         names.sort_unstable();
-        let mut spelled = vec![""; declarations.declaring.len()];
-        for (name, number) in &declarations.names {
-            spelled[*number] = name;
+        let mut wanted = vec![false; declarations.spelled.len()];
+        for &name in &names {
+            wanted[name] = true;
         }
-        let wanted = names.iter().copied().collect::<HashSet<_>>();
         let mut writers = HashMap::<usize, BTreeMap<By, Vec<usize>>>::new();
         for (index, declaration) in declarations.declarations.iter().enumerate() {
             for &(written, by) in &declaration.writes {
-                if wanted.contains(&written) {
+                if wanted[written] {
                     let writing = writers.entry(written).or_default();
                     writing.entry(by).or_default().push(index);
                 }
@@ -4702,7 +4891,7 @@ impl<'d> Growing<'d> {
         }
         Some(Self {
             names,
-            spelled,
+            spelled: &declarations.spelled,
             declaring,
             writers,
         })
@@ -4718,8 +4907,8 @@ impl<'d> Growing<'d> {
 /// name that walk asked (#2698).
 #[derive(Default)]
 struct Moved {
-    any: HashSet<u64>,
-    crates: HashSet<u64>,
+    any: HashSet<u64, ahash::RandomState>,
+    crates: HashSet<u64, ahash::RandomState>,
 }
 
 impl Moved {
@@ -4734,11 +4923,29 @@ impl Moved {
         }
     }
 
-    /// The names that moved for a walk that sees `visible`.
-    const fn of(&self, visible: Visible) -> &HashSet<u64> {
-        match visible {
+    /// The names of each declaration of `indices`, whose shapes are among
+    /// `shapes`.
+    fn of_all(shapes: &[Shape], indices: &[usize]) -> Self {
+        let mut names = Self::default();
+        for index in indices {
+            let shape = &shapes[*index];
+            names.add(shape.declares.iter().map(|(name, _)| *name), shape.owned);
+        }
+        names
+    }
+
+    /// Whether `asked`, the names a walk that sees `visible` asked, in
+    /// order, holds one of these.
+    fn asked(&self, visible: Visible, asked: &[u64]) -> bool {
+        let names = match visible {
             Visible::All => &self.any,
             Visible::Crates => &self.crates,
+        };
+        if names.len().saturating_mul(16) < asked.len() {
+            // Each is found by halves.
+            names.iter().any(|name| asked.binary_search(name).is_ok())
+        } else {
+            asked.iter().any(|name| names.contains(name))
         }
     }
 }
@@ -4801,54 +5008,36 @@ enum Category {
 /// Which declaration one is from one interface to the next (#2698): its
 /// kind, what a miss calls it, which names it and its source by its
 /// identity, and its place among those of its kind called so.
-#[derive(Clone, Debug)]
-struct Ident {
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct Ident<'d> {
     category: Category,
-    label: Box<str>,
+    label: &'d str,
     ordinal: usize,
 }
 
-/// [`Ident`], borrowed.
-type IdentKey<'a> = (Category, &'a str, usize);
-
-impl Ident {
-    fn key(&self) -> IdentKey<'_> {
-        (self.category, &self.label, self.ordinal)
-    }
-}
-
-/// The digest of `held`, what the program holds of a declaration beside
-/// its text, each with whether reveal reads it otherwise: what of an item
-/// or a function a later interface reads again before it reuses its
-/// digest (`Reusing`).
+/// The digest of what `held`, what the program holds of a declaration
+/// beside its text, writes into the declaration's digest (`write_held`):
+/// what a later build reads again before it reuses that digest
+/// (`Reusing`). A template's and an impl's instances and an instance's
+/// types are none of it, so a round that adds instances keeps it.
 fn held_key(held: &[Held<'_>], tables: &instances::Instances) -> Option<[u8; 32]> {
     let mut written = Written(Sha256::new());
-    written.0.update(b"rawr.lowering.held/v1");
-    let held = held
-        .iter()
-        .map(|held| (held, held.instanced(tables)))
-        .collect::<Vec<_>>();
-    rawr_runtime::stored::digesting(|| rmp_serde::encode::write(&mut written, &held)).ok()?;
-    Some(written.0.finalize().into())
-}
-
-/// The key of what `held`, a declaration's holdings, holds now
-/// (`held_key`) when it may be other than what a build of the compile's
-/// last round read while they are where they were: a template's
-/// instances, an impl's and an instance's types, which a round adds to
-/// (`Reusing::carry`). `Some(None)` when it holds none of those, and
-/// `None` when it can't be written.
-fn rekeyed(held: &[Held<'_>], tables: &instances::Instances) -> Option<Option<[u8; 32]>> {
-    let grows = held.iter().any(|held| {
-        matches!(
-            held,
-            Held::Template(..) | Held::Impl(..) | Held::Instance(..)
-        )
-    });
-    if !grows {
-        return Some(None);
+    written.0.update(b"rawr.lowering.held/v2");
+    for held in held {
+        match held {
+            Held::Template(key, _) => {
+                written.0.update(b"template");
+                rmp_serde::encode::write(&mut written, key).ok()?;
+            }
+            Held::Impl(_) => written.0.update(b"impl"),
+            held if held.instanced(tables) => {}
+            held => {
+                rawr_runtime::stored::digesting(|| rmp_serde::encode::write(&mut written, held))
+                    .ok()?;
+            }
+        }
     }
-    held_key(held, tables).map(Some)
+    Some(written.0.finalize().into())
 }
 
 /// The digests of one source's items, of its inherent impls' functions
@@ -4885,17 +5074,37 @@ impl SourceDigests {
 /// text (`held_key`), which a reused digest's are (`Reusing`).
 type HeldAt = (Span, [u8; 32]);
 
-/// What an interface reuses of the declarations the last one digested
+/// What a build reuses of the declarations the last one digested
 /// (#2698): of each source whose resolution stamp and text are as they
-/// were, by its index, each item's and each impl's function's
-/// digest while what the program holds of it is as it was; and what this
-/// one digests of each source, which the next reuses.
-struct Reusing<'k> {
-    kept: Vec<Option<&'k SourceDigests>>,
-    made: Vec<SourceDigests>,
+/// were, by its index, each item's, each impl's function's and each
+/// binding's digest while what the program holds of it is as it was, with
+/// how many of each it took.
+#[derive(Default)]
+struct Reusing(Vec<(SourceDigests, Taken)>);
+
+/// How many of a source's digests a build took, of each category
+/// (`Reusing`).
+#[derive(Clone, Copy, Default)]
+struct Taken {
+    items: usize,
+    members: usize,
+    bindings: usize,
 }
 
-impl Reusing<'_> {
+impl Taken {
+    /// The next one of `category`'s place.
+    fn next(&mut self, category: Category) -> usize {
+        let taken = match category {
+            Category::Member => &mut self.members,
+            Category::Binding => &mut self.bindings,
+            _ => &mut self.items,
+        };
+        *taken += 1;
+        *taken - 1
+    }
+}
+
+impl Reusing {
     /// The digest of the next item, impl's function or binding of its
     /// source, as `category` says, which is where `held` says and which
     /// the program holds `held` of: the one kept while both are as they
@@ -4906,75 +5115,70 @@ impl Reusing<'_> {
         held: HeldAt,
         make: impl FnOnce() -> Option<Digest>,
     ) -> Option<Digest> {
-        let Some(made) = self.made.get_mut(source.index()) else {
-            return make();
-        };
-        let kept = self.kept.get(source.index()).copied().flatten();
-        let (made, kept) = (made.of_mut(category), kept.map(|kept| kept.of(category)));
-        let found = kept
-            .and_then(|kept| kept.get(made.len()))
+        self.0
+            .get_mut(source.index())
+            .and_then(|(kept, taken)| kept.of(category).get(taken.next(category)))
             .filter(|(was, _)| *was == held)
-            .map(|(_, digest)| *digest);
-        let digest = match found {
-            Some(digest) => digest,
-            None => make()?,
-        };
-        made.push((held, digest));
-        Some(digest)
-    }
-
-    /// The digest the last build kept of the next item, impl's function
-    /// or binding of its source, as `category` says, taken as it is: what
-    /// the program holds of it is where it was and no output it holds
-    /// was revealed since (`Base::extend`). `rekey` gives what it holds
-    /// now (`held_key`) when that may be other than then, as a template's
-    /// instances are, which its digest leaves out (`write_held`). `None`,
-    /// taking nothing, when the last build kept none.
-    fn carry(
-        &mut self,
-        (source, category): (source::Id, Category),
-        rekey: impl FnOnce() -> Option<Option<[u8; 32]>>,
-    ) -> Option<Digest> {
-        let made = self.made.get_mut(source.index())?;
-        let kept = self.kept.get(source.index()).copied().flatten()?;
-        let (made, kept) = (made.of_mut(category), kept.of(category));
-        let ((span, key), digest) = *kept.get(made.len())?;
-        let key = rekey()?.unwrap_or(key);
-        made.push(((span, key), digest));
-        Some(digest)
+            .map(|(_, digest)| *digest)
+            .or_else(make)
     }
 }
 
-/// What the last first build of an interface read (`Base::new`), which
-/// the next keeps of each source whose resolution stamp and text are as
-/// they were (`Program::resolution`, #2698): its declarations' digests
-/// and what it resolved, and its walk, while it asked no name whose
-/// declarations moved. Never on disk: a stamp is one process's.
+/// What the last build of an interface read (`Base::new`), which the next
+/// keeps of each source whose resolution stamp and text are as they were
+/// (`Program::resolution`, #2698): its declarations' digests and what it
+/// resolved, and its walk, while it asked no name whose declarations
+/// moved. Never on disk: a stamp is one process's.
 struct Earlier {
+    read: EarlierReads,
+    declared: EarlierDeclared,
+}
+
+/// The declarations the last build of an interface read, which a build of
+/// a later round of its compile adds to (`Declarations::join`), with what
+/// a walk reads of each, by its index.
+struct EarlierDeclared {
+    declarations: Declarations,
+    shapes: Vec<Shape>,
+    /// Each function of its crate-source modules, and how many of the
+    /// program's items it found them among.
+    scoped: Vec<Scoped>,
+    scoped_items: usize,
+    /// Each source's outline's key (`Outline::key`), by its index: a source
+    /// of a compile's later round is as it was while its outline is.
+    outlines: Vec<[u8; 32]>,
+    /// How many outputs the models had revealed (`Models::revealed`): a
+    /// declaration that holds one revealed since is read again.
+    revealed: usize,
+}
+
+/// What the last build of an interface read beside its declarations
+/// (`Earlier`).
+struct EarlierReads {
     /// What every walk reads beside the declarations and the sources'
     /// modules (`walking`).
     walking: [u8; 32],
     /// Each source's module, by its identity: a later build keeps its
-    /// walks while each source is in the module it was (`Earlier::under`).
+    /// walks while each source is in the module it was
+    /// (`EarlierReads::under`).
     modules: Modules,
     /// Each source's identity, by its index then.
     identities: Box<[Box<str>]>,
     /// What it read of each source a resolution stamped, by its identity.
     sources: HashMap<Box<str>, Earliest>,
-    /// Each declaration, by its index then, with what a walk reads of it.
-    declarations: Box<[(Ident, Shape)]>,
     walked: Walked,
     /// Each crate-source module's function, by its number then: its
     /// source's index then and its place among its source's.
     items: Box<[(usize, usize)]>,
 }
 
-/// What the last first build read of one source (`Earlier`).
+/// What the last build of an interface read of one source (`Earlier`).
 struct Earliest {
+    /// Its index then.
+    source: source::Id,
     stamp: rawr_resolve::stamp::Stamp,
     /// Its outline's key: its text and its bodies.
     outline: [u8; 32],
-    digested: SourceDigests,
     /// What the program resolved of its names (`resolved`).
     resolved: [u8; 32],
     /// Each of its functions' as a crate-source module's, in order: its
@@ -4983,7 +5187,141 @@ struct Earliest {
     items: Vec<(Span, [u8; 32], [u8; 32])>,
 }
 
-impl Earlier {
+/// How a build's declarations differ from the last build's, as the walks
+/// it keeps read them (`EarlierReads::walks`, #2698).
+struct Moves {
+    /// The names of each declaration that was and moved, now or then.
+    moved: Moved,
+    /// The names of each new declaration. One, as a joining source's,
+    /// moves no declaration that was: a walk that asked a name it
+    /// declares, or reached one that writes such a name, and asked none a
+    /// declaration that was moved, keeps what it reached and grows by what
+    /// the new ones reach (`Declarations::grown`).
+    added: Moved,
+    /// Each declaration's place now by its index then, while it writes as
+    /// it did, but for names only new declarations declare.
+    places: Vec<Option<usize>>,
+    /// Which declarations then now write a name only new ones declare, and
+    /// otherwise write as they did.
+    wrote: Changed,
+    /// Each new declaration, in order.
+    new: Vec<usize>,
+    /// Each declaration that was is where it was.
+    stay: bool,
+}
+
+impl Moves {
+    /// From the declarations `was`, whose shapes are `were`, to `now`, of
+    /// the sources `within` names and says which are crate-source modules,
+    /// with each one's shape now: each is found by its kind, label and
+    /// ordinal (`Ident`).
+    fn between(
+        (was, were): (&Declarations, &[Shape]),
+        now: &Declarations,
+        within: (&[&str], &HashSet<source::Id>),
+    ) -> (Self, Vec<Shape>) {
+        let was = was.idents();
+        let then = was.iter().copied().collect::<HashSet<_>>();
+        let idents = now.idents();
+        // Which declarations are new, and so which names only new ones
+        // declare, which a declaration that was may now write.
+        let marks = idents
+            .iter()
+            .map(|ident| !then.contains(ident))
+            .collect::<Vec<_>>();
+        let only = now.only_in(&marks);
+        let shapes = (0..now.declarations.len())
+            .map(|index| {
+                now.shape(index, within, |name| {
+                    only.get(name).copied().unwrap_or_default()
+                })
+            })
+            .collect::<Vec<_>>();
+        let at = idents
+            .into_iter()
+            .enumerate()
+            .map(|(index, ident)| (ident, index))
+            .collect::<HashMap<_, _>>();
+        let mut moved = Moved::default();
+        let mut places = vec![None; were.len()];
+        let mut wrote = vec![false; were.len()];
+        for (then, (ident, shape)) in was.into_iter().zip(were).enumerate() {
+            match at.get(&ident).copied() {
+                // One that writes as it did is where it is now: a walk
+                // that reaches it through a name it still declares so
+                // reaches it the same. One that writes a new name beside
+                // is where it is too, and a walk that reaches it grows.
+                Some(at) if shapes[at].writes_beside(shape) => {
+                    places[then] = Some(at);
+                    wrote[then] = true;
+                }
+                Some(at) => {
+                    shapes[at].moved(shape, &mut moved);
+                    places[then] = (shapes[at].digest == shape.digest).then_some(at);
+                }
+                None => {
+                    let names = shape.declares.iter().map(|(name, _)| *name);
+                    moved.add(names, shape.owned);
+                }
+            }
+        }
+        let new = marks
+            .iter()
+            .enumerate()
+            .filter_map(|(index, new)| new.then_some(index))
+            .collect::<Vec<_>>();
+        let moves = Self {
+            moved,
+            added: Moved::of_all(&shapes, &new),
+            stay: places
+                .iter()
+                .enumerate()
+                .all(|(then, now)| *now == Some(then)),
+            places,
+            wrote: Changed::of(wrote),
+            new,
+        };
+        (moves, shapes)
+    }
+
+    /// From declarations whose shapes are `shapes` to `now`, which added
+    /// `joined` to them (`Declarations::join`): `shapes` is then each one's
+    /// shape now.
+    fn joined(
+        now: &Declarations,
+        joined: &Joined,
+        shapes: &mut Vec<Shape>,
+        within: (&[&str], &HashSet<source::Id>),
+    ) -> Self {
+        let only = |name: usize| name >= joined.names;
+        let mut moved = Moved::default();
+        let mut places = (0..joined.from).map(Some).collect::<Vec<_>>();
+        let mut wrote = vec![false; joined.from];
+        for &index in &joined.rewritten {
+            let shape = now.shape(index, within, only);
+            let was = &mut shapes[index];
+            if shape.writes_beside(was) {
+                wrote[index] = true;
+            } else {
+                shape.moved(was, &mut moved);
+                places[index] = (shape.digest == was.digest).then_some(index);
+            }
+            *was = shape;
+        }
+        let new = (joined.from..now.declarations.len()).collect::<Vec<_>>();
+        shapes.extend(new.iter().map(|index| now.shape(*index, within, only)));
+        Self {
+            moved,
+            added: Moved::of_all(shapes, &new),
+            stay: places.iter().all(Option::is_some),
+            places,
+            wrote: Changed::of(wrote),
+            new,
+        }
+    }
+}
+
+impl EarlierReads {
     /// This build, when a later one whose walks read `walking` beside the
     /// declarations, of sources in `modules`, may keep its walks: every
     /// walk reads the same beside the declarations, and each source then
@@ -4998,90 +5336,34 @@ impl Earlier {
     /// `scoped`'s, kept from these: one of a source whose resolution stamp
     /// and text are as they were (`kept`) that asked no name a declaration
     /// it may reach that moved declares, its declarations each at its
-    /// place among `declarations` now, whose identities are `identities`
-    /// and whose shapes are `shapes`. A walk of one of `opened`, the
-    /// crate-source modules, never reaches a declaration the program owns,
-    /// so such a declaration moves none of its names (`Moved`). `None` for
-    /// each other, which is walked again. A walk that asked a name only a
-    /// declaration that wasn't declares grows instead (`KeptWalk::grows`).
-    /// Beside them, each declaration's place now by its index then, while
-    /// it writes as it did, but for names only `new` declarations, the
-    /// ones it didn't have, declare.
+    /// place now, as `moves` says. The sources' identities are
+    /// `identities`. A walk of one of `opened`, the crate-source modules,
+    /// never reaches a declaration the program owns, so such a declaration
+    /// moves none of its names (`Moved`). `None` for each other, which is
+    /// walked again. A walk that asked a name only a declaration that
+    /// wasn't declares grows instead (`KeptWalk::grows`).
     fn walks(
         &self,
         (identities, kept): (&[&str], &[Option<&Earliest>]),
         (scoped, opened): (&[Scoped], &HashSet<source::Id>),
-        (declarations, shapes, new): (&Declarations<'_>, &[Shape], &[bool]),
-    ) -> (Vec<Option<KeptWalk>>, Vec<Option<usize>>) {
+        moves: &Moves,
+    ) -> Vec<Option<KeptWalk>> {
         let identity = |source: source::Id| identities.get(source.index()).copied();
-        let now = declarations
-            .idents()
-            .into_iter()
-            .enumerate()
-            .map(|(index, ident)| (ident, index))
-            .collect::<HashMap<_, _>>();
-        // Each name a declaration that moved declares, now or then, and
-        // each declaration's place now.
-        let mut moved = Moved::default();
-        let mut added = Moved::default();
-        let mut places = vec![None; self.declarations.len()];
-        // Each declaration then that now writes a name only new
-        // declarations declare, and otherwise writes as it did.
-        let mut wrote = vec![false; self.declarations.len()];
-        for (then, (place, (ident, shape))) in places.iter_mut().zip(&self.declarations).enumerate()
-        {
-            let at = now.get(&ident.key()).copied();
-            match at {
-                // One that writes as it did is where it is now: a walk
-                // that reaches it through a name it still declares so
-                // reaches it the same. One that writes a new name beside
-                // is where it is too, and a walk that reaches it grows.
-                Some(at)
-                    if shapes[at].digest != shape.digest
-                        && shapes[at].but_new == shape.digest
-                        && shapes[at].declares == shape.declares =>
-                {
-                    *place = Some(at);
-                    wrote[then] = true;
-                }
-                Some(at) => {
-                    shapes[at].moved(shape, &mut moved);
-                    *place = (shapes[at].digest == shape.digest).then_some(at);
-                }
-                None => {
-                    let names = shape.declares.iter().map(|(name, _)| *name);
-                    moved.add(names, shape.owned);
-                }
-            }
-        }
-        // A declaration that wasn't, as a joining source's, moves no
-        // declaration that was: a walk that asked a name it declares, or
-        // reached one that writes such a name, and asked none a declaration
-        // that was moved, keeps what it reached and grows by what the new
-        // ones reach (`Declarations::grown`).
-        for (shape, _) in shapes.iter().zip(new).filter(|(_, new)| **new) {
-            added.add(shape.declares.iter().map(|(name, _)| *name), shape.owned);
-        }
         let keep = |walk: usize, visible: Visible| -> Option<KeptWalk> {
             let asked = self.walked.asked.get(walk)?;
-            let moved = moved.of(visible);
-            if asked.iter().any(|name| moved.contains(name)) {
+            if moves.moved.asked(visible, asked) {
                 return None;
             }
-            let added = added.of(visible);
             let (lowering, reveal) = self.walked.walk(walk)?;
-            let grows = asked.iter().any(|name| added.contains(name))
-                || lowering
-                    .0
-                    .iter()
-                    .any(|entry| wrote.get(Reached::split(*entry).0) == Some(&true));
+            let grows = moves.added.asked(visible, asked) || moves.wrote.reached_by(lowering);
             let placed = |reached: &Reached| {
                 // A walk whose declarations each stay where they were is
                 // the one it was.
-                let stays = reached.0.iter().all(|entry| {
-                    let index = Reached::split(*entry).0;
-                    places.get(index) == Some(&Some(index))
-                });
+                let stays = moves.stay
+                    || reached.0.iter().all(|entry| {
+                        let index = Reached::split(*entry).0;
+                        moves.places.get(index) == Some(&Some(index))
+                    });
                 if stays {
                     return Some(reached.clone());
                 }
@@ -5090,7 +5372,7 @@ impl Earlier {
                     .iter()
                     .map(|entry| {
                         let (index, unseen) = Reached::split(*entry);
-                        Some(Reached::entry((*places.get(index)?)?, unseen))
+                        Some(Reached::entry((*moves.places.get(index)?)?, unseen))
                     })
                     .collect::<Option<Vec<_>>>()?;
                 entries.sort_unstable();
@@ -5143,22 +5425,7 @@ impl Earlier {
                 });
             walks.push(walk);
         }
-        (walks, places)
-    }
-
-    /// Whether each of `declarations` is new: one whose kind, label and
-    /// ordinal no declaration of this build's had (`Ident`).
-    fn added(&self, declarations: &Declarations<'_>) -> Vec<bool> {
-        let then = self
-            .declarations
-            .iter()
-            .map(|(ident, _)| ident.key())
-            .collect::<HashSet<_>>();
-        declarations
-            .idents()
-            .into_iter()
-            .map(|ident| !then.contains(&ident))
-            .collect()
+        walks
     }
 }
 
@@ -5224,7 +5491,7 @@ struct Walk {
 }
 
 impl Walk {
-    fn new(declarations: &Declarations<'_>) -> Self {
+    fn new(declarations: &Declarations) -> Self {
         Self {
             seen: HashSet::default(),
             reached: vec![false; declarations.declarations.len()],
@@ -5614,6 +5881,7 @@ impl Item<'_> {
 /// method: a round that reveals outputs of the same models reads again
 /// the holdings that hold those members alone, rather than the whole
 /// program (`Base::revealed`, #2698).
+#[derive(Default)]
 struct Holders {
     /// Each item declaration's place among the program's items.
     items: Box<[usize]>,
@@ -6254,10 +6522,14 @@ struct Scoped {
 
 /// Each function and method of `program`'s crate-source modules `opened`
 /// whose body is in its module's text, with the names each writes of
-/// `outlines`.
-fn scoped(program: &Program, opened: &HashSet<source::Id>, outlines: &Outlines) -> Vec<Scoped> {
-    let mut scoped = Vec::new();
-    for shell in program.items().iter() {
+/// `outlines`, added to `scoped`: those of its items `from` on.
+fn scoped(
+    program: &Program,
+    (opened, outlines): (&HashSet<source::Id>, &Outlines),
+    from: usize,
+    scoped: &mut Vec<Scoped>,
+) {
+    for shell in program.items().iter().skip(from) {
         if !opened.contains(&shell.source) || shell.scope().is_some() {
             continue;
         }
@@ -6309,7 +6581,6 @@ fn scoped(program: &Program, opened: &HashSet<source::Id>, outlines: &Outlines) 
             });
         }
     }
-    scoped
 }
 
 /// `function` whole: its attributes and signature through its body.
@@ -6605,10 +6876,7 @@ fn type_names<'t>(
 
 /// The numbers of the declared names among `written`, each named through
 /// a path that may lead to any module.
-fn open<'n>(
-    written: impl Iterator<Item = &'n str>,
-    names: &HashMap<&str, usize>,
-) -> Vec<(usize, By)> {
+fn open<'n>(written: impl Iterator<Item = &'n str>, names: &Numbers) -> Vec<(usize, By)> {
     let mut writes = written
         .filter_map(|name| names.get(name).map(|number| (*number, By::Open)))
         .collect::<Vec<_>>();
@@ -6849,26 +7117,13 @@ impl<'p> Scopes<'p> {
         }
     }
 
-    /// Each source with each of `names` its own items declare.
-    fn declares(&self, names: &HashMap<&str, usize>) -> HashSet<(source::Id, usize)> {
-        self.sources
-            .iter()
-            .enumerate()
-            .flat_map(|(index, source)| {
-                source.declared.iter().filter_map(move |name| {
-                    Some((source::Id::from_index(index), *names.get(name)?))
-                })
-            })
-            .collect()
-    }
-
     /// The numbers of the declared names among `written`, which `source`
     /// writes, each as it names it.
     fn writes<'n>(
         &self,
         source: source::Id,
         written: impl Iterator<Item = (&'n str, &'n Head)>,
-        names: &HashMap<&str, usize>,
+        names: &Numbers,
     ) -> Vec<(usize, By)> {
         let mut writes = written
             .filter_map(|(name, head)| {
@@ -7195,6 +7450,14 @@ pub(super) struct Outline {
     private: rawr_runtime::Shared<[Position]>,
 }
 
+/// Each entry of `mentioned`, the names a text writes in order, that is
+/// `name`.
+fn named<'m>(mentioned: &'m [(Box<str>, Head)], name: &str) -> &'m [(Box<str>, Head)] {
+    let from = mentioned.partition_point(|(written, _)| **written < *name);
+    let count = mentioned[from..].partition_point(|(written, _)| **written == *name);
+    &mentioned[from..from + count]
+}
+
 /// The path a name is below, as a text writes it (#1886): what the name
 /// can name follows from it (`Names::reach`).
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize)]
@@ -7315,6 +7578,11 @@ impl Outline {
             modules: paths.modules.into(),
             private,
         }
+    }
+
+    /// Each way its whole text writes `name`.
+    fn mentions(&self, name: &str) -> &[(Box<str>, Head)] {
+        named(&self.mentioned, name)
     }
 
     /// [`Self::identifiers`] within `span` but those within `but`.
@@ -8082,7 +8350,7 @@ mod tests {
         let holders = &base.digested.holders;
         assert!(matches!(
             holders.methods.get(&drawn),
-            Some(super::Holder::Declaration(at)) if *at >= base.digested.items
+            Some(super::Holder::Declaration(at)) if *at >= base.digested.layout.items.len()
         ));
         assert!(matches!(
             holders.methods.get(&painted),
