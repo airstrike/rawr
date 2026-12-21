@@ -26,12 +26,12 @@ impl Stamp {
     }
 
     /// The stamp of a piece whose content, everything the program holds
-    /// of it, is written as `content`: the one this process minted for
+    /// of it, has the digest `content`: the one this process minted for
     /// that content, or a fresh one. A later compile that joins the same
     /// piece keeps what it read of it, as a resolved unit whose stamp
     /// holds does (#2698).
-    pub fn of_piece(content: String) -> Self {
-        static PIECES: Mutex<Option<HashMap<String, Stamp>>> = Mutex::new(None);
+    pub fn of_piece(content: [u8; 32]) -> Self {
+        static PIECES: Mutex<Option<HashMap<[u8; 32], Stamp>>> = Mutex::new(None);
         let mut pieces = PIECES.lock().unwrap_or_else(PoisonError::into_inner);
         *pieces
             .get_or_insert_with(HashMap::new)
@@ -48,9 +48,9 @@ mod tests {
     /// and other content has another.
     #[test]
     fn a_pieces_stamp_is_its_contents() {
-        let first = Stamp::of_piece("piece|a".to_owned());
-        assert_eq!(first, Stamp::of_piece("piece|a".to_owned()));
-        assert_ne!(first, Stamp::of_piece("piece|b".to_owned()));
+        let first = Stamp::of_piece([1; 32]);
+        assert_eq!(first, Stamp::of_piece([1; 32]));
+        assert_ne!(first, Stamp::of_piece([2; 32]));
     }
 
     #[test]

@@ -76,6 +76,16 @@ pub struct Piece {
     pub macros: Vec<host::item::Definition>,
 }
 
+/// The digest of what a piece's content writes (`Program::append_piece`).
+struct Content(rawr_identity::Framed);
+
+impl std::fmt::Write for Content {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        self.0.fixed(text.as_bytes());
+        Ok(())
+    }
+}
+
 /// Each of a program's items by its key, of its items before `through`,
 /// and the id past theirs: what [`Program::append`] keys a batch against.
 /// The first append of a compile makes it, and each later one indexes
@@ -148,9 +158,12 @@ impl Program {
             declarations,
             macros,
         } = piece;
+        use std::fmt::Write as _;
         // Everything the program holds of the piece, which its stamp is
         // of: a later compile that joins it as it is keeps its stamp.
-        let content = format!(
+        let mut content = Content(rawr_identity::Framed::new(b"rawr.piece/v1"));
+        write!(
+            content,
             "{source:?}|{}|{edition:?}|{namespace:?}|{lexical:?}|{placement:?}|{aliases:?}|\
              {statements}|{uses:?}|{fragments:?}|{declarations:?}|{:?}",
             map.text(),
@@ -158,7 +171,8 @@ impl Program {
                 .iter()
                 .map(|definition| definition.path())
                 .collect::<Vec<_>>()
-        );
+        )
+        .expect("a digest takes every write, and no value's `Debug` fails");
         if source.index() != self.source.len() {
             return Err(LocatedError::primary(
                 source,
@@ -215,7 +229,7 @@ impl Program {
                 .or_insert(definition);
         }
         self.resolutions
-            .insert(source, super::stamp::Stamp::of_piece(content));
+            .insert(source, super::stamp::Stamp::of_piece(content.0.finish()));
         self.piece_sources.insert(source);
         Ok(at)
     }
