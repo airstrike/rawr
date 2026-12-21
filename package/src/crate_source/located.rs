@@ -147,7 +147,7 @@ pub(crate) struct Graph {
     homes: RefCell<BTreeMap<Lookup, Option<Place>>>,
     /// What each crate module a program names brings into scope
     /// ([`imported`]), by the program's path to it.
-    imported: RefCell<BTreeMap<Vec<ImmutableString>, Vec<super::bound::Derived>>>,
+    imported: RefCell<BTreeMap<Vec<ImmutableString>, Arc<[super::bound::Derived]>>>,
     /// Each crate module a program names, found ([`locate`]), by the
     /// program's path to it, as `imported` is.
     located: RefCell<BTreeMap<Vec<ImmutableString>, Option<Arc<Located>>>>,
@@ -615,18 +615,18 @@ impl Graph {
 /// The crate compiles those derives once, so the runner binds them as it
 /// binds the module's own concrete items (`bound`). Empty when Cargo can't
 /// describe the graph offline.
-pub(crate) fn imported(manifest: &Path, path: &[ImmutableString]) -> Vec<super::bound::Derived> {
+pub(crate) fn imported(manifest: &Path, path: &[ImmutableString]) -> Arc<[super::bound::Derived]> {
     let Some(graph) = Graph::current(manifest) else {
-        return Vec::new();
+        return Arc::default();
     };
     if let Some(found) = graph.imported.borrow().get(path) {
-        return found.clone();
+        return Arc::clone(found);
     }
-    let found = graph.imports_of(path);
+    let found = Arc::<[_]>::from(graph.imports_of(path));
     graph
         .imported
         .borrow_mut()
-        .insert(path.to_vec(), found.clone());
+        .insert(path.to_vec(), Arc::clone(&found));
     found
 }
 

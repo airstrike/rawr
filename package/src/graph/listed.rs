@@ -223,6 +223,9 @@ impl Builder<'_> {
                     .extend(names);
             }
         }
+        // The target every module's items are selected for, read of Cargo's
+        // configuration files once.
+        let target = crate::crate_source::built_for();
         let mut opened = Vec::new();
         let mut places = BTreeSet::new();
         let mut names = BTreeSet::new();
@@ -290,7 +293,7 @@ impl Builder<'_> {
                     &found.features,
                     found.module.is_empty(),
                     &found.inline,
-                    crate::crate_source::built_for(),
+                    &target,
                 ))
                 .finish();
             let selected = made::selected(selecting, || made::selected_text(&text, &found));

@@ -172,7 +172,7 @@ struct CrateModule {
     dependency: Option<manifest::rust::Dependency>,
     /// The derives of the types the module names from elsewhere
     /// (`crate_source::located::imported`).
-    imported: Vec<super::crate_source::bound::Derived>,
+    imported: std::sync::Arc<[super::crate_source::bound::Derived]>,
     /// The program's path to the module whose items the module's are
     /// (`crate_source::located::Located::mount`).
     mount: Option<Box<[ImmutableString]>>,
@@ -2888,7 +2888,7 @@ impl<'a> Builder<'a> {
             .map(|cargo| super::crate_source::located::imported(&cargo.path, path))
             .unwrap_or_default();
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-        let imported = Vec::new();
+        let imported = std::sync::Arc::default();
         // A crate the path dependency names by a dependency of its own is
         // in its extern prelude too, as `events` names `parts`.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
