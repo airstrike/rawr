@@ -14,6 +14,9 @@ pub mod lamp;
 /// A menu, in a module file of its own, as iced_widget's `overlay::menu`.
 pub mod listed;
 
+/// What a widget asks an input method for, as iced_core's `input_method`.
+pub mod preedit;
+
 /// A roll, as iced_widget's `scrollable`.
 pub mod rolled;
 

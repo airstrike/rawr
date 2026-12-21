@@ -6134,6 +6134,54 @@ fn a_save_that_builds_a_type_a_held_types_field_holds_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo at iced_core's `Input::input_method` while a preedit is
+/// open: a from-source body builds a crate value around one that borrows,
+/// `Asked::On` around the `Shown<&str>` its owned value lends, which the
+/// build holds in a scope frame's region. The literal joins it there
+/// (D558), so what the body asks for is what the text says. So is one
+/// native code builds around its own.
+#[test]
+fn a_save_that_builds_a_value_around_one_that_borrows_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let shown = "text(format!(\"off {}\", events::relayed::Composer::<Message>::new().asked())),";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {shown}"));
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("off - - 0"));
+    let heard = run.seen.len();
+    let composed = "text({ let mut composer = events::relayed::Composer::<Message>::new(); composer.compose(String::from(\"ka\")); format!(\"on {}\", composer.asked()) }),";
+    let saved = text.replace(shown, &format!("{shown}\n            {composed}"));
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("on ka ka! 0"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `text::input`, which calls
 /// unicode_segmentation's `graphemes` on a `String`: a from-source body
 /// calls the method of a crate's extension trait, implemented for `str`,

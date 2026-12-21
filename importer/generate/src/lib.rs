@@ -45,7 +45,7 @@ mod written;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        603,
+        604,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -10352,8 +10352,7 @@ fn render_source(
         let definition = plan
             .definition()
             .ok_or_else(|| request::drift("generated structural definition"))?;
-        let instance =
-            rawr_import_vocabulary::surface::instance::key(plan.structural_instance());
+        let instance = rawr_import_vocabulary::surface::instance::key(plan.structural_instance());
         if !written.insert((
             plan.export().root_alias(),
             definition,
@@ -14916,9 +14915,15 @@ fn {name}_sliced(arguments: &mut Arguments<'_, '_, '_>{lent_parameter}{parameter
             .map(usize::to_string)
             .collect::<Vec<_>>()
             .join(", ");
+        // A literal of no region's value is the arena's, as it borrows none.
+        let anchored = if call_signature(plan).is_some() {
+            ".or_else(|| __rawr_runtime::scope::anchor().map(|anchor| (anchor, \"a slot's region\")))"
+        } else {
+            ""
+        };
         writeln!(
             output,
-            "    if let Some((nonce, name)) = scoped_innermost(arguments, &[{indices}]).map(|scoped| (scoped.nonce(), scoped.name())).or_else(|| __rawr_runtime::scope::anchor().map(|anchor| (anchor, \"a slot's region\"))) {{
+            "    if let Some((nonce, name)) = scoped_innermost(arguments, &[{indices}]).map(|scoped| (scoped.nonce(), scoped.name())){anchored} {{
         return __rawr_runtime::scope::with::<__rawr_runtime::scope::RegionF, _>(nonce, |region| -> Result<Dynamic, Error> {{"
         )
         .map_err(encoding)?;
@@ -15158,7 +15163,7 @@ fn lasting_input(
 /// `push_html`'s `I` is a `Parser`: each one's argument index.
 fn region_inputs(plan: &Plan) -> Result<Vec<usize>, request::Error> {
     let Some((signature, substitutions, offset)) = call_signature(plan) else {
-        return Ok(Vec::new());
+        return Ok(region_fields(plan));
     };
     if signature.scope().is_some() {
         return Ok(Vec::new());
@@ -15174,25 +15179,55 @@ fn region_inputs(plan: &Plan) -> Result<Vec<usize>, request::Error> {
             continue;
         }
         let ty = substituted(input, signature, substitutions)?;
-        // A value of a region, an array of them, as `Column::
-        // with_children` takes `column![..]`'s elements, or an option of
-        // one, as a crate's impl of its trait for `Option<T>` takes
-        // `maybe.map(|x| text(x))`, or an array of tuples that hold them,
-        // as a call that takes `(key, element)` pairs.
-        let (element, sequence) = match &ty {
-            convert::Type::Sequence {
-                element,
-                owned: true,
-                length: None,
-            } => (&**element, true),
-            convert::Type::Option(element) => (&**element, false),
-            ty => (ty, false),
-        };
-        if region_value(element) || (sequence && region_tuple(element)) {
+        if region_input(&ty) {
             region.push(index);
         }
     }
     Ok(region)
+}
+
+/// The fields a literal of a type that carries a lifetime takes whose type
+/// carries one too, as `Asked::On { shown: Some(shown) }` takes a
+/// `Shown<&str>`: each one's index. The value it builds joins the region
+/// that holds them (`render_built`). A literal only its crate writes
+/// is built at a recorded layout, in the arena alone.
+fn region_fields(plan: &Plan) -> Vec<usize> {
+    let (Operation::StructConstructor {
+        fields,
+        private: false,
+        ..
+    }
+    | Operation::EnumVariant { fields, .. }) = plan.operation()
+    else {
+        return Vec::new();
+    };
+    if container_family(&rust_path(plan), &structural_type(plan)).is_none() {
+        return Vec::new();
+    }
+    fields
+        .iter()
+        .enumerate()
+        .filter(|(_, field)| region_input(field.ty()))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// Whether an input of `ty` may be a region's: a value of one, an array of
+/// them, as `Column::with_children` takes `column![..]`'s elements, or an
+/// option of one, as a crate's impl of its trait for `Option<T>` takes
+/// `maybe.map(|x| text(x))`, or an array of tuples that hold them, as a
+/// call that takes `(key, element)` pairs.
+fn region_input(ty: &convert::Type) -> bool {
+    let (element, sequence) = match ty {
+        convert::Type::Sequence {
+            element,
+            owned: true,
+            length: None,
+        } => (&**element, true),
+        convert::Type::Option(element) => (&**element, false),
+        ty => (ty, false),
+    };
+    region_value(element) || (sequence && region_tuple(element))
 }
 
 /// Whether a value of `ty` is a region's: one of a family the call can
@@ -16467,6 +16502,27 @@ fn render_adapter_body(
     Ok(())
 }
 
+/// What a literal of `ty` gives, built as `output`: the region's value
+/// where it took one of a region (`region_fields`), and else the arena's.
+fn render_built(plan: &Plan, ty: &str, output: &mut Vec<u8>) -> Result<(), request::Error> {
+    let family = REGION_ARGUMENTS
+        .get()
+        .then(|| container_family(&rust_path(plan), ty))
+        .flatten();
+    match family {
+        Some(family) => writeln!(
+            output,
+            ";\n    Ok::<Dynamic, Error>(Dynamic::from(region.{}))",
+            family.call(family::Reach::Insert, "output")
+        ),
+        None => writeln!(
+            output,
+            ";\n    insert_native!(arguments.arena, output).map(Dynamic::from)"
+        ),
+    }
+    .map_err(request::unwritable)
+}
+
 /// What `plan`'s adapter does, by its operation, for the runner's verbose
 /// split of its sources (#2698).
 fn operation_kind(plan: &Plan) -> &'static str {
@@ -16536,9 +16592,7 @@ fn render_adapter_steps(
             let ty = structural_type(plan);
             write!(output, "    let output: {ty} = {path}").map_err(request::unwritable)?;
             render_constructor(*form, fields, output)?;
-            output
-                .write_all(b";\n    insert_native!(arguments.arena, output).map(Dynamic::from)\n")
-                .map_err(request::unwritable)?;
+            render_built(plan, &ty, output)?;
         }
         Operation::StructField {
             field,
@@ -16847,9 +16901,7 @@ fn render_adapter_steps(
             let ty = structural_type(plan);
             write!(output, "    let output: {ty} = {path}::{name}").map_err(request::unwritable)?;
             render_constructor(*form, fields, output)?;
-            output
-                .write_all(b";\n    insert_native!(arguments.arena, output).map(Dynamic::from)\n")
-                .map_err(request::unwritable)?;
+            render_built(plan, &ty, output)?;
         }
         Operation::Function {
             signature,
@@ -24170,6 +24222,55 @@ fn render_arguments_with(
     Ok(())
 }
 
+/// The value a call or a literal takes from its argument `index` of `ty`
+/// in a scope frame's region (D558 tier 1): each value of the region in
+/// it moved out of the region, and one made outside any region out of the
+/// arena (#952). `None` where `ty` holds no region's value.
+fn region_take(index: usize, ty: &convert::Type) -> Result<Option<String>, request::Error> {
+    let argument =
+        format!("(**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take()");
+    let moved = |ty: &convert::Type, family: &family::Family| -> Result<String, request::Error> {
+        let taken = family.call(family::Reach::Take, "scoped");
+        let arena = region_arena(ty)?;
+        Ok(format!(
+            "let scoped = item.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped); match scoped {{ Some(scoped) => region.{taken}.map_err(|error| Error::Lent(scoped.name(), error)), None => {arena} }}"
+        ))
+    };
+    let named = |ty: &convert::Type| family_of(ty).filter(|family| family.named().is_some());
+    Ok(match ty {
+        // As `Column::with_children` takes `column![..]`'s elements.
+        convert::Type::Sequence {
+            element,
+            owned: true,
+            length: None,
+        } if let Some(family) = named(element) => Some(format!(
+            "{argument}.into_array().map_err(|_| Error::TypeMismatch).and_then(|items| items.into_iter().map(|item| {{ {} }}).collect::<Result<Vec<_>, Error>>())?",
+            moved(element, &family)?
+        )),
+        // As a call that takes `(key, element)` pairs does.
+        convert::Type::Sequence {
+            element,
+            owned: true,
+            length: None,
+        } if region_tuple(element) => Some(format!(
+            "{argument}.into_array().map_err(|_| Error::TypeMismatch).and_then(|items| items.into_iter().map(|item| {}).collect::<Result<Vec<_>, Error>>())?",
+            render_region_tuple(element, "item", 0)?
+        )),
+        // As a crate's impl of its trait for `Option<T>` takes
+        // `maybe.map(|x| text(x))`.
+        convert::Type::Option(element) if let Some(family) = named(element) => Some(format!(
+            "{{ let mut value = {argument}; __rawr_runtime::option::take(&mut value).ok_or(Error::TypeMismatch)?.map(|item| {{ {} }}).transpose()? }}",
+            moved(element, &family)?
+        )),
+        // As `push_html` takes a `Parser`.
+        ty if let Some(family) = family_of(ty) => Some(format!(
+            "{{ let item = {argument}; {}? }}",
+            moved(ty, &family)?
+        )),
+        _ => None,
+    })
+}
+
 /// [`render_take`] of an input declared `ty`, at its instance's type. An
 /// input of a type parameter names that type where it is taken: an
 /// argument's `impl Trait` has no turbofish to name it (E0632), as
@@ -24778,74 +24879,12 @@ fn render_take_input(
             output,
         );
     }
-    // An array of a scope frame's region's values, each moved out of it
-    // into the call, as `Column::with_children` takes `column![..]`'s
-    // elements.
-    if REGION_ARGUMENTS.get()
-        && let convert::Type::Sequence {
-            element,
-            owned: true,
-            length: None,
-        } = substituted(ty, signature, substitutions)?
-        && let Some(family) = family_of(&element).filter(|family| family.named().is_some())
-    {
-        let taken = family.call(family::Reach::Take, "scoped");
-        // An element made outside any region is in the arena.
-        let arena = region_arena(&element)?;
-        return writeln!(
-            output,
-            "    let argument_{local} = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take().into_array().map_err(|_| Error::TypeMismatch).and_then(|items| items.into_iter().map(|item| {{ let scoped = item.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped); match scoped {{ Some(scoped) => region.{taken}.map_err(|error| Error::Lent(scoped.name(), error)), None => {arena} }} }}).collect::<Result<Vec<_>, Error>>())?;"
-        )
-        .map_err(request::unwritable);
-    }
-    // An array of tuples that hold a scope frame's region's values, each
-    // moved out of it into the call, as a call that takes `(key, element)`
-    // pairs does.
-    if REGION_ARGUMENTS.get()
-        && let convert::Type::Sequence {
-            element,
-            owned: true,
-            length: None,
-        } = substituted(ty, signature, substitutions)?
-        && region_tuple(&element)
-    {
-        let converted = render_region_tuple(&element, "item", 0)?;
-        return writeln!(
-            output,
-            "    let argument_{local} = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take().into_array().map_err(|_| Error::TypeMismatch).and_then(|items| items.into_iter().map(|item| {converted}).collect::<Result<Vec<_>, Error>>())?;"
-        )
-        .map_err(request::unwritable);
-    }
-    // An option of a scope frame's region's value, moved out of it into
-    // the call, as a crate's impl of its trait for `Option<T>` takes
-    // `maybe.map(|x| text(x))`. One made outside any region is in the
-    // arena, as an array's element is.
-    if REGION_ARGUMENTS.get()
-        && let convert::Type::Option(element) = substituted(ty, signature, substitutions)?
-        && let Some(family) = family_of(&element).filter(|family| family.named().is_some())
-    {
-        let taken = family.call(family::Reach::Take, "scoped");
-        let arena = region_arena(&element)?;
-        return writeln!(
-            output,
-            "    let argument_{local} = {{ let mut value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); __rawr_runtime::option::take(&mut value).ok_or(Error::TypeMismatch)?.map(|item| {{ let scoped = item.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped); match scoped {{ Some(scoped) => region.{taken}.map_err(|error| Error::Lent(scoped.name(), error)), None => {arena} }} }}).transpose()? }};"
-        )
-        .map_err(request::unwritable);
-    }
-    // A value of a scope frame's region, moved out of it into the call
-    // (D558 tier 1), as `push_html` takes a `Parser`. One made outside any
-    // region is in the arena, as an array's element is (#952).
     if REGION_ARGUMENTS.get()
         && let region_ty = substituted(ty, signature, substitutions)?
-        && let Some(family) = family_of(&region_ty)
+        && let Some(taken) = region_take(index, &region_ty)?
     {
-        let taken = family.call(family::Reach::Take, "scoped");
-        let arena = region_arena(&region_ty)?;
-        return writeln!(
-            output,
-            "    let argument_{local} = {{ let item = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take(); let scoped = item.read_lock::<__rawr_runtime::scope::Scoped>().map(|scoped| *scoped); match scoped {{ Some(scoped) => region.{taken}.map_err(|error| Error::Lent(scoped.name(), error)), None => {arena} }}? }};"
-        )
-        .map_err(request::unwritable);
+        return writeln!(output, "    let argument_{local} = {taken};")
+            .map_err(request::unwritable);
     }
     // What a future borrows lives for the future's life (#677): a `&str`
     // is the program's own string, pinned per site as a `&'static str` is
@@ -26264,6 +26303,12 @@ fn render_take_field(
     ty: &convert::Type,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
+    if REGION_ARGUMENTS.get()
+        && let Some(taken) = region_take(index, ty)?
+    {
+        return writeln!(output, "    let argument_{local} = {taken};")
+            .map_err(request::unwritable);
+    }
     let convert::Type::Borrowed {
         mutable: false,
         ty: lent,

@@ -6,6 +6,9 @@ use relay::core;
 
 pub use self::core::Code;
 
+/// A shelf that asks for an input method, as `Shell` too.
+pub use relay::preedit::Composer;
+
 /// A roll of relay's and its theme, as iced re-exports iced_widget's
 /// `Scrollable`.
 pub use relay::rolled::{Plain, Rolled};
