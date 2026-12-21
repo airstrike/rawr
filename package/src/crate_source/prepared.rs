@@ -248,8 +248,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// (`linked`). Format 105 binds a generic type a touch fixes at `&str`
 /// (`Fixed::Str`), as iced_core's `InputMethod<&str>`, and each touch the
 /// type's own methods make at each instance a touch fixes
-/// (`Reach::touched_where_built`).
-const FORMAT: u32 = 105;
+/// (`Reach::touched_where_built`). Format 106 holds a type a field of such
+/// an instance names at the instance's own arguments there too, as
+/// iced_core's `Preedit<&str>`.
+const FORMAT: u32 = 106;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

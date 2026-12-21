@@ -1731,7 +1731,6 @@ impl<'w, 'c> Closures<'w, 'c> {
 
 pub(crate) mod cell;
 pub(crate) mod fixed;
-#[cfg(test)]
 mod shape;
 #[cfg(test)]
 mod tests;

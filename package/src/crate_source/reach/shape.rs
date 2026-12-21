@@ -2,14 +2,18 @@
 //! types the walk reaches, then their field and variant types,
 //! transitively, each with the entries its surface takes.
 
+#[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Walk;
 use crate::crate_source::index::package::{Kind, Namespace};
-use crate::crate_source::index::scope::{Canonical, ItemId, Resolved};
+#[cfg(test)]
+use crate::crate_source::index::scope::Canonical;
+use crate::crate_source::index::scope::{ItemId, Resolved};
 use rawr_resolve::project::polyglot::{self, Token};
 
 /// One type of the shape closure and the entries of its surface.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Shaped {
     pub(crate) canonical: Canonical,
@@ -20,6 +24,7 @@ pub(crate) struct Shaped {
     pub(crate) variants: Vec<usize>,
 }
 
+#[cfg(test)]
 impl Shaped {
     /// How many entries its surface takes: each field's projection, shared
     /// and mutable, per variant with its construction and its consuming;
@@ -40,6 +45,7 @@ impl Shaped {
 impl Walk<'_> {
     /// The shape closure: each struct, enum and union the walk reaches,
     /// then each one a field or a variant of one names, transitively.
+    #[cfg(test)]
     pub(crate) fn shapes(&self) -> Vec<Shaped> {
         let mut pending = self
             .types
@@ -50,22 +56,54 @@ impl Walk<'_> {
         let mut seen = pending.iter().copied().collect::<BTreeSet<_>>();
         let mut shapes = BTreeMap::new();
         while let Some(item) = pending.pop() {
-            let Some((shaped, named)) = self.shaped(item) else {
+            let Some((variants, named)) = self.shaped(item) else {
                 continue;
             };
-            for next in named {
+            for (next, _) in named {
                 if seen.insert(next) {
                     pending.push(next);
                 }
             }
-            shapes.insert(item, shaped);
+            let declared = &self.crates.package(item.module.package).modules[item.module.module]
+                .items[item.item];
+            shapes.insert(
+                item,
+                Shaped {
+                    canonical: self.crates.canonical(item),
+                    kind: declared.kind,
+                    generic: declared.generic,
+                    variants,
+                },
+            );
         }
         shapes.into_values().collect()
     }
 
-    /// `item`'s shape, and the types its fields name, when it is a
-    /// struct, an enum or a union.
-    fn shaped(&self, item: ItemId) -> Option<(Shaped, Vec<ItemId>)> {
+    /// Each struct, enum or union a field of `item` names at parameters of
+    /// `item`'s own, with them in order: iced_core's `InputMethod<T>` holds
+    /// a `Preedit<T>`.
+    pub(super) fn held_at_parameters(&self, item: ItemId) -> Vec<(ItemId, Vec<String>)> {
+        let parameters = &self.crates.package(item.module.package).modules[item.module.module]
+            .items[item.item]
+            .parameters;
+        let Some((_, named)) = self.shaped(item) else {
+            return Vec::new();
+        };
+        named
+            .into_iter()
+            .filter(|(_, arguments)| {
+                !arguments.is_empty()
+                    && arguments
+                        .iter()
+                        .all(|argument| parameters.contains(argument))
+            })
+            .collect()
+    }
+
+    /// Each variant of `item`'s field count, one for a struct or a union,
+    /// and the types its fields name, each with the names its argument list
+    /// is, when it is a struct, an enum or a union.
+    fn shaped(&self, item: ItemId) -> Option<(Vec<usize>, Vec<(ItemId, Vec<String>)>)> {
         let package = self.crates.package(item.module.package);
         let module = &package.modules[item.module.module];
         let declared = &module.items[item.item];
@@ -122,25 +160,18 @@ impl Walk<'_> {
                 }
             }
         };
-        Some((
-            Shaped {
-                canonical: self.crates.canonical(item),
-                kind: declared.kind,
-                generic: declared.generic,
-                variants,
-            },
-            named,
-        ))
+        Some((variants, named))
     }
 
     /// Into `named`, each struct, enum or union the field at `range` of
-    /// `tokens` names in its type, read in `item`'s module.
+    /// `tokens` names in its type, read in `item`'s module, with its
+    /// arguments when each is one name ([`names`]).
     fn field_types(
         &self,
         item: ItemId,
         tokens: &[(Token<'_>, usize)],
         range: std::ops::Range<usize>,
-        named: &mut Vec<ItemId>,
+        named: &mut Vec<(ItemId, Vec<String>)>,
     ) {
         let mut index = range.start;
         while index < range.end {
@@ -167,11 +198,27 @@ impl Walk<'_> {
                     Kind::Struct | Kind::Enum | Kind::Union
                 )
             {
-                named.push(found);
+                named.push((found, names(tokens, end)));
             }
             index = end;
         }
     }
+}
+
+/// The arguments of the list `<A, B>` that opens at `open`, when each is
+/// one name; none when no list opens there or an argument is more.
+fn names(tokens: &[(Token<'_>, usize)], open: usize) -> Vec<String> {
+    if tokens.get(open).map(|(token, _)| *token) != Some(Token::Punct(b'<')) {
+        return Vec::new();
+    }
+    entries(tokens, open)
+        .into_iter()
+        .map(|range| match tokens[range] {
+            [(Token::Ident(name, _), _)] => Some(name.to_owned()),
+            _ => None,
+        })
+        .collect::<Option<_>>()
+        .unwrap_or_default()
 }
 
 /// The ranges of the entries of the list that opens at `open`, apart by

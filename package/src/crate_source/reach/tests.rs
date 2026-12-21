@@ -1586,10 +1586,12 @@ fn a_type_built_at_a_string_slice_holds_what_its_own_methods_touch() {
     .unwrap();
     std::fs::write(
         root.join("shapes/src/lib.rs"),
-        "pub enum Method<T = String> {\n    Disabled,\n    Enabled(T),\n}\n\
+        "pub enum Method<T = String> {\n    Disabled,\n    Enabled(T, Option<Shown<T>>),\n}\n\
+         pub struct Shown<T> { pub content: T }\n\
+         impl<T> Shown<T> { pub fn read(&self) -> &T { &self.content } }\n\
          impl<T> Method<T> {\n    \
-             pub fn enabled(&self) -> bool { matches!(self, Method::Enabled(_)) }\n}\n\
-         pub fn asked(text: &str) -> Method<&str> { Method::Enabled(text) }\n",
+             pub fn enabled(&self) -> bool { matches!(self, Method::Enabled(..)) }\n}\n\
+         pub fn asked(text: &str) -> Method<&str> { Method::Enabled(text, None) }\n",
     )
     .unwrap();
     let main = "fn main() {\n    shapes::asked(\"a\");\n}\n";
@@ -1603,7 +1605,8 @@ fn a_type_built_at_a_string_slice_holds_what_its_own_methods_touch() {
     let shapes = *within.first().unwrap();
     let touches = super::fixed::touches(
         "+\tshapes::asked@src/lib.rs:8:1\tvariant\tshapes::Method@src/lib.rs:1:1\t&str\tEnabled\n\
-         +\tshapes::{impl#0}::enabled@src/lib.rs:6:5\tmatch\tshapes::Method@src/lib.rs:1:1\tT\tEnabled\n",
+         +\tshapes::{impl#0}::enabled@src/lib.rs:6:5\tmatch\tshapes::Method@src/lib.rs:1:1\tT\tEnabled\n\
+         +\tshapes::{impl#1}::read@src/lib.rs:6:20\tfield\tshapes::Shown@src/lib.rs:5:1\tT\tcontent\n",
     )
     .into_iter()
     .map(|touch| (shapes, touch))
@@ -1622,6 +1625,13 @@ fn a_type_built_at_a_string_slice_holds_what_its_own_methods_touch() {
         built
             .iter()
             .any(|touched| touched.kind == "match" && touched.arguments == at),
+        "{built:?}"
+    );
+    // A type a field of the built one holds is held at `&str` with it.
+    assert!(
+        built
+            .iter()
+            .any(|touched| touched.name == "Shown" && touched.arguments == at),
         "{built:?}"
     );
 }

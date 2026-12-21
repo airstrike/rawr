@@ -1842,7 +1842,10 @@ impl Walk<'_> {
     /// type `fixed` touches: a body that builds a value of the type there
     /// may hand it to those methods, which run from source where the floor
     /// binds none of them (D1157.2). iced_core's `Input::input_method`
-    /// builds an `InputMethod<&str>`, whose `to_owned` matches it.
+    /// builds an `InputMethod<&str>`, whose `to_owned` matches it. A type
+    /// that one holds in a field at its own parameters is held there too,
+    /// as the `Preedit<&str>` of an `InputMethod<&str>`, whose `to_owned`
+    /// reads its fields.
     pub(super) fn touched_where_built(
         &self,
         within: &BTreeSet<usize>,
@@ -1850,6 +1853,18 @@ impl Walk<'_> {
         fixed: &BTreeSet<Touched>,
     ) -> BTreeSet<Touched> {
         let mut instances = BTreeMap::<_, BTreeSet<_>>::new();
+        let items = touches
+            .iter()
+            .filter_map(|(_, touch)| self.declared_at(within, &touch.ty))
+            .map(|item| {
+                let canonical = self.crates.canonical(item);
+                (
+                    (item.module.package, canonical.module, canonical.name),
+                    item,
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut pending = Vec::new();
         for touched in fixed {
             if !touched.arguments.is_empty()
                 && !touched
@@ -1857,10 +1872,33 @@ impl Walk<'_> {
                     .iter()
                     .any(|(_, argument)| *argument == Fixed::Class)
             {
-                instances
-                    .entry((touched.package, &touched.module, &touched.name))
-                    .or_default()
-                    .insert(&touched.arguments);
+                let key = (
+                    touched.package,
+                    touched.module.clone(),
+                    touched.name.clone(),
+                );
+                if let Some(item) = items.get(&key) {
+                    pending.push((*item, touched.arguments.clone()));
+                }
+            }
+        }
+        while let Some((item, arguments)) = pending.pop() {
+            if !instances.entry(item).or_default().insert(arguments.clone()) {
+                continue;
+            }
+            for (held, names) in self.held_at_parameters(item) {
+                let declared = &self.crates.package(held.module.package).modules
+                    [held.module.module]
+                    .items[held.item];
+                let filled = names
+                    .iter()
+                    .filter_map(|name| arguments.iter().find(|(parameter, _)| parameter == name))
+                    .map(|(_, fixed)| fixed.clone())
+                    .collect::<Vec<_>>();
+                if filled.len() == declared.parameters.len() {
+                    let arguments = declared.parameters.iter().cloned().zip(filled).collect();
+                    pending.push((held, arguments));
+                }
             }
         }
         let mut found = BTreeSet::new();
@@ -1878,9 +1916,7 @@ impl Walk<'_> {
                 continue;
             };
             let canonical = self.crates.canonical(item);
-            let Some(instances) =
-                instances.get(&(item.module.package, &canonical.module, &canonical.name))
-            else {
+            let Some(instances) = instances.get(&item) else {
                 continue;
             };
             let Some((impl_, _)) = self.inherent_member_in(within, &touch.caller) else {
@@ -1900,7 +1936,7 @@ impl Walk<'_> {
                 package: item.module.package,
                 module: canonical.module.clone(),
                 name: canonical.name.clone(),
-                arguments: (*arguments).clone(),
+                arguments: arguments.clone(),
                 kind: touch.kind.clone(),
                 member: touch.member.clone(),
             }));
