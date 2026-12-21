@@ -913,6 +913,10 @@ struct Parser<'a> {
     /// and in a later one, and where the later one binds it. The root
     /// pattern makes the two one type, as rustc does.
     or_binding_types: std::cell::RefCell<Vec<(Ty, Ty, Span)>>,
+    /// The type each pattern of the root pattern being resolved matches
+    /// and the type its path gives with generic arguments, `Enum<u8>` of
+    /// `Enum::<u8>::Variant`, with where the pattern is: the two are one.
+    written_patterns: std::cell::RefCell<Vec<(Ty, Ty, Span)>>,
     /// The most elements any slice pattern names: a slice's lengths up to
     /// it are told apart for coverage (`coverage_constructors`).
     slice_arity: std::cell::Cell<usize>,
@@ -1500,6 +1504,7 @@ impl<'a> Parser<'a> {
             explicit_trait_arguments: None,
             binding_mode: std::cell::Cell::new(None),
             or_binding_types: std::cell::RefCell::new(Vec::new()),
+            written_patterns: std::cell::RefCell::new(Vec::new()),
             slice_arity: std::cell::Cell::new(0),
             host_checks: std::cell::RefCell::new(Vec::new()),
             host_binding_mode: std::cell::Cell::new(None),

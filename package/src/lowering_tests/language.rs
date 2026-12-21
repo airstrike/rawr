@@ -17653,3 +17653,58 @@ fn language_a_value_path_through_an_alias_of_a_std_type_is_the_types() {
     );
     assert_eq!(value, "a b Some(2)");
 }
+
+/// A pattern's path takes generic arguments, on its type or its variant,
+/// as an expression's does: they are the matched value's, whose type a
+/// pattern of another type is not.
+#[test]
+fn language_a_patterns_path_takes_generic_arguments() {
+    let value = run_string(
+        r#"
+        use std::borrow::Cow;
+        mod shapes {
+            pub enum Ime<T = String> { Off, Open, Pre(T), At { row: T } }
+            pub struct Pair<T>(pub T, pub T);
+            pub struct Spot<T> { pub x: T }
+        }
+        use shapes::{Ime, Pair, Spot};
+        impl<T: AsRef<str>> Ime<T> {
+            fn owned(&self) -> Ime {
+                match self {
+                    Ime::<T>::Off => Ime::Off,
+                    Self::Open => Ime::Open,
+                    Ime::<T>::Pre(text) => Ime::Pre(text.as_ref().to_owned()),
+                    shapes::Ime::<T>::At { row } => Ime::At { row: row.as_ref().to_owned() },
+                }
+            }
+        }
+        fn shown(ime: &Ime) -> String {
+            match ime {
+                Ime::Off::<String> => "off".to_owned(),
+                Ime::<String>::Open => "open".to_owned(),
+                Ime::<_>::Pre(text) | Ime::<String>::At { row: text } => text.clone(),
+            }
+        }
+        pub fn run() -> String {
+            let Pair::<u8>(a, b) = Pair(1, 2);
+            let Spot::<Vec<u8>> { x } = Spot { x: vec![3] };
+            let c = match Some(4u8) { Some::<u8>(c) => c, None::<u8> => 0 };
+            let d = match "7".parse() { Ok::<u8, _>(d) => d, Err(_) => 0 };
+            let e = match Cow::Borrowed("e") { Cow::<str>::Borrowed(e) => e.len(), Cow::<str>::Owned(_) => 0 };
+            let f = if let std::option::Option::<Vec<Vec<u8>>>::None = None { 6 } else { 0 };
+            let shown = [Ime::Off, Ime::Open, Ime::Pre("p"), Ime::At { row: "r" }]
+                .iter()
+                .map(|ime| shown(&ime.owned()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("{a} {b} {x:?} {c} {d} {e} {f} {shown}")
+        }
+        run()
+    "#,
+    );
+    assert_eq!(value, "1 2 [3] 4 7 1 6 off open p r");
+    let error = rejected(
+        "enum Ime<T> { Off, Pre(T) } pub fn run() -> i64 { let ime = Ime::Pre(1u8); match ime { Ime::<i64>::Pre(_) => 1, _ => 0 } } run()",
+    );
+    assert!(error.contains("mismatched types"), "{error}");
+}

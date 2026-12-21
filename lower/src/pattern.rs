@@ -66,6 +66,8 @@ pub(super) enum Syntax {
     Prelude {
         variant: Prelude,
         payload: Option<Box<Syntax>>,
+        /// The type its path gives, as `Option::<u8>::Some(x)` does.
+        written: Option<Ty>,
         span: Span,
     },
     /// `Cow::Borrowed(pattern)` or `Cow::Owned(pattern)` (`owned`) on a
@@ -73,6 +75,8 @@ pub(super) enum Syntax {
     Cow {
         owned: bool,
         payload: Box<Syntax>,
+        /// The type its path gives, as `Cow::<str>::Owned(x)` does.
+        written: Option<Ty>,
         span: Span,
     },
     /// `0`, `-1`, `'a'`, `"x"`, `true`, `1.5`.
@@ -415,6 +419,16 @@ impl Syntax {
         }
     }
 
+    /// The type the pattern's path gives with its generic arguments.
+    const fn written(&self) -> Option<&Ty> {
+        match self {
+            Self::Enum(EnumSyntax { written, .. })
+            | Self::Prelude { written, .. }
+            | Self::Cow { written, .. } => written.as_ref(),
+            _ => None,
+        }
+    }
+
     /// `_` or a plain binding, which matches anything.
     pub(super) const fn is_irrefutable_leaf(&self) -> bool {
         matches!(
@@ -443,6 +457,8 @@ pub(super) struct EnumSyntax {
     /// `Point { x, y }` on a facade struct: `owner` is the whole path and
     /// `variant` its last name.
     pub(super) host_struct: bool,
+    /// The type its path gives, as `Enum::<u8>::Variant` does.
+    pub(super) written: Option<Ty>,
     /// The whole pattern, from its path through its payload's closer.
     pub(super) span: Span,
 }
@@ -1353,6 +1369,135 @@ impl<'a> Parser<'a> {
         Some((value, ty, span))
     }
 
+    /// The type the next pattern's path gives with generic arguments of
+    /// its own, `Enum<T>` of `Enum::<T>::Variant` or `S<T>` of `S::<T>
+    /// { .. }`, whose arguments are then gone from the tokens ahead, so
+    /// the path is read as one without them; `None` for any other pattern.
+    /// iced_core's `InputMethod<T>::to_owned` matches `Self::Disabled`,
+    /// `InputMethod::<T>::Disabled` by its type's name.
+    fn parse_pattern_arguments(&mut self) -> Result<Option<Ty>, Error> {
+        if self.peek_identifier().is_none() && !matches!(self.peek(), Token::SelfValue)
+            || !matches!(self.peek_second(), Token::DoubleColon)
+        {
+            return Ok(None);
+        }
+        let mut ahead = self.input.clone();
+        let mut path = Vec::new();
+        // The arguments' tokens, `<` through `>`, and how many of the
+        // path's come before them.
+        let mut arguments = None;
+        while let Some(segment @ (Token::Identifier(_) | Token::SelfValue, _)) = ahead.peek() {
+            path.push(segment.clone());
+            ahead.next();
+            while matches!(ahead.peek(), Some((Token::DoubleColon, _))) {
+                let separator = ahead.next().expect("the peeked `::`");
+                if !matches!(ahead.peek(), Some((Token::LessThan, _))) {
+                    path.push(separator);
+                    break;
+                }
+                let mut depth = 0usize;
+                let mut tokens = Vec::new();
+                for (token, at) in ahead.by_ref() {
+                    match token {
+                        Token::LessThan => depth += 1,
+                        Token::GreaterThan => depth = depth.saturating_sub(1),
+                        Token::RightShift => depth = depth.saturating_sub(2),
+                        Token::EOF => return Ok(None),
+                        _ => {}
+                    }
+                    tokens.push((token, at));
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                // Arguments on two of a path's segments are never both a
+                // type's (E0109).
+                if arguments.replace((path.len(), tokens)).is_some() {
+                    return Ok(None);
+                }
+            }
+            if !matches!(path.last(), Some((Token::DoubleColon, _))) {
+                break;
+            }
+        }
+        let Some((before, arguments)) = arguments else {
+            return Ok(None);
+        };
+        let read = self.input.rest().len() - ahead.rest().len();
+        for _ in 0..read {
+            self.next();
+        }
+        let mut written = self.pattern_type_path(&path, before);
+        written.extend(arguments);
+        self.splice_tokens(written);
+        let head = self.models.global_head.clone();
+        let ty = self.parse_local_type()?;
+        self.models.global_head = head;
+        self.splice_tokens(path);
+        Ok(Some(ty))
+    }
+
+    /// The tokens of the type whose arguments follow the first `before`
+    /// tokens of a pattern's `path`: those tokens, or the enum's where
+    /// they name its variant, as `Enum::Variant::<T>` and `Some::<T>` do.
+    fn pattern_type_path(
+        &mut self,
+        path: &[(Token, Position)],
+        before: usize,
+    ) -> Vec<(Token, Position)> {
+        let named = &path[..before];
+        if before < path.len() {
+            return named.to_vec();
+        }
+        let segments = named
+            .iter()
+            .filter_map(|(token, at)| match token {
+                Token::Identifier(name) => Some((ImmutableString::from(name.as_str()), *at)),
+                Token::SelfValue => Some(("self".into(), *at)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let (last, at) = segments.last().expect("a path has a segment");
+        if let [_] = &segments[..] {
+            return match Prelude::from_name(last) {
+                Some(variant) if self.named_model(last).is_none() => {
+                    vec![(Token::Identifier(Box::new(variant.owner().into())), *at)]
+                }
+                _ => named.to_vec(),
+            };
+        }
+        let whole = Span::new(segments[0].1, text_end(*at, last));
+        let spanned = segments
+            .iter()
+            .map(|(name, at)| (name.clone(), point_span(*at)))
+            .collect::<Vec<_>>();
+        let is_type = self.models.qualified_owner(whole).is_some()
+            || matches!(
+                self.models.host.entry(&self.host_pattern_owner(&spanned)),
+                Some(rawr_runtime::host::Entry::Type(_) | rawr_runtime::host::Entry::TypeAlias(_))
+            );
+        if is_type {
+            named.to_vec()
+        } else {
+            named[..before - 2].to_vec()
+        }
+    }
+
+    /// The pattern ahead, whose path gives the type `written`.
+    fn parse_pattern_at(&mut self, ty: Ty) -> Result<Syntax, Error> {
+        let mut syntax = self.parse_pattern_no_alt()?;
+        match &mut syntax {
+            Syntax::Enum(EnumSyntax { written, .. })
+            | Syntax::Prelude { written, .. }
+            | Syntax::Cow { written, .. } => *written = Some(ty),
+            Syntax::TupleStruct { ty: own, span, .. } | Syntax::UnitStruct { ty: own, span } => {
+                self.require_type(&ty, own, *span)?;
+            }
+            _ => {}
+        }
+        Ok(syntax)
+    }
+
     /// A pattern without top-level alternatives, as closure parameters and
     /// `let` take.
     pub(super) fn parse_pattern_no_alt(&mut self) -> Result<Syntax, Error> {
@@ -1380,6 +1525,9 @@ impl<'a> Parser<'a> {
             let pattern = self.parse_pattern_no_alt();
             self.models.global_head = outer;
             return pattern;
+        }
+        if let Some(written) = self.parse_pattern_arguments()? {
+            return self.parse_pattern_at(written);
         }
         let start = self.position();
         // `todo!()` where a pattern goes: std's panicking macros expand to
@@ -1655,6 +1803,7 @@ impl<'a> Parser<'a> {
             return Ok(Syntax::Cow {
                 owned,
                 payload: Box::new(payload),
+                written: None,
                 span: closed(start, end),
             });
         }
@@ -1675,6 +1824,17 @@ impl<'a> Parser<'a> {
                     owner.as_str() == variant.owner() && self.models.get(variant.owner()).is_none()
                 })
                 .map(|variant| (variant, *span)),
+            // `std::option::Option::Some(..)`.
+            [owner @ .., (name, span)] => Prelude::from_name(name)
+                .filter(|variant| {
+                    let path = owner
+                        .iter()
+                        .map(|(segment, _)| segment.as_str())
+                        .collect::<Vec<_>>()
+                        .join("::");
+                    self.std_name_of(&path) == Some(variant.owner())
+                })
+                .map(|variant| (variant, *span)),
             _ => None,
         });
         if let Some((variant, name_span)) = prelude {
@@ -1684,6 +1844,7 @@ impl<'a> Parser<'a> {
                 return Ok(Syntax::Prelude {
                     variant,
                     payload: None,
+                    written: None,
                     span: Span::new(start, end),
                 });
             }
@@ -1696,6 +1857,7 @@ impl<'a> Parser<'a> {
             return Ok(Syntax::Prelude {
                 variant,
                 payload: Some(Box::new(payload)),
+                written: None,
                 span: closed(start, end),
             });
         }
@@ -1772,6 +1934,7 @@ impl<'a> Parser<'a> {
                 payload: payload.into_boxed_slice(),
                 named: Some((names.into_boxed_slice(), rest)),
                 host_struct: true,
+                written: None,
             }));
         }
         // `badge::Secondary` and an imported `Secondary`: a crate's unit
@@ -1845,6 +2008,7 @@ impl<'a> Parser<'a> {
             payload: payload.into_boxed_slice(),
             named,
             host_struct: false,
+            written: None,
         }))
     }
 
@@ -1926,6 +2090,13 @@ impl<'a> Parser<'a> {
             }
             _ => (expected, None),
         };
+        if let Some(written) = syntax.written() {
+            self.written_patterns.borrow_mut().push((
+                expected.clone(),
+                written.clone(),
+                syntax.span(),
+            ));
+        }
         let resolved = self.resolve_child_pattern_in_mode(
             syntax,
             &expected,
@@ -2144,6 +2315,7 @@ impl<'a> Parser<'a> {
                 owned,
                 payload,
                 span,
+                ..
             } => self.resolve_cow_pattern(
                 *owned,
                 payload,
@@ -2779,9 +2951,14 @@ impl<'a> Parser<'a> {
     ) -> Result<ResolvedRoot, Error> {
         self.infer_from_pattern(syntax, subject);
         let outer_or_types = self.or_binding_types.take();
+        let outer_written = self.written_patterns.take();
         let resolved = self.resolve_root_pattern_parts(syntax, subject);
         let or_types = self.or_binding_types.replace(outer_or_types);
+        let written = self.written_patterns.replace(outer_written);
         let resolved = resolved?;
+        for (expected, written, pattern) in written {
+            self.require_type(&expected, &written, pattern)?;
+        }
         // rustc's E0308 on a binding whose type is not its name's type in
         // the first alternative.
         for (first, other, binding) in or_types {
@@ -2807,6 +2984,10 @@ impl<'a> Parser<'a> {
     /// from `Ok((Field::All, variant))`.
     fn infer_from_pattern(&mut self, syntax: &Syntax, subject: &Ty) {
         let subject = self.inference.resolve(subject);
+        if let (Some(written), Ty::Infer(id)) = (syntax.written(), &subject) {
+            self.inference.bind(*id, written.clone());
+            return self.infer_from_pattern(syntax, written);
+        }
         match (syntax, &subject) {
             (Syntax::Reference { pattern, .. }, Ty::Reference { target, .. }) => {
                 self.infer_from_pattern(pattern, target);
@@ -3430,6 +3611,7 @@ impl<'a> Parser<'a> {
             payload: payload.into_boxed_slice(),
             named: Some((names.into_boxed_slice(), rest)),
             host_struct,
+            written: None,
         }))
     }
 
@@ -3567,6 +3749,7 @@ impl<'a> Parser<'a> {
                 Syntax::Prelude {
                     variant,
                     payload: Some(Box::new(self.parameter_pattern_syntax(member)?)),
+                    written: None,
                     span: *span,
                 }
             }
@@ -3618,6 +3801,7 @@ impl<'a> Parser<'a> {
                             .collect::<Result<_, _>>()?,
                         named: None,
                         host_struct: false,
+                        written: None,
                     }));
                 };
                 let (ty, substitution) = self.fresh_nominal(&model, *span);
@@ -3836,6 +4020,9 @@ impl<'a> Parser<'a> {
             },
             None => ty.clone(),
         };
+        if let Some(written) = syntax.written() {
+            self.require_type(&ty, written, syntax.span())?;
+        }
         match syntax {
             Syntax::Discard { .. } | Syntax::Rest { binding: None, .. } => Ok(()),
             Syntax::Binding {
@@ -3977,6 +4164,7 @@ impl<'a> Parser<'a> {
                 variant,
                 payload,
                 span,
+                ..
             } => {
                 // std's `Poll<T>` is an `Option<T>` at runtime.
                 let (element, variant) = match (&ty, variant) {

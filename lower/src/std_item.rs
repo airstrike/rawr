@@ -1077,6 +1077,20 @@ impl<'a> Parser<'a> {
         Some(tokens)
     }
 
+    /// The name rawr's spellings read the std type `path` names here by:
+    /// `Option` for `std::option::Option`.
+    pub(super) fn std_name_of(&self, path: &str) -> Option<&'static str> {
+        rawr_resolve::std_path::check(
+            &self.std_scoped(path)?,
+            rawr_runtime::std_table::Namespace::Type,
+            "type",
+            Span::NONE,
+        )
+        .ok()
+        .flatten()
+        .and_then(rawr_resolve::std_path::spelling)
+    }
+
     /// The prelude's name of the std type that `name`, a `use` binding of
     /// another name, imports: `String` for `Text` after `use
     /// std::string::String as Text;`, so a body reads `Text::from(..)` as
@@ -1087,16 +1101,7 @@ impl<'a> Parser<'a> {
         if self.bindings.contains_key(name) || self.models.import(name).is_none() {
             return None;
         }
-        let path = self.std_scoped(name)?;
-        let spelling = rawr_resolve::std_path::check(
-            &path,
-            rawr_runtime::std_table::Namespace::Type,
-            "type",
-            Span::NONE,
-        )
-        .ok()
-        .flatten()
-        .and_then(rawr_resolve::std_path::spelling)?;
+        let spelling = self.std_name_of(name)?;
         let shadowed =
             self.models.get(spelling).is_some() || self.models.import(spelling).is_some();
         (spelling != name
