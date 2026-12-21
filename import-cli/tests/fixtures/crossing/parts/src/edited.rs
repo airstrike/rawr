@@ -13,6 +13,19 @@ pub trait Editor: Sized {
 
     /// How many characters it holds.
     fn count(&self) -> usize;
+
+    /// `text` written at its end, as iced_core's `Editor::perform` edits.
+    fn push(&mut self, text: &str);
+
+    /// Its line at `index`, if any, borrowed from it, as iced_core's
+    /// `Editor::line`.
+    fn line(&self, index: usize) -> Option<Line<'_>>;
+}
+
+/// A line of an editor, as iced_core's `text::editor::Line`.
+pub struct Line<'a> {
+    /// Its text.
+    pub text: std::borrow::Cow<'a, str>,
 }
 
 /// What draws an input, as iced_core's `text::Renderer`.

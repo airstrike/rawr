@@ -35,6 +35,28 @@ impl<R: Renderer> Input<R> {
     pub fn counted<T: Display>(&self, label: T) -> String {
         format!("{label} counted {}", self.editor.count())
     }
+
+    /// `label`, the length of its editor's first line once a helper wrote
+    /// at its end, and its text: helpers nested in a body generic over `T`
+    /// call the editor's trait at a parameter of their own, as the `apply`
+    /// and `translate` nested in iced_core's `Input::update` call
+    /// `Editor::perform` and `Editor::line`.
+    pub fn edited<T: Display>(&mut self, label: T) -> String {
+        fn apply(editor: &mut impl Editor, text: &str) {
+            editor.push(text);
+        }
+
+        fn measure(editor: &impl Editor, index: usize) -> usize {
+            let Some(line) = editor.line(index) else {
+                return 0;
+            };
+            line.text.len()
+        }
+
+        apply(&mut self.editor, "!");
+        let length = measure(&self.editor, 0);
+        format!("{label} edited {length} {}", self.editor.text())
+    }
 }
 
 /// A renderer that draws with `A`'s editor, as iced's fallback renderer.

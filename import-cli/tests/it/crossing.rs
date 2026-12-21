@@ -5179,6 +5179,55 @@ fn a_save_that_calls_a_trait_member_at_a_projected_type_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at the `apply` and `translate` nested in iced_core's
+/// `Input::update`, which call `Editor::perform` and `Editor::line` at an
+/// `impl Editor` of their own: a save first calls a crate method whose
+/// nested helpers call a crate trait's members at their own parameter, one
+/// of them giving a value that borrows the editor. rustc's record names no
+/// type for either call, so the floor binds each at the types the trait's
+/// members are called at through an associated type (D1157.2, D1158.2),
+/// and the save takes effect in place.
+#[test]
+fn a_save_whose_helper_calls_a_trait_member_at_its_own_parameter_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let plain = "text(events::edited::input().plain().as_str()),";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {plain}"));
+    assert!(text.contains(plain), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("plain"));
+    let heard = run.seen.len();
+    let saved = text.replace(plain, "text(events::edited::input().edited(3u8).as_str()),");
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("3 edited 6 plain!"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `Input::update`, which borrows the
 /// editor it edits as `self.secure.as_ref().unwrap_or(&self.editor)`: a
 /// from-source body borrows the payload of a private `Option` field of

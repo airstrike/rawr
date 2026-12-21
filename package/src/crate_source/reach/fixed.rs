@@ -505,15 +505,6 @@ fn projection(argument: &str) -> Option<(&str, &str, &str)> {
         .then_some((base, trait_path, name))
 }
 
-/// Whether the output of `declaration`, a function's as written, names a
-/// lifetime, a borrow or an opaque type, each of which may borrow its
-/// inputs: `fn line(&self, index: usize) -> Option<Line<'_>>`.
-fn borrowed_output(declaration: &str) -> bool {
-    declaration
-        .rsplit_once("->")
-        .is_some_and(|(_, output)| output.contains(['\'', '&']) || output.contains("impl "))
-}
-
 /// A type as written: a path with its arguments, or anything else.
 #[derive(Debug)]
 enum Written {
@@ -646,6 +637,33 @@ impl Walk<'_> {
         // Each associated type a `Self` writes, by its caller's package,
         // with the concrete types it is ([`Self::projected_values`]).
         let mut projected = BTreeMap::<(usize, &str), Vec<Type>>::new();
+        // The concrete types each trait's members are called at through an
+        // associated type, by the trait's path.
+        let mut through = BTreeMap::<&str, BTreeSet<Type>>::new();
+        for (callee, calls) in typed {
+            if callee.contains('{') {
+                continue;
+            }
+            let Some((trait_path, _)) = callee.rsplit_once("::") else {
+                continue;
+            };
+            for (caller, arguments) in calls {
+                let Some(first) = arguments
+                    .iter()
+                    .find(|argument| !argument.starts_with('\''))
+                    .filter(|first| projection(first).is_some())
+                else {
+                    continue;
+                };
+                let values = projected
+                    .entry((*caller, first.as_str()))
+                    .or_insert_with(|| self.projected_values(*caller, first));
+                through
+                    .entry(trait_path)
+                    .or_default()
+                    .extend(values.iter().cloned());
+            }
+        }
         for (callee, calls) in typed {
             // A trait's member is a path through the trait, never through
             // an impl (`{impl#N}`) or a function's own items.
@@ -691,6 +709,20 @@ impl Walk<'_> {
                 // names its member all the same.
                 let (selves, projected_self) = match self.recorded(root, first) {
                     Some(self_type) => (vec![self_type], false),
+                    // A `Self` that is a parameter of the caller's own, as
+                    // the `fn apply(editor: &mut impl Editor, ..)` nested in
+                    // `Input<R>::update` calls `Editor::perform` at the
+                    // `R::Editor` it is given: each type the trait's members
+                    // are called at through an associated type.
+                    None if parameter(first) || first.starts_with("impl ") => (
+                        through
+                            .get(trait_path)
+                            .into_iter()
+                            .flatten()
+                            .cloned()
+                            .collect(),
+                        true,
+                    ),
                     None => (
                         projected
                             .entry((*caller, first.as_str()))
@@ -731,11 +763,9 @@ impl Walk<'_> {
                             member,
                         };
                         // At a type only an associated type names, a member
-                        // the impl writes whose output borrows none of its
-                        // inputs: the adapter can't lend an output such as
-                        // `Editor::line`'s `Line<'_>` through its trait yet,
-                        // nor run a provided body such as `Editor::text`'s,
-                        // which calls `lines`, from source there.
+                        // the impl writes: the adapter can't run a provided
+                        // body such as `Editor::text`'s, which calls
+                        // `lines`, from source there.
                         let written = || {
                             let package = self.crates.package(impl_.module.package);
                             package.modules[impl_.module.module].impls[impl_.impl_]
@@ -746,10 +776,7 @@ impl Walk<'_> {
                                 })
                         };
                         let lendable = !projected_self
-                            || (written()
-                                && self
-                                    .declaration(&called, false)
-                                    .is_some_and(|declared| !borrowed_output(&declared[0].1)));
+                            || (written() && self.declaration(&called, false).is_some());
                         if traited
                             && lendable
                             && let Some(instanced) =

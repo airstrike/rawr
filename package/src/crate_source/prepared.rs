@@ -253,8 +253,12 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// iced_core's `Preedit<&str>`. Format 107 holds each type a crate's body
 /// coerces a borrow of to a crate trait's object (`Prepared::objected`), as
 /// iced_widget's `ComboBox` lends its `text::Input` as a `&mut dyn
-/// Focusable`.
-const FORMAT: u32 = 107;
+/// Focusable`. Format 108 binds a trait's member called at a parameter of
+/// its caller's own at each type the trait's members are called at through
+/// an associated type, and one whose output borrows its receiver, as the
+/// helpers nested in iced_core's `Input::update` call `Editor::perform` and
+/// `Editor::line`.
+const FORMAT: u32 = 108;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
