@@ -3245,7 +3245,7 @@ pub(super) fn register(
     // takes each as any value (`Engine::resolve_fn`), as the literal of
     // iced_widget's `ComboBox` and its 20 fields. The operation checks each
     // against its type all the same.
-    if arg_types.len() > rawr_runtime::default_limits::MAX_DYNAMIC_PARAMETERS {
+    if arg_types.len() > rawr_runtime::MAX_DYNAMIC_PARAMETERS {
         arg_types.fill(TypeId::of::<Dynamic>());
     }
     // The exact requirement belongs to this immutable registered operation.

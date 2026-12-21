@@ -311,6 +311,9 @@ pub use parser::ParseState;
 #[cfg(feature = "internals")]
 pub use api::default_limits;
 
+#[doc(hidden)]
+pub use api::default_limits::MAX_DYNAMIC_PARAMETERS;
+
 #[cfg(feature = "internals")]
 pub use ast::{
     ASTFlags, ASTNode, BinaryExpr, EncapsulatedEnviron, EnumCase, Expr, FlowControl, FnCallExpr,
