@@ -1520,7 +1520,9 @@ impl<'e> Readings<'e> {
             &mut Vec<Read>,
         ) -> Result<Found, rawr_import_vocabulary::Error>,
     ) -> Result<Found, rawr_import_vocabulary::Error> {
-        let asked = replay::Replay::asking(body, sourced);
+        let own = body.body.map(|read| Own::of(body.program, read));
+        let own = own.as_ref();
+        let asked = replay::Replay::asking(body, own, sourced);
         if self.replay.replaying() {
             match self.replay.step(&asked.0, asked.1) {
                 // A body as it was reads what it read: the rounds before
@@ -1587,8 +1589,8 @@ impl<'e> Readings<'e> {
             self.replay.unkept();
             return found;
         };
-        let (key, parts, lines) = pass.key(body, sourced);
-        let stamped = pass.stamp(body);
+        let (key, parts, lines) = pass.key(body, own, sourced);
+        let stamped = pass.stamp(body, own);
         let reached = pass.reached(body);
         let stamp = if stamped == Parts::new() {
             [0; 32]
@@ -2021,6 +2023,7 @@ impl Pass {
     fn key(
         &mut self,
         body: Reading<'_>,
+        own: Option<&Own<'_>>,
         sourced: &BodySourced,
     ) -> ([u8; 32], Parts, Option<(u16, u16)>) {
         let Reading {
@@ -2058,10 +2061,10 @@ impl Pass {
         // Its body's own text at places counted from its first line, so a
         // body a save moves by whole lines keeps its key; one with no body
         // reads its source's whole text (D1167.2).
-        let parts = match read {
-            Some(read) => of_source.clone().written(Input::Body, |digest| {
-                write_body(digest, program, read);
-            }),
+        let parts = match own {
+            Some(own) => of_source
+                .clone()
+                .written(Input::Body, |digest| own.write(digest)),
             None => of_source.clone().written(Input::Text, |digest| {
                 framed(digest, program.source().text_at(source));
             }),
@@ -2126,7 +2129,7 @@ impl Pass {
     /// node's other reads (`demand::Node`): a save that changes another of
     /// the program's declarations, as a `use` of `row` where one of
     /// `container` was, keeps it. Other readings read nothing beyond.
-    fn stamp(&mut self, body: Reading<'_>) -> Parts {
+    fn stamp(&mut self, body: Reading<'_>, own: Option<&Own<'_>>) -> Parts {
         let Purpose::Demand(node) = body.purpose else {
             return Parts::new();
         };
@@ -2144,12 +2147,10 @@ impl Pass {
         // Its body can't name a program type, so it reads one through its
         // bounds alone unless it asks its layout (D1188.3); a program's
         // template may name it, and reads it whole.
-        let (own, through) = match (place, body.body) {
-            (Site::Item(_), Some(read)) => (
-                Parts::new().written(Input::Body, |digest| {
-                    write_body(digest, program, read);
-                }),
-                Through::of(&read.text(program)),
+        let (own, through) = match (place, own) {
+            (Site::Item(_), Some(own)) => (
+                Parts::new().written(Input::Body, |digest| own.write(digest)),
+                Through::of(&own.text),
             ),
             _ => (Parts::new(), Through::Representation),
         };
@@ -2182,16 +2183,32 @@ fn write_sourced(digest: &mut Sha256, sourced: &BodySourced, first: Option<u16>)
     }
 }
 
-/// Write `read`'s own text into `digest`, at places counted from its first
-/// line, so a body a save moves by whole lines writes the same (D1167.2).
-fn write_body(digest: &mut Sha256, program: &Program, read: Body<'_>) {
-    let mut written = Written(Sha256::new());
-    match read.lines() {
-        Some((first, _)) => read.write_moved_key(&mut written, first),
-        None => read.write_key(&mut written),
+/// A body's own text and what its key writes beside it (`Body::write_key`),
+/// at places counted from its first line, so a body a save moves by whole
+/// lines writes the same (D1167.2). A reading makes it once for all its
+/// keys.
+struct Own<'a> {
+    beside: [u8; 32],
+    text: std::borrow::Cow<'a, str>,
+}
+
+impl<'a> Own<'a> {
+    fn of(program: &Program, read: Body<'a>) -> Self {
+        let mut written = Written(Sha256::new());
+        match read.lines() {
+            Some((first, _)) => read.write_moved_key(&mut written, first),
+            None => read.write_key(&mut written),
+        }
+        Self {
+            beside: written.0.finalize().into(),
+            text: read.text(program),
+        }
     }
-    digest.update(written.0.finalize());
-    framed(digest, read.text(program).trim_start_matches('\n'));
+
+    fn write(&self, digest: &mut Sha256) {
+        digest.update(self.beside);
+        framed(digest, self.text.trim_start_matches('\n'));
+    }
 }
 
 /// What a reading of a body of a function of a crate-source module,

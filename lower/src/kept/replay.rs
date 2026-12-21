@@ -19,9 +19,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::{
-    name, write_body, Asking, Found, Hashed, Lowerings, Outside, Read, Reading, Recording,
-};
+use super::{name, Asking, Found, Hashed, Lowerings, Outside, Own, Read, Reading, Recording};
 use crate::instances::BodySourced;
 use crate::interface::framed;
 use crate::models::Models;
@@ -195,8 +193,13 @@ impl Replay {
         }
     }
 
-    /// What the reading `body` with `sourced` asks, and its body's digest.
-    pub(super) fn asking(body: Reading<'_>, sourced: &BodySourced) -> (Asked, [u8; 32]) {
+    /// What the reading `body`, whose own text is `own`, asks with
+    /// `sourced`, and its body's digest.
+    pub(super) fn asking(
+        body: Reading<'_>,
+        own: Option<&Own<'_>>,
+        sourced: &BodySourced,
+    ) -> (Asked, [u8; 32]) {
         let (purpose, node) = match body.purpose {
             super::Purpose::Calls => (0, [0; 32]),
             super::Purpose::Erased => (1, [0; 32]),
@@ -211,10 +214,10 @@ impl Replay {
         let mut digest = Sha256::new();
         // Its text where it is: what a reading holds of its places is
         // where they were.
-        match body.body {
-            Some(read) => {
+        match body.body.zip(own) {
+            Some((read, own)) => {
                 framed(&mut digest, &format!("{:?}", read.span()));
-                write_body(&mut digest, body.program, read);
+                own.write(&mut digest);
             }
             None => framed(&mut digest, body.program.source().text_at(body.source)),
         }

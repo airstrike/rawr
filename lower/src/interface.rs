@@ -3235,6 +3235,12 @@ impl<'p> Declarations<'p> {
                 let then = layout.bindings + offset;
                 (then < layout.end).then_some(())?;
                 let (was, digest) = carry.declaration(then)?;
+                // Kept for the next build too, where this source is stamped.
+                let kept = reusing.carry((shell.source, Category::Binding), || Some(None));
+                assert!(
+                    kept.is_none_or(|kept| kept == digest),
+                    "a carried binding's digest is its base's"
+                );
                 Some((carry, then, was, digest))
             });
             // The names its path writes, but the other bindings'.
@@ -3267,30 +3273,36 @@ impl<'p> Declarations<'p> {
                 continue;
             }
             let identity = program.source().identity_at(shell.source);
-            // Its own text: from its name's place, and the traits the
-            // `use` puts in scope by its name.
-            let places = outline.map(|outline| {
-                outline
-                    .places
-                    .between(binding.name.span.start(), binding.name.span.end())
-            });
-            let traits = declaration
-                .traits
-                .iter()
-                .filter(|name| last(name) == binding.name.text.as_str())
-                .collect::<Vec<_>>();
-            let mut attributes = declaration.header.attributes.clone();
-            meaningful(&mut attributes);
-            let found = digest(places.as_ref(), |written| {
-                write!(
-                    written,
-                    "binding|{identity}|{:?}|{attributes:?}|{:?}|{binding:?}|{traits:?}|",
-                    shell.key, declaration.header.visibility,
-                )
+            // What a source whose resolution and text are as they were
+            // binds is as it was.
+            let at = (binding.name.span, [0; 32]);
+            let found = reusing.digest((shell.source, Category::Binding), at, || {
+                // Its own text: from its name's place, and the traits the
+                // `use` puts in scope by its name.
+                let places = outline.map(|outline| {
+                    outline
+                        .places
+                        .between(binding.name.span.start(), binding.name.span.end())
+                });
+                let traits = declaration
+                    .traits
+                    .iter()
+                    .filter(|name| last(name) == binding.name.text.as_str())
+                    .collect::<Vec<_>>();
+                let mut attributes = declaration.header.attributes.clone();
+                meaningful(&mut attributes);
+                digest(places.as_ref(), |written| {
+                    write!(
+                        written,
+                        "binding|{identity}|{:?}|{attributes:?}|{:?}|{binding:?}|{traits:?}|",
+                        shell.key, declaration.header.visibility,
+                    )
+                })
+                .map(Digest::plain)
             })?;
             carried.push(None);
             declarations.push(Declaration {
-                digest: Digest::plain(found),
+                digest: found,
                 label: format!("the import `{}` in {identity}", binding.name.text).into(),
                 source: Some(shell.source),
                 std_trait: false,
@@ -4839,13 +4851,34 @@ fn rekeyed(held: &[Held<'_>], tables: &instances::Instances) -> Option<Option<[u
     held_key(held, tables).map(Some)
 }
 
-/// The digests of one source's items and of its inherent impls'
-/// functions, in order, each with where it is and what the program holds
-/// of it (`held_key`).
+/// The digests of one source's items, of its inherent impls' functions
+/// and of its `use`s' bindings, in order, each with where it is and what
+/// the program holds of it (`held_key`), which of a binding is nothing.
 #[derive(Clone, Default)]
 struct SourceDigests {
     items: Vec<(HeldAt, Digest)>,
     members: Vec<(HeldAt, Digest)>,
+    bindings: Vec<(HeldAt, Digest)>,
+}
+
+impl SourceDigests {
+    /// Those of `category`: an impl's functions, bindings, or items.
+    fn of(&self, category: Category) -> &Vec<(HeldAt, Digest)> {
+        match category {
+            Category::Member => &self.members,
+            Category::Binding => &self.bindings,
+            _ => &self.items,
+        }
+    }
+
+    /// [`Self::of`], to add to.
+    fn of_mut(&mut self, category: Category) -> &mut Vec<(HeldAt, Digest)> {
+        match category {
+            Category::Member => &mut self.members,
+            Category::Binding => &mut self.bindings,
+            _ => &mut self.items,
+        }
+    }
 }
 
 /// Where a declaration is and what the program holds of it beside its
@@ -4863,7 +4896,7 @@ struct Reusing<'k> {
 }
 
 impl Reusing<'_> {
-    /// The digest of the next item, or impl's function, of its
+    /// The digest of the next item, impl's function or binding of its
     /// source, as `category` says, which is where `held` says and which
     /// the program holds `held` of: the one kept while both are as they
     /// were, else what `make` makes.
@@ -4877,10 +4910,7 @@ impl Reusing<'_> {
             return make();
         };
         let kept = self.kept.get(source.index()).copied().flatten();
-        let (made, kept) = match category {
-            Category::Member => (&mut made.members, kept.map(|kept| &kept.members)),
-            _ => (&mut made.items, kept.map(|kept| &kept.items)),
-        };
+        let (made, kept) = (made.of_mut(category), kept.map(|kept| kept.of(category)));
         let found = kept
             .and_then(|kept| kept.get(made.len()))
             .filter(|(was, _)| *was == held)
@@ -4893,8 +4923,8 @@ impl Reusing<'_> {
         Some(digest)
     }
 
-    /// The digest the last build kept of the next item, or impl's
-    /// function, of its source, as `category` says, taken as it is: what
+    /// The digest the last build kept of the next item, impl's function
+    /// or binding of its source, as `category` says, taken as it is: what
     /// the program holds of it is where it was and no output it holds
     /// was revealed since (`Base::extend`). `rekey` gives what it holds
     /// now (`held_key`) when that may be other than then, as a template's
@@ -4907,10 +4937,7 @@ impl Reusing<'_> {
     ) -> Option<Digest> {
         let made = self.made.get_mut(source.index())?;
         let kept = self.kept.get(source.index()).copied().flatten()?;
-        let (made, kept) = match category {
-            Category::Member => (&mut made.members, &kept.members),
-            _ => (&mut made.items, &kept.items),
-        };
+        let (made, kept) = (made.of_mut(category), kept.of(category));
         let ((span, key), digest) = *kept.get(made.len())?;
         let key = rekey()?.unwrap_or(key);
         made.push(((span, key), digest));
