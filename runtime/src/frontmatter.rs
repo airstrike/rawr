@@ -130,7 +130,15 @@ fn horizontal(c: char) -> bool {
 
 /// The bytes of the whitespace-only lines `text` starts with.
 fn whitespace_lines(text: &str) -> usize {
-    let end = text.find(|c| !whitespace(c)).unwrap_or(text.len());
+    // The blank lines a text starts with are counted by the byte: a piece
+    // of a file keeps its place there with as many lines before it.
+    let blank = text
+        .bytes()
+        .take_while(|byte| matches!(byte, b'\n' | b' ' | b'\t' | b'\r'))
+        .count();
+    let end = text[blank..]
+        .find(|c| !whitespace(c))
+        .map_or(text.len(), |end| blank + end);
     text[..end].rfind('\n').map_or(0, |index| index + 1)
 }
 

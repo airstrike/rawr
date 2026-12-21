@@ -86,6 +86,39 @@ pub(crate) struct Crates {
     headers: RefCell<BTreeMap<usize, Rc<Vec<Header>>>>,
 }
 
+/// Each module of a program, by its path and its file.
+type ModuleFiles = Vec<(Vec<String>, PathBuf)>;
+
+/// The index of the program whose modules are `modules`, by path, file and
+/// text. Each stage of a compile asks for its program's, and a save's
+/// program is the last one's but for the module it edits, so a thread keeps
+/// the index it last read of each list of modules, with their texts: one
+/// whose texts are as they were is that index.
+fn program_package(modules: &[(Vec<String>, PathBuf, &str)]) -> Rc<Package> {
+    type Read = (Vec<Box<str>>, Rc<Package>);
+    thread_local! {
+        static READ: RefCell<BTreeMap<ModuleFiles, Read>> = const { RefCell::new(BTreeMap::new()) };
+    }
+    let files = modules
+        .iter()
+        .map(|(path, file, _)| (path.clone(), file.clone()))
+        .collect::<ModuleFiles>();
+    READ.with_borrow_mut(|read| {
+        if let Some((texts, package)) = read.get(&files)
+            && texts
+                .iter()
+                .map(AsRef::as_ref)
+                .eq(modules.iter().map(|(.., text)| *text))
+        {
+            return Rc::clone(package);
+        }
+        let package = Rc::new(Package::of_program(modules));
+        let texts = modules.iter().map(|(.., text)| Box::from(*text)).collect();
+        read.insert(files, (texts, Rc::clone(&package)));
+        package
+    })
+}
+
 impl Crates {
     /// The index of the graph `graph` whose root is the program whose
     /// modules are `program` (each by its path, file and text), each
@@ -98,7 +131,7 @@ impl Crates {
         let root = graph.root_package()?;
         Some(Self {
             root,
-            program: Rc::new(Package::of_program(program)),
+            program: program_package(program),
             program_texts: program
                 .iter()
                 .map(|(_, file, text)| (file.clone(), std::sync::Arc::from(*text)))

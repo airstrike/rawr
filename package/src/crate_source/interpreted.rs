@@ -363,6 +363,8 @@ pub(crate) struct Boundary<'a> {
     configuration: std::cell::OnceCell<Option<Rc<Configuration>>>,
     /// What the compile reads of its crates' template rows (D1188.1).
     templates: super::template::save::Save,
+    /// What the compile read of each module's text.
+    texts: ModuleTexts,
     /// The piece last resolved for the reveal, which joins `joined` once
     /// the program admits it (`Sourcing::admitted`).
     building: std::cell::RefCell<Option<Joined>>,
@@ -498,6 +500,7 @@ impl<'a> Boundary<'a> {
             registry,
             configuration: std::cell::OnceCell::new(),
             templates: super::template::save::Save::default(),
+            texts: ModuleTexts::default(),
             building: std::cell::RefCell::default(),
             joined: std::cell::RefCell::default(),
             carried: Vec::new(),
@@ -753,8 +756,9 @@ impl<'a> Boundary<'a> {
         }
         let text = configuration.module_text(&item)?;
         let held = Held::new(program_module.path(), self.registry);
-        let aliases = aliases(&text);
-        let earlier_aliases = declared_aliases(program, &declaring);
+        let read = self.texts.read(&text);
+        let aliases = &read.aliases;
+        let earlier_aliases = declared_aliases(program, &declaring, &self.texts);
         let needs = |sibling: Named<'_>| {
             let at = program_module.item(sibling.name);
             match sibling.kind {
@@ -835,7 +839,7 @@ impl<'a> Boundary<'a> {
             text: &text,
             held: &held,
             program_module: &program_module,
-            aliases: &aliases,
+            aliases,
         };
         for child in &closure.modules {
             if let Some(piece) = self.inline_prelude(pieces, program, &opened, child, needs) {
@@ -860,7 +864,7 @@ impl<'a> Boundary<'a> {
             .copied()
             .collect();
         let mut written = held.piece(&text, program_module.path(), &declares);
-        for (alias, bytes) in &aliases {
+        for (alias, bytes) in aliases {
             if closure.types.contains(alias.as_str()) {
                 written.push('\n');
                 written.push_str(&text[bytes.clone()]);
@@ -1660,8 +1664,9 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         // program's once the compile's load opened it, as a first use found
         // from its signatures opens it (`first_used_types_sourced`, D1187.5).
         let held = Held::new(program_module.path(), self.registry);
-        let aliases = aliases(&text);
-        let earlier_aliases = declared_aliases(program, &declaring);
+        let read = self.texts.read(&text);
+        let aliases = &read.aliases;
+        let earlier_aliases = declared_aliases(program, &declaring, &self.texts);
         let needs = |name: &str, kind: Sibling| {
             let at = program_module.item(name);
             match kind {
@@ -1783,7 +1788,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
             named.push_str(&member.function);
         }
         let earlier = written_by_module(program, &declaring);
-        for private in private_traits(&text) {
+        for private in &read.private_traits {
             if !writes_word(&named, &private.name) {
                 continue;
             }
@@ -1796,7 +1801,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                 text: &text,
                 held: &held,
                 program_module: &program_module,
-                aliases: &aliases,
+                aliases,
             };
             let asks = |sibling: Named<'_>| needs(sibling.name, sibling.kind);
             if let Some(joined) = self
@@ -1819,7 +1824,7 @@ impl rawr_lower::Sourcing for Boundary<'_> {
                 piece.push_str(&text[bytes.clone()]);
                 piece.push('\n');
             }
-            for (alias, bytes) in &aliases {
+            for (alias, bytes) in aliases {
                 if !earlier_aliases.contains(alias)
                     && !piece_declares_alias(&piece, alias)
                     && names_word(&text, &impls, alias)
@@ -2351,7 +2356,11 @@ pub(crate) fn declares_function(program: &rawr_resolve::Program, module: &str, n
 /// an earlier piece's, declares, which a later piece of the module sees
 /// and may not declare again. An alias the module imports through its
 /// glob is no declaration of its own.
-fn declared_aliases(program: &rawr_resolve::Program, module: &str) -> BTreeSet<String> {
+fn declared_aliases(
+    program: &rawr_resolve::Program,
+    module: &str,
+    texts: &ModuleTexts,
+) -> BTreeSet<String> {
     program
         .scripts()
         .iter()
@@ -2359,13 +2368,16 @@ fn declared_aliases(program: &rawr_resolve::Program, module: &str) -> BTreeSet<S
             |script| matches!(script.namespace().modules(), [declared] if **declared == *module),
         )
         .flat_map(|script| {
-            aliases(program.source().text_at(script.source()))
-                .into_keys()
+            texts
+                .read(program.source().text_at(script.source()))
+                .aliases
+                .keys()
                 .filter(|name| {
                     program
                         .aliases()
                         .contains_key(&(script.source(), ImmutableString::from(name.as_str())))
                 })
+                .cloned()
                 .collect::<Vec<_>>()
         })
         .collect()
@@ -2399,6 +2411,32 @@ struct PrivateTrait {
     name: String,
     module: String,
     impls: Vec<std::ops::Range<usize>>,
+}
+
+/// What a compile read of each module's text, by the text: each piece of
+/// a module asks the same of its file, and of the pieces before it.
+#[derive(Default)]
+struct ModuleTexts(std::cell::RefCell<std::collections::HashMap<Box<str>, Rc<ModuleText>>>);
+
+/// What a module's text declares that its pieces read (`Boundary::piece`).
+struct ModuleText {
+    /// The bytes of each type alias, by its name (`aliases`).
+    aliases: BTreeMap<String, std::ops::Range<usize>>,
+    private_traits: Vec<PrivateTrait>,
+}
+
+impl ModuleTexts {
+    fn read(&self, text: &str) -> Rc<ModuleText> {
+        if let Some(read) = self.0.borrow().get(text) {
+            return Rc::clone(read);
+        }
+        let read = Rc::new(ModuleText {
+            aliases: aliases(text),
+            private_traits: private_traits(text),
+        });
+        self.0.borrow_mut().insert(text.into(), Rc::clone(&read));
+        read
+    }
 }
 
 /// Each trait an inline module of the crate module whose file is `text`
