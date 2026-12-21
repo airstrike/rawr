@@ -88,8 +88,16 @@ impl Site {
         dependencies
     }
 
+    /// The site's name among the program's private names: its key, what its
+    /// source and target are (`type_ref::Identified`) and its span.
     pub fn symbol_id(&self) -> u64 {
-        crate::program::schema::symbol_id(&(&self.key, &self.source, &self.target, self.span))
+        use host::runtime::type_ref::Identified;
+        crate::program::schema::symbol_id(&(
+            &self.key,
+            Identified(&self.source),
+            Identified(&self.target),
+            self.span,
+        ))
     }
 
     /// This site with each program type's schema as `schema` gives it

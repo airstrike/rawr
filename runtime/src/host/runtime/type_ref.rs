@@ -83,13 +83,26 @@ pub enum Type {
     Constant(ImmutableString),
 }
 
+/// A type hashed as what it is ([`Type::hash_identity`]), for a name a live
+/// crate frame's operation keeps in the next generation (D1141.2).
+pub struct Identified<'a>(pub &'a Type);
+
+impl std::hash::Hash for Identified<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash_identity(state);
+    }
+}
+
 impl Type {
     /// Hash what the type is, as rustc knows it, into `state`: a crate's
     /// type by its identity and its arguments, never by the path or the
     /// facade this generation reaches it through. One type reached as
     /// `iced::Theme` in one generation and through
     /// `__rawr_source_iced_widget` in the next, once a crate's modules run
-    /// from source, hashes alike (D1118, #2698).
+    /// from source, hashes alike (D1118, #2698). A program's type is its
+    /// key, never its schema: a save that changes its fields or variants
+    /// rewrites each live value of it (D976), and leaves what a live crate
+    /// frame calls at it the same call (D1141.2).
     pub fn hash_identity<H: std::hash::Hasher>(&self, state: &mut H) {
         use std::hash::Hash;
         std::mem::discriminant(self).hash(state);
@@ -135,13 +148,12 @@ impl Type {
             }
             Self::Script {
                 identity,
-                schema,
+                schema: _,
                 kind,
                 runtime,
                 arguments,
             } => {
                 identity.hash(state);
-                schema.hash(state);
                 kind.hash(state);
                 runtime.hash(state);
                 all(arguments, state);

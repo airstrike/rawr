@@ -335,8 +335,22 @@ impl Proof {
         dependencies
     }
 
+    /// The operation's name among the program's private names: all it is
+    /// proven with, each type as what it is (`type_ref::Identified`).
     pub fn symbol_id(&self) -> u64 {
-        crate::program::schema::symbol_id(self)
+        use host::runtime::type_ref::Identified;
+        let operands = self
+            .operands
+            .iter()
+            .map(|operand| (Identified(&operand.ty), operand.span, operand.receiver))
+            .collect::<Vec<_>>();
+        crate::program::schema::symbol_id(&(
+            &self.definition,
+            operands,
+            Identified(&self.output),
+            self.receiver,
+            self.span,
+        ))
     }
 
     /// This proof with each program type's schema as `schema` gives it
