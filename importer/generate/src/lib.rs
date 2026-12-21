@@ -45,7 +45,7 @@ mod written;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        600,
+        601,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -18145,7 +18145,9 @@ fn render_str_receiver(
             .write_all(b"    let receiver: &str = receiver_text.as_str();\n")
             .map_err(encoding);
     }
-    if copied_inputs(signature).is_empty() && !lifetime_inputs(signature, substitutions)? {
+    if copied_inputs(signature, substitutions)?.is_empty()
+        && !lifetime_inputs(signature, substitutions)?
+    {
         let mut call = Vec::new();
         render_method_head(
             plan.name(),
@@ -18403,7 +18405,7 @@ fn render_static_opening(
 ) -> Result<(), request::Error> {
     if REGION_ARGUMENTS.get()
         || signature.scope().is_none()
-        || !copied_inputs(signature).is_empty()
+        || !copied_inputs(signature, substitutions)?.is_empty()
         || lifetime_inputs(signature, substitutions)?
     {
         return Ok(());
@@ -18672,7 +18674,7 @@ fn frame_copies(
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<FrameCopies, request::Error> {
-    let copies = copied_inputs(signature);
+    let copies = copied_inputs(signature, substitutions)?;
     let mut rebound = String::new();
     // The take's own borrow of a string or value the frame owns is set
     // aside: the frame borrows what it moves in.
@@ -24373,12 +24375,8 @@ fn render_take_input(
     }
     // `&mut Vec<T>` of scalars, or `&mut String`: a copy of Rawr's array or
     // string the call changes, which goes back after it (D558 slice 2).
-    if let convert::Type::Borrowed {
-        mutable: true,
-        ty: element,
-    } = ty
-        && is_copied(element)
-    {
+    if let Some(element) = copied_element(ty, signature, substitutions)? {
+        let element = &element;
         let mut converted = String::new();
         render_from_dynamic(element, "value", 0, &mut converted)?;
         if LENT_ARGUMENTS.get() && place::available(element) {
@@ -28306,7 +28304,7 @@ fn copied_back(
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<Copied, request::Error> {
-    let mut copies = copied_inputs(signature);
+    let mut copies = copied_inputs(signature, substitutions)?;
     // A program value lent `&mut` where a generic call takes `&mut T` moves
     // into the call through its proxy and goes back after the call's value,
     // with what native code changed in it (#1008).
@@ -28395,19 +28393,34 @@ fn given_back(
 /// (D558 slice 2).
 fn copied_inputs(
     signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
-) -> Vec<(usize, convert::Type)> {
-    signature
-        .inputs()
-        .iter()
-        .enumerate()
-        .filter_map(|(position, input)| match input {
-            convert::Type::Borrowed {
-                mutable: true,
-                ty: element,
-            } if is_copied(element) => Some((position, (**element).clone())),
-            _ => None,
-        })
-        .collect()
+    substitutions: &[convert::Type],
+) -> Result<Vec<(usize, convert::Type)>, request::Error> {
+    let mut copied = Vec::new();
+    for (position, input) in signature.inputs().iter().enumerate() {
+        if let Some(element) = copied_element(input, signature, substitutions)? {
+            copied.push((position, element));
+        }
+    }
+    Ok(copied)
+}
+
+/// What the `&mut` input `input` borrows, where the call changes a copy of
+/// it that goes back ([`is_copied`]): the type as declared, or the one a
+/// type parameter takes at this instance, as `&mut T` at `String`, which
+/// the program's call gets back by the type it lends.
+fn copied_element(
+    input: &convert::Type,
+    signature: &rawr_import_vocabulary::classify::representability::signature::Signature,
+    substitutions: &[convert::Type],
+) -> Result<Option<convert::Type>, request::Error> {
+    let convert::Type::Borrowed { mutable: true, ty } = input else {
+        return Ok(None);
+    };
+    let element = match &**ty {
+        convert::Type::Parameter(_) => substitute(ty, signature, substitutions)?,
+        element => element,
+    };
+    Ok(is_copied(element).then(|| element.clone()))
 }
 
 /// Whether a `&mut` input of `ty` is Rawr's value the call changes and

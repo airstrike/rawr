@@ -427,10 +427,19 @@ pub struct HeldCall {
 /// compiled for the type makes its vtable (D874, D1159.1).
 #[derive(Clone, Copy, Debug)]
 pub struct Objected {
-    /// The type's identity.
-    pub owner: rawr_identity::Definition,
+    /// The type.
+    pub owner: Coerced,
     /// The identity of the object's trait.
     pub trait_identity: rawr_identity::Definition,
+}
+
+/// The type an [`Objected`] coercion is of.
+#[derive(Clone, Copy, Debug)]
+pub enum Coerced {
+    /// A crate's struct or enum, by its identity, at each instance held.
+    Declared(rawr_identity::Definition),
+    /// `String`, a number, `bool` or `char`, which every start holds.
+    Plain(rawr_import_vocabulary::classify::representability::convert::Builtin),
 }
 
 /// What a [`HeldCall`] holds of its callee's type.
@@ -1338,14 +1347,14 @@ impl<'contract, B> Compiler<'contract, B> {
         let owners = self
             .objected
             .iter()
-            .map(|objected| objected.owner)
+            .filter_map(|objected| match objected.owner {
+                Coerced::Declared(owner) => Some(owner),
+                Coerced::Plain(_) => None,
+            })
             .collect::<std::collections::BTreeSet<_>>();
         let entries = || self.entries.iter().chain(&self.anticipated);
         let held = joined::instances(self.contract, entries(), &owners);
         let mut found = Vec::new();
-        if held.is_empty() {
-            return found;
-        }
         for entry in entries() {
             if !entry
                 .identity
@@ -1359,6 +1368,9 @@ impl<'contract, B> Compiler<'contract, B> {
             let receiver = usize::from(rawr_import_vocabulary::surface::object::of(
                 self.contract.admitted(&entry.identity).representability(),
             ));
+            let form = entry
+                .identity
+                .form(self.contract.admitted(&entry.identity).representability());
             let mut calls = vec![instance::Arguments::of(&entry.identity)];
             for (position, ty) in entry.identity.types().iter().enumerate().skip(receiver) {
                 let convert::Type::Object(object) = ty else {
@@ -1375,15 +1387,28 @@ impl<'contract, B> Compiler<'contract, B> {
                 {
                     continue;
                 }
+                let lent_mutably = form.is_some_and(|item| lends_mutably(item, position));
                 let filled = self
                     .objected
                     .iter()
                     .filter(|objected| objected.trait_identity == *object.principal())
-                    .filter_map(|objected| held.get(&objected.owner))
-                    .flatten()
+                    .flat_map(|objected| match objected.owner {
+                        Coerced::Declared(owner) => {
+                            held.get(&owner).into_iter().flatten().cloned().collect()
+                        }
+                        // A `&mut` number has no form a program's value
+                        // crosses in yet, so a save that lends one is
+                        // refused.
+                        Coerced::Plain(builtin)
+                            if lent_mutably && builtin != convert::Builtin::String =>
+                        {
+                            Vec::new()
+                        }
+                        Coerced::Plain(builtin) => vec![convert::Type::Builtin(builtin)],
+                    })
                     .filter(|ty| {
                         impls.holds_of_held(&joined::Goal::new(
-                            (*ty).clone(),
+                            ty.clone(),
                             *object.principal(),
                             object.arguments().into(),
                         ))
@@ -1392,6 +1417,7 @@ impl<'contract, B> Compiler<'contract, B> {
                         calls
                             .iter()
                             .filter_map(|call| call.standing_in(position, ty.clone()))
+                            .collect::<Vec<_>>()
                     })
                     .collect::<Vec<_>>();
                 calls.extend(filled);
@@ -1811,6 +1837,20 @@ fn validate_function_items(
         return Err(Error::InstanceMismatch);
     }
     Ok(())
+}
+
+/// Whether `item` borrows its type argument at `position` `&mut`.
+fn lends_mutably(
+    item: &rawr_import_vocabulary::classify::representability::callable::Item,
+    position: usize,
+) -> bool {
+    use rawr_import_vocabulary::classify::representability::convert::Type;
+    let signature = item.signature();
+    signature.inputs().iter().any(|input| {
+        matches!(input, Type::Borrowed { mutable: true, ty }
+            if matches!(**ty, Type::Parameter(index)
+                if stand_in::type_position(signature, index) == Some(position)))
+    })
 }
 
 fn predicate_proofs(

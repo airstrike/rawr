@@ -1274,9 +1274,22 @@ impl super::Compiler<'_> {
         // Each type a crate's body coerces a borrow of to a crate trait's
         // object, by the identities the registry holds both at (D1157.2).
         compiler.hold_objects(crate_objected.iter().filter_map(|(owner, trait_path)| {
-            let owner = *registry.type_(owner)?.identity().imported()?.as_bytes();
+            use rawr_import_vocabulary::classify::representability::convert;
+            // `String` and a primitive are named bare
+            // (`reach::fixed::Coerced::Plain`), and a crate's type by a path.
+            let owner = if &**owner == "String" {
+                rawr_import_model::surface::Coerced::Plain(convert::Builtin::String)
+            } else if let Some(primitive) = convert::Builtin::primitive(owner) {
+                rawr_import_model::surface::Coerced::Plain(primitive)
+            } else {
+                rawr_import_model::surface::Coerced::Declared(
+                    rawr_identity::Definition::authenticated(
+                        *registry.type_(owner)?.identity().imported()?.as_bytes(),
+                    ),
+                )
+            };
             Some(rawr_import_model::surface::Objected {
-                owner: rawr_identity::Definition::authenticated(owner),
+                owner,
                 trait_identity: rawr_identity::Definition::authenticated(
                     rawr_resolve::crate_trait_identity(&registry, trait_path)?,
                 ),

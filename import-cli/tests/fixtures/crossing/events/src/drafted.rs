@@ -524,6 +524,29 @@ impl<R: Renderer> Focusable for Draft<R> {
     }
 }
 
+/// Text takes focus as a draft does, as iced_core's `impl Text for
+/// String`: a crate's impl of its trait for a std type.
+impl Focusable for String {
+    fn is_focused(&self) -> bool {
+        self.ends_with('!')
+    }
+
+    fn focus(&mut self) {
+        self.push('!');
+    }
+}
+
+/// So does a number, which is focused when it is odd.
+impl Focusable for u8 {
+    fn is_focused(&self) -> bool {
+        self % 2 == 1
+    }
+
+    fn focus(&mut self) {
+        *self += 1;
+    }
+}
+
 /// What operates on a widget's parts, as iced_core's `widget::Operation`.
 pub trait Operated {
     /// Operates on the part `label` that takes focus, as iced's
@@ -573,11 +596,15 @@ impl<T: Display, Message, Theme, R: Renderer> crate::widgets::Widget<Message, Th
 {
     fn labels(&self, labels: &mut Vec<String>) {
         let mut draft = Draft::<R>::new("draft", "kept");
+        let mut text = self.0.to_string();
+        let number = 3_u8;
         let notes = operated_with(&mut |operation: &mut dyn Operated| {
             operation.focusable("lent", &mut draft);
             operation.seen("shared", &draft);
+            operation.focusable("text", &mut text);
+            operation.seen("number", &number);
         });
-        labels.push(format!("{} {} {}", self.0, notes.join(" "), draft.text()));
+        labels.push(format!("{} {} {text}", notes.join(" "), draft.text()));
     }
 
     fn press(&self, _label: &str) -> Option<Message> {

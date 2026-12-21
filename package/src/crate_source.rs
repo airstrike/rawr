@@ -226,7 +226,8 @@ pub(crate) struct Prepared {
     pub(crate) held_calls: std::collections::BTreeSet<(String, String, String, Vec<usize>)>,
     /// Each type a crate's body coerces a borrow of to a crate trait's
     /// object (`reach::fixed::Objected`, D1157.2): the type's and the
-    /// trait's paths as the build binds them.
+    /// trait's paths as the build binds them, or the bare name of `String`
+    /// or a primitive.
     pub(crate) objected: std::collections::BTreeSet<(String, String)>,
 }
 

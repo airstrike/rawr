@@ -143,6 +143,15 @@ fn written<T: std::fmt::Display>(value: T) -> String {
     ty::print::with_crate_prefix!(ty::print::with_no_trimmed_paths!(value.to_string()))
 }
 
+/// `args` as a row writes them, its lifetimes left out.
+fn arguments_of(args: ty::GenericArgs<'_>) -> String {
+    args.iter()
+        .filter(|argument| argument.as_region().is_none())
+        .map(written)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The calls of one generic body and its closures.
 struct Calls<'tcx, 'r> {
     tcx: TyCtxt<'tcx>,
@@ -200,12 +209,7 @@ impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
             !self.structural || matches!(self.tcx.def_kind(*callee), DefKind::Ctor(..))
         });
         if let Some((callee, args, receiver)) = call {
-            let arguments = args
-                .iter()
-                .filter(|argument| argument.as_region().is_none())
-                .map(written)
-                .collect::<Vec<_>>()
-                .join(", ");
+            let arguments = arguments_of(args);
             // Each opaque type the call is made at, by its identity, which
             // its written bounds don't give (D1131.3).
             let mut opaques = BTreeSet::new();
@@ -260,17 +264,17 @@ impl<'tcx> Calls<'tcx, '_> {
         ) {
             return;
         }
-        let arguments = args
-            .iter()
-            .filter(|argument| argument.as_region().is_none())
-            .map(written)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let ty = identity(self.tcx, adt);
+        self.row(kind, &ty, &arguments_of(args), member);
+    }
+
+    /// The touch row of `kind` of the type `ty` names, at `arguments`, at
+    /// its `member`.
+    fn row(&mut self, kind: &str, ty: &str, arguments: &str, member: &str) {
         self.rows.insert(format!(
-            "{}\t{}\t{kind}\t{}\t{arguments}\t{member}",
+            "{}\t{}\t{kind}\t{ty}\t{arguments}\t{member}",
             crate::record::TOUCH,
             self.caller,
-            identity(self.tcx, adt),
         ));
     }
 
@@ -307,7 +311,7 @@ impl<'tcx> Calls<'tcx, '_> {
     }
 
     /// The `unsize` touch of each coercion of `expr`'s value, a pointer to a
-    /// struct or enum, to a pointer to a crate trait's object, wherever the
+    /// struct, an enum or a primitive, to a pointer to a crate trait's object, wherever the
     /// body writes it, as iced_widget's `ComboBox::operate` passes `&mut
     /// internal.editor.input` as `&mut dyn Focusable`: rustc records the
     /// coercion as an adjustment of the expression, and its call names only
@@ -335,8 +339,18 @@ impl<'tcx> Calls<'tcx, '_> {
                     "{pointer} {krate}{}",
                     self.tcx.def_path(principal).to_string_no_crate_verbose()
                 );
-                if let ty::Adt(adt, args) = *crate::compat::kind(value) {
-                    self.touch("unsize", adt.did(), args, &member);
+                // A std type's vtable for a crate's impl is compiled code's
+                // too, as iced_core's `impl Text for String`, and so is a
+                // number's, `bool`'s or `char`'s, which the row names bare.
+                match *crate::compat::kind(value) {
+                    ty::Adt(adt, args) => {
+                        let written = identity(self.tcx, adt.did());
+                        self.row("unsize", &written, &arguments_of(args), &member);
+                    }
+                    ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) => {
+                        self.row("unsize", &written(value), "", &member);
+                    }
+                    _ => {}
                 }
             }
         }

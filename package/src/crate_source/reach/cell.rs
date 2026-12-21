@@ -30,8 +30,9 @@ use crate::crate_source::located;
 /// member at a concrete type (`trait`). Format 11 holds each call of a
 /// concrete type's own member that takes no generic argument
 /// (`inherent`), a concrete body's too. Format 12 holds each coercion of a
-/// pointer to a type to a crate trait's object (`unsize`).
-pub(crate) const FORMAT: u32 = 12;
+/// pointer to a type to a crate trait's object (`unsize`), and 13 one of a
+/// std type or a primitive, as of a `String`.
+pub(crate) const FORMAT: u32 = 13;
 
 /// The name a cell's file of the package at `package` in `graph` starts
 /// with: its package's name, in the characters a file name keeps.

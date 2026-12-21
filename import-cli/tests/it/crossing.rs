@@ -5401,7 +5401,9 @@ fn a_save_that_borrows_a_private_field_of_a_type_the_programs_adapters_hold_take
 /// Focusable`: only code compiled for a type makes its vtable (D874). A
 /// save first uses a widget that runs from source and lends a native
 /// draft, at the program's renderer, to a native operation as an object,
-/// by `&mut` and by `&`. rustc's record holds the coercion (D1157.2), so
+/// by `&mut` and by `&`, and a `String` and a number the crate implements
+/// the trait for, as iced_widget's menu lends an option's `String` to
+/// `Operation::text`. rustc's record holds the coercion (D1157.2), so
 /// the program's adapters hold the operation's methods at the draft
 /// wherever they hold the draft (D1159.1), and the save takes effect in
 /// place. What the operation writes through the object is the draft's.
@@ -5437,7 +5439,10 @@ fn a_save_that_lends_a_native_value_as_a_crate_traits_object_takes_effect() {
     )
     .unwrap();
     run.until_unless(
-        |line| line.contains(" view ") && line.contains("3 lent false shared true draft!"),
+        |line| {
+            line.contains(" view ")
+                && line.contains("lent false shared true text false number true draft! 3!")
+        },
         |line| line.contains("previous build still running") || line.starts_with("2000 view "),
     );
     fs::write(root.join("stop"), "").unwrap();

@@ -691,7 +691,11 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
                 super::index::package::Namespace::Type,
             )
         };
-        if let (Some(owner), Some(trait_)) = (at(&objected.owner), at(&objected.trait_)) {
+        let owner = match &objected.owner {
+            super::reach::fixed::Coerced::Declared(owner) => at(owner),
+            super::reach::fixed::Coerced::Plain(name) => Some(name.clone()),
+        };
+        if let (Some(owner), Some(trait_)) = (owner, at(&objected.trait_)) {
             prepared.objected.insert((owner, trait_));
         }
     }
@@ -2053,7 +2057,8 @@ const SOURCED: char = '*';
 const HELD: char = '#';
 
 /// What starts the line of a type a crate's body coerces a borrow of to a
-/// crate trait's object: the type's path and the trait's, apart by a tab
+/// crate trait's object: the type's path, or the name of `String` or a
+/// primitive, and the trait's path, apart by a tab
 /// (`Prepared::objected`).
 const OBJECTED: char = '?';
 

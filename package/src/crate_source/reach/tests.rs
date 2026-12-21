@@ -1682,7 +1682,9 @@ fn a_recorded_unsizing_of_a_borrow_pairs_its_type_with_the_objects_trait() {
     let shapes = *within.first().unwrap();
     let touches = super::fixed::touches(
         "+\tshapes::shown@src/lib.rs:9:1\tunsize\tshapes::Input@src/lib.rs:2:1\tRenderer\t&mut shapes::Focus\n\
-         +\tshapes::shown@src/lib.rs:9:1\tunsize\tshapes::Boxed@src/lib.rs:4:1\t\tBox shapes::Focus\n",
+         +\tshapes::shown@src/lib.rs:9:1\tunsize\tshapes::Boxed@src/lib.rs:4:1\t\tBox shapes::Focus\n\
+         +\tshapes::shown@src/lib.rs:9:1\tunsize\talloc::string::String@src/string.rs:9:1\t\t&mut shapes::Focus\n\
+         +\tshapes::shown@src/lib.rs:9:1\tunsize\tu8\t\t& shapes::Focus\n",
     )
     .into_iter()
     .map(|touch| (shapes, touch))
@@ -1693,9 +1695,15 @@ fn a_recorded_unsizing_of_a_borrow_pairs_its_type_with_the_objects_trait() {
     assert_eq!(
         objected
             .iter()
-            .map(|objected| (objected.owner.name.as_str(), objected.trait_.name.as_str()))
+            .map(|objected| {
+                let owner = match &objected.owner {
+                    super::fixed::Coerced::Declared(owner) => owner.name.as_str(),
+                    super::fixed::Coerced::Plain(name) => name.as_str(),
+                };
+                (owner, objected.trait_.name.as_str())
+            })
             .collect::<Vec<_>>(),
-        [("Input", "Focus")]
+        [("Input", "Focus"), ("String", "Focus"), ("u8", "Focus")]
     );
     assert!(touched.is_empty(), "{touched:?}");
 }

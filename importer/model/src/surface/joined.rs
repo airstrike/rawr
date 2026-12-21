@@ -250,6 +250,8 @@ pub(crate) struct Index {
     by_identity: BTreeMap<identity::Implementation, usize>,
     /// Each generic struct and enum, by its place in the graph.
     generic_types: BTreeMap<rawr_identity::Definition, usize>,
+    /// std's `String`, where the graph names it.
+    string: Option<rawr_identity::Definition>,
     std: BTreeMap<rawr_identity::Definition, Box<str>>,
 }
 
@@ -310,11 +312,16 @@ impl Index {
             })
             .map(|(index, definition)| (graph.surface_definition(definition.id()), index))
             .collect();
+        let string = graph
+            .definitions()
+            .find(|definition| definition.display_path().eq(["alloc", "string", "String"]))
+            .map(|definition| graph.surface_definition(definition.id()));
         crate::progress::hook::generic_members(generic);
         Self {
             by_trait,
             by_identity,
             generic_types,
+            string,
             std,
         }
     }
@@ -397,6 +404,18 @@ impl<'g> Impls<'g> {
         };
         for bound in self.declared(&goal.ty) {
             given.carry(bound);
+        }
+        // An impl's header names std's `String` by its definition.
+        if goal.ty == convert::Type::Builtin(convert::Builtin::String)
+            && let Some(definition) = self.index.string
+        {
+            return given.holds(&Goal {
+                ty: convert::Type::Nominal {
+                    definition,
+                    arguments: Box::default(),
+                },
+                ..goal.clone()
+            });
         }
         given.holds(goal)
     }

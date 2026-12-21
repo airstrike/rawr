@@ -190,9 +190,20 @@ pub(crate) struct HeldField {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Objected {
     /// The type.
-    pub(crate) owner: Canonical,
+    pub(crate) owner: Coerced,
     /// The object's trait.
     pub(crate) trait_: Canonical,
+}
+
+/// The type an [`Objected`] coercion is of.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Coerced {
+    /// A crate's struct or enum, at whatever arguments the runner holds.
+    Declared(Canonical),
+    /// `String`, a number, `bool` or `char`, by its name, which every
+    /// runner holds, as iced_widget's menu lends an option's `String` to
+    /// `Operation::text` as a `&mut dyn Text`.
+    Plain(String),
 }
 
 /// One recorded call by its caller, as a crate's cell of calls holds it:
@@ -1443,7 +1454,7 @@ impl Walk<'_> {
     }
 
     /// Each of `touches` that coerces a `&` or `&mut` borrow of a struct or
-    /// enum of a package of `within` to the object of a trait of one
+    /// enum of a package of `within`, or of a [`Coerced::Plain`] type, to the object of a trait of one
     /// ([`Objected`]), at whatever arguments the body writes.
     pub(super) fn unsized_to_objects(
         &self,
@@ -1458,10 +1469,16 @@ impl Walk<'_> {
                 if !matches!(pointer, "&" | "&mut") {
                     return None;
                 }
-                let owner = self.declared_at(within, &touch.ty)?;
+                let owner = match touch.ty.as_str() {
+                    "alloc::string::String" => Coerced::Plain("String".to_owned()),
+                    name if PRIMITIVES.contains(&name) => Coerced::Plain(name.to_owned()),
+                    path => {
+                        Coerced::Declared(self.crates.canonical(self.declared_at(within, path)?))
+                    }
+                };
                 let trait_ = self.declared_as(within, trait_path, |kind| *kind == Kind::Trait)?;
                 Some(Objected {
-                    owner: self.crates.canonical(owner),
+                    owner,
                     trait_: self.crates.canonical(trait_),
                 })
             })
