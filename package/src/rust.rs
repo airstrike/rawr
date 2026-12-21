@@ -565,6 +565,21 @@ impl Graph {
                 .filter(|path| declared(&path.split("::").collect::<Vec<_>>()))
                 .map(|path| Demanded::new(path.to_string(), Level::Headers)),
         );
+        // Each member the program's adapters hold for a recorded call of a
+        // trait impl's body (D1157.2, D1159.1). Its type alone, read at
+        // the middle level, reads no inherent member. A field is read with
+        // the type's shape.
+        paths.extend(
+            entry
+                .crate_source_held_calls()
+                .iter()
+                .filter(|(_, _, member, _)| {
+                    !member.starts_with(super::crate_source::prepared::FIELD)
+                })
+                .map(|(_, owner, member, _)| format!("{owner}::{member}"))
+                .filter(|path| declared(&path.split("::").collect::<Vec<_>>()))
+                .map(|path| Demanded::new(path, Level::Headers)),
+        );
         // An async `main`'s entry, whose registration the compiler writes
         // (D513.4).
         if let (Some(app), Some(_)) = (app, entry.entry()) {

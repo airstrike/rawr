@@ -4589,6 +4589,11 @@ fn a_save_that_first_uses_a_scroller_with_private_state_takes_effect() {
     let shown = "text(\"tinted\"),";
     assert!(text.contains(shown), "{text}");
     let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    // What an earlier test's start in this directory demanded would read the
+    // members this one's runner must hold on its own (D1157.2).
+    for kept in ["cache/demand", "runner-demand.json", "runner-paths"] {
+        let _ = fs::remove_file(root.join("target/rawr").join(kept));
+    }
     let main = root.join("src/main.rs");
     let mut run = start(
         &root,
