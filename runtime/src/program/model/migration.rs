@@ -418,12 +418,12 @@ impl Migration<'_> {
     }
 
     /// The `Default` of each field the new types make, once for each value
-    /// `survey` found: `made` gives a script type's own, and this model
-    /// the rest.
+    /// `survey` found: `made` gives a script type's own, at its arguments,
+    /// and this model the rest.
     pub fn defaults(
         &self,
         survey: &Survey,
-        made: &dyn Fn(&type_def::Identity) -> Option<Result<Dynamic, String>>,
+        made: &dyn Fn(&resolved::Type) -> Option<Result<Dynamic, String>>,
     ) -> Result<Defaults, Refusal> {
         let mut defaults = HashMap::new();
         for (identity, plan) in &self.plans {
@@ -465,12 +465,9 @@ impl Migration<'_> {
     fn default_of(
         &self,
         ty: &resolved::Type,
-        made: &dyn Fn(&type_def::Identity) -> Option<Result<Dynamic, String>>,
+        made: &dyn Fn(&resolved::Type) -> Option<Result<Dynamic, String>>,
     ) -> Result<Dynamic, String> {
-        if let resolved::Type::Path(path) = ty
-            && let resolved::Target::Script { identity, .. } = &path.target
-            && let Some(made) = made(identity)
-        {
+        if let Some(made) = made(ty) {
             return made;
         }
         self.model

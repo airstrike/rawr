@@ -2438,9 +2438,19 @@ fn migrate(
             .join("::");
         Some(model.crossing_path(&path))
     };
-    let made = |identity: &type_def::Identity| {
-        let path = path_of(identity)?;
-        let made = crate::future::Remote::default_of(&*next.shared, &path)?;
+    let made = |ty: &crate::resolved::Type| {
+        let made = match next.shared.default_at(ty) {
+            Some(made) => made,
+            None => {
+                let crate::resolved::Type::Path(path) = ty else {
+                    return None;
+                };
+                let crate::resolved::Target::Script { identity, .. } = &path.target else {
+                    return None;
+                };
+                crate::future::Remote::default_of(&*next.shared, &path_of(identity)?)?
+            }
+        };
         Some(made.map_err(|error| crate::future::message(&error)))
     };
     let rewritten = migration
@@ -2487,6 +2497,34 @@ struct Shared {
     members: HashMap<String, item::Value>,
     /// The closures each function writes (D553.5).
     layouts: HashMap<String, Box<[item::Value]>>,
+}
+
+impl Shared {
+    /// The `Default` its impl makes of `ty`, a generic type at its
+    /// arguments, as a crate's `impl<T: Display> Default for State<T>`
+    /// makes a `State<String>`: that of the instance the program holds of
+    /// the impl's function, whose signature gives `ty`. `None` where it
+    /// holds none.
+    fn default_at(&self, ty: &crate::resolved::Type) -> Option<crate::RawrResultOf<Dynamic>> {
+        let crate::resolved::Type::Path(path) = ty else {
+            return None;
+        };
+        let crate::resolved::Target::Script { identity, .. } = &path.target else {
+            return None;
+        };
+        if path.arguments.is_empty() {
+            return None;
+        }
+        let gives = crate::signature::Fingerprint::function(true, None, [].iter(), Some(ty));
+        let function = self.program.items().find(|item| {
+            let key = item.key();
+            item.kind() == item::Kind::AssociatedFunction
+                && key.owner() == Some(identity)
+                && key.name().split('#').next() == Some("Default::default")
+                && *item.signature() == gives
+        })?;
+        Some(crate::future::Remote::invoke(self, function, &mut []))
+    }
 }
 
 impl crate::future::Remote for Shared {

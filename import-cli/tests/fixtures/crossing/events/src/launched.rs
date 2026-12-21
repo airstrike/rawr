@@ -103,3 +103,32 @@ pub fn looped<State, Message, Theme, Renderer>(
         }
     }
 }
+
+/// The options a program picks from, as iced_widget's `combo_box::State<T>`:
+/// a generic type whose `Default` the crate writes, bounded, which calls its
+/// own constructor.
+#[derive(Debug, Clone)]
+pub struct Picks<T> {
+    options: Vec<T>,
+    shown: Vec<String>,
+}
+
+impl<T: std::fmt::Display + Clone> Picks<T> {
+    /// The picks among `options`.
+    pub fn new(options: Vec<T>) -> Self {
+        let shown = options.iter().map(ToString::to_string).collect();
+        Self { options, shown }
+    }
+}
+
+/// How many options `picks` holds, each shown, as iced's
+/// `combo_box(&state, ..)` takes the program's state.
+pub fn picking<T: std::fmt::Display + Clone>(picks: &Picks<T>) -> usize {
+    picks.options.len().min(picks.shown.len())
+}
+
+impl<T: std::fmt::Display + Clone> Default for Picks<T> {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
+}

@@ -6187,7 +6187,9 @@ fn a_save_that_builds_a_value_around_one_that_borrows_takes_effect() {
 /// from source under it, as iced's `run` does, and hands both types to a
 /// native builder that loops. A type is the same type whatever a save makes
 /// of its fields, so the live frame's calls keep their names (D1141.2), the
-/// state migrates in place (D976), and its value goes on.
+/// state migrates in place (D976), and its value goes on. One new field is
+/// of a crate's generic type first used there, whose `Default` the crate
+/// writes, as `combo_box::State<String>` is.
 #[test]
 fn a_save_that_changes_the_state_and_message_of_a_live_crate_frame_keeps_the_state() {
     let text = CROSSING.read("variants/launched_looped.rs");
@@ -6207,7 +6209,7 @@ fn a_save_that_changes_the_state_and_message_of_a_live_crate_frame_keeps_the_sta
     for (from, to) in [
         (
             "    value: i64,\n",
-            "    value: i64,\n    picks: Vec<String>,\n    pick: Option<String>,\n",
+            "    value: i64,\n    picks: events::launched::Picks<String>,\n    pick: Option<String>,\n",
         ),
         ("#[derive(Debug, Clone, Copy)]", "#[derive(Debug, Clone)]"),
         ("    Increment,\n}", "    Increment,\n    Pick(String),\n}"),
@@ -6217,7 +6219,7 @@ fn a_save_that_changes_the_state_and_message_of_a_live_crate_frame_keeps_the_sta
         ),
         (
             "_ => \"many\",",
-            "_ if self.picks.is_empty() && self.pick.is_none() => \"kept\",\n            _ => \"picked\",",
+            "_ if events::launched::picking(&self.picks) == 0 && self.pick.is_none() => \"kept\",\n            _ => \"picked\",",
         ),
     ] {
         assert!(saved.contains(from), "{from}\n{saved}");
