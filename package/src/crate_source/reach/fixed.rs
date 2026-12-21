@@ -45,6 +45,10 @@ pub(crate) enum Fixed {
     /// `std::string::String`, which iced_core's `InputMethod<T = String>`
     /// defaults to and a body's touch of it names.
     Std(String, Vec<Fixed>),
+    /// `&str`, which a body's touch of a type names, as iced_core's
+    /// `Input::input_method` builds an `InputMethod<&str>`: the runner
+    /// holds it at `'static`, as every borrow of a string it keeps.
+    Str,
     /// The runner's class: a parameter of the body that touches a field,
     /// which a program's value fills where the body runs from source, as
     /// iced_core's `Shell<'a, Message>` at the program's `Message`
@@ -1243,7 +1247,7 @@ impl Walk<'_> {
     /// it depends on, directly or through its dependencies.
     fn nameable_from(&self, from: usize, ty: &Fixed) -> bool {
         match ty {
-            Fixed::Primitive(_) | Fixed::Class => true,
+            Fixed::Primitive(_) | Fixed::Str | Fixed::Class => true,
             Fixed::Std(_, arguments) => arguments
                 .iter()
                 .all(|argument| self.nameable_from(from, argument)),
@@ -1703,6 +1707,7 @@ impl Walk<'_> {
                 .filter(|argument| !argument.starts_with('\''))
                 .map(|argument| match self.recorded(root, argument) {
                     Some(ty) => Some(self.canonical_type(&ty)),
+                    None if argument == "&str" => Some(Fixed::Str),
                     None if matches!(touch.kind.as_str(), "field" | "match" | "variant")
                         && parameter(argument)
                         && (self.unbounded(within, touch, argument)
@@ -1828,6 +1833,77 @@ impl Walk<'_> {
                     member: touch.member.clone(),
                 });
             }
+        }
+        found
+    }
+
+    /// Each of `touches` that a method of an inherent impl of the type it
+    /// touches makes at the impl's own parameters, at each instance of the
+    /// type `fixed` touches: a body that builds a value of the type there
+    /// may hand it to those methods, which run from source where the floor
+    /// binds none of them (D1157.2). iced_core's `Input::input_method`
+    /// builds an `InputMethod<&str>`, whose `to_owned` matches it.
+    pub(super) fn touched_where_built(
+        &self,
+        within: &BTreeSet<usize>,
+        touches: &[(usize, Touch)],
+        fixed: &BTreeSet<Touched>,
+    ) -> BTreeSet<Touched> {
+        let mut instances = BTreeMap::<_, BTreeSet<_>>::new();
+        for touched in fixed {
+            if !touched.arguments.is_empty()
+                && !touched
+                    .arguments
+                    .iter()
+                    .any(|(_, argument)| *argument == Fixed::Class)
+            {
+                instances
+                    .entry((touched.package, &touched.module, &touched.name))
+                    .or_default()
+                    .insert(&touched.arguments);
+            }
+        }
+        let mut found = BTreeSet::new();
+        for (_, touch) in touches {
+            if !matches!(
+                touch.kind.as_str(),
+                "field" | "match" | "variant" | "construct"
+            ) || touch.arguments.is_empty()
+                || !touch.arguments.iter().all(|argument| parameter(argument))
+                || touch.arguments.iter().collect::<BTreeSet<_>>().len() != touch.arguments.len()
+            {
+                continue;
+            }
+            let Some(item) = self.declared_at(within, &touch.ty) else {
+                continue;
+            };
+            let canonical = self.crates.canonical(item);
+            let Some(instances) =
+                instances.get(&(item.module.package, &canonical.module, &canonical.name))
+            else {
+                continue;
+            };
+            let Some((impl_, _)) = self.inherent_member_in(within, &touch.caller) else {
+                continue;
+            };
+            let block = &self.crates.package(impl_.module.package).modules[impl_.module.module]
+                .impls[impl_.impl_];
+            if block.self_path.as_ref().and_then(|path| path.last()) != Some(&canonical.name)
+                || !touch
+                    .arguments
+                    .iter()
+                    .all(|argument| block.parameters.contains(argument))
+            {
+                continue;
+            }
+            found.extend(instances.iter().map(|arguments| Touched {
+                package: item.module.package,
+                module: canonical.module.clone(),
+                name: canonical.name.clone(),
+                arguments: (*arguments).clone(),
+                kind: touch.kind.clone(),
+                member: touch.member.clone(),
+            }));
         }
         found
     }

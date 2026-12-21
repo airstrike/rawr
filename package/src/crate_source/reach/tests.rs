@@ -1559,6 +1559,73 @@ fn a_touch_at_a_std_type_fixes_it_by_its_path() {
     }
 }
 
+/// A crate body that builds a type at `&str` fixes it there, and what the
+/// type's own methods touch at its impl's parameter is held there too
+/// (D1157.2), as iced_core's `Input::input_method` builds the
+/// `InputMethod<&str>` its `to_owned` matches.
+#[test]
+fn a_type_built_at_a_string_slice_holds_what_its_own_methods_touch() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("rawr-package is a member of rawr's workspace")
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-touched-built", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("shapes/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"touched\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nshapes = { path = \"shapes\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/Cargo.toml"),
+        "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/src/lib.rs"),
+        "pub enum Method<T = String> {\n    Disabled,\n    Enabled(T),\n}\n\
+         impl<T> Method<T> {\n    \
+             pub fn enabled(&self) -> bool { matches!(self, Method::Enabled(_)) }\n}\n\
+         pub fn asked(text: &str) -> Method<&str> { Method::Enabled(text) }\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    shapes::asked(\"a\");\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let shapes = *within.first().unwrap();
+    let touches = super::fixed::touches(
+        "+\tshapes::asked@src/lib.rs:8:1\tvariant\tshapes::Method@src/lib.rs:1:1\t&str\tEnabled\n\
+         +\tshapes::{impl#0}::enabled@src/lib.rs:6:5\tmatch\tshapes::Method@src/lib.rs:1:1\tT\tEnabled\n",
+    )
+    .into_iter()
+    .map(|touch| (shapes, touch))
+    .collect::<Vec<_>>();
+    let touched = Reach::touched(&crates, &within, &touches);
+    let built = Reach::touched_where_built(&crates, &within, &touches, &touched);
+    let _ = std::fs::remove_dir_all(&root);
+    let at = [("T".to_owned(), super::fixed::Fixed::Str)];
+    assert!(
+        touched
+            .iter()
+            .any(|touched| touched.kind == "variant" && touched.arguments == at),
+        "{touched:?}"
+    );
+    assert!(
+        built
+            .iter()
+            .any(|touched| touched.kind == "match" && touched.arguments == at),
+        "{built:?}"
+    );
+}
+
 /// A recorded call of another crate's free generic function at that
 /// crate's own concrete type, in an inline module, fixes the function at
 /// it (D1157.2), though the walk reads only the caller's crate, as iced_widget's `log::trace!` calls log's

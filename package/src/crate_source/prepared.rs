@@ -245,8 +245,11 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// Format 103 holds a std trait's impl for a primitive in the crate of
 /// an item among the trait's arguments, as iced_core's `impl From<Pixels>
 /// for f32`. Format 104 links a path package behind another crate
-/// (`linked`).
-const FORMAT: u32 = 104;
+/// (`linked`). Format 105 binds a generic type a touch fixes at `&str`
+/// (`Fixed::Str`), as iced_core's `InputMethod<&str>`, and each touch the
+/// type's own methods make at each instance a touch fixes
+/// (`Reach::touched_where_built`).
+const FORMAT: u32 = 105;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -677,6 +680,8 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
         &touches,
         &reach.instances,
     ));
+    let built = Reach::touched_where_built(&crates, &within, &touches, &fixed_touches);
+    fixed_touches.extend(built);
     for touched in fixed_touches {
         let Some(key) = module_key(touched.package, &touched.module) else {
             continue;
@@ -1392,6 +1397,7 @@ fn spelled(
     use super::reach::fixed::Fixed;
     let (canonical, arguments) = match fixed {
         Fixed::Primitive(name) => return Some(name.clone()),
+        Fixed::Str => return Some("&'static str".to_owned()),
         Fixed::Std(path, arguments) => {
             if arguments.is_empty() {
                 return Some(path.clone());
