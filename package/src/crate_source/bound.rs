@@ -39,6 +39,11 @@ pub(crate) const MEMBER: &str = ".member";
 /// that crosses as it (D1159.3).
 pub(crate) const CLASS: &str = "__RawrClassed";
 
+/// The argument of a generic member's set that a closure slot takes
+/// (`reach::fixed::Fixed::Callable`, D1131.2): the binding calls the member
+/// with a closure of its own there.
+pub(crate) const SLOT: &str = "__RawrCalled";
+
 /// What starts the key of a generic struct's or enum's instances whose
 /// `TypeId` a body observes (D1191.2), before its name: each set holds
 /// each of the type's parameters with its type, and the runner binds the
@@ -591,7 +596,8 @@ fn projects(written: &str, arguments: &[(String, String)]) -> bool {
 /// parameters first, then each argument-position `impl Trait`, as rustc
 /// orders them. Its lifetimes stay its own, and its call names the
 /// explicit ones. `None` when the set doesn't fit its parameters, or an
-/// `impl Trait` is anywhere but a whole parameter's type.
+/// `impl Trait` is anywhere but a whole parameter's type or what one
+/// borrows.
 fn at_own(binding: &Binding, set: &[(String, String)]) -> Option<Binding> {
     let types = set.iter().map(|(_, ty)| ty.as_str()).collect::<Vec<_>>();
     let list = binding
@@ -618,10 +624,32 @@ fn at_own(binding: &Binding, set: &[(String, String)]) -> Option<Binding> {
         .collect::<Vec<_>>();
     let mut opaque = rest.iter();
     let mut parameters = Vec::new();
-    for parameter in &binding.parameters {
+    let mut arguments = binding.arguments.clone();
+    for (position, parameter) in binding.parameters.iter().enumerate() {
         let (argument, ty) = parameter.split_once(": ")?;
-        let ty = match ty.strip_prefix("impl ") {
-            Some(_) => (*opaque.next()?).to_owned(),
+        // An `impl Trait` behind a borrow, as `editor: &impl Editor`, is
+        // its set's type behind the same borrow.
+        let bare = borrowed(ty);
+        let ty = match bare.strip_prefix("impl ") {
+            // A closure slot: a closure that captures, as every one the
+            // class of closures holds does (`Slot::closure`), and never
+            // returns, as nothing runs it. The member's bound gives its
+            // types.
+            Some(bound) if bare == ty && opaque.as_slice().first() == Some(&SLOT) => {
+                opaque.next();
+                let (path, rest) = bound.split_once('(')?;
+                if !matches!(path.rsplit("::").next()?, "Fn" | "FnMut" | "FnOnce") {
+                    return None;
+                }
+                let inputs = entries(&rest[..closed(rest)?]).len();
+                *arguments.get_mut(position)? = format!(
+                    "|{}| loop {{ let _held = {argument}; }}",
+                    vec!["_"; inputs].join(", ")
+                );
+                parameters.push(format!("{argument}: u8"));
+                continue;
+            }
+            Some(_) => format!("{}{}", &ty[..ty.len() - bare.len()], opaque.next()?),
             None if ty.contains("impl ") => return None,
             None => substituted(ty, &named),
         };
@@ -645,7 +673,39 @@ fn at_own(binding: &Binding, set: &[(String, String)]) -> Option<Binding> {
         parameters,
         output: substituted(&binding.output, &named),
         path,
+        arguments,
         ..binding.clone()
+    })
+}
+
+/// What the type `ty` borrows, through each borrow it starts with, or `ty`
+/// itself.
+fn borrowed(ty: &str) -> &str {
+    let mut bare = ty;
+    while let Some(rest) = bare.strip_prefix('&') {
+        let rest = match rest.strip_prefix('\'') {
+            Some(lifetime) => lifetime.split_once(' ').map_or(rest, |(_, rest)| rest),
+            None => rest,
+        };
+        bare = rest.strip_prefix("mut ").unwrap_or(rest);
+    }
+    bare
+}
+
+/// Where the parenthesis that was open before `text` closes in it.
+fn closed(text: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    text.bytes().position(|byte| match byte {
+        b'(' => {
+            depth += 1;
+            false
+        }
+        b')' if depth == 0 => true,
+        b')' => {
+            depth -= 1;
+            false
+        }
+        _ => false,
     })
 }
 
@@ -3040,10 +3100,12 @@ impl Bound<'_> {
             binding.output = substituted(&binding.output, arguments);
             let bindings = match sets {
                 None => vec![binding],
-                Some(sets) => sets
-                    .iter()
-                    .filter_map(|set| at_own(&binding, set))
-                    .collect(),
+                Some(sets) => {
+                    self.classed |= sets.iter().flatten().any(|(_, ty)| ty == CLASS);
+                    sets.iter()
+                        .filter_map(|set| at_own(&binding, set))
+                        .collect()
+                }
             };
             for binding in bindings {
                 let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
@@ -3594,6 +3656,42 @@ mod tests {
             "{written}"
         );
         assert_eq!(written.matches("Limits::loose(").count(), 1, "{written}");
+    }
+
+    /// A method generic over a message, a borrowed `impl Trait` and a
+    /// callable binds at the class, at the borrowed type and with a closure
+    /// of its own at the callable's slot (D1131.2), as iced_core's
+    /// `editor::State::update`.
+    #[test]
+    fn a_method_taking_a_callable_binds_at_a_closure_slot() {
+        let text = "pub struct State;\n\
+                    impl State {\n\
+                        pub fn update<Message>(&mut self, editor: &impl Editor, \
+                            binding: impl Fn(u8, (u8, u8)) -> Option<Message>) \
+                            -> Option<Message> { None }\n\
+                    }\n";
+        let mut instances = super::Instances::new();
+        instances
+            .entry("impl#0".to_owned())
+            .or_default()
+            .insert(Vec::new());
+        let set = [super::CLASS, "crate::Plain", super::SLOT]
+            .iter()
+            .enumerate()
+            .map(|(position, ty)| (position.to_string(), (*ty).to_owned()))
+            .collect();
+        instances
+            .entry("impl#0::update".to_owned())
+            .or_default()
+            .insert(set);
+        let written = super::functions(text, &[], &|_| true, &instances);
+        assert!(
+            written.contains(
+                "(__a0: &mut State, __a1: &crate::Plain, __a2: u8) -> Option<__RawrClassed> {\n    \
+                 State::update::<__RawrClassed>(__a0, __a1, |_, _| loop { let _held = __a2; })\n}"
+            ),
+            "{written}"
+        );
     }
 
     /// An inherent impl's public const and a module's public const bind

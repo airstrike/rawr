@@ -257,8 +257,10 @@ fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
 /// its caller's own at each type the trait's members are called at through
 /// an associated type, and one whose output borrows its receiver, as the
 /// helpers nested in iced_core's `Input::update` call `Editor::perform` and
-/// `Editor::line`.
-const FORMAT: u32 = 108;
+/// `Editor::line`. Format 109 binds a recorded call of a type's own member
+/// at the class, at an associated type and at a closure slot among the
+/// member's own arguments, as `Input::update` calls `editor::State::update`.
+const FORMAT: u32 = 109;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -1440,6 +1442,7 @@ fn spelled(
         }
         Fixed::Item(canonical, arguments) => (canonical, arguments),
         Fixed::Class => return Some(super::bound::CLASS.to_owned()),
+        Fixed::Callable => return Some(super::bound::SLOT.to_owned()),
     };
     let mut path = bound_at(crates, roots, direct, canonical, Namespace::Type)?;
     if !arguments.is_empty() {

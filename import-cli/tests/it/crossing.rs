@@ -5077,6 +5077,60 @@ fn a_save_that_first_calls_a_provided_function_with_no_receiver_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_core's `Input::update<Message>`, which calls
+/// `editor::State::update::<Message>` with its `R::Editor` and its caller's
+/// key binding: a type's own method, generic over a message, an editor and
+/// a callable, that writes a private type of its module, which only
+/// compiled code names. A save first uses a widget that reaches it at the
+/// program's message. The floor holds the recorded call at the class, at
+/// each editor a renderer gives and at a closure slot (D1157.2, D1131.2),
+/// so the save takes effect in place, and what native code gives back is
+/// the answer of the from-source body's own closure. A body the floor holds
+/// at the class alone answers at the program's message too (D1159.3).
+#[test]
+fn a_save_that_calls_a_crate_method_with_a_closure_at_its_message_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let plain = "text(events::edited::input().plain().as_str()),";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {plain}"));
+    assert!(text.contains(plain), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("plain"));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        plain,
+        &format!("{plain}\n            events::edited::Pressing(3u8),"),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("3 pressed 5 typed 41 5 2"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `text::Input`: a save first calls a
 /// crate method generic over its own parameter, as `Input::update`,
 /// whose body reads a private field typed by the associated type of its

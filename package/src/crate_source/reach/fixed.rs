@@ -54,6 +54,9 @@ pub(crate) enum Fixed {
     /// iced_core's `Shell<'a, Message>` at the program's `Message`
     /// (D1159.3).
     Class,
+    /// A closure slot (D1131.2): the callable a recorded call passes where
+    /// its callee takes an `impl Fn(..)`, whatever callable it is.
+    Callable,
 }
 
 /// The members of one impl at one fixed instance of its type: the impl
@@ -474,6 +477,46 @@ pub(crate) fn top_level(list: &str) -> Vec<String> {
         entries.push(last.to_owned());
     }
     entries
+}
+
+/// The type and const parameters the function `name` that `header` starts
+/// declares in its generic list, in order.
+fn own_generics<'t>(header: &'t str, name: &str) -> Vec<&'t str> {
+    let tokens = polyglot::placed(header);
+    let Some(at) = tokens
+        .iter()
+        .position(|(token, _)| matches!(token, Token::Ident(found, _) if *found == name))
+    else {
+        return Vec::new();
+    };
+    if tokens.get(at + 1).map(|(token, _)| *token) != Some(Token::Punct(b'<')) {
+        return Vec::new();
+    }
+    let Some((ranges, _)) = arguments(&tokens, at + 1) else {
+        return Vec::new();
+    };
+    ranges
+        .into_iter()
+        .filter_map(|range| match tokens.get(range.start)? {
+            (_, at) if lifetime_at(header, *at) => None,
+            (Token::Ident(name, _), _) => Some(*name),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `argument`, a type a recorded row writes, is a callable: a
+/// closure, a parameter of the caller's bounded as one, or a borrow of a
+/// callable's object.
+fn callable(argument: &str) -> bool {
+    let argument = argument.trim_start_matches('&');
+    argument.starts_with("{closure")
+        || ["impl ", "dyn "].iter().any(|kind| {
+            argument.strip_prefix(kind).is_some_and(|bound| {
+                let path = bound.split_once('(').map_or(bound, |(path, _)| path);
+                matches!(path.rsplit("::").next(), Some("Fn" | "FnMut" | "FnOnce"))
+            })
+        })
 }
 
 /// Whether `argument`, a type a recorded row writes, is a parameter
@@ -1159,9 +1202,14 @@ impl Walk<'_> {
     /// call's first arguments are the impl's parameters, and the rest the
     /// member's own, as rustc orders them, each read from the caller's
     /// crate root. A member with arguments of its own is held at each set
-    /// of them; one without, at the impl's instance. A call that gives one
-    /// a caller's parameter, a closure or a program's type fixes none:
-    /// it runs from source with its caller, or at a stand-in (rule C).
+    /// of them; one without, at the impl's instance. A member's own
+    /// argument may be a caller's parameter where the member bounds it by
+    /// nothing, held at the class, an associated type of one, held at each
+    /// type an impl gives it, or a callable an `impl Fn(..)` takes, held at
+    /// a closure slot, as iced_core's `Input<R>::update<Message>` calls
+    /// `editor::State::update::<Message>(&R::Editor, .., key_binding)`. Any
+    /// other argument fixes none: the call runs from source with its
+    /// caller, or at a stand-in (rule C).
     fn called_inherent(&self) -> Vec<Instanced> {
         let mut found = Vec::new();
         let Some(typed) = self.typed.as_ref() else {
@@ -1184,11 +1232,25 @@ impl Walk<'_> {
             let Some((impl_name, _)) = canonical.name.split_once("::") else {
                 continue;
             };
+            let text = self.crates.text(
+                impl_.module.package,
+                &package.modules[impl_.module.module].file,
+            );
+            let header = text
+                .as_ref()
+                .and_then(|text| text.get(declared.bytes.start..declared.signature))
+                .unwrap_or_default();
             for (caller, arguments) in calls {
                 let root = self.crates.root_of(*caller);
-                let Some(fixed) = arguments
+                let written = arguments
                     .iter()
                     .filter(|argument| !argument.starts_with('\''))
+                    .collect::<Vec<_>>();
+                let Some((own, rest)) = written.split_at_checked(block.parameters.len()) else {
+                    continue;
+                };
+                let Some(own) = own
+                    .iter()
                     .map(|argument| {
                         self.recorded(root, argument)
                             .map(|ty| self.canonical_type(&ty))
@@ -1197,10 +1259,23 @@ impl Walk<'_> {
                 else {
                     continue;
                 };
-                let Some((own, rest)) = fixed
-                    .split_at_checked(block.parameters.len())
-                    .map(|(own, rest)| (own.to_vec(), rest.to_vec()))
-                else {
+                // Each set of the member's own arguments, one per type an
+                // associated type among them is.
+                let mut sets = vec![Vec::new()];
+                for (position, argument) in rest.iter().enumerate() {
+                    let taken = self.own_argument(*caller, argument, header, member, position);
+                    sets = sets
+                        .iter()
+                        .flat_map(|set: &Vec<Fixed>| {
+                            taken.iter().map(move |fixed| {
+                                let mut set = set.clone();
+                                set.push(fixed.clone());
+                                set
+                            })
+                        })
+                        .collect();
+                }
+                let Some(rest) = sets.first().cloned() else {
                     continue;
                 };
                 let mut instanced = Instanced {
@@ -1217,7 +1292,7 @@ impl Walk<'_> {
                         .generic
                         .entry(canonical.name.clone())
                         .or_default()
-                        .insert(rest);
+                        .extend(sets);
                 } else if !declared.generic && rest.is_empty() {
                     instanced.members.insert(canonical.name.clone());
                 } else {
@@ -1227,6 +1302,35 @@ impl Walk<'_> {
             }
         }
         found
+    }
+
+    /// What `argument`, the one at `position` of a recorded call's own
+    /// arguments of the member `member` that `header` declares, holds the
+    /// member at ([`Self::called_inherent`]): none where it fixes nothing.
+    fn own_argument(
+        &self,
+        caller: usize,
+        argument: &str,
+        header: &str,
+        member: &str,
+        position: usize,
+    ) -> Vec<Fixed> {
+        if let Some(ty) = self.recorded(self.crates.root_of(caller), argument) {
+            return vec![self.canonical_type(&ty)];
+        }
+        // The member's explicit parameters come first, then each `impl
+        // Trait` it takes.
+        match own_generics(header, member).get(position) {
+            Some(own) if parameter(argument) && own_generic_unbounded(header, member, own) => {
+                vec![Fixed::Class]
+            }
+            None if callable(argument) => vec![Fixed::Callable],
+            _ => self
+                .projected_values(caller, argument)
+                .iter()
+                .map(|ty| self.canonical_type(ty))
+                .collect(),
+        }
     }
 
     /// Each free generic function of a crate at each set of its own
@@ -1299,7 +1403,7 @@ impl Walk<'_> {
     /// it depends on, directly or through its dependencies.
     fn nameable_from(&self, from: usize, ty: &Fixed) -> bool {
         match ty {
-            Fixed::Primitive(_) | Fixed::Str | Fixed::Class => true,
+            Fixed::Primitive(_) | Fixed::Str | Fixed::Class | Fixed::Callable => true,
             Fixed::Std(_, arguments) => arguments
                 .iter()
                 .all(|argument| self.nameable_from(from, argument)),

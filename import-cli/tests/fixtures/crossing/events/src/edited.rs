@@ -6,7 +6,7 @@
 
 use std::fmt::Display;
 
-use parts::edited::{Editor, Renderer};
+use parts::edited::{Editor, Keyed, Pressed, Renderer};
 use relay::edited::Shaped;
 
 /// An input, as iced_core's `text::Input`.
@@ -69,4 +69,63 @@ impl<A: Renderer> Renderer for Fallback<A> {
 /// An input native code makes at the fallback renderer.
 pub fn input() -> Input<Fallback<Shaped>> {
     Input::new("plain")
+}
+
+impl<R: Renderer> Input<R> {
+    /// What a press makes at `Message`, a body the build holds at the
+    /// class: its caller's `Message` is all it needs to compile.
+    pub fn pressed<Message>(&self) -> String {
+        let update = Pressed::new().update(&self.editor, 2, |_| None::<Keyed<Message>>);
+        shown(update)
+    }
+
+    /// What two presses make at `Message`, as iced_core's
+    /// `Input::update<Message>` calls `editor::State::update` with its
+    /// caller's key binding: one the binding answers with the width of
+    /// `label`, which it captures, and one it leaves. `label` is of a type
+    /// the build never held, so the body runs from source.
+    pub fn typed<Message>(&self, label: &impl Display) -> String {
+        let mut pressed = Pressed::new();
+        let width = label.to_string().len();
+        let mut typed = String::new();
+        for key in [1, 2] {
+            let update = pressed.update(&self.editor, key, |key| {
+                (key == 1).then_some(Keyed::<Message>::Held(40 + width))
+            });
+            typed.push_str(&shown(update));
+            typed.push(' ');
+        }
+        format!("{typed}{}", pressed.last())
+    }
+}
+
+/// What an update shows.
+fn shown<Message>(update: Option<Keyed<Message>>) -> String {
+    match update {
+        Some(Keyed::Held(held)) => held.to_string(),
+        Some(Keyed::Custom(_)) => "custom".to_owned(),
+        None => "none".to_owned(),
+    }
+}
+
+/// A widget that shows what presses make of an input at the program's
+/// message, labelled by `T`, as iced_widget's `ComboBox` reaches
+/// `Input::update`: a first use runs from source.
+pub struct Pressing<T>(pub T);
+
+impl<T: Display, Message, Theme, Renderer> crate::widgets::Widget<Message, Theme, Renderer>
+    for Pressing<T>
+{
+    fn labels(&self, labels: &mut Vec<String>) {
+        labels.push(format!(
+            "{} pressed {} typed {}",
+            self.0,
+            input().pressed::<Message>(),
+            input().typed::<Message>(&self.0)
+        ));
+    }
+
+    fn press(&self, _label: &str) -> Option<Message> {
+        None
+    }
 }
