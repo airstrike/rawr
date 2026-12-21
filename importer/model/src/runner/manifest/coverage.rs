@@ -13,6 +13,7 @@ use sha2::{Digest as _, Sha256};
 use crate::surface::adapter;
 use rawr_import_vocabulary::classify::representability::convert;
 use rawr_import_vocabulary::surface::identity;
+use rawr_import_vocabulary::surface::instance;
 
 const VERSION: u32 = 6;
 
@@ -44,11 +45,11 @@ pub struct Use<'a, P = &'a str> {
     /// The script functions that fill its callable parameters (D594): two
     /// uses that differ only in them are two instances, as two Rust
     /// function items are two types.
-    pub slots: &'a [rawr_import_vocabulary::surface::instance::Slot],
+    pub slots: &'a [instance::Slot],
     /// The script's impls that cross with its script types (D594): a save
     /// that changes one's shape, as a function it adds or a signature it
     /// changes, needs a runner that writes the new shape (#326).
-    pub impls: &'a [rawr_import_vocabulary::surface::instance::ScriptImpl],
+    pub impls: &'a [instance::ScriptImpl],
 }
 
 /// Borrowed exact static function operand at one formal position, its path
@@ -197,118 +198,13 @@ impl<P: Serialize> Serialize for Use<'_, P> {
     }
 }
 
-/// Types as coverage keys them: each program type the runner holds by its
-/// proxy as the runner's one class (D1125.1), so an entry built at one
-/// program type answers a use at another.
+/// Types as coverage keys them, as an instance's key reads them
+/// (`instance::classed`): what covers a use is what admission binds it to.
 struct Classed<'a>(&'a [convert::Type]);
 
 impl Serialize for Classed<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if !self.0.iter().any(names_class) {
-            return self.0.serialize(serializer);
-        }
-        self.0
-            .iter()
-            .map(classed)
-            .collect::<Vec<_>>()
-            .serialize(serializer)
-    }
-}
-
-/// Whether `ty` names a program type the runner holds as its class.
-fn names_class(ty: &convert::Type) -> bool {
-    match ty {
-        convert::Type::Script {
-            holder, arguments, ..
-        } => holder.is_proxy() || arguments.iter().any(names_class),
-        convert::Type::Nominal { arguments, .. } | convert::Type::Tuple(arguments) => {
-            arguments.iter().any(names_class)
-        }
-        convert::Type::Option(element)
-        | convert::Type::Range(element)
-        | convert::Type::Borrowed { ty: element, .. }
-        | convert::Type::Sequence { element, .. }
-        | convert::Type::ConstArray { element, .. }
-        | convert::Type::ProfileMessage {
-            payload: element, ..
-        }
-        | convert::Type::Projection { base: element, .. } => names_class(element),
-        convert::Type::Result(ok, err)
-        | convert::Type::FunctionItem {
-            input: ok,
-            output: err,
-        } => names_class(ok) || names_class(err),
-        // A trait object's types are its own key (`crossing::Object`).
-        convert::Type::Object(_)
-        | convert::Type::Unit
-        | convert::Type::Never
-        | convert::Type::Builtin(_)
-        | convert::Type::Parameter(_)
-        | convert::Type::Constant(_)
-        | convert::Type::Inferred => false,
-    }
-}
-
-/// `ty` with each program type the runner holds as its class written as
-/// the class: a script type of no path and no arguments.
-fn classed(ty: &convert::Type) -> convert::Type {
-    let all = |types: &[convert::Type]| types.iter().map(classed).collect();
-    let boxed = |ty: &convert::Type| Box::new(classed(ty));
-    match ty {
-        convert::Type::Script {
-            holder: convert::Holder::Proxy,
-            ..
-        } => convert::Type::Script {
-            path: Box::default(),
-            arguments: Box::default(),
-            holder: convert::Holder::Proxy,
-        },
-        convert::Type::Script {
-            path,
-            arguments,
-            holder,
-        } => convert::Type::Script {
-            path: path.clone(),
-            arguments: all(arguments),
-            holder: holder.clone(),
-        },
-        convert::Type::Nominal {
-            definition,
-            arguments,
-        } => convert::Type::Nominal {
-            definition: *definition,
-            arguments: all(arguments),
-        },
-        convert::Type::Tuple(members) => convert::Type::Tuple(all(members)),
-        convert::Type::Option(element) => convert::Type::Option(boxed(element)),
-        convert::Type::Range(element) => convert::Type::Range(boxed(element)),
-        convert::Type::Borrowed { mutable, ty } => convert::Type::Borrowed {
-            mutable: *mutable,
-            ty: boxed(ty),
-        },
-        convert::Type::Sequence {
-            element,
-            owned,
-            length,
-        } => convert::Type::Sequence {
-            element: boxed(element),
-            owned: *owned,
-            length: *length,
-        },
-        convert::Type::ConstArray { element, parameter } => convert::Type::ConstArray {
-            element: boxed(element),
-            parameter: *parameter,
-        },
-        convert::Type::ProfileMessage { mapper, payload } => convert::Type::ProfileMessage {
-            mapper: *mapper,
-            payload: boxed(payload),
-        },
-        convert::Type::Result(ok, err) => convert::Type::Result(boxed(ok), boxed(err)),
-        convert::Type::FunctionItem { input, output } => convert::Type::FunctionItem {
-            input: boxed(input),
-            output: boxed(output),
-        },
-        ty => ty.clone(),
+        instance::classed(self.0).serialize(serializer)
     }
 }
 
@@ -912,10 +808,11 @@ pub(super) fn holds_row(
     stand_in: Option<&convert::Type>,
     hidden: &convert::Type,
 ) -> bool {
-    let Ok(hidden) = serde_json::to_value(classed(hidden)) else {
+    let Ok(hidden) = serde_json::to_value(instance::as_held(hidden)) else {
         return false;
     };
-    let stand_in = match stand_in.map(|stand_in| serde_json::to_value(classed(stand_in))) {
+    let stand_in = match stand_in.map(|stand_in| serde_json::to_value(instance::as_held(stand_in)))
+    {
         Some(Ok(stand_in)) => Some(stand_in),
         Some(Err(_)) => return false,
         None => None,

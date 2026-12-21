@@ -63,7 +63,7 @@ impl<'a> Parser<'a> {
                 // Keyed as the runner holds it: a row at the class serves
                 // every program type the runner holds as its class (D1193.3).
                 let instance = (!types.is_empty())
-                    .then(|| rawr_import_vocabulary::surface::instance::classed_key(&types));
+                    .then(|| rawr_import_vocabulary::surface::instance::key(&types));
                 // Whether a field is read as a copy is decided at the field's
                 // type once the body has fixed it, as rustc decides it: a
                 // struct update's `..base` can read a field before a later

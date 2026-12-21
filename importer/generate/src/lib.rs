@@ -45,7 +45,7 @@ mod written;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        601,
+        602,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -10322,7 +10322,7 @@ fn render_source(
             .definition()
             .ok_or_else(|| request::drift("generated structural definition"))?;
         let instance =
-            rawr_import_vocabulary::surface::instance::classed_key(plan.structural_instance());
+            rawr_import_vocabulary::surface::instance::key(plan.structural_instance());
         if !written.insert((
             plan.export().root_alias(),
             definition,
@@ -13895,7 +13895,7 @@ fn render_structural_row(
             .map_err(request::unwritable)?;
         digests.write(
             TABLE_DIGESTS,
-            &rawr_import_vocabulary::surface::instance::classed_key(types),
+            &rawr_import_vocabulary::surface::instance::key(types),
             output,
         )?;
         output.write_all(b")").map_err(request::unwritable)?;

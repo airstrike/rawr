@@ -1,5 +1,7 @@
 //! Canonical concrete substitutions selected by checked Rawr use.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use crate::classify::representability::{self, convert};
@@ -1153,33 +1155,73 @@ fn concrete_type(ty: &convert::Type, depth: usize, limit: usize) -> Result<(), c
 }
 
 /// The key of one instance of a generic imported item: a digest of its
-/// type arguments in the item's declared order. Rawr keys a call by it,
-/// and the generated runner binds the instance's adapter by it.
+/// type arguments in the item's declared order, as the runner holds them
+/// ([`classed`]). Rawr keys a call by it, and the generated runner binds
+/// the instance's adapter by it: what the runner binds at the class, as
+/// the prepared set's `Shell<'_, __RawrClassed>`, is what a save finds at
+/// `Shell<'_, Message>` of any such `Message` (D1159.3, D1193.3).
 #[must_use]
 pub fn key(types: &[convert::Type]) -> [u8; 32] {
     use sha2::{Digest as _, Sha256};
     let mut digest = Sha256::new();
     digest.update(b"rawr.instance.key/v1");
-    digest.update(serde_json::to_vec(types).unwrap_or_default());
+    digest.update(serde_json::to_vec(&classed(types)).unwrap_or_default());
     digest.finalize().into()
 }
 
-/// [`key`] of the instance as the runner holds it: each program type the
-/// runner holds as its class, its proxy, written as the class, a script
-/// type of no path and no arguments. A structural row the runner binds at
-/// the class, as the prepared set's `Shell<'_, __RawrClassed>`, is then the
-/// row a save finds at `Shell<'_, Message>` of any such `Message`
-/// (D1159.3, D1193.3).
+/// `types` as the runner holds them: each program type it holds by its
+/// proxy written as its one class (D1125.1), a script type of no path and
+/// no arguments, so an instance built at one program type is the instance
+/// at another. A mirror is a Rust type of its own.
 #[must_use]
-pub fn classed_key(types: &[convert::Type]) -> [u8; 32] {
-    key(&types.iter().map(classed).collect::<Vec<_>>())
+pub fn classed(types: &[convert::Type]) -> Cow<'_, [convert::Type]> {
+    if types.iter().any(names_class) {
+        Cow::Owned(types.iter().map(as_held).collect())
+    } else {
+        Cow::Borrowed(types)
+    }
+}
+
+/// Whether `ty` names a program type the runner holds as its class.
+fn names_class(ty: &convert::Type) -> bool {
+    match ty {
+        convert::Type::Script {
+            holder, arguments, ..
+        } => holder.is_proxy() || arguments.iter().any(names_class),
+        convert::Type::Nominal { arguments, .. } | convert::Type::Tuple(arguments) => {
+            arguments.iter().any(names_class)
+        }
+        convert::Type::Option(element)
+        | convert::Type::Range(element)
+        | convert::Type::Borrowed { ty: element, .. }
+        | convert::Type::Sequence { element, .. }
+        | convert::Type::ConstArray { element, .. }
+        | convert::Type::ProfileMessage {
+            payload: element, ..
+        }
+        | convert::Type::Projection { base: element, .. } => names_class(element),
+        convert::Type::Result(ok, err)
+        | convert::Type::FunctionItem {
+            input: ok,
+            output: err,
+        } => names_class(ok) || names_class(err),
+        // A trait object's types are its own key (`crossing::Object`).
+        convert::Type::Object(_)
+        | convert::Type::Unit
+        | convert::Type::Never
+        | convert::Type::Builtin(_)
+        | convert::Type::Parameter(_)
+        | convert::Type::Constant(_)
+        | convert::Type::Inferred => false,
+    }
 }
 
 /// `ty` with each program type the runner holds as its class written as
-/// the class ([`classed_key`]).
-fn classed(ty: &convert::Type) -> convert::Type {
-    let all = |types: &[convert::Type]| types.iter().map(classed).collect();
-    let boxed = |ty: &convert::Type| Box::new(classed(ty));
+/// the class ([`classed`]).
+#[must_use]
+pub fn as_held(ty: &convert::Type) -> convert::Type {
+    let all = |types: &[convert::Type]| types.iter().map(as_held).collect();
+    let boxed = |ty: &convert::Type| Box::new(as_held(ty));
     match ty {
         convert::Type::Script {
             holder: convert::Holder::Proxy,
@@ -1363,14 +1405,14 @@ mod tests {
             arguments: Box::default(),
             holder,
         };
-        let classed = |ty| super::classed_key(&[convert::Type::Option(Box::new(ty))]);
+        let key = |ty| super::key(&[convert::Type::Option(Box::new(ty))]);
         assert_eq!(
-            classed(script("app::__RawrClassed", convert::Holder::Proxy)),
-            classed(script("app::Message", convert::Holder::Proxy)),
+            key(script("app::__RawrClassed", convert::Holder::Proxy)),
+            key(script("app::Message", convert::Holder::Proxy)),
         );
         assert_ne!(
-            classed(script("app::Message", convert::Holder::Mirror)),
-            classed(script("app::Message", convert::Holder::Proxy)),
+            key(script("app::Message", convert::Holder::Mirror)),
+            key(script("app::Message", convert::Holder::Proxy)),
         );
     }
 
