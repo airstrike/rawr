@@ -2477,6 +2477,8 @@ impl<'a> Parser<'a> {
             }
             _ => None,
         };
+        let referent =
+            matches!(binding.ty, Ty::Reference { .. }) && !matches!(value.ty, Ty::Reference { .. });
         let shared = reference == Some(false) && matches!(binding.kind, BindingKind::Local);
         let immutable =
             (!binding.mutable && reference.is_none() && matches!(binding.kind, BindingKind::Local))
@@ -2576,9 +2578,15 @@ impl<'a> Parser<'a> {
         let mut source = origin::Fragment::plain("{ ");
         match lvalue {
             Lvalue::Binding { .. } => {
-                source.push_text(format!("{binding_name} = "));
-                source.push(replacement.rendered_source());
-                source.push_text("; }");
+                // `*self = ..` through a `&mut` reaches what it refers to,
+                // as an assignment statement's does.
+                let writer = referent.then(|| self.push_op(Op::Prelude(PreludeOp::ReferentStore)));
+                source.push(super::lvalue::assigned(
+                    origin::Fragment::plain(binding_name.as_str()),
+                    writer.as_deref(),
+                    replacement.rendered_source(),
+                ));
+                source.push_text(" }");
                 if let Some(binding) = self.bindings.get_mut(&binding_name) {
                     binding.available = true;
                     if let Some(first @ None) = self.deferred.get_mut(&binding.declaration) {
@@ -2587,10 +2595,13 @@ impl<'a> Parser<'a> {
                 }
             }
             Lvalue::Field(field) => {
-                source.push(field.place());
-                source.push_text(" = ");
-                source.push(replacement.rendered_source());
-                source.push_text("; }");
+                let writer = self.whole_writer(&field.ty);
+                source.push(super::lvalue::assigned(
+                    field.place(),
+                    writer.as_deref(),
+                    replacement.rendered_source(),
+                ));
+                source.push_text(" }");
             }
             Lvalue::Slice(_) => return Err(self.unsupported("assigning to a slice range")),
             Lvalue::Nested(nested) => {
@@ -2605,10 +2616,17 @@ impl<'a> Parser<'a> {
                 source.push_text(" }");
             }
             Lvalue::Place { place, .. } => {
-                source.push(place);
-                source.push_text(" = ");
-                source.push(replacement.rendered_source());
-                source.push_text("; }");
+                let writer = if referent {
+                    Some(self.push_op(Op::Prelude(PreludeOp::ReferentStore)).into())
+                } else {
+                    self.whole_writer(&value.ty)
+                };
+                source.push(super::lvalue::assigned(
+                    place,
+                    writer.as_deref(),
+                    replacement.rendered_source(),
+                ));
+                source.push_text(" }");
             }
         }
         let value = ParsedExpr {

@@ -801,7 +801,11 @@ impl<'a> Parser<'a> {
         } else if function == "replace" {
             self.coerce_expr(&target, &mut arguments[1])?;
         }
-        if matches!(target, Ty::Array { .. } | Ty::String) {
+        // A crate value may be one native code lent, which only the
+        // operation reaches where native code holds it (D1193.1).
+        let lent = !matches!(places[0].lvalue, Some(Lvalue::Slice(_)))
+            && matches!(target, Ty::Host { .. });
+        if lent || matches!(target, Ty::Array { .. } | Ty::String) {
             let helper = self.push_op(Op::Prelude(PreludeOp::Memory));
             let operand = if function == "take" {
                 if !self.type_provides(&target, capability::Kind::Default) {
@@ -825,7 +829,11 @@ impl<'a> Parser<'a> {
                 "replace" => 1,
                 _ => 2,
             };
-            let mut source = self.keyed_place(&places[0])?;
+            let mut source = if places[0].lvalue.is_none() && !self.is_receiver(&places[0]) {
+                places[0].rendered_source().surrounded("(", ")")
+            } else {
+                self.keyed_place(&places[0])?
+            };
             source.push_text(format!(".{helper}({code}, "));
             source.push(operand);
             source.push_text(")");

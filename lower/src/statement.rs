@@ -561,18 +561,16 @@ impl<'a> Parser<'a> {
                 rendered
             }
             Lvalue::Place { place, .. } => {
-                let mut rendered = place;
-                rendered.push_text(" = ");
-                rendered.push(replacement.rendered_source());
-                rendered.push_text(";");
-                rendered
+                let writer = self.whole_writer(&value.ty);
+                super::lvalue::assigned(place, writer.as_deref(), replacement.rendered_source())
             }
             Lvalue::Field(field) => {
-                let mut rendered = field.place();
-                rendered.push_text(" = ");
-                rendered.push(replacement.rendered_source());
-                rendered.push_text(";");
-                rendered
+                let writer = self.whole_writer(&field.ty);
+                super::lvalue::assigned(
+                    field.place(),
+                    writer.as_deref(),
+                    replacement.rendered_source(),
+                )
             }
             Lvalue::Slice(_) => return Err(self.unsupported("assigning to a slice range")),
             Lvalue::Nested(nested) => match opened {

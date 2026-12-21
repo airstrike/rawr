@@ -5794,6 +5794,65 @@ fn a_save_that_assigns_a_field_of_a_generic_structs_private_field_takes_effect()
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_core's `InputMethod::merge`: a from-source body
+/// writes whole values that native code holds, through the borrows of them
+/// it was lent: `*self = ..` in a callee and in a match's arm,
+/// `mem::replace` and `mem::swap`. Each write reaches the private field (D1193.1), never the
+/// variable that holds the loan.
+#[test]
+fn a_save_that_writes_whole_values_native_code_holds_takes_effect() {
+    let tinted = "text(\"tinted\"),";
+    let written = "text({ let mut shelf = events::relayed::Shelf::<Message>::new(); shelf.write(\"a\"); shelf.written() }),";
+    let text = CROSSING
+        .read("variants/via_boxed.rs")
+        .replace(tinted, &format!("{tinted}\n            {written}"));
+    assert!(text.contains(written), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    // What an earlier test's start in this directory demanded would hold
+    // rows this one's runner must hold on its own (D1157.2).
+    for kept in ["cache/demand", "runner-demand.json", "runner-paths"] {
+        let _ = fs::remove_file(root.join("target/rawr").join(kept));
+    }
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view ") && line.contains("a 0"));
+    let heard = run.seen.len();
+    fs::write(
+        &main,
+        text.replace(
+            written,
+            &format!(
+                "{written}\n            text({{ let mut shelf = events::relayed::Shelf::<Message>::new(); let clips = shelf.restock(String::from(\"b\")); format!(\"clips {{}}\", clips) }}),"
+            ),
+        ),
+    )
+    .unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("clips - spare - b"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `text::input`, which calls
 /// unicode_segmentation's `graphemes` on a `String`: a from-source body
 /// calls the method of a crate's extension trait, implemented for `str`,

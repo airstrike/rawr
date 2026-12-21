@@ -595,6 +595,15 @@ impl<'a> Parser<'a> {
             store.push_text(";");
             return Ok(store);
         }
+        // A place that holds a reference is given another one, never
+        // written through.
+        if let Ty::Reference { target, .. } = self.inference.resolve(&place.ty)
+            && matches!(self.inference.resolve(&target), Ty::Reference { .. })
+        {
+            let mut target = self.keyed_place(place)?;
+            target.push_text(format!(" = {value};"));
+            return Ok(target);
+        }
         let helper = self.push_op(Op::Prelude(PreludeOp::ReferentStore));
         let mut target = self.keyed_place(place)?;
         target.push_text(format!(".{helper}({value});"));

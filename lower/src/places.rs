@@ -2081,7 +2081,14 @@ pub(super) fn path_invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
                 }
                 Some(place) => place.invoke(rawr_runtime::place::Operation::Store, &mut [value]),
                 None => {
-                    *leaf = value;
+                    match rawr_runtime::scope::lent(leaf) {
+                        // Another loan given to the leaf rebinds it; a
+                        // value is stored where native code lent it.
+                        Some(loan) if rawr_runtime::scope::lent(&value).is_none() => {
+                            loan.store(value)?;
+                        }
+                        _ => *leaf = value,
+                    }
                     Ok(Dynamic::UNIT)
                 }
             }

@@ -99,6 +99,9 @@ use std::ops::DerefMut;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub mod layout;
+mod writes;
+
+pub use writes::{lent, Owned, Writes};
 
 // The families a value is lent under and the field tokens live in
 // rawr-field, a crate with no dependencies, which the runtime re-exports.
@@ -188,8 +191,8 @@ impl std::error::Error for Error {}
 pub type Accessor = &'static (dyn Any + Sync);
 
 /// A lent value as script code holds it: the nonce of its lend, the Rust
-/// name of its type, the accessors a trampoline made for it, and what
-/// script code reads of it through its type's traits. Copying it copies
+/// name of its type, the accessors a trampoline made for it, what script
+/// code reads of it through its type's traits, and how it writes it whole. Copying it copies
 /// the claim, not the value, and every copy expires with the lend.
 #[derive(Clone, Copy)]
 pub struct Lent {
@@ -198,6 +201,7 @@ pub struct Lent {
     mutable: Option<Accessor>,
     shared: Option<Accessor>,
     reads: Option<&'static Reads>,
+    writes: Option<&'static Writes>,
     /// Native code keeps the borrow for as long as the region of the call
     /// it lent the value to is anchored ([`Lent::kept`]).
     kept: bool,
@@ -276,6 +280,7 @@ impl Lent {
             mutable,
             shared,
             reads: None,
+            writes: None,
             kept: false,
             kept_in: None,
         }

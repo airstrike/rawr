@@ -3975,13 +3975,14 @@ impl<'a> Parser<'a> {
     /// of the place (D1197.4), never a copy.
     #[cfg(feature = "rust-import")]
     fn lent_private_payload(
-        &self,
+        &mut self,
         field: &rawr_runtime::host::type_def::Field,
         receiver: &ParsedExpr,
         ty: &Ty,
-    ) -> Option<bool> {
+        operation: Span,
+    ) -> Result<Option<bool>, Error> {
         let Ty::Option(payload) = self.inference.resolve(ty) else {
-            return None;
+            return Ok(None);
         };
         if !self.models.crate_source()
             || field.public()
@@ -3990,13 +3991,25 @@ impl<'a> Parser<'a> {
             || variable_name(receiver.source.as_str()).is_none()
             || self.frames.is_empty()
         {
-            return None;
+            return Ok(None);
         }
         if self.lent_mut_field == Some(receiver.span.start()) {
-            return Some(true);
+            // What the lend gives is `Some` of the payload's loan, which a
+            // match reads. A write of the whole `Option` through the `&mut`
+            // would change that value and never the field (D1193.1).
+            if matches!(self.peek(), Token::LeftBrace) {
+                return Ok(Some(true));
+            }
+            return Err(Error::UnsupportedNominalSyntax {
+                construct: rawr_resolve::Unsupported::said(
+                    "a `&mut` borrow of a crate value's private `Option` field: not supported in \
+                     Rawr yet",
+                ),
+                source: operation,
+            });
         }
         if self.lent_field == Some(receiver.span.start()) {
-            return Some(false);
+            return Ok(Some(false));
         }
         let mut ahead = self.input.clone();
         let (
@@ -4005,13 +4018,13 @@ impl<'a> Parser<'a> {
             Some((Token::Unit, _)),
         ) = (ahead.next(), ahead.next(), ahead.next())
         else {
-            return None;
+            return Ok(None);
         };
-        match member.as_str() {
+        Ok(match member.as_str() {
             "as_ref" | "is_some" | "is_none" => Some(false),
             "as_mut" => Some(true),
             _ => None,
-        }
+        })
     }
 
     /// Whether the field of type `ty` read from `receiver` is borrowed
@@ -4193,9 +4206,10 @@ impl<'a> Parser<'a> {
         // receiver, as `Shell::publish`'s `self.bus.push(message)` of a
         // `bus: &'a mut Bus<Message>`, at any instance: it is reborrowed
         // where it is, as rustc's `(*(*self).bus)` (D1193.4, #2812).
+        let payload = self.lent_private_payload(field, &receiver, &ty, operation)?;
         let placed = self
             .placed_private_field(field, &receiver, &ty)
-            .or_else(|| self.lent_private_payload(field, &receiver, &ty))
+            .or(payload)
             .map(|mutable| (mutable, ty.clone()))
             .or_else(|| self.lent_private_referent(field, &receiver, &ty));
         if let Some((mutable, ty)) = placed {

@@ -30,6 +30,7 @@ mod opaques;
 mod place;
 mod program;
 mod source_map;
+mod written;
 
 /// The generated runner's version: the source this crate writes (the
 /// runner's templates, its adapters and the bindings it emits for each
@@ -44,7 +45,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        596,
+        597,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -5321,6 +5322,59 @@ pub fn take_native<T: 'static>(arguments: &mut Arguments<'_, '_, '_>, index: usi
     arguments.arena.take(handle)
 }
 
+/// The type a value written through a loan proved (`scope::Owned`): its
+/// witness, or the `Default` that made it, which the value it replaces, of
+/// the same type, takes.
+#[allow(dead_code)]
+pub struct WrittenProof {
+    pub witness: Option<__rawr_runtime::host::runtime::Witness>,
+    pub default_of: Option<[u8; 32]>,
+}
+
+#[allow(dead_code)]
+impl WrittenProof {
+    pub fn prove(self, arena: &mut Arena, handle: &NativeHandle) -> Result<(), Error> {
+        if let Some(identity) = self.default_of {
+            arena.made_by_default(handle, identity);
+        }
+        match self.witness {
+            Some(witness) => arena.attest(handle.clone(), witness),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The `T` that `value` moves into the place a loan names. One script code
+/// holds leaves the arena. One that native code holds, lent or as a native
+/// place, is read by its `clone`: rustc lets only a `Copy` place be read
+/// whole.
+#[allow(dead_code)]
+pub fn take_written<T: 'static>(value: Dynamic, clone: Option<CloneValue>) -> Result<(T, WrittenProof), Error> {
+    let unproven = WrittenProof { witness: None, default_of: None };
+    if let Some(lent) = __rawr_runtime::scope::lent(&value) {
+        let failed = |error| Error::Lent(lent.name(), error);
+        let access: fn(u64, &mut dyn FnMut(&T)) -> Result<(), u8> = lent.accessor(false).map_err(failed)?;
+        let mut copy = Err(Error::TypeMismatch);
+        access(lent.nonce().bits(), &mut |value| copy = copied(value, clone))
+            .map_err(|code| failed(__rawr_runtime::scope::Error::from_code(code)))?;
+        return copy.map(|value| (value, unproven));
+    }
+    if let Some(place) = __rawr_runtime::place::get(&value) {
+        let copy = __rawr_runtime::place::reach_as::<T, _>(&place, false, |value| Ok(copied(value.read(), clone)))
+            .map_err(|error| Error::Value(error.to_string()))?;
+        let witness = Some(place.witness().clone());
+        return copy.map(|value| (value, WrittenProof { witness, default_of: None }));
+    }
+    let handle = value.try_cast_result::<NativeHandle>().map_err(|_| Error::TypeMismatch)?;
+    with_arena(|arena| {
+        let proof = WrittenProof {
+            witness: arena.witness(handle.clone()).cloned(),
+            default_of: arena.default_of(&handle),
+        };
+        Ok((arena.take(handle)?, proof))
+    })
+}
+
 /// The calls that take a value whose type holds an opaque `impl Trait`
 /// type, which Rust code can't write: each one is compiled where such a
 /// value is made, where rustc knows its type, and a call that takes it runs
@@ -10378,6 +10432,7 @@ fn render_source(
     render_families(&mut families)?;
     let mut proxies = Vec::new();
     render_proxies(&mut proxies)?;
+    written::render(&mut impls)?;
     // Each crate a type is named through (`hidden_spelling`), which the
     // runner depends on as it does a macro's `$crate`.
     let texts = [&main, &traits, &impls, &families, &proxies]
@@ -13774,7 +13829,8 @@ fn lent_field(index: usize, rust: &str, mutable: bool) -> String {
         "None".to_owned()
     };
     format!(
-        "Dynamic::from(__rawr_runtime::scope::Lent::new(nonce, {rust:?}, {writer}, Some(&SHARED_{index} as __rawr_runtime::scope::Accessor)))"
+        "Dynamic::from(__rawr_runtime::scope::Lent::new(nonce, {rust:?}, {writer}, Some(&SHARED_{index} as __rawr_runtime::scope::Accessor)){})",
+        written::attached(rust, mutable)
     )
 }
 
@@ -32494,8 +32550,14 @@ impl LentInput {
             (true, false) => ".kept()",
             (false, false) => "",
         };
+        // One that names a lifetime, or a trait's object, has no writes.
+        let writes = if self.reads {
+            written::attached(rust, *mutable)
+        } else {
+            String::new()
+        };
         format!(
-            "Dynamic::from(__rawr_runtime::scope::Lent::new(lent_{position}, {rust:?}, {writer}, Some(&REACH_{position} as __rawr_runtime::scope::Accessor)){reads}{kept})"
+            "Dynamic::from(__rawr_runtime::scope::Lent::new(lent_{position}, {rust:?}, {writer}, Some(&REACH_{position} as __rawr_runtime::scope::Accessor)){reads}{writes}{kept})"
         )
     }
 }
@@ -32695,6 +32757,7 @@ impl TypePaths {
     /// An imported type that renders is an ordinary scoped type (D594).
     fn install(facade: Option<&rawr_import_model::surface::facade::Plan>) -> Self {
         place::clear();
+        written::clear();
         TRAIT_DEFAULTS.with_borrow_mut(std::collections::BTreeMap::clear);
         TYPE_PATHS.with_borrow_mut(|paths| {
             FACADE_VALUES.with_borrow_mut(|values| {
@@ -32966,6 +33029,7 @@ impl TypePaths {
 impl Drop for TypePaths {
     fn drop(&mut self) {
         place::clear();
+        written::clear();
         object::clear();
         TYPE_PATHS.with_borrow_mut(std::collections::BTreeMap::clear);
         TRAIT_DEFAULTS.with_borrow_mut(std::collections::BTreeMap::clear);
@@ -36392,6 +36456,24 @@ mod tests {
         assert_eq!(super::substitution_text(&single, b"<").unwrap(), "(bool,)");
         let open = Type::Tuple(Box::new([Type::Inferred, Type::Builtin(Builtin::I32)]));
         assert_eq!(super::substitution_text(&open, b"::<").unwrap(), "(_, i32)");
+    }
+
+    /// A field lent `&mut` carries its type's one descriptor of whole-value
+    /// writes (D1193.3). A shared lend, and one of a type that names a
+    /// lifetime, carry none.
+    #[test]
+    fn a_mutable_lend_carries_its_types_writes() {
+        super::written::clear();
+        let lent = super::lent_field(0, "shelf::Clip", true);
+        assert!(lent.contains(".with_writes(LentWrites"), "{lent}");
+        assert_eq!(lent, super::lent_field(0, "shelf::Clip", true));
+        assert!(!super::lent_field(0, "shelf::Clip", false).contains("with_writes"));
+        assert!(!super::lent_field(0, "shelf::View<'_>", true).contains("with_writes"));
+        let mut source = Vec::new();
+        super::written::render(&mut source).unwrap();
+        let source = String::from_utf8(source).unwrap();
+        assert_eq!(source.matches("type Value = ").count(), 1, "{source}");
+        super::written::clear();
     }
 
     /// A private `Vec<(u64, usize)>` is lent as the native place it is, its

@@ -295,11 +295,12 @@ pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
         "let value = Self::from_dynamic(value.clone(), witness)?; visit(&value)".to_owned()
     };
     let duplicated = arena("guard_copy!(value.read())");
+    let writes = super::written::attached(&rust, nominal);
     let lending = if nominal {
         format!(
             "
     fn lend(value: &mut {rust}, _witness: &__rawr_runtime::host::runtime::Witness, rest: &mut __rawr_runtime::scope::Rest<'_>) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
-        __rawr_runtime::scope::lend::<__rawr_runtime::scope::Fixed<{rust}>, _>(value, |nonce| rest(Dynamic::from(__rawr_runtime::scope::Lent::new(nonce, {rust:?}, Some(&Self::MUTABLE), Some(&Self::SHARED)))))
+        __rawr_runtime::scope::lend::<__rawr_runtime::scope::Fixed<{rust}>, _>(value, |nonce| rest(Dynamic::from(__rawr_runtime::scope::Lent::new(nonce, {rust:?}, Some(&Self::MUTABLE), Some(&Self::SHARED)){writes})))
     }}
     fn lend_ref(value: &{rust}, _witness: &__rawr_runtime::host::runtime::Witness, rest: &mut __rawr_runtime::scope::Rest<'_>) -> Result<Dynamic, Box<__rawr_runtime::EvalAltResult>> {{
         __rawr_runtime::scope::lend_ref::<__rawr_runtime::scope::Fixed<{rust}>, _>(value, |nonce| rest(Dynamic::from(__rawr_runtime::scope::Lent::new(nonce, {rust:?}, None, Some(&Self::SHARED)))))

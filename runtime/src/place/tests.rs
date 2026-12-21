@@ -588,3 +588,40 @@ fn a_reference_fields_referent_is_a_native_place() {
     assert_eq!(values, ["before", "after"]);
     assert_eq!(values.as_ptr(), allocation);
 }
+
+/// `std::mem::swap(loan, &mut v[0])` of a value native code lent and an
+/// element of a native vector swaps the two where they are.
+#[test]
+fn a_loan_and_an_element_swap_where_they_are() {
+    use crate::scope::{self, Fixed, Lent, Owned, Writes};
+    use crate::RawrResultOf;
+
+    struct OwnedText;
+    impl Owned for OwnedText {
+        type Value = String;
+        type Proof = ();
+        fn take(value: Dynamic) -> RawrResultOf<(String, ())> {
+            Ok((value.to_string(), ()))
+        }
+        fn give(value: String, (): ()) -> RawrResult {
+            Ok(Dynamic::from(value))
+        }
+    }
+    static WRITES: Writes = Writes::of::<OwnedText>();
+    static MUTABLE: u8 = 0;
+
+    let value = owned::<Vector<Text>>(vec![text("element", 32)], &strings()).unwrap();
+    let element = get(&value).unwrap().project(0).unwrap();
+    let mut lent = String::from("lent");
+    scope::lend::<Fixed<String>, _>(&mut lent, |nonce| {
+        Lent::new(nonce, "String", Some(&MUTABLE), None)
+            .with_writes(&WRITES)
+            .exchange(&element)
+            .unwrap();
+    });
+    assert_eq!(lent, "element");
+    assert_eq!(
+        super::text::copied(&Dynamic::from(element)).unwrap(),
+        "lent"
+    );
+}

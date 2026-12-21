@@ -1443,7 +1443,10 @@ impl PreludeOp {
             Self::PathGet | Self::PathSet => return places::path_invoke(self, args),
             Self::Memory => {
                 let mode = args[1].as_int().unwrap_or(-1);
-                let incoming = args[2].take();
+                let mut incoming = args[2].take();
+                if let Some(old) = lent_memory(args[0], &mut incoming, mode == 2)? {
+                    return Ok(old);
+                }
                 if let Some(place) = rawr_runtime::place::get(args[0]) {
                     return match mode {
                         0 => place.invoke(rawr_runtime::place::Operation::Take, &mut []),
@@ -1465,6 +1468,11 @@ impl PreludeOp {
             }
             Self::ReferentStore => {
                 let incoming = args[1].take();
+                // A value native code lent is stored into where native code
+                // holds it (D1193.1).
+                if let Some(loan) = rawr_runtime::scope::lent(args[0]) {
+                    return loan.store(incoming).map(|()| Dynamic::UNIT);
+                }
                 if let Some(place) = rawr_runtime::place::get(args[0]) {
                     if rawr_runtime::place::get(&incoming)
                         .is_some_and(|other| place.same_storage(&other))
@@ -3337,6 +3345,34 @@ fn static_layout(layout: &Dynamic) -> Option<(usize, Box<[usize]>)> {
     let size = words.next()??;
     let offsets = words.collect::<Option<Box<[usize]>>>()?;
     Some((size, offsets))
+}
+
+/// `mem::replace`, `mem::take` or, when `swap`, `mem::swap` of `target` and
+/// `incoming`, where either is a value native code lent `&mut`: the write
+/// goes where native code holds it (D1193.1). Gives the target's old value,
+/// or `()` when both sides of a swap are written, and `None` when neither
+/// is lent.
+fn lent_memory(
+    target: &mut Dynamic,
+    incoming: &mut Dynamic,
+    swap: bool,
+) -> Result<Option<Dynamic>, Box<EvalAltResult>> {
+    use rawr_runtime::{place, scope};
+
+    let other = if swap { scope::lent(incoming) } else { None };
+    match (scope::lent(target), other) {
+        (Some(loan), Some(other)) => loan.swap(&other)?,
+        (Some(loan), None) => match place::get(incoming).filter(|_| swap) {
+            Some(place) => loan.exchange(&place)?,
+            None => return loan.replace(incoming.take()).map(Some),
+        },
+        (None, Some(loan)) => match place::get(target) {
+            Some(place) => loan.exchange(&place)?,
+            None => *target = loan.replace(target.take())?,
+        },
+        (None, None) => return Ok(None),
+    }
+    Ok(Some(Dynamic::UNIT))
 }
 
 /// The runtime type of a part of type `ty` a value is built of: a `&mut`
