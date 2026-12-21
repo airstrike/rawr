@@ -45,7 +45,7 @@ mod written;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        604,
+        605,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -4788,7 +4788,10 @@ pub fn lend_through_field<P: __rawr_runtime::scope::Family, F: __rawr_runtime::s
         })
     };
     Ok(Dynamic::from(__rawr_runtime::scope::Opening::new(field.name(), move |rest| {
-        if mutable {
+        // A value in a slot is leased for the scope whichever way its field
+        // is borrowed, so its frame lends another field `&mut` meanwhile, as
+        // `self.state.update(&self.editor, ..)` borrows two.
+        if mutable || leases(&lender).map_err(place_error)? {
             reach_lender_mut::<P::Of<'static>>(&lender, &mut |input| {
                 __rawr_runtime::scope::lend::<P, _>(input, |parent| {
                     let _lending = lending(parent);
@@ -4975,6 +4978,19 @@ impl<T: 'static> Lends<T> {
     ) -> __rawr_runtime::place::slice::SliceHold<E> {
         __rawr_runtime::place::slice::SliceHold::of(receiver, slice)
     }
+}
+
+/// Whether [`reach_lender_mut`] leases the value `lender` names from its
+/// slot: it is in one, no borrow of it has claimed the slot, and no iced
+/// view's home holds it.
+#[allow(dead_code)]
+pub fn leases(lender: &Lender) -> Result<bool, Error> {
+    let Lender::Handle(handle) = lender else {
+        return Ok(false);
+    };
+    let key = (handle.epoch, handle.slot, handle.generation);
+    Ok(!LENDERS.with_borrow(|lenders| lenders.contains_key(&key))
+        && with_arena(|arena| Ok(arena.homed(handle).is_none()))?)
 }
 
 /// Reach the value `lender` names mutably, for the scope a pattern through

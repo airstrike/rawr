@@ -12,6 +12,7 @@ use relay::edited::Shaped;
 /// An input, as iced_core's `text::Input`.
 pub struct Input<R: Renderer> {
     editor: R::Editor,
+    presses: Pressed,
 }
 
 impl<R: Renderer> Input<R> {
@@ -19,6 +20,7 @@ impl<R: Renderer> Input<R> {
     pub fn new(text: &str) -> Self {
         Self {
             editor: R::Editor::with_text(text),
+            presses: Pressed::new(),
         }
     }
 
@@ -84,20 +86,22 @@ impl<R: Renderer> Input<R> {
     /// caller's key binding: one the binding answers with the width of
     /// `label`, which it captures, and one it leaves. Then the last key and
     /// the length of the name the presses lend beside the editor. `label` is
-    /// of a type the build never held, so the body runs from source.
-    pub fn typed<Message>(&self, label: &impl Display) -> String {
-        let mut pressed = Pressed::new();
+    /// of a type the build never held, so the body runs from source. Its
+    /// presses change while its editor is borrowed, as `Input::update`'s
+    /// state does.
+    pub fn typed<Message>(&mut self, label: &impl Display) -> String {
+        let editor = &self.editor;
         let width = label.to_string().len();
         let mut typed = String::new();
         for key in [1, 2] {
-            let update = pressed.update(&self.editor, key, |key| {
+            let update = self.presses.update(editor, key, |key| {
                 (key == 1).then_some(Keyed::<Message>::Held(40 + width))
             });
             typed.push_str(&shown(update));
             typed.push(' ');
         }
-        let named = pressed.named(&self.editor).text.len();
-        format!("{typed}{} {named}", pressed.last())
+        let named = self.presses.named(editor).text.len();
+        format!("{typed}{} {named}", self.presses.last())
     }
 }
 
@@ -119,12 +123,10 @@ impl<T: Display, Message, Theme, Renderer> crate::widgets::Widget<Message, Theme
     for Pressing<T>
 {
     fn labels(&self, labels: &mut Vec<String>) {
-        labels.push(format!(
-            "{} pressed {} typed {}",
-            self.0,
-            input().pressed::<Message>(),
-            input().typed::<Message>(&self.0)
-        ));
+        let mut input = input();
+        let pressed = input.pressed::<Message>();
+        let typed = input.typed::<Message>(&self.0);
+        labels.push(format!("{} pressed {pressed} typed {typed}", self.0));
     }
 
     fn press(&self, _label: &str) -> Option<Message> {
