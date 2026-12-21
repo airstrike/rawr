@@ -49,9 +49,19 @@ pub(super) struct Models {
     /// a round extends or reveals them.
     #[cfg(feature = "rust-import")]
     pub(super) native_associated: Shared<std::sync::OnceLock<Option<NativeAssociated>>>,
+    /// What each lookup of trait impls' functions found so far
+    /// (`Models::trait_functions_found`) over these tables: a round that
+    /// extends or reveals them starts another.
+    #[cfg(feature = "rust-import")]
+    found: Shared<std::sync::Mutex<Found>>,
     #[cfg(any(test, feature = "test-fixtures"))]
     pub(super) _meter: Meter,
 }
+
+/// The digest of the functions each lookup of trait impls' functions finds
+/// (`Models::trait_functions_found`).
+#[cfg(feature = "rust-import")]
+type Found = BTreeMap<super::kept::TraitFunctions, Option<[u8; 32]>>;
 
 /// What `Parser::read_native_associated` made of a compile's tables: the
 /// associated types, how many inference variables the reading took, what it
@@ -1177,6 +1187,8 @@ impl Models {
             collecting: super::exact::Collecting::of(instances.purpose),
             #[cfg(feature = "rust-import")]
             native_associated: Shared::default(),
+            #[cfg(feature = "rust-import")]
+            found: Shared::default(),
             #[cfg(any(test, feature = "test-fixtures"))]
             _meter: Meter,
         }
@@ -1215,6 +1227,7 @@ impl Models {
     #[cfg(feature = "rust-import")]
     pub(super) fn extend(&mut self, engine: &Engine, program: &Program, instances: &Instances) {
         self.native_associated = Shared::default();
+        self.found = Shared::default();
         // Models read again keep the outputs the compile's reveals named:
         // the program holds them, and a base kept across rounds marks what
         // it digested by their count, so one revealed before the reading
@@ -1315,6 +1328,7 @@ impl Models {
             return;
         }
         self.native_associated = Shared::default();
+        self.found = Shared::default();
         let tables = Shared::get_mut(&mut self.tables)
             .expect("no parser holds a compile's models between its rounds");
         tables.reveal(program, revealed);
@@ -1617,12 +1631,31 @@ impl Models {
     /// are none. An instance is none of them: a kept result reads the
     /// instances it looked up apart (`Instances::looked`, D1166.3). Each is
     /// written by its owner, its key, its trait and its signature, whose
-    /// places are its item's (Phase 12), never its body.
+    /// places are its item's (Phase 12), never its body. Each lookup is
+    /// digested once over the same tables, whichever thread asks it.
     #[cfg(feature = "rust-import")]
     pub(super) fn trait_functions_found(
         &self,
         asked: &super::kept::TraitFunctions,
     ) -> Option<[u8; 32]> {
+        // Each write inserts one whole entry, so a panic elsewhere leaves
+        // the table whole.
+        let found = || {
+            self.found
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let known = found().get(asked).copied();
+        if let Some(known) = known {
+            return known;
+        }
+        let digest = self.trait_functions_digest(asked);
+        found().insert(asked.clone(), digest);
+        digest
+    }
+
+    #[cfg(feature = "rust-import")]
+    fn trait_functions_digest(&self, asked: &super::kept::TraitFunctions) -> Option<[u8; 32]> {
         use super::kept::TraitFunctions;
         use sha2::Digest as _;
         let found: Vec<(type_def::Id, &method::Definition)> = match asked {

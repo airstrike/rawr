@@ -85,8 +85,7 @@ use rawr_runtime::{Engine, ImmutableString, Position, Span};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
-use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// What each source's lowering reads of the program, the other sources'
 /// bodies aside.
@@ -578,6 +577,27 @@ impl Interface {
             Some(lists) => lists[reader.slot()].get_or_init(make).clone(),
             None => make(),
         }
+    }
+
+    /// Make the lists reveal's readings at `sites` read
+    /// (`Self::revealed_reached_at`) that no reading asked for yet, beside
+    /// one another.
+    pub(super) fn list_revealed(&self, sites: impl IntoIterator<Item = Site>) {
+        let unlisted = sites
+            .into_iter()
+            .filter(|site| {
+                let lists = match site {
+                    Site::Source(source) => self.reads.lists.sources.get(source.index()),
+                    Site::Item(item) => self.reads.lists.items.get(*item),
+                };
+                lists.is_some_and(|lists| lists[Reader::Reveal.slot()].get().is_none())
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        super::wave::each(&unlisted, |site| {
+            self.lookups(*site, Reader::Reveal);
+        });
     }
 
     /// Each declaration `walks`, a source's or an item's, reached for
@@ -3644,10 +3664,9 @@ impl Declarations {
         scopes: &Scopes<'_>,
         namespaces: &BTreeMap<source::Id, &rawr_resolve::Namespace>,
         drops: bool,
-        (mut kept, added): (Vec<Option<KeptWalk>>, &[usize]),
+        (kept, added): (Vec<Option<KeptWalk>>, &[usize]),
     ) -> (Walked, Grown) {
-        let mut walk = Walk::new(self);
-        let mut closures = Closures::default();
+        let closures = Closures::default();
         let growing = Growing::of(self, added, &kept);
         let mentioned = outlines
             .sources
@@ -3660,14 +3679,25 @@ impl Declarations {
                     .map(|item| (item.source, item.mentioned.as_slice())),
             )
             .collect::<Vec<_>>();
-        let walks = mentioned
-            .into_iter()
-            .enumerate()
-            .map(|(index, (source, mentioned))| {
-                let kept = kept.get_mut(index).and_then(Option::take);
-                if let Some(kept) = kept.as_ref().filter(|kept| !kept.grows) {
-                    return ((kept.reached.clone(), Arc::clone(&kept.asked)), None);
-                }
+        let mut walks = kept
+            .iter()
+            .map(|kept| {
+                let kept = kept.as_ref().filter(|kept| !kept.grows)?;
+                Some(((kept.reached.clone(), Arc::clone(&kept.asked)), None))
+            })
+            .collect::<Vec<_>>();
+        walks.resize_with(mentioned.len(), || None);
+        let wanted = (0..mentioned.len())
+            .filter(|index| walks[*index].is_none())
+            .collect::<Vec<_>>();
+        // No walk reads another, so the ones walked again walk beside one
+        // another.
+        let walked = super::wave::each_with(
+            &wanted,
+            || Walk::new(self),
+            |walk, &index| {
+                let (source, mentioned) = mentioned[index];
+                let kept = kept.get(index).cloned().flatten();
                 // Another module's struct, unless the source is that module
                 // or below it: as the source's lowering reads it, without
                 // its private fields of a plain type, and as its bodies'
@@ -3695,7 +3725,7 @@ impl Declarations {
                 if let (Some(kept), Some(growing)) = (kept, growing.as_ref()) {
                     let (walked, grew) = self.grown(
                         start,
-                        (&mut walk, &mut closures),
+                        (&mut *walk, &closures),
                         (growing, kept),
                         ((!drops).then_some(&outside), &outside),
                     );
@@ -3707,15 +3737,21 @@ impl Declarations {
                     .iter()
                     .map(|(name, _)| name_hash(name))
                     .collect::<Vec<_>>();
-                let lowering =
-                    self.reached(start, (&mut walk, &mut asked), (!drops).then_some(&outside));
-                let reveal = self.reached(start, (&mut walk, &mut asked), Some(&outside));
+                let lowering = self.reached(
+                    start,
+                    (&mut *walk, &mut asked),
+                    (!drops).then_some(&outside),
+                );
+                let reveal = self.reached(start, (&mut *walk, &mut asked), Some(&outside));
                 asked.sort_unstable();
                 asked.dedup();
                 (((lowering, reveal), asked.into()), None)
-            })
-            .collect::<Vec<_>>();
-        let (mut walks, grew): (Vec<_>, Vec<_>) = walks.into_iter().unzip();
+            },
+        );
+        for (index, walk) in wanted.into_iter().zip(walked) {
+            walks[index] = Some(walk);
+        }
+        let (mut walks, grew): (Vec<_>, Vec<_>) = walks.into_iter().flatten().unzip();
         let items = walks.split_off(outlines.sources.len());
         let (sources, mut asked): (Vec<_>, Vec<_>) = walks.into_iter().unzip();
         let (items, items_asked): (Vec<_>, Vec<_>) = items.into_iter().unzip();
@@ -3728,7 +3764,7 @@ impl Declarations {
         let grown = Grown {
             walks: grew,
             #[cfg(any(test, feature = "test-fixtures"))]
-            closures: closures.0.len(),
+            closures: closures.len(),
         };
         (walked, grown)
     }
@@ -3747,7 +3783,7 @@ impl Declarations {
     fn grown(
         &self,
         start: Start<'_, '_>,
-        (walk, closures): (&mut Walk, &mut Closures),
+        (walk, closures): (&mut Walk, &Closures),
         (growing, kept): (&Growing, KeptWalk),
         (lowering, reveal): (Option<Outside<'_>>, Outside<'_>),
     ) -> (Reaches, Grew) {
@@ -4401,7 +4437,7 @@ fn merged(one: &[u64], other: &[u64]) -> Vec<u64> {
 /// every walk that sees the same set: by which declarations the walks may
 /// reach, and the set, in order.
 #[derive(Default)]
-struct Closures(HashMap<(Visible, Box<[usize]>), Rc<Closure>>);
+struct Closures(Mutex<HashMap<(Visible, Box<[usize]>), Arc<OnceLock<Arc<Closure>>>>>);
 
 /// What a set of declarations reaches (`Closures`): each declaration, the
 /// set's among them, in order, and the hash of each name they write
@@ -4416,13 +4452,13 @@ impl Closures {
     /// What `hit`, new declarations in order, reach of `declarations`,
     /// each one `within` keeps when it is given, walked with `walk`.
     fn of(
-        &mut self,
+        &self,
         declarations: &Declarations,
         walk: &mut Walk,
         (hit, within): (Vec<usize>, Option<&dyn Fn(source::Id) -> bool>),
-    ) -> Rc<Closure> {
+    ) -> Arc<Closure> {
         if hit.is_empty() {
-            return Rc::default();
+            return Arc::default();
         }
         // Only a crate-source module's walk keeps to `within`.
         let visible = if within.is_some() {
@@ -4430,11 +4466,37 @@ impl Closures {
         } else {
             Visible::All
         };
-        let key = (visible, hit.into_boxed_slice());
-        if let Some(closure) = self.0.get(&key) {
-            return Rc::clone(closure);
-        }
-        for &index in &key.1 {
+        let hit = hit.into_boxed_slice();
+        // The first walk that asks for the set walks it, outside the
+        // table's lock, and any other waits for it there.
+        let slot = Arc::clone(self.table().entry((visible, hit.clone())).or_default());
+        Arc::clone(slot.get_or_init(|| Arc::new(Closure::of(declarations, walk, (&hit, within)))))
+    }
+
+    /// How many sets were walked.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    fn len(&self) -> usize {
+        self.table().len()
+    }
+
+    /// Each set asked for, which a panic elsewhere leaves whole.
+    fn table(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<(Visible, Box<[usize]>), Arc<OnceLock<Arc<Closure>>>>>
+    {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Closure {
+    /// What the declarations `hit` reach of `declarations`, each one
+    /// `within` keeps when it is given, walked with `walk`.
+    fn of(
+        declarations: &Declarations,
+        walk: &mut Walk,
+        (hit, within): (&[usize], Option<&dyn Fn(source::Id) -> bool>),
+    ) -> Self {
+        for &index in hit {
             walk.reached[index] = true;
             walk.found.push(index);
             for &(written, by) in &declarations.declarations[index].writes {
@@ -4472,12 +4534,10 @@ impl Closures {
         let mut reached = walk.found.clone();
         reached.sort_unstable();
         walk.clear();
-        let closure = Rc::new(Closure {
+        Self {
             reached: reached.into(),
             names: names.into(),
-        });
-        self.0.insert(key, Rc::clone(&closure));
-        closure
+        }
     }
 }
 
@@ -5080,6 +5140,7 @@ impl Visible {
 /// each declaration at its place now, the names it asked (`Walks::
 /// asked`), and its number among the last interface's walks, the
 /// sources' then the functions'.
+#[derive(Clone)]
 struct KeptWalk {
     reached: (Reached, Reached),
     asked: Arc<[u64]>,

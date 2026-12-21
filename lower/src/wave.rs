@@ -47,11 +47,28 @@ impl Thread {
 ///
 /// Panics as the first job that panicked did, once each thread is done.
 pub(super) fn each<J: Sync, T: Send>(jobs: &[J], run: impl Fn(&J) -> T + Sync) -> Vec<T> {
+    each_with(jobs, || (), |(), job| run(job))
+}
+
+/// What `run` gives of each of `jobs`, in their order, each thread's with
+/// the scratch space `scratch` makes it, which `run` leaves as it found it.
+///
+/// # Panics
+///
+/// Panics as the first job that panicked did, once each thread is done.
+pub(super) fn each_with<J: Sync, S, T: Send>(
+    jobs: &[J],
+    scratch: impl Fn() -> S + Sync,
+    run: impl Fn(&mut S, &J) -> T + Sync,
+) -> Vec<T> {
     let thread = Thread::here();
-    let apart = |job: &J| thread.traits.apart(|| run(job));
+    let apart = |space: &mut S, job: &J| thread.traits.apart(|| run(space, job));
     let ran = match threads(jobs.len()) {
-        0 | 1 => jobs.iter().map(apart).collect(),
-        threads => on(threads, jobs, &thread, apart),
+        0 | 1 => {
+            let mut space = scratch();
+            jobs.iter().map(|job| apart(&mut space, job)).collect()
+        }
+        threads => on(threads, jobs, &thread, (scratch, apart)),
     };
     ran.into_iter()
         .map(|(made, written)| {
@@ -98,24 +115,25 @@ pub fn alone<T>(compile: impl FnOnce() -> T) -> T {
 /// as deep there as on a program's main thread.
 const STACK: usize = 16 << 20;
 
-/// What `run` gives of each of `jobs`, in their order, on `threads`
-/// threads, this one among them, each taking the next job none has taken.
-fn on<J: Sync, T: Send>(
+/// What `run` gives of each of `jobs`, in their order, each thread with its
+/// own `scratch`, on `threads` threads, this one among them, each taking the next job none has taken.
+fn on<J: Sync, S, T: Send>(
     threads: usize,
     jobs: &[J],
     thread: &Thread,
-    run: impl Fn(&J) -> T + Sync,
+    (scratch, run): (impl Fn() -> S + Sync, impl Fn(&mut S, &J) -> T + Sync),
 ) -> Vec<T> {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let next = AtomicUsize::new(0);
     let work = || {
+        let mut space = scratch();
         let mut made = Vec::new();
         while let Some((at, job)) = {
             let at = next.fetch_add(1, Ordering::Relaxed);
             jobs.get(at).map(|job| (at, job))
         } {
-            made.push((at, run(job)));
+            made.push((at, run(&mut space, job)));
         }
         made
     };

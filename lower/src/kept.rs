@@ -93,7 +93,7 @@ use rawr_runtime::program::source;
 use rawr_runtime::ImmutableString;
 use rawr_runtime::{host, Engine, Scope, Span};
 use sha2::{Digest as _, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 /// The part of a source a kept lowering is.
@@ -1314,6 +1314,8 @@ pub(super) struct Readings<'e> {
     listed: BTreeSet<usize>,
     /// What it replays of the last reveal, and what it keeps for the next.
     replay: replay::Replay,
+    /// Each body's own text, with where it is ([`Self::own`]).
+    owns: HashMap<rawr_runtime::item::Key, ((source::Id, Option<Span>), std::sync::Arc<Own>)>,
     /// Each body whose last reading met a use whose item no piece declared
     /// yet: a later round reuses a reading of it only while its names
     /// reach each declaration as they did, and no other (`Self::waits`).
@@ -1545,6 +1547,7 @@ impl<'e> Readings<'e> {
             added: Vec::new(),
             listed: BTreeSet::new(),
             replay,
+            owns: HashMap::new(),
             waiting: BTreeSet::new(),
         }
     }
@@ -1713,6 +1716,12 @@ impl<'e> Readings<'e> {
         };
         let mut found = Vec::with_capacity(bodies.len());
         let mut wanted = Vec::new();
+        if !self.replay.replaying()
+            && let Some(pass) = &self.pass
+        {
+            pass.interface
+                .list_revealed(bodies.iter().map(|(body, _)| pass.site(*body)));
+        }
         for (at, (body, sourced)) in bodies.iter().enumerate() {
             // What a replay reads of an edited body decides whether the
             // next body replays: each is read before the next is looked up.
@@ -1743,6 +1752,22 @@ impl<'e> Readings<'e> {
             .collect()
     }
 
+    /// `read`'s own text, `body`'s body's. A reveal only adds bodies, each
+    /// under a key of its own, so one it read is read once for all its
+    /// rounds.
+    fn own(&mut self, body: Reading<'_>, read: Body<'_>) -> std::sync::Arc<Own> {
+        let at = (body.source, read.span());
+        match self.owns.get(body.key) {
+            Some((kept, own)) if *kept == at => std::sync::Arc::clone(own),
+            _ => {
+                let own = std::sync::Arc::new(Own::of(body.program, read));
+                self.owns
+                    .insert(body.key.clone(), (at, std::sync::Arc::clone(&own)));
+                own
+            }
+        }
+    }
+
     /// What an earlier reading of `body` found, when each of its reads
     /// reads the same, charged again to `allocation`; else what to read it
     /// for ([`Self::commit`]).
@@ -1753,8 +1778,8 @@ impl<'e> Readings<'e> {
         models: &Models,
         allocation: &mut dyn host::ImportAllocation,
     ) -> Result<Answer, rawr_import_vocabulary::Error> {
-        let own = body.body.map(|read| Own::of(body.program, read));
-        let own = own.as_ref();
+        let own = body.body.map(|read| self.own(body, read));
+        let own = own.as_deref();
         let asked = replay::Replay::asking(body, own, sourced);
         if self.replay.replaying() {
             match self.replay.step(&asked.0, asked.1) {
@@ -2261,7 +2286,7 @@ impl Pass {
     fn key(
         &mut self,
         body: Reading<'_>,
-        own: Option<&Own<'_>>,
+        own: Option<&Own>,
         sourced: &BodySourced,
     ) -> ([u8; 32], Parts, Option<(u16, u16)>) {
         let Reading {
@@ -2367,7 +2392,7 @@ impl Pass {
     /// node's other reads (`demand::Node`): a save that changes another of
     /// the program's declarations, as a `use` of `row` where one of
     /// `container` was, keeps it. Other readings read nothing beyond.
-    fn stamp(&mut self, body: Reading<'_>, own: Option<&Own<'_>>) -> Parts {
+    fn stamp(&mut self, body: Reading<'_>, own: Option<&Own>) -> Parts {
         let Purpose::Demand(node) = body.purpose else {
             return Parts::new();
         };
@@ -2425,13 +2450,13 @@ fn write_sourced(digest: &mut Sha256, sourced: &BodySourced, first: Option<u16>)
 /// at places counted from its first line, so a body a save moves by whole
 /// lines writes the same (D1167.2). A reading makes it once for all its
 /// keys.
-struct Own<'a> {
+struct Own {
     beside: [u8; 32],
-    text: std::borrow::Cow<'a, str>,
+    text: Box<str>,
 }
 
-impl<'a> Own<'a> {
-    fn of(program: &Program, read: Body<'a>) -> Self {
+impl Own {
+    fn of(program: &Program, read: Body<'_>) -> Self {
         let mut written = Written(Sha256::new());
         match read.lines() {
             Some((first, _)) => read.write_moved_key(&mut written, first),
@@ -2439,13 +2464,13 @@ impl<'a> Own<'a> {
         }
         Self {
             beside: written.0.finalize().into(),
-            text: read.text(program),
+            text: read.text(program).trim_start_matches('\n').into(),
         }
     }
 
     fn write(&self, digest: &mut Sha256) {
         digest.update(self.beside);
-        framed(digest, self.text.trim_start_matches('\n'));
+        framed(digest, &self.text);
     }
 }
 

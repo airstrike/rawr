@@ -2900,9 +2900,12 @@ struct Deciding<'s> {
     batched: Vec<Need>,
     /// Each body whose reading added to `needs` (`Instances::unsettled`).
     needing: BTreeSet<rawr_runtime::item::Key>,
-    /// Whether the last `decide` met a use whose item nothing declares
-    /// yet.
-    missed: bool,
+    /// Where the program would declare each need that is a function or a
+    /// use's.
+    places: BTreeMap<Need, Declared>,
+    /// Each body the round read, with what its uses need that nothing
+    /// declared as it was read.
+    waits: Vec<(rawr_runtime::item::Key, BTreeSet<Need>)>,
 }
 
 #[cfg(feature = "rust-import")]
@@ -2916,7 +2919,8 @@ impl<'s> Deciding<'s> {
             needs: BTreeSet::new(),
             batched: Vec::new(),
             needing: BTreeSet::new(),
-            missed: false,
+            places: BTreeMap::new(),
+            waits: Vec::new(),
         }
     }
 
@@ -2934,7 +2938,6 @@ impl<'s> Deciding<'s> {
         sourced: &mut Sourced,
     ) -> bool {
         let mut added = false;
-        self.missed = false;
         // A crate function no facade holds runs from source at every
         // instance: its call lowers to its piece's declaration, or the
         // round appends its piece (D1186.2, D1187.3).
@@ -2954,7 +2957,6 @@ impl<'s> Deciding<'s> {
                     }
                 }
                 None => {
-                    self.missed = true;
                     // The type its result first uses, and each its body
                     // builds that the build holds nowhere, joins before it
                     // (`Sourcing::result_types`, `Sourcing::built_types`).
@@ -2963,6 +2965,7 @@ impl<'s> Deciding<'s> {
                         .extend(self.sourcing.result_types(path).into_iter().map(Need::Type));
                     self.needs
                         .extend(self.sourcing.built_types(&need).into_iter().map(Need::Type));
+                    self.places.insert(need.clone(), place);
                     self.needs.insert(need);
                 }
             }
@@ -2983,7 +2986,6 @@ impl<'s> Deciding<'s> {
                 let stand_ins =
                     self.sourcing
                         .stand_ins(using, impls, programs.source(using.source));
-                self.missed |= !stand_ins.is_empty();
                 self.needs.extend(stand_ins.into_iter().map(Need::Type));
                 continue;
             };
@@ -2999,7 +3001,6 @@ impl<'s> Deciding<'s> {
                     }
                 }
                 None => {
-                    self.missed = true;
                     // The crate type its result is, where that is the
                     // body's hidden output, which crosses at a stand-in
                     // holding no native row of it, joins before it
@@ -3015,11 +3016,37 @@ impl<'s> Deciding<'s> {
                     let need = Need::Use(Box::new(using.clone()));
                     self.needs
                         .extend(self.sourcing.built_types(&need).into_iter().map(Need::Type));
+                    self.places.insert(need.clone(), place);
                     self.needs.insert(need);
                 }
             }
         }
         added
+    }
+
+    /// Say in `readings` which bodies wait for the next round, now that
+    /// the round's pieces joined `program` for each need of `answered`: a
+    /// body whose need a piece declares is read afresh, for the piece may
+    /// declare what its reading looked up, as a trait's provided function
+    /// its qualified call names (`Readings::waits`). One whose needs no
+    /// piece declares, as a use of a type the build holds that has no
+    /// source form, reads what it read.
+    fn wait(
+        &self,
+        program: &Program,
+        answered: &BTreeSet<Need>,
+        readings: &mut kept::Readings<'_>,
+    ) {
+        let declared = (!answered.is_empty()).then(|| Declared::all(program));
+        for (key, needs) in &self.waits {
+            let waits = declared.as_ref().is_some_and(|declared| {
+                needs.iter().any(|need| match self.places.get(need) {
+                    Some(place) => answered.contains(need) || declared.contains_key(place),
+                    None => true,
+                })
+            });
+            readings.waits(key, waits);
+        }
     }
 
     /// Finds what the round's needs' crate code calls by its typed call
@@ -3100,10 +3127,8 @@ fn read_deciding(
         /// Whether deciding added to `calls`.
         added: bool,
         found: kept::Found,
-        /// What its uses need that nothing declares yet, and whether the
-        /// last of its reads met one.
+        /// What its uses need that nothing declares yet.
         needs: BTreeSet<Need>,
-        missed: bool,
     }
     let mut reads = bodies
         .iter()
@@ -3112,7 +3137,6 @@ fn read_deciding(
             added: false,
             found: kept::Found::default(),
             needs: BTreeSet::new(),
-            missed: false,
         })
         .collect::<Vec<_>>();
     let mut pending = (0..bodies.len()).collect::<Vec<_>>();
@@ -3168,7 +3192,6 @@ fn read_deciding(
                 &mut read.calls,
             );
             read.needs = std::mem::replace(&mut deciding.needs, needs);
-            read.missed = deciding.missed;
             if added {
                 read.added = true;
                 again.push(at);
@@ -3181,17 +3204,11 @@ fn read_deciding(
         let key = *key;
         if let Some(deciding) = deciding.as_deref_mut() {
             let needed = deciding.needs.len();
-            deciding.needs.extend(read.needs);
+            deciding.needs.extend(read.needs.iter().cloned());
             if deciding.needs.len() > needed {
                 deciding.needing.insert(key.clone());
             }
-            // A body that waits for a piece is read afresh once one joins:
-            // the piece may declare what its reading looked up, as a
-            // trait's provided function its qualified call names
-            // (`Readings::waits`).
-            if let Some(readings) = readings.as_deref_mut() {
-                readings.waits(key, read.missed);
-            }
+            deciding.waits.push((key.clone(), read.needs));
             if read.added {
                 sourced.insert(key.clone(), read.calls);
             }
@@ -3616,6 +3633,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         if let (Some(mut deciding), Some(sourcing)) = (deciding, sourcing) {
             deciding.batch((program, &*models));
             let mut appended = Vec::new();
+            let mut answered = BTreeSet::new();
             for need in deciding.needs.iter().chain(&deciding.batched) {
                 while let Some(piece) = sourcing.piece(need, program) {
                     let more = sourcing.more();
@@ -3623,6 +3641,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                         Ok(items) => {
                             sourcing.admitted();
                             appended.extend(items);
+                            answered.insert(need.clone());
                         }
                         Err(refused) => {
                             if rawr_resolve::miss::verbose() {
@@ -3638,6 +3657,9 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                         break;
                     }
                 }
+            }
+            if let Some(readings) = readings.as_deref_mut() {
+                deciding.wait(program, &answered, readings);
             }
             if !appended.is_empty() {
                 instances.appended = true;

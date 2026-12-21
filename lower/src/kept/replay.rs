@@ -204,7 +204,7 @@ impl Replay {
     /// `sourced`, and its body's digest.
     pub(super) fn asking(
         body: Reading<'_>,
-        own: Option<&Own<'_>>,
+        own: Option<&Own>,
         sourced: &BodySourced,
     ) -> (Asked, [u8; 32]) {
         let (purpose, node) = match body.purpose {
