@@ -44,7 +44,7 @@ mod source_map;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        595,
+        596,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -13108,9 +13108,11 @@ fn render_field_accessors(
 /// The read of the field `name` of `lent`, a lent `path`, by `read`, a
 /// closure body over `field`, the field borrowed: through the field's own
 /// frame (`read_lent_field`) where `path` carries no lifetime (D1161), and
-/// through the whole value's accessor otherwise.
+/// through the whole value's accessor otherwise, as for a borrow among its
+/// arguments, `Preedit<&str>`, whose elided lifetime `field!` can't name
+/// (E0106).
 fn lent_field_read(path: &str, name: &str, read: &str) -> String {
-    if carries_lifetimes(path) {
+    if carries_lifetimes(path) || path.contains('&') {
         format!(
             "let access: fn(u64, &mut dyn FnMut(&{path})) -> Result<(), u8> = lent
             .accessor(false).map_err(|error| Error::Lent(lent.name(), error))?;
@@ -36069,6 +36071,23 @@ mod tests {
                 "the generated Rust disagrees with the crates on generated container parameter \
                  cardinality"
             )
+        );
+    }
+
+    /// `field!` can't name the elided lifetime of iced_core's
+    /// `Preedit<&str>` (E0106), so its fields are read through the value.
+    #[test]
+    fn a_field_of_a_type_at_a_borrow_is_read_through_the_whole_value() {
+        let read = super::lent_field_read("parts::Shown<&str>", "content", "read(field);");
+        assert!(!read.contains("field!("), "{read}");
+        assert!(
+            read.contains("lent\n            .accessor(false)"),
+            "{read}"
+        );
+        let read = super::lent_field_read("parts::Shown<String>", "content", "read(field);");
+        assert!(
+            read.contains("field!(parts::Shown<String>, content)"),
+            "{read}"
         );
     }
 
