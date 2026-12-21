@@ -1698,7 +1698,9 @@ impl Registry {
         find(&path).or_else(|| find(&self.canonical(&path)?))
     }
 
-    /// Return the exact facade owner of a registered type.
+    /// Return the exact facade owner of a registered type: the facade that
+    /// declares it, whichever facade's module `path` reaches it through, as
+    /// `iced_widget::core::Layout` is iced_core's.
     ///
     /// Legacy direct type registrations return `None`.
     #[must_use]
@@ -1708,7 +1710,8 @@ impl Registry {
             |registry, path| reads::digest(&registry.type_owner(path)),
         );
         let path = path::Path::parse(path).ok()?;
-        self.owner_for_path(&path)
+        let declared = self.type_by_path(&path).map(type_def::Definition::path_ref);
+        self.owner_for_path(declared.unwrap_or(&path))
     }
 
     pub fn trait_types(
@@ -2999,6 +3002,38 @@ mod tests {
             Some(super::Entry::ModuleItem(_))
         ));
         assert!(registry.overloads("outer::widget::rounded_box").is_none());
+    }
+
+    /// A type named below another facade's module that names its own is
+    /// owned by the facade that declares it, whose runtime attests it, as
+    /// `iced_widget::core::Layout` is iced_core's `Layout`.
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn a_type_named_through_another_facades_module_is_its_own_facades() {
+        let abi = facade::Abi::new(1).unwrap();
+        let mut allocation = super::TestImportAllocation::default();
+        let mut own = facade::Builder::new("core", abi).unwrap();
+        own.imported_type(
+            "Layout",
+            type_def::import::Identity::new([0x52; 32]),
+            &[],
+            Box::default(),
+            Box::default(),
+            type_def::Shape::Opaque.into(),
+            &mut allocation,
+        )
+        .unwrap();
+        let mut outer = facade::Builder::new("widget", abi).unwrap();
+        outer.module("core").unwrap();
+        let mut registry = Registry::new();
+        registry.install(own.finish().unwrap()).unwrap();
+        registry.install(outer.finish().unwrap()).unwrap();
+        registry.respell(&[("widget::core".into(), "core".into())]);
+
+        let definition = registry.type_("widget::core::Layout").unwrap();
+        assert_eq!(definition.path(), "core::Layout");
+        let owner = registry.type_owner("widget::core::Layout").unwrap();
+        assert_eq!(owner.root(), "core");
     }
 
     /// A macro's `$crate::name!`, a path through its crate's hidden
