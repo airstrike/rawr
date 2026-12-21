@@ -1465,7 +1465,7 @@ impl<'e> Readings<'e> {
         let lowerings = &mut *self.lowerings;
         let instances = Instances::new(
             self.engine,
-            (program, &models.instances),
+            (program, models),
             &mut lowerings.remembered,
             lowerings.disk.as_mut(),
         );
@@ -2435,7 +2435,7 @@ impl<'e> Session<'e> {
                 let interface = interface(engine, lowerings, program, models)?;
                 let instances = Instances::new(
                     engine,
-                    (program, &models.instances),
+                    (program, models),
                     &mut lowerings.remembered,
                     lowerings.disk.as_mut(),
                 )?;
@@ -3160,7 +3160,7 @@ impl<'e> Checks<'e> {
         let interface = interface(engine, lowerings, program, models)?;
         let instances = Instances::new(
             engine,
-            (program, &models.instances),
+            (program, models),
             &mut lowerings.remembered,
             lowerings.disk.as_mut(),
         )?;

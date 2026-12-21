@@ -1986,15 +1986,18 @@ pub(super) type Looked = (
 );
 
 impl Instances {
-    /// Each template's instances in `program`. An instance `remembered`
+    /// Each template's instances in `program`, of `models`. An instance an
+    /// earlier round of the compile digested, whose output no round
+    /// revealed since, is as it was (`Signatures`), and one `remembered`
     /// digested as it is now, or that an earlier runner kept so in `disk`,
     /// isn't digested again.
     pub(super) fn new(
         engine: &Engine,
-        (program, tables): (&Program, &instances::Instances),
+        (program, models): (&Program, &Models),
         remembered: &mut Remembered,
         mut disk: Option<&mut Disk>,
     ) -> Option<Self> {
+        let tables = &models.instances;
         let functions = program
             .items()
             .iter()
@@ -2011,10 +2014,22 @@ impl Instances {
             .filter(|definition| tables.types.contains_key(definition.key()))
             .map(|definition| (definition.key(), definition))
             .collect::<BTreeMap<_, _>>();
+        let mut signatures = remembered
+            .signatures
+            .take()
+            .filter(|kept| kept.generation == models.runtime.generation())
+            .unwrap_or_else(|| Signatures::new(models.runtime.generation()));
+        signatures.forget(program, models);
+        let checked = super::kept::checked();
         let mut templates = BTreeMap::new();
         for (template, instances) in &tables.templates {
             let mut each = Vec::with_capacity(instances.len());
             for (names, key) in instances {
+                let known = signatures.each.get(key).copied();
+                if let Some(digest) = known.filter(|_| !checked) {
+                    each.push((names.clone(), digest));
+                    continue;
+                }
                 let function = functions.get(key).copied();
                 let method = methods.get(key).copied();
                 // What its digest is written from: its types and its
@@ -2046,10 +2061,22 @@ impl Instances {
                                 })
                             })
                         })?;
+                if let Some(known) = known {
+                    assert_eq!(
+                        known, digest,
+                        "`{key}` is as an earlier round of the compile digested it"
+                    );
+                }
+                // One the program doesn't hold yet is digested again once
+                // it does.
+                if function.is_some() || method.is_some() {
+                    signatures.each.insert(key.clone(), digest);
+                }
                 each.push((names.clone(), digest));
             }
             templates.insert(template.clone(), each);
         }
+        remembered.signatures = Some(signatures);
         Some(Self::digested(templates))
     }
 
@@ -2105,6 +2132,53 @@ impl Instances {
         names: &[ImmutableString],
     ) -> Option<[u8; 32]> {
         self.0.get(template)?.each.get(names).copied()
+    }
+}
+
+/// Each instance's digest a compile's rounds made, by its key
+/// (`Instances::new`): a round only adds instances, and one is digested
+/// again only when its output was revealed since (#2698).
+struct Signatures {
+    generation: rawr_runtime::program::GenerationId,
+    /// How many outputs the models had revealed
+    /// (`Models::revealed_members`).
+    revealed: usize,
+    each: HashMap<rawr_runtime::item::Key, [u8; 32]>,
+}
+
+impl Signatures {
+    fn new(generation: rawr_runtime::program::GenerationId) -> Self {
+        Self {
+            generation,
+            revealed: 0,
+            each: HashMap::new(),
+        }
+    }
+
+    /// Leave out each instance whose output `models` revealed since.
+    fn forget(&mut self, program: &Program, models: &Models) {
+        use rawr_resolve::instantiation::Member;
+        let revealed = models.revealed_members.get(self.revealed..);
+        let mut methods = HashSet::new();
+        for member in revealed.unwrap_or_default() {
+            match member {
+                Member::Function(index) => {
+                    if let Some(key) = program.items().get(*index).and_then(|it| it.key.as_ref()) {
+                        self.each.remove(key);
+                    }
+                }
+                Member::Method(id) => {
+                    methods.insert(*id);
+                }
+            }
+        }
+        if !methods.is_empty() {
+            let all = program.methods().iter().chain(program.builtin_methods());
+            for definition in all.filter(|definition| methods.contains(&definition.id())) {
+                self.each.remove(definition.key());
+            }
+        }
+        self.revealed = models.revealed_members.len();
     }
 }
 
@@ -4668,6 +4742,8 @@ pub(super) struct Remembered {
     outlined: Outlined,
     digests: Memo<Digest>,
     instanced: Memo<[u8; 32]>,
+    /// Each instance's digest the compile's rounds made.
+    signatures: Option<Signatures>,
     walks: Memo<Walked>,
     /// What the last interface read of its walks.
     sums: Option<Sums>,
@@ -4708,6 +4784,7 @@ impl Remembered {
             outlined: Outlined::new(),
             digests: Memo::new(disk::Kind::Digests),
             instanced: Memo::new(disk::Kind::Instances),
+            signatures: None,
             walks: Memo::new(disk::Kind::Walks),
             sums: None,
             reads: None,
