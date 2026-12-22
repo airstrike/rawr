@@ -522,6 +522,35 @@ pub fn framed() -> i64 {
     assert!(closures.is_subset(&more), "{closures:?} {more:?}");
 }
 
+/// A function that only calls a type's impl ops keeps its lowering when a
+/// save adds a field to the type: `Default` and `Clone` are named by the
+/// type's identity and the operation, never its schema (D1201.1), as a
+/// from-source `run` calls `S::default()`.
+#[test]
+fn a_function_calling_a_types_impl_ops_keeps_its_lowering_as_its_fields_change() {
+    let program = |fields: &str| {
+        format!(
+            "#[derive(Default, Clone, Debug, PartialEq)]\nstruct Pad {{ {fields} }}\n\
+             pub fn run() -> bool {{\n    let pad = Pad::default();\n    \
+             let copy = pad.clone();\n    format!(\"{{copy:?}}\").is_empty() && copy == pad\n}}\n"
+        )
+    };
+    let lowered = |text: &str| {
+        let ast = Compiler::new(&Engine::new()).compile(text).unwrap();
+        let function = ast
+            .shared_lib()
+            .iter_script_fn()
+            .map(|(.., function)| function.clone())
+            .find(|function| function.name.ends_with("run"))
+            .expect("the program's `run`");
+        rawr_runtime::eval::machine::body_hash(&function)
+    };
+    assert_eq!(
+        lowered(&program("size: i64")),
+        lowered(&program("size: i64, width: i64"))
+    );
+}
+
 #[derive(Clone)]
 struct GenericValue;
 

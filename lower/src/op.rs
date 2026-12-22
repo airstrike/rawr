@@ -1868,6 +1868,12 @@ impl PreludeOp {
     }
 }
 
+/// The runtime name of `operation`, an op `definition`'s impl defines:
+/// the type's stable identity and the operation, no schema (D1201.1).
+fn impl_op_name(definition: &type_def::Definition, operation: &str) -> String {
+    format!("{PRIVATE_PREFIX}{}.{operation}", definition.key())
+}
+
 /// The key of a map's `[key, value]` entry or a set's entry.
 pub(super) fn entry_key(entry: &Dynamic, map: bool) -> Dynamic {
     if map {
@@ -2702,8 +2708,13 @@ impl ExecutableOp {
     }
 
     /// The op's name in the runtime: what it does, and for a script
-    /// type's op, the type's schema and the support it reaches
-    /// (`Models::support_of`).
+    /// type's structural op (a literal, a variant, a validation, a match),
+    /// the type's schema and the support it reaches (`Models::support_of`).
+    /// An op the type's impl defines, derived or written (`Clone`,
+    /// `Debug`, `PartialEq`, `Default`), is named by the type's stable
+    /// identity and the operation alone (D1201.1): a save that changes the
+    /// schema changes its body, never the lowering of a frame that calls
+    /// it, as a from-source `run`'s `S::default()`.
     pub(super) fn private_name(&self, models: &Models) -> String {
         let (definition, operation) = match self {
             Self::Witnessed(op) => {
@@ -2768,10 +2779,10 @@ impl ExecutableOp {
                 definition,
                 format!("variant.{}", item.variants[*variant].name.text),
             ),
-            Self::Clone { definition } => (definition, "clone".to_string()),
-            Self::Debug { definition } => (definition, "debug".to_string()),
-            Self::Equal { definition } => (definition, "equal".to_string()),
-            Self::Default { definition } => (definition, "default".to_string()),
+            Self::Clone { definition } => return impl_op_name(definition, "clone"),
+            Self::Debug { definition } => return impl_op_name(definition, "debug"),
+            Self::Equal { definition } => return impl_op_name(definition, "equal"),
+            Self::Default { definition } => return impl_op_name(definition, "default"),
             Self::Validate { definition } => (definition, "validate".to_string()),
             Self::MatchSubject { definition, .. } => (definition, "match-subject".to_string()),
         };
