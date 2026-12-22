@@ -1010,6 +1010,10 @@ fn lower_body<'a>(
                 imported,
             );
             parser.numbering = numbering.clone();
+            #[cfg(feature = "rust-import")]
+            {
+                parser.template = Some(demand.template.clone());
+            }
             parser.enter_instance(
                 (&definition.parameters, &definition.generics),
                 &parameters,
@@ -1056,6 +1060,10 @@ fn lower_body<'a>(
             )
             .map_err(|error| LoweringFailure::original(unit.source, error.into()))?;
             parser.numbering = numbering.clone();
+            #[cfg(feature = "rust-import")]
+            {
+                parser.template = Some(demand.template.clone());
+            }
             parser.enter_instance(
                 (definition.parameters(), definition.generics()),
                 &parameters,

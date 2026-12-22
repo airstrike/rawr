@@ -420,6 +420,10 @@ struct Parser<'a> {
     last_expression: Option<(usize, Span)>,
     inference: Inference,
     callable: Option<rawr_runtime::item::Key>,
+    /// The template of the instance the parser lowers (D629), whose
+    /// generic body the reveal read for its calls (`Instances::sourced`).
+    #[cfg(feature = "rust-import")]
+    template: Option<rawr_runtime::item::Key>,
     /// In a trait's default body copied into an impl: the owner and the
     /// trait, whose own functions `self.f()` names, as with a generic `Self`.
     default_trait: Option<(type_def::Id, ImmutableString)>,
@@ -1342,6 +1346,8 @@ impl<'a> Parser<'a> {
                 ..Inference::default()
             },
             callable: None,
+            #[cfg(feature = "rust-import")]
+            template: None,
             default_trait: None,
             formatter: None,
             copy_out: Vec::new(),

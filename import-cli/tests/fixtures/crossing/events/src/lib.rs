@@ -95,6 +95,7 @@ pub mod updated;
 pub mod viewed;
 pub mod visits;
 pub mod walks;
+pub mod woken;
 
 pub use gap::Spacing;
 pub use helped::*;

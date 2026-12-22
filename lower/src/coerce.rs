@@ -1053,7 +1053,7 @@ impl<'a> Parser<'a> {
             boxed_function(self, expected),
             boxed_function(self, &argument.ty),
         ) else {
-            return Ok(());
+            return self.counted_callable_argument(expected, argument);
         };
         let given = self.temporary("boxed");
         let mut callable = self.operator_expr(
@@ -1080,6 +1080,54 @@ impl<'a> Parser<'a> {
         argument.prelude = origin::Fragment::default();
         argument.source = rendered;
         argument.source.cover(argument.span);
+        argument.lvalue = None;
+        Ok(())
+    }
+
+    /// A crate's `Arc<dyn Fn(A..) -> B>` or `Rc` of one that `argument`,
+    /// rawr's pointer of the program's function pointer, fills, as the
+    /// from-source `Waker::new` writes `Waker { wake: Arc::new(wake) }`
+    /// (D1197.3): a pointer of the callable that calls the function, which
+    /// the runner boxes as the callable stand-in. The pointer is a new
+    /// one, as `Arc::new` made it for the literal alone.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn counted_callable_argument(
+        &mut self,
+        expected: &Ty,
+        argument: &mut ParsedExpr,
+    ) -> Result<(), Error> {
+        let counted = |this: &Self, ty: &Ty| match this.inference.resolve(ty) {
+            Ty::Counted(counter, inner) => Some((counter, this.inference.resolve(&inner))),
+            _ => None,
+        };
+        let (Some((counter, Ty::Callable { .. })), Some((given_counter, function @ Ty::Fn { .. }))) =
+            (counted(self, expected), counted(self, &argument.ty))
+        else {
+            return Ok(());
+        };
+        if counter != given_counter {
+            return Ok(());
+        }
+        let given = self.temporary("counted");
+        let pointee = self.counted_call(
+            PreludeOp::CountedGet,
+            origin::Fragment::plain(given.as_str()),
+            [],
+        );
+        let mut callable = self.operator_expr(pointee, function, argument.span);
+        self.host_callable(&mut callable)?;
+        if !matches!(self.inference.resolve(&callable.ty), Ty::Callable { .. }) {
+            return Ok(());
+        }
+        let mut rendered = origin::Fragment::plain(format!("{{ let {given} = "));
+        rendered.push(argument.rendered_source());
+        rendered.push_text("; ");
+        rendered.push(self.prelude_op(PreludeOp::CountedNew, [callable.rendered_source()]));
+        rendered.push_text(" }");
+        argument.prelude = origin::Fragment::default();
+        argument.source = rendered;
+        argument.source.cover(argument.span);
+        argument.ty = Ty::Counted(counter, Box::new(callable.ty));
         argument.lvalue = None;
         Ok(())
     }

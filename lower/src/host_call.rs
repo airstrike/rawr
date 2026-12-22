@@ -882,16 +882,18 @@ impl<'a> Parser<'a> {
 
     /// The declarations the calls kept at `at` lower to (`sourced_at`):
     /// the reveal's reading's own (`Parser::sourced`), else the lowered
-    /// body's in the instance tables (`Instances::sourced`). Several calls
-    /// of one crate macro's expansion share its place.
+    /// body's in the instance tables (`Instances::sourced`), else, in an
+    /// instance (D629), its template's, whose generic body the reveal read
+    /// and decided: a from-source `waked::<u8>` calls `Waker::new` with
+    /// its closure where `waked`'s reading ran the call from source.
+    /// Several calls of one crate macro's expansion share its place.
     #[cfg(feature = "rust-import")]
     fn sourced_declarations(&self, at: rawr_runtime::Position) -> &[rawr_runtime::item::Key] {
+        let tables = &self.models.instances.sourced;
         self.sourced
             .get(&at)
-            .or_else(|| {
-                let caller = self.callable.as_ref()?;
-                self.models.instances.sourced.get(caller)?.get(&at)
-            })
+            .or_else(|| tables.get(self.callable.as_ref()?)?.get(&at))
+            .or_else(|| tables.get(self.template.as_ref()?)?.get(&at))
             .map_or(&[], Vec::as_slice)
     }
 

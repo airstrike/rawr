@@ -2040,6 +2040,9 @@ impl<'a> Parser<'a> {
                 selected_owner.as_ref(),
                 Some(&definition),
             )?;
+            if private.is_some() {
+                self.counted_callable_argument(&expected, argument)?;
+            }
             self.coerce_expr(&expected, argument)?;
             self.consume_imported_value(argument, &path, argument.span)?;
             // A field the crate keeps for the program's life, as tracing's

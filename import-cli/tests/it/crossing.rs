@@ -5133,6 +5133,60 @@ fn a_save_that_calls_a_crate_method_with_a_closure_at_its_message_takes_effect()
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's combo save at iced_core's `Shell`: a save first calls a crate's
+/// generic function whose body builds a struct whose private field holds
+/// a shared callable, `Waker { wake: Arc<dyn Fn() + Send + Sync> }`, from
+/// a closure, as iced_core's `Waker::new` does, and hands it to native
+/// code, which calls it. The literal is built in native storage at rustc's
+/// recorded layout, its callable the program's closure (D1197.3), so the
+/// save takes effect and native code's call reaches the closure.
+#[test]
+fn a_save_that_builds_a_struct_whose_private_field_is_a_shared_callable_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            text(events::woken::waked(3u8).as_str()),"),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("3 waked"),
+        |line| line.contains("previous build still running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let after = &run.seen[heard..];
+    assert!(
+        after.iter().any(|line| line.trim() == "woken"),
+        "{}",
+        run.seen.join("\n")
+    );
+    let rebuilt = after
+        .iter()
+        .filter(|line| {
+            line.contains("rawr: rebuilding: ")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's combo save at iced_core's `text::Input`: a save first calls a
 /// crate method generic over its own parameter, as `Input::update`,
 /// whose body reads a private field typed by the associated type of its

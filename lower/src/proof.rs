@@ -753,6 +753,21 @@ impl<'a> Parser<'a> {
             {
                 self.proven_type(&inner, operation, span)?
             }
+            // A crate's `Arc<dyn Fn(A) -> B>`, as iced_core's `Waker`
+            // keeps: rawr's pointer of the program's closure, which the
+            // runner boxes as the callable stand-in (D1197.3), as a `Box`
+            // of one is.
+            Ty::Counted(counter, inner)
+                if matches!(
+                    self.inference.resolve(&inner),
+                    Ty::Fn { .. } | Ty::FnItem { .. } | Ty::FnChoice { .. } | Ty::Callable { .. }
+                ) =>
+            {
+                intrinsic::Type::counted(
+                    counter.name(),
+                    intrinsic::Type::Object(rawr_runtime::item::type_ref::FN_TYPE.into()),
+                )
+            }
             // An `Rc` or `Arc` a crate takes or gives (#775): rawr's
             // pointer, whose value the crate's own pointer holds.
             Ty::Counted(counter, inner) => {

@@ -832,16 +832,18 @@ fn raw_pointer(written: &str) -> bool {
     })
 }
 
-/// Whether `written` names a lifetime other than one of `own`, as
-/// `&'static str` or `Cow<'b, str>` where `own` is `['a]`: a binding
-/// declares only its type's own lifetimes.
+/// Whether `written` names a lifetime other than one of `own` or
+/// `'static`, as `Cow<'b, str>` where `own` is `['a]`: a binding declares
+/// only its type's own lifetimes, and `'static` needs no declaration, as
+/// the `Arc<dyn Fn() + Send + Sync + 'static>` of a waker's field.
 fn foreign_lifetime(written: &str, own: &[&str]) -> bool {
     written.match_indices('\'').any(|(at, _)| {
         let rest = &written[at + 1..];
         let end = rest
             .find(|character: char| !(character.is_alphanumeric() || character == '_'))
             .unwrap_or(rest.len());
-        !own.contains(&&written[at..=at + end])
+        let lifetime = &written[at..=at + end];
+        lifetime != "'static" && !own.contains(&lifetime)
     })
 }
 
@@ -1956,11 +1958,7 @@ impl Bound<'_> {
             return;
         };
         let declared = self.impl_lifetimes.clone().unwrap_or_default();
-        let own = declared
-            .split(',')
-            .map(str::trim)
-            .chain(["'static"])
-            .collect::<Vec<_>>();
+        let own = declared.split(',').map(str::trim).collect::<Vec<_>>();
         let inputs = match binding.receiver {
             Some(_) => binding.parameters.get(1..).unwrap_or_default(),
             None => &binding.parameters[..],
