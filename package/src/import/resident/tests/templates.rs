@@ -420,13 +420,8 @@ fn the_pieces_of_one_module_share_its_bindings() {
     std::fs::write(
         growing.root.join("parts/src/shapes.rs"),
         "use crate::boxes;\nuse more::inner;\n\
-         pub fn twice<T>(value: T) -> T { boxes::again(value) }\n\
-         pub fn thrice<T>(value: T) -> T { inner::once(value) }\n",
-    )
-    .unwrap();
-    std::fs::write(
-        growing.root.join("parts/src/boxes.rs"),
-        format!("{BOXED}pub fn again<T>(value: T) -> T {{ value }}\n"),
+         pub fn twice<T>(value: T) -> T { value }\n\
+         pub fn thrice<T>(value: T) -> T { value }\n",
     )
     .unwrap();
     kept::keep_in(home(&growing, "shared"));

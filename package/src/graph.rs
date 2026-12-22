@@ -6,7 +6,7 @@ mod item_macro;
 pub(crate) mod kept;
 mod listed;
 pub(crate) mod made;
-mod roots;
+pub(crate) mod roots;
 #[cfg(test)]
 mod tests;
 
@@ -725,10 +725,16 @@ impl Package {
         true
     }
 
-    /// How many crate modules pieces joined ([`Self::crate_source_piece`])
-    /// that no load opened.
-    pub(crate) fn crate_source_joined(&self) -> usize {
-        self.crate_source_roots.joined()
+    /// What `look` gives, with what it asked of the crate modules the
+    /// package runs from source (`roots::Roots::asking`).
+    pub(crate) fn crate_source_asking<T>(&self, look: impl FnOnce() -> T) -> (T, roots::Asked) {
+        self.crate_source_roots.asking(look)
+    }
+
+    /// Whether each lookup of `asked` finds what it found, whatever pieces
+    /// joined since ([`Self::crate_source_piece`]).
+    pub(crate) fn crate_source_answers(&self, asked: &roots::Asked) -> bool {
+        self.crate_source_roots.answers(asked)
     }
 
     /// `spelled`, the program's path into a crate from the crate's root

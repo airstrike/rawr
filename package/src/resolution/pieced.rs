@@ -4,9 +4,9 @@
 //! binding them read is as it was.
 //!
 //! Binding them reads the tables' names and the native roots, each kept
-//! with what it found (`Trace`), the crate modules the compile's pieces
-//! have joined, which only grow, and which of the names they bind the
-//! module itself declares. A piece adds names to the tables, so each read
+//! with what it found (`Trace`), the crate modules that run from source,
+//! of which pieces only add more (`graph::roots::Asked`), and which of the
+//! names they bind the module itself declares. A piece adds names to the tables, so each read
 //! is asked again before the bindings are shared. What the bindings hold
 //! of the piece itself is its source, which each piece writes as its own.
 
@@ -31,8 +31,8 @@ pub(super) struct Names {
 pub(super) struct Bindings {
     /// The module's `use`s, in their order.
     written: Vec<rawr_runtime::item::Use>,
-    /// How many crate modules the compile's pieces had joined.
-    joined: usize,
+    /// What they asked of the crate modules that run from source.
+    roots: crate::graph::roots::Asked,
     /// Each name the `use`s bind or a glob among them gives, with how the
     /// module itself bound it before.
     asked: BTreeMap<ImmutableString, Declared>,
@@ -139,10 +139,11 @@ impl Resolver<'_> {
                     _ => None,
                 })
         };
-        let joined = self.tables.crate_source_joined(context.package);
         if let Some(shared) = self.pieced.borrow().get(context.namespace.modules()) {
             let kept = &shared.bindings;
-            if kept.joined == joined
+            if self
+                .tables
+                .crate_source_answers(context.package, &kept.roots)
                 && kept.written.iter().eq(written())
                 && kept
                     .asked
@@ -174,9 +175,11 @@ impl Resolver<'_> {
             }
         }
         let before = names.clone();
-        let (bound, trace) = self.traced(|| {
-            self.bind_uses(context, parsed_items, members, None, names, uses)?;
-            Ok(self.names_asked(context, written()))
+        let ((bound, trace), roots) = self.tables.crate_source_asking(context.package, || {
+            self.traced(|| {
+                self.bind_uses(context, parsed_items, members, None, names, uses)?;
+                Ok(self.names_asked(context, written()))
+            })
         });
         let asked = bound?;
         if trace.missed() {
@@ -184,7 +187,7 @@ impl Resolver<'_> {
         }
         let bindings = Bindings {
             written: written().cloned().collect(),
-            joined,
+            roots,
             asked: asked
                 .into_iter()
                 .map(|name| {

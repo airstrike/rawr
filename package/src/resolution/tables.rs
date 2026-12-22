@@ -1040,10 +1040,22 @@ impl Tables {
         self.packages[package.index()].crate_source_piece(module, path)
     }
 
-    /// How many crate modules of `package` pieces joined
-    /// (`Package::crate_source_joined`).
-    pub(super) fn crate_source_joined(&self, package: graph::Id) -> usize {
-        self.packages[package.index()].crate_source_joined()
+    /// `Package::crate_source_asking` of `package`.
+    pub(super) fn crate_source_asking<T>(
+        &self,
+        package: graph::Id,
+        look: impl FnOnce() -> T,
+    ) -> (T, graph::roots::Asked) {
+        self.packages[package.index()].crate_source_asking(look)
+    }
+
+    /// `Package::crate_source_answers` of `package`.
+    pub(super) fn crate_source_answers(
+        &self,
+        package: graph::Id,
+        asked: &graph::roots::Asked,
+    ) -> bool {
+        self.packages[package.index()].crate_source_answers(asked)
     }
 
     /// The program's name for the crate the crate module whose program

@@ -2,7 +2,8 @@
 //! index read: a lookup by a module or a path costs what the name asked
 //! does, never a walk over every opened module (#2698).
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::CrateSourceRoot;
 use rawr_runtime::ImmutableString;
@@ -29,6 +30,20 @@ pub(super) struct Roots {
     /// the path its opener names it by, as [`Self::by_own`] and
     /// [`Self::by_spelled`] hold the load's roots.
     piece_paths: BTreeMap<Box<[ImmutableString]>, ImmutableString>,
+    /// Each piece's module, in the order they joined.
+    order: Vec<ImmutableString>,
+    /// What the lookups under way asked ([`Self::asking`]).
+    asked: RefCell<Option<Asked>>,
+}
+
+/// What lookups asked of the roots: a module that joins later changes
+/// their answers only where it is one of these, or on one of them.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Asked {
+    /// How many modules had joined.
+    joined: usize,
+    modules: BTreeSet<ImmutableString>,
+    paths: BTreeSet<Box<[ImmutableString]>>,
 }
 
 impl Roots {
@@ -62,6 +77,11 @@ impl Roots {
     /// The first root of the program module `module`, or the root its
     /// pieces read by.
     pub(super) fn module(&self, module: &str) -> Option<&CrateSourceRoot> {
+        self.note(|asked| {
+            if !asked.modules.contains(module) {
+                asked.modules.insert(module.into());
+            }
+        });
         self.by_module
             .get(module)
             .and_then(|at| self.roots.get(*at))
@@ -72,6 +92,7 @@ impl Roots {
     /// crate module at `own`, the program's path to its crate's root and
     /// the module's path from it.
     pub(super) fn runs_from_source(&self, own: &[ImmutableString]) -> bool {
+        self.note(|asked| asked.path(own));
         self.by_own.contains_key(own) || self.piece_paths.contains_key(own)
     }
 
@@ -95,13 +116,38 @@ impl Roots {
                 .entry(spelled.clone())
                 .or_insert_with(|| root.module.clone());
         }
+        self.order.push(root.module.clone());
         self.pieces.insert(root.module.clone(), root);
     }
 
-    /// How many program modules a compile's pieces joined with no load
-    /// opening them: what a lookup finds moves only as it grows.
-    pub(super) fn joined(&self) -> usize {
-        self.pieces.len()
+    /// What `look` gives, with what it asked of the roots.
+    pub(super) fn asking<T>(&self, look: impl FnOnce() -> T) -> (T, Asked) {
+        let outer = self.asked.replace(Some(Asked {
+            joined: self.order.len(),
+            ..Asked::default()
+        }));
+        let found = look();
+        let asked = self.asked.replace(outer).unwrap_or_default();
+        (found, asked)
+    }
+
+    /// Whether each lookup of `asked` finds what it found: no module that
+    /// joined since is one it asked for, or on a path it asked for.
+    pub(super) fn answers(&self, asked: &Asked) -> bool {
+        self.order.iter().skip(asked.joined).all(|module| {
+            !asked.modules.contains(module)
+                && self
+                    .piece_paths
+                    .iter()
+                    .filter(|(_, joined)| *joined == module)
+                    .all(|(path, _)| !asked.paths.iter().any(|asked| asked.starts_with(path)))
+        })
+    }
+
+    fn note(&self, note: impl FnOnce(&mut Asked)) {
+        if let Some(asked) = self.asked.borrow_mut().as_mut() {
+            note(asked);
+        }
     }
 
     /// The root that runs from source whose crate module `spelled` goes
@@ -109,6 +155,7 @@ impl Roots {
     /// it by, with how many of `spelled`'s segments name it: of those it
     /// goes through, the deepest module, and the last opened among equals.
     pub(super) fn through(&self, spelled: &[ImmutableString]) -> Option<(&CrateSourceRoot, usize)> {
+        self.note(|asked| asked.path(spelled));
         // A root's own path is read before the one its opener names it by.
         let mut taken = BTreeMap::new();
         for length in 0..=spelled.len() {
@@ -144,6 +191,14 @@ impl Roots {
                 Some(joined)
             }
             (opened, joined) => opened.or(joined),
+        }
+    }
+}
+
+impl Asked {
+    fn path(&mut self, path: &[ImmutableString]) {
+        if !self.paths.contains(path) {
+            self.paths.insert(path.into());
         }
     }
 }
@@ -202,6 +257,27 @@ mod tests {
         assert!(roots
             .module("inner")
             .is_some_and(|root| *root.path == *path("widget::tree")));
+    }
+
+    /// A module a piece joins changes only the answers of lookups that
+    /// asked for it or for a path through it.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_module_that_joins_answers_only_what_names_it() {
+        let mut roots = Roots::default();
+        roots.piece(root("tree", "core", "widget::tree", None));
+        let ((), asked) = roots.asking(|| {
+            assert!(roots.module("menu").is_none());
+            assert!(roots.through(&path("core::layout::Limits")).is_none());
+        });
+        assert!(roots.answers(&asked));
+        roots.piece(root("shell", "core", "shell", None));
+        assert!(roots.answers(&asked), "nothing asked for `core::shell`");
+        let mut by_name = roots.clone();
+        by_name.piece(root("menu", "widget", "overlay::menu", None));
+        assert!(!by_name.answers(&asked), "a lookup asked for `menu`");
+        roots.piece(root("layout", "core", "layout", None));
+        assert!(!roots.answers(&asked), "a path goes through `core::layout`");
     }
 
     /// A module the load opened with its prepared bindings alone, which
