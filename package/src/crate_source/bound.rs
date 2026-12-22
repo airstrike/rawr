@@ -832,10 +832,12 @@ fn raw_pointer(written: &str) -> bool {
     })
 }
 
-/// Whether `written` names a lifetime other than one of `own` or
-/// `'static`, as `Cow<'b, str>` where `own` is `['a]`: a binding declares
-/// only its type's own lifetimes, and `'static` needs no declaration, as
-/// the `Arc<dyn Fn() + Send + Sync + 'static>` of a waker's field.
+/// Whether `written` names a lifetime other than one of `own`, as
+/// `&'static str` or `Cow<'b, str>` where `own` is `['a]`: a binding
+/// declares only its type's own lifetimes. A trait object's `+ 'static`
+/// bound names none, as the `Arc<dyn Fn() + Send + Sync + 'static>` of a
+/// waker's field: it says what the object holds, which any type rawr
+/// passes there meets.
 fn foreign_lifetime(written: &str, own: &[&str]) -> bool {
     written.match_indices('\'').any(|(at, _)| {
         let rest = &written[at + 1..];
@@ -843,7 +845,8 @@ fn foreign_lifetime(written: &str, own: &[&str]) -> bool {
             .find(|character: char| !(character.is_alphanumeric() || character == '_'))
             .unwrap_or(rest.len());
         let lifetime = &written[at..=at + end];
-        lifetime != "'static" && !own.contains(&lifetime)
+        let bound = written[..at].trim_end().ends_with('+');
+        !(own.contains(&lifetime) || bound && lifetime == "'static")
     })
 }
 
@@ -1958,7 +1961,11 @@ impl Bound<'_> {
             return;
         };
         let declared = self.impl_lifetimes.clone().unwrap_or_default();
-        let own = declared.split(',').map(str::trim).collect::<Vec<_>>();
+        let own = declared
+            .split(',')
+            .map(str::trim)
+            .chain(["'static"])
+            .collect::<Vec<_>>();
         let inputs = match binding.receiver {
             Some(_) => binding.parameters.get(1..).unwrap_or_default(),
             None => &binding.parameters[..],
@@ -3586,6 +3593,19 @@ fn top_colon(written: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    /// A trait object's `+ 'static` bound is no foreign lifetime, as the
+    /// `Arc<dyn Fn() + Send + Sync + 'static>` of iced_core's `Waker`
+    /// keeps; a `'static` borrow is one.
+    #[test]
+    fn a_trait_objects_static_bound_is_no_foreign_lifetime() {
+        assert!(!super::foreign_lifetime(
+            "Arc<dyn Fn() + Send + Sync + 'static>",
+            &[]
+        ));
+        assert!(super::foreign_lifetime("&'static str", &[]));
+        assert!(super::foreign_lifetime("Cow<'b, str>", &["'a"]));
+    }
+
     /// A free generic function binds at each set of its own arguments a
     /// recorded call fixes (D1157.2), as log's `__private_api::log` at
     /// `[(), GlobalLogger]`, its tuple of `'static` borrows kept; one no
