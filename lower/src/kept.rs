@@ -2359,7 +2359,7 @@ impl Pass {
             Some(digest) => parts.with(Input::InstanceTypeDeclarations, digest),
             None => parts,
         };
-        (parts.key(b"rawr.reveal.source/v11"), parts, lines)
+        (parts.key(b"rawr.reveal.source/v12"), parts, lines)
     }
 
     /// Each declaration the names of `body`'s source reach now, as its

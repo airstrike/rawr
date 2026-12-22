@@ -3578,13 +3578,35 @@ impl Declarations {
             };
             add(&mut self.declarations, read);
         }
+        // A later round's build reuses no earlier one's: what its pieces
+        // bind is digested beside one another, each thread writing sources
+        // and facades as this one does (`Base::extend`).
+        let digested = if from > 0 {
+            let names = super::naming::source_names(program);
+            super::wave::each_with(
+                &bindings[bindings_then..],
+                || std::rc::Rc::<[Box<str>]>::from(names.clone()),
+                |names, bound| {
+                    rawr_runtime::program::source::named(std::rc::Rc::clone(names), || {
+                        rawr_runtime::host::facade::Fingerprint::rooted(|| surface.binding(*bound))
+                    })
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        let mut digested = digested.into_iter();
         for bound in &bindings[bindings_then..] {
             let source = bound.shell.source;
             // What a source whose resolution and text are as they were
             // binds is as it was.
             let at = (bound.binding.name.span, [0; 32]);
-            let digest =
-                reusing.digest((source, Category::Binding), at, || surface.binding(*bound))?;
+            let digest = match digested.next() {
+                Some(digest) => digest?,
+                None => {
+                    reusing.digest((source, Category::Binding), at, || surface.binding(*bound))?
+                }
+            };
             let read = Reading {
                 digest,
                 label: format!(

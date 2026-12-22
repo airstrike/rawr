@@ -1696,17 +1696,19 @@ impl Models {
             }
             any = true;
             let written = rawr_runtime::item::unnumbered(|| {
-                format!(
-                    "{owner:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|",
-                    definition.key(),
-                    definition.trait_name(),
-                    definition.trait_default(),
-                    definition.trait_arguments(),
-                    definition.receiver(),
-                    definition.generics(),
-                    definition.parameters(),
-                    definition.output(),
-                )
+                rawr_runtime::host::facade::Fingerprint::rooted(|| {
+                    format!(
+                        "{owner:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|",
+                        definition.key(),
+                        definition.trait_name(),
+                        definition.trait_default(),
+                        definition.trait_arguments(),
+                        definition.receiver(),
+                        definition.generics(),
+                        definition.parameters(),
+                        definition.output(),
+                    )
+                })
             });
             digest.update((written.len() as u64).to_le_bytes());
             digest.update(written.as_bytes());

@@ -408,6 +408,27 @@ fn a_chain_of_crate_generics_joins_in_one_batch_and_takes_fewer_rounds() {
     assert_eq!(batched.program, fresh);
 }
 
+/// A crate function's generic read finds what it calls from source at any
+/// types: with no record of rustc's calls, the piece of each link of a
+/// chain joins a round before the instance that calls it is read, so the
+/// save takes fewer rounds than the readings of its instances alone take,
+/// and compiles what they compile.
+#[test]
+fn a_template_s_own_calls_join_before_its_instance_is_read() {
+    let growing = chained("ahead");
+    let home = home(&growing, "ahead");
+    let ahead = chain_saved(&growing, (&owner, home.clone()), false);
+    let alone = chain_saved(&growing, (&owner, home), true);
+    assert!(
+        ahead.rounds < alone.rounds,
+        "{} rounds, its instances' readings alone {}",
+        ahead.rounds,
+        alone.rounds
+    );
+    assert_eq!(ahead.program, alone.program);
+    assert_eq!(ahead.records, alone.records);
+}
+
 /// Two functions of one crate module that a save first uses each join as
 /// a piece of the module: the second takes the module's `use`s as the
 /// first bound them, which the piece binds again under test and compares,

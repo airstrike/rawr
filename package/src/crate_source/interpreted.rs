@@ -1433,6 +1433,21 @@ impl rawr_lower::Sourcing for Boundary<'_> {
         declared
     }
 
+    fn fixed(&self, path: &str) -> bool {
+        #[cfg(test)]
+        if !super::template::tests::batches() {
+            return false;
+        }
+        if self.pieces.is_none() || rawr_runtime::naming::impl_member_of(path).is_some() {
+            return false;
+        }
+        let segments = path.split("::").map(String::from).collect::<Vec<_>>();
+        !holds_value(path, self.registry)
+            && self
+                .source_item(&segments, Namespace::Value)
+                .is_some_and(|item| provided_member(&item).is_none())
+    }
+
     fn result_types(&self, path: &str) -> Vec<ImmutableString> {
         if self.pieces.is_none() || rawr_runtime::naming::impl_member_of(path).is_some() {
             return Vec::new();

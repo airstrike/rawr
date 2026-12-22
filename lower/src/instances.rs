@@ -68,6 +68,12 @@ pub struct Instances {
     /// the generic body never sees).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     pub selections: BTreeMap<rawr_runtime::item::Key, Selections>,
+    /// Each template's calls of crate functions no facade holds that its
+    /// generic read found, by where each starts, whichever types an
+    /// instance has (`Sourcing::fixed`): an instance's reading finds each.
+    #[cfg(feature = "rust-import")]
+    pub crate_calls:
+        BTreeMap<rawr_runtime::item::Key, Vec<(rawr_runtime::Position, ImmutableString)>>,
     /// Each instance's parameters whose template writes them as a generic
     /// parameter bounded by `Into<U>`, each with its `U` at the instance:
     /// rustc reads the generic body's `path.into()` as a `U`.

@@ -2133,7 +2133,11 @@ fn select_templates(
     allocation: &mut dyn rawr_runtime::host::ImportAllocation,
     readings: Option<&mut kept::Readings<'_>>,
     ahead: &mut Vec<ImportedUse>,
-) -> Vec<(rawr_runtime::item::Key, super::instances::Selections)> {
+) -> Vec<(
+    rawr_runtime::item::Key,
+    super::instances::Selections,
+    Vec<(rawr_runtime::Position, ImmutableString)>,
+)> {
     // Each template not selected yet, found in one walk of the program
     // (D1166.4): a method's key is its own before a function's.
     let mut found = BTreeMap::new();
@@ -2182,13 +2186,7 @@ fn select_templates(
         models,
         allocation,
         &|at, allocation, reads| {
-            let (selections, ahead) =
-                select_template(engine, (program, models), found[at], allocation, reads)?;
-            Ok(kept::Found {
-                selections: Some(selections),
-                ahead,
-                ..kept::Found::default()
-            })
+            select_template(engine, (program, models), found[at], allocation, reads)
         },
     );
     let mut selected = Vec::new();
@@ -2198,13 +2196,14 @@ fn select_templates(
         let Ok(kept::Found {
             selections: Some(selections),
             ahead: mut uses,
+            crate_sources,
             ..
         }) = read
         else {
             continue;
         };
         ahead.append(&mut uses);
-        selected.push(((*key).clone(), selections));
+        selected.push(((*key).clone(), selections, crate_sources));
     }
     selected
 }
@@ -2218,7 +2217,8 @@ enum Selected<'p> {
 }
 
 /// The selections of the generic read of `template`, whose key is `key`,
-/// and the native uses it reached; what `allocation` refused, when it
+/// the native uses it reached and the crate functions no facade holds it
+/// calls; what `allocation` refused, when it
 /// stopped the read.
 #[cfg(feature = "rust-import")]
 fn select_template(
@@ -2227,7 +2227,7 @@ fn select_template(
     (key, template): (&rawr_runtime::item::Key, Selected<'_>),
     allocation: &mut dyn rawr_runtime::host::ImportAllocation,
     reads: &mut Vec<kept::Read>,
-) -> Result<(super::instances::Selections, Vec<ImportedUse>), rawr_import_vocabulary::Error> {
+) -> Result<kept::Found, rawr_import_vocabulary::Error> {
     let source = match template {
         Selected::Function(shell, _) => shell.source,
         Selected::Method(definition) => definition.source(),
@@ -2273,6 +2273,7 @@ fn select_template(
             (
                 parser.all_native_uses(),
                 std::mem::take(&mut parser.selections),
+                std::mem::take(&mut parser.crate_sources),
             )
         }
         Selected::Method(definition) => {
@@ -2301,14 +2302,23 @@ fn select_template(
                     (
                         parser.all_native_uses(),
                         std::mem::take(&mut parser.selections),
+                        std::mem::take(&mut parser.crate_sources),
                     )
                 }
-                Err(_) => (Vec::new(), Vec::new()),
+                Err(_) => (Vec::new(), Vec::new(), Vec::new()),
             }
         }
     };
-    let (ahead, selections) = selections;
-    allocation_failure.map_or(Ok((selections.into_boxed_slice(), ahead)), Err)
+    let (ahead, selections, crate_sources) = selections;
+    allocation_failure.map_or(
+        Ok(kept::Found {
+            selections: Some(selections.into_boxed_slice()),
+            ahead,
+            crate_sources,
+            ..kept::Found::default()
+        }),
+        Err,
+    )
 }
 
 /// The crate-trait bounds `generics` declare, at the types `substituted`
@@ -2576,6 +2586,15 @@ pub trait Sourcing {
     fn declared(&self, path: &str) -> Option<Declared> {
         let _ = path;
         None
+    }
+
+    /// Whether a call of the crate function at `path` runs the same item
+    /// from source whichever types its caller is read at: a function or an
+    /// inherent member no facade holds, never a trait's member, which the
+    /// caller's types select.
+    fn fixed(&self, path: &str) -> bool {
+        let _ = path;
+        false
     }
 
     /// The crate type the crate function at `path`, one no facade holds,
@@ -3024,6 +3043,85 @@ impl<'s> Deciding<'s> {
         added
     }
 
+    /// For each instance no round read yet, its template's calls of crate
+    /// functions that run from source at any types
+    /// (`Instances::crate_calls`) whose declarations have joined: it is
+    /// read with them from its first reading, rather than once to find
+    /// them and again with them.
+    fn known(&mut self, program: &Program, instances: &Instances) -> super::instances::Sourced {
+        let mut seeds = super::instances::Sourced::new();
+        for (template, calls) in &instances.crate_calls {
+            let Some(listed) = instances.templates.get(template) else {
+                continue;
+            };
+            let mut unread = listed
+                .iter()
+                .map(|(_, key)| key)
+                .filter(|key| !instances.sourced.contains_key(*key))
+                .peekable();
+            if unread.peek().is_none() {
+                continue;
+            }
+            let declared = self.declared.get_or_insert_with(|| Declared::all(program));
+            let mut sourced = Sourced::new();
+            for (at, path) in calls {
+                if let Some(key) = self
+                    .sourcing
+                    .declared(path)
+                    .and_then(|place| declared.get(&place))
+                {
+                    let kept = sourced.entry(*at).or_default();
+                    if !kept.contains(key) {
+                        kept.push(key.clone());
+                    }
+                }
+            }
+            if !sourced.is_empty() {
+                seeds.extend(unread.map(|key| (key.clone(), sourced.clone())));
+            }
+        }
+        seeds
+    }
+
+    /// Need each crate function an instance listed or `added` this round
+    /// calls whatever its types are (`Instances::crate_calls`) and nothing
+    /// declares yet: the next round's reading of the instance would need
+    /// it, so its piece joins a round sooner (D1188.2).
+    fn ahead(
+        &mut self,
+        program: &Program,
+        instances: &Instances,
+        added: &BTreeSet<&rawr_runtime::item::Key>,
+    ) {
+        for (template, calls) in &instances.crate_calls {
+            let instanced = added.contains(template)
+                || instances
+                    .templates
+                    .get(template)
+                    .is_some_and(|listed| !listed.is_empty());
+            if !instanced {
+                continue;
+            }
+            let declared = self.declared.get_or_insert_with(|| Declared::all(program));
+            for (_, path) in calls {
+                let need = Need::Path(path.clone());
+                if self.needs.contains(&need)
+                    || self
+                        .sourcing
+                        .declared(path)
+                        .is_none_or(|place| declared.contains_key(&place))
+                {
+                    continue;
+                }
+                self.needs
+                    .extend(self.sourcing.result_types(path).into_iter().map(Need::Type));
+                self.needs
+                    .extend(self.sourcing.built_types(&need).into_iter().map(Need::Type));
+                self.needs.insert(need);
+            }
+        }
+    }
+
     /// Say in `readings` which bodies wait for the next round, now that
     /// the round's pieces joined `program` for each need of `answered`: a
     /// body whose need a piece declares is read afresh, for the piece may
@@ -3118,7 +3216,7 @@ fn read_deciding(
     (mut readings, mut deciding): (Option<&mut kept::Readings<'_>>, Option<&mut Deciding<'_>>),
     (program, models): (&Program, &Models),
     bodies: &[(&rawr_runtime::item::Key, Body<'_>)],
-    sourced: &mut super::instances::Sourced,
+    (seeds, sourced): (&super::instances::Sourced, &mut super::instances::Sourced),
     allocation: &mut dyn rawr_runtime::host::ImportAllocation,
 ) -> Result<Vec<kept::Found>, rawr_resolve::ImportedFailure> {
     /// One body's reads so far.
@@ -3130,11 +3228,18 @@ fn read_deciding(
         /// What its uses need that nothing declares yet.
         needs: BTreeSet<Need>,
     }
+    // Where `RAWR_KEPT_CHECK=1` asks, each instance finds its calls for
+    // itself, those its template's generic read found among them.
+    let checking = rawr_resolve::miss::checks_kept();
     let mut reads = bodies
         .iter()
         .map(|(key, _)| Read {
-            calls: sourced.get(*key).cloned().unwrap_or_default(),
-            added: false,
+            calls: sourced
+                .get(*key)
+                .or_else(|| seeds.get(*key).filter(|_| !checking))
+                .cloned()
+                .unwrap_or_default(),
+            added: !checking && seeds.contains_key(*key),
             found: kept::Found::default(),
             needs: BTreeSet::new(),
         })
@@ -3202,6 +3307,17 @@ fn read_deciding(
     let mut founds = Vec::with_capacity(reads.len());
     for ((key, _), read) in bodies.iter().zip(reads) {
         let key = *key;
+        if checking && let Some(seeds) = seeds.get(key) {
+            for (at, declared) in seeds {
+                assert!(
+                    read.calls
+                        .get(at)
+                        .is_some_and(|calls| declared.iter().all(|call| calls.contains(call))),
+                    "the instance {key:?} makes the call at {at:?} its template's generic read \
+                     found: a rawr bug"
+                );
+            }
+        }
         if let Some(deciding) = deciding.as_deref_mut() {
             let needed = deciding.needs.len();
             deciding.needs.extend(read.needs.iter().cloned());
@@ -3366,8 +3482,18 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             readings.as_deref_mut(),
             &mut ahead,
         );
-        instances.selections.extend(selections);
+        for (template, selections, mut calls) in selections {
+            calls.retain(|(_, path)| sourcing.is_some_and(|sourcing| sourcing.fixed(path)));
+            if !calls.is_empty() {
+                instances.crate_calls.insert(template.clone(), calls);
+            }
+            instances.selections.insert(template, selections);
+        }
         instances.ahead.append(&mut ahead);
+        let known = deciding
+            .as_mut()
+            .map(|deciding| deciding.known(program, instances))
+            .unwrap_or_default();
         // Each call, by the body that makes it: the template and its types.
         let mut found = Vec::<(
             rawr_runtime::item::Key,
@@ -3404,7 +3530,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             (readings.as_deref_mut(), deciding.as_mut()),
             (program, &*models),
             &bodies,
-            &mut instances.sourced,
+            (&known, &mut instances.sourced),
             allocation,
         )?;
         for ((key, _), read) in bodies.into_iter().zip(reads) {
@@ -3631,6 +3757,11 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         // (D1187.3, D1187.4). What the needs' crate code calls by its
         // typed edges joins with them, types first (D1188.2).
         if let (Some(mut deciding), Some(sourcing)) = (deciding, sourcing) {
+            deciding.ahead(
+                program,
+                instances,
+                &added.iter().map(|(template, ..)| template).collect(),
+            );
             deciding.batch((program, &*models));
             let mut appended = Vec::new();
             let mut answered = BTreeSet::new();
