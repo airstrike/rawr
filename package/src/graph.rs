@@ -1015,6 +1015,7 @@ impl Package {
     /// `__rawr_source_iced_core::Pixels` names iced_core's
     /// `pixels::Pixels`, whose private module no path of the program
     /// reaches.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(crate) fn crate_source_spelling(&self, bound: &str) -> Option<&str> {
         self.crate_source_routes
             .iter()
@@ -2900,7 +2901,7 @@ impl<'a> Builder<'a> {
             .map(|cargo| super::crate_source::located::imported(&cargo.path, path))
             .unwrap_or_default();
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-        let imported = std::sync::Arc::default();
+        let imported = std::sync::Arc::<[super::crate_source::bound::Derived]>::default();
         // A crate the path dependency names by a dependency of its own is
         // in its extern prelude too, as `events` names `parts`.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]

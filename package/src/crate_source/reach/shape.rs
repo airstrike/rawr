@@ -12,6 +12,10 @@ use crate::crate_source::index::scope::Canonical;
 use crate::crate_source::index::scope::{ItemId, Resolved};
 use rawr_resolve::project::polyglot::{self, Token};
 
+/// A type a field names, with the names its argument list is
+/// (`Walk::shaped`).
+type Named = (ItemId, Vec<String>);
+
 /// One type of the shape closure and the entries of its surface.
 #[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,7 +107,7 @@ impl Walk<'_> {
     /// Each variant of `item`'s field count, one for a struct or a union,
     /// and the types its fields name, each with the names its argument list
     /// is, when it is a struct, an enum or a union.
-    fn shaped(&self, item: ItemId) -> Option<(Vec<usize>, Vec<(ItemId, Vec<String>)>)> {
+    fn shaped(&self, item: ItemId) -> Option<(Vec<usize>, Vec<Named>)> {
         let package = self.crates.package(item.module.package);
         let module = &package.modules[item.module.module];
         let declared = &module.items[item.item];

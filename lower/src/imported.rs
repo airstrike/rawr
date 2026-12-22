@@ -2133,11 +2133,7 @@ fn select_templates(
     allocation: &mut dyn rawr_runtime::host::ImportAllocation,
     readings: Option<&mut kept::Readings<'_>>,
     ahead: &mut Vec<ImportedUse>,
-) -> Vec<(
-    rawr_runtime::item::Key,
-    super::instances::Selections,
-    Vec<(rawr_runtime::Position, ImmutableString)>,
-)> {
+) -> Vec<Picked> {
     // Each template not selected yet, found in one walk of the program
     // (D1166.4): a method's key is its own before a function's.
     let mut found = BTreeMap::new();
@@ -2207,6 +2203,15 @@ fn select_templates(
     }
     selected
 }
+
+/// One template's generic read: its key, its selections and its calls of
+/// crate functions no facade holds (`select_templates`).
+#[cfg(feature = "rust-import")]
+type Picked = (
+    rawr_runtime::item::Key,
+    super::instances::Selections,
+    Vec<(rawr_runtime::Position, ImmutableString)>,
+);
 
 /// A template `select_templates` reads.
 #[cfg(feature = "rust-import")]

@@ -2740,9 +2740,7 @@ impl<'p> Surface<'p> {
     }
 
     /// What `path`, a marked type the runner holds as its mirror, reads.
-    fn mirror(
-        mirror: (&Box<[ImmutableString]>, &Box<[ImmutableString]>),
-    ) -> Option<(Digest, String)> {
+    fn mirror(mirror: (&[ImmutableString], &[ImmutableString])) -> Option<(Digest, String)> {
         let digest = digest(None, |written| write!(written, "{mirror:?}"))?;
         Some((Digest::plain(digest), format!("the mirror {mirror:?}")))
     }
@@ -3180,7 +3178,7 @@ impl Declarations {
             return Some(Err("its mirrors".into()));
         }
         for (index, mirror) in self.layout.mirrors.iter().zip(program.mirrors()) {
-            let (digest, label) = Surface::mirror(mirror)?;
+            let (digest, label) = Surface::mirror((&mirror.0[..], &mirror.1[..]))?;
             let was = &self.declarations[*index];
             if was.digest != digest || *was.label != *label {
                 return Some(Err(label));
@@ -3513,7 +3511,7 @@ impl Declarations {
                 add(&mut self.declarations, read);
             }
             for mirror in program.mirrors() {
-                let (digest, label) = Surface::mirror(mirror)?;
+                let (digest, label) = Surface::mirror((&mirror.0[..], &mirror.1[..]))?;
                 let read = Reading::unplaced(Category::Mirror, digest, label);
                 add(&mut self.declarations, read);
             }
@@ -4459,7 +4457,11 @@ fn merged(one: &[u64], other: &[u64]) -> Vec<u64> {
 /// every walk that sees the same set: by which declarations the walks may
 /// reach, and the set, in order.
 #[derive(Default)]
-struct Closures(Mutex<HashMap<(Visible, Box<[usize]>), Arc<OnceLock<Arc<Closure>>>>>);
+struct Closures(Mutex<ClosureTable>);
+
+/// Each set of new declarations a walk asked for, with its closure once
+/// one walk has walked it (`Closures`).
+type ClosureTable = HashMap<(Visible, Box<[usize]>), Arc<OnceLock<Arc<Closure>>>>;
 
 /// What a set of declarations reaches (`Closures`): each declaration, the
 /// set's among them, in order, and the hash of each name they write
@@ -4502,10 +4504,7 @@ impl Closures {
     }
 
     /// Each set asked for, which a panic elsewhere leaves whole.
-    fn table(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<(Visible, Box<[usize]>), Arc<OnceLock<Arc<Closure>>>>>
-    {
+    fn table(&self) -> std::sync::MutexGuard<'_, ClosureTable> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

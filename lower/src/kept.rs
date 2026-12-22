@@ -1315,7 +1315,7 @@ pub(super) struct Readings<'e> {
     /// What it replays of the last reveal, and what it keeps for the next.
     replay: replay::Replay,
     /// Each body's own text, with where it is ([`Self::own`]).
-    owns: HashMap<rawr_runtime::item::Key, ((source::Id, Option<Span>), std::sync::Arc<Own>)>,
+    owns: HashMap<rawr_runtime::item::Key, (OwnAt, std::sync::Arc<Own>)>,
     /// Each body whose last reading met a use whose item no piece declared
     /// yet: a later round reuses a reading of it only while its names
     /// reach each declaration as they did, and no other (`Self::waits`).
@@ -1393,6 +1393,9 @@ pub(super) fn read_each(
     })
     .collect()
 }
+
+/// Where a body's own text is: its source and its span there.
+type OwnAt = (source::Id, Option<Span>);
 
 /// What looking a body's reading up gives (`Readings::look`).
 enum Answer {
