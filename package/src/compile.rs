@@ -159,7 +159,10 @@ fn snapshot_program<T>(
     let mut answers = project::cargo::Answers::new();
     let (mut graph, mut cache) = match reuse {
         Reuse::Fresh => (Graph::load_snapshot(engine, snapshot, &mut answers)?, None),
-        Reuse::Kept(cache) => (cache.load_snapshot(engine, snapshot)?, Some(cache)),
+        Reuse::Kept(cache) => (
+            cache.load_snapshot_lent(engine, snapshot, compiler.native())?,
+            Some(cache),
+        ),
         Reuse::Read(parses) => (
             Graph::load_snapshot_reading(engine, snapshot, parses, &mut answers)?,
             None,
@@ -227,7 +230,8 @@ fn snapshot_program<T>(
                 // prepared binding's signature, which a start binds
                 // unbound, is resolved as a start always was.
                 Err(_) => {
-                    let mut graph = cache.load_snapshot(engine, snapshot)?;
+                    let mut graph =
+                        cache.load_snapshot_lent(engine, snapshot, compiler.native())?;
                     graph
                         .expand_crate_macros(engine.host_registry())
                         .and_then(|()| crate::resolution::resolve(graph, engine.host_registry()))
@@ -252,7 +256,8 @@ fn snapshot_program<T>(
             match kept {
                 Ok(program) => Ok(program),
                 Err(_) => {
-                    let mut graph = cache.load_snapshot(engine, snapshot)?;
+                    let mut graph =
+                        cache.load_snapshot_lent(engine, snapshot, compiler.native())?;
                     graph
                         .expand_crate_macros(engine.host_registry())
                         .and_then(|()| crate::resolution::resolve(graph, engine.host_registry()))

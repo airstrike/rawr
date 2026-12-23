@@ -416,6 +416,30 @@ impl Cache {
         Ok(graph)
     }
 
+    /// [`Cache::load_snapshot`] for a compile `native` lends, the running
+    /// build: a runner's start loads against its carrier as each save's
+    /// rounds do (D1187.5), so a crate type the build holds nowhere, as
+    /// iced_widget's `combo_box::State` a save first used, runs from source
+    /// from its first use in a start that follows the save too, where the
+    /// build has no row to read its private fields natively with. The
+    /// cache holds no share of the account past the load.
+    pub(crate) fn load_snapshot_lent(
+        &mut self,
+        engine: &Engine,
+        snapshot: &crate::snapshot::Snapshot,
+        native: Option<&account::Native>,
+    ) -> Result<crate::Graph, crate::Error> {
+        let lent = self.native.is_none() && native.is_some();
+        if lent {
+            self.native = native.cloned();
+        }
+        let graph = self.load_snapshot(engine, snapshot);
+        if lent {
+            self.native = None;
+        }
+        graph
+    }
+
     /// Each piece the runner's successful compiles joined, in order: a
     /// later compile joins each before its reveal, where it ran and in
     /// the form it ran in, as a live value of a type it declares needs

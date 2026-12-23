@@ -6294,6 +6294,72 @@ fn a_save_that_changes_the_state_and_message_of_a_live_crate_frame_keeps_the_sta
     assert!(status.success(), "{}", run.seen.join("\n"));
 }
 
+/// A restart after M1's combo save: the save first uses a crate's generic
+/// type whose members the runner holds at no instance, so it runs from
+/// source in the save, and its from-source helper reads its private
+/// fields, as `ComboBox::diff` reads `self.state.version` of iced_widget's
+/// `combo_box::State`. The save also changes `main`, so the program
+/// restarts, and the runner it respawns with no check starts the program
+/// with the type from source again: its start loads against the running
+/// build's carrier, as the save's rounds do (D1187.5), and never reads the
+/// fields natively, where the build holds no row of them.
+#[test]
+fn a_restart_after_a_save_that_first_uses_a_crate_type_runs_it_from_source() {
+    let text = CROSSING.read("variants/launched_looped.rs");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("3 view many"));
+    let mut saved = text;
+    for (from, to) in [
+        (
+            "    value: i64,\n",
+            "    value: i64,\n    picks: events::launched::Picks<String>,\n",
+        ),
+        (
+            "_ => \"many\",",
+            "_ if events::launched::picking(&self.picks) == 0 => \"kept\",\n            _ => \"picked\",",
+        ),
+        ("fn main() {\n", "fn main() {\n    let _restarted = ();\n"),
+    ] {
+        assert!(saved.contains(from), "{from}\n{saved}");
+        saved = saved.replace(from, to);
+    }
+    let heard = run.seen.len();
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view kept"),
+        |line| {
+            line.contains("runner protocol failed")
+                || line.contains("previous build still running")
+                || line.starts_with("200 view ")
+        },
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let after = &run.seen[heard..];
+    let restarted = after
+        .iter()
+        .position(|line| line.contains("restarting: `main` changed"))
+        .unwrap_or_else(|| panic!("{}", run.seen.join("\n")));
+    assert!(
+        after[restarted..]
+            .iter()
+            .any(|line| line.starts_with("1 view none")),
+        "{}",
+        run.seen.join("\n")
+    );
+}
+
 /// M1's combo save at iced_core's `text::input`, which calls
 /// unicode_segmentation's `graphemes` on a `String`: a from-source body
 /// calls the method of a crate's extension trait, implemented for `str`,
