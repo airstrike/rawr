@@ -2770,6 +2770,14 @@ pub(crate) fn first_used_types_sourced(
                 }
                 _ => signature_paths(&text, item.bytes.clone()),
             };
+        // A function the running build holds natively at an instance makes
+        // and takes its signature's types natively there, so the call
+        // first uses none of them, as `events::column` of a start whose
+        // build holds it at the program's message gives a native `Column`.
+        let native_call = item.impl_.is_none()
+            && !runs_from_source
+            && build.holds_call(&[path.join("::").as_str(), own.as_str()]);
+        let written = if native_call { Vec::new() } else { written };
         // A member's owner, which the call names.
         if item.impl_.is_some()
             && let Some((_, owner)) = path.split_last()
@@ -2962,6 +2970,20 @@ impl Build<'_> {
             module.into_iter().map(ImmutableString::from).collect(),
         ));
         Some(true)
+    }
+
+    /// Whether the carrier holds the function at one of `paths` at some
+    /// instance. A compile with no carrier says no.
+    fn holds_call(&self, paths: &[&str]) -> bool {
+        self.carrier.is_some_and(|carrier| {
+            paths.iter().any(|path| {
+                self.registry
+                    .item(path)
+                    .and_then(rawr_runtime::host::item::Definition::imported_identity)
+                    .and_then(|selector| carrier.holds(selector))
+                    == Some(true)
+            })
+        })
     }
 
     /// Whether the build holds `ty`, the resident type at `at`, nowhere
