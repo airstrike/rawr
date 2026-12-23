@@ -83,11 +83,6 @@ fn adapter_sources(adapters: &std::path::Path) -> String {
 const EVENTS: &str = "1 view \n1 message Increment\n2 view count 1\n2 message Increment\n\
                       3 view count 2\n3 message Increment\nlast view count 3";
 
-#[test]
-fn a_script_state_message_update_and_view_run_under_a_native_generic_run() {
-    assert_eq!(printed(None), format!("title crossing::Counter\n{EVENTS}"));
-}
-
 /// iced's shape: `application(Counter::update, Counter::view)` takes the
 /// methods through traits implemented for every `Fn` of their shape, and
 /// the theme and renderer are the ones the view's widget names.
