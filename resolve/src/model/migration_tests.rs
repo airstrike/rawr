@@ -108,11 +108,17 @@ fn a_missed_value_waits_while_a_call_has_one_and_refuses_otherwise() {
     let migration = next.migration(&running, [(&identity, definition.schema())]);
     assert!(matches!(
         migration.survey(&mut [], false, 1),
-        Err(rawr_runtime::program::model::migration::Refusal::Busy { .. })
+        Err((
+            rawr_runtime::program::model::migration::Refusal::Busy { .. },
+            None
+        ))
     ));
     assert!(matches!(
         migration.survey(&mut [], false, 0),
-        Err(rawr_runtime::program::model::migration::Refusal::Unreached { .. })
+        Err((
+            rawr_runtime::program::model::migration::Refusal::Unreached { .. },
+            None
+        ))
     ));
 }
 
