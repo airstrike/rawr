@@ -1,0 +1,4 @@
+    Finished `local` profile [optimized] target(s) in 0.48s
+launch 309.3s target/tmp/m1/im117: running cursor 116, output cursor 13489 #116 running --- stderr --- rawr: 1 seeds include 1 names in 1 modules rawr: the opened modules were found in 1.6
+scroll swapped 1.75s
+finished

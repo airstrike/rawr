@@ -1,0 +1,7 @@
+launch 542.1s target/tmp/m1/fc2: failed cursor 214, output cursor 19252 #214 failed target/tmp/m1/fc2/src/main.rs: error[RAWR-FRAMEWORK-NATIVE]: rawr could not bu
+no shot base
+no shot base-clicked
+combo failed 427.46s
+no shot combo
+no shot combo-clicked
+finished

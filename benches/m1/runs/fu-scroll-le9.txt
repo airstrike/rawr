@@ -1,0 +1,7 @@
+launch 80.4s target/tmp/m1/scroll-le3: exited (status 134) cursor 52, output cursor 76 --- rawr --- rawr: 0 seeds include 0 names in 0 modules rawr: the opened modules were found in 3.6 s
+no shot base
+no shot base-clicked
+scroll no event
+no shot scroll
+no shot scroll-clicked
+finished

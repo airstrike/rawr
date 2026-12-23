@@ -1,0 +1,52 @@
+launch 380.3s target/tmp/m1/scroll-le73: running cursor 124, output cursor 13639 #124 running --- stderr --- rawr: 1 seeds include 1 names in 1 modules rawr: the opened modules were found 
+scroll swapped 20.59s
+ended at the click: 7: <rawr_runtime::engine::Engine>::eval_fn_call_expr
+  38: <rawr_runtime::engine::Engine>::eval_stmt
+  39: <rawr_runtime::engine::Engine>::eval_stmts_from
+  40: <rawr_runtime::engine::Engine>::eval_stmt_block
+  41: <rawr_runtime::engine::Engine>::eval_stmt
+  42: <rawr_runtime::engine::Engine>::eval_stmts_from
+  43: <rawr_runtime::engine::Engine>::eval_stmt_block
+  44: <rawr_runtime::engine::Engine>::call_script_fn
+  45: <rawr_runtime::engine::Engine>::enter_script
+  46: <rawr_runtime::engine::Engine>::exec_fn_call
+  47: <rawr_runtime::engine::Engine>::make_function_call
+  48: <rawr_runtime::engine::Engine>::eval_fn_call_expr
+  49: <rawr_runtime::engine::Engine>::eval_stmt
+  50: <rawr_runtime::engine::Engine>::eval_stmts_from
+  51: <rawr_runtime::scope::region::{closure#0} as core::ops::function::FnOnce<(&mut dyn core::ops::function::FnMut<(rawr_runtime::types::dynamic::Dynamic,), Output = core::result::Result<rawr_runtime::types::dynamic::Dynamic, alloc::boxed::Box<rawr_runtime::types::error::EvalAltResult>>>,)>>::call_once::{shim:vtable#0}
+  52: <rawr_runtime::scope::Opening>::open
+  53: <rawr_runtime::engine::Engine>::eval_stmts_from
+  54: <rawr_runtime::engine::Engine>::eval_stmt_block
+  55: <rawr_runtime::engine::Engine>::eval_stmt
+  56: <rawr_runtime::engine::Engine>::eval_stmts_from
+  57: <rawr_runtime::engine::Engine>::eval_stmt_block
+  58: <rawr_runtime::engine::Engine>::call_script_fn
+  59: <rawr_runtime::engine::Engine>::call_fn_in
+  60: <rawr_runtime::engine::Engine>::call_hosted
+  61: <rawr_package::program::authority::Authority>::invoke_inner
+  62: rawr_runtime::island::invoke_main
+  63: rawr_generated_runner::__rawr_main::__rawr_profile::run
+  64: rawr_generated_runner::__rawr_main::owner::run_protocol::{closure#15}
+  65: <rawr_generated_runner::__rawr_main::owner::run_protocol::{closure#15} as core::ops::function::FnOnce<()>>::call_once
+  66: <core::panic::unwind_safe::AssertUnwindSafe<rawr_generated_runner::__rawr_main::owner::run_protocol::{closure#15}> as core::ops::function::FnOnce<()>>::call_once
+  67: std::panicking::catch_unwind::do_call::<core::panic::unwind_safe::AssertUnwindSafe<rawr_generated_runner::__rawr_main::owner::run_protocol::{closure#15}>, rawr_generated_runner::__rawr_main::Started>
+  68: ___rust_try
+  69: std::panic::catch_unwind::<core::panic::unwind_safe::AssertUnwindSafe<rawr_generated_runner::__rawr_main::owner::run_protocol::{closure#15}>, rawr_generated_runner::__rawr_main::Started>
+  70: rawr_generated_runner::__rawr_main::owner::run_protocol
+  71: rawr_generated_runner::__rawr_main::owner::main
+  72: rawr_generated_runner::__rawr_main::main
+  73: rawr_generated_runner::main
+  74: <fn() as core::ops::function::FnOnce<()>>::call_once
+  75: std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  76: std::rt::lang_start::<()>::{closure#0}
+  77: std::rt::lang_start_internal
+  78: std::rt::lang_start::<()>
+  79: _main
+
+--- rawr ---
+rawr: program exited, waiting for changes
+(older output was dropped)
+
+no shot scroll-clicked
+finished

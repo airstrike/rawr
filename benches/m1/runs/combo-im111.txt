@@ -1,0 +1,5 @@
+    Finished `local` profile [optimized] target(s) in 1m 14s
+launch 485.0s target/tmp/m1/im111: failed cursor 218, output cursor 24033 #218 failed target/tmp/m1/im111/src/main.rs: error[RAWR-FRAMEWORK-NATIVE]: rawr could no
+no shot base
+no shot base-clicked
+target/tmp/sweep/combo-m1.sh: line 5: 26842 Terminated: 15          python3 target/tmp/m1/m1.py target/local/rawr "$3" "$1" "$2"

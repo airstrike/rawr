@@ -1,0 +1,7 @@
+launch 144.7s target/tmp/m1/fc6: failed cursor 76, output cursor 82 #76 failed target/tmp/m1/fc6/src/main.rs: error[RAWR-FRAMEWORK-NATIVE]: rawr could not build t
+no shot base
+no shot base-clicked
+combo failed 1.76s
+no shot combo
+no shot combo-clicked
+finished

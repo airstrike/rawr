@@ -1,0 +1,18 @@
+launch 151.4s target/tmp/m1/im56: exited (status 101) cursor 113, output cursor 446 --- rawr --- rawr: the runner's prepared items were found in 3.3 s: 5485 in 676 modules, 2735 generic pa
+no shot base
+no shot base-clicked
+Traceback (most recent call last):
+  File "target/tmp/sweep/combo-m1probe.py", line 95, in <module>
+    shutil.copy(source, P + "/src/main.rs"); event = settle(name, time.time())
+                                                     ~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "target/tmp/sweep/combo-m1probe.py", line 67, in settle
+    text = call("wait")[1]; seen += text; pending += text
+           ~~~~^^^^^^^^
+  File "target/tmp/sweep/combo-m1probe.py", line 49, in call
+    reply = request("tools/call", {"name": tool, "arguments": arguments})
+  File "target/tmp/sweep/combo-m1probe.py", line 36, in request
+    server.stdin.flush()
+    ~~~~~~~~~~~~~~~~~~^^
+BrokenPipeError: [Errno 32] Broken pipe
+Exception ignored while finalizing file <_io.TextIOWrapper name=5 encoding='utf-8'>:
+BrokenPipeError: [Errno 32] Broken pipe

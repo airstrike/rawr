@@ -1,0 +1,50 @@
+    Finished `local` profile [optimized] target(s) in 59.28s
+launch 355.1s target/tmp/m1/im114: running cursor 186, output cursor 11951 #186 running --- stderr --- rawr: 1 seeds include 1 names in 1 modules rawr: the opened modules were found in 1.6
+combo swapped 3.00s
+ended at the click: tual<rawr_generated_runner::__rawr_main::imported_runtime::{closure#1}> as rawr_runtime::host::runtime::Callback>::invoke
+  56: <rawr_runtime::host::runtime::Registry>::invoke
+  57: <rawr_resolve::intrinsic::Proof>::invoke_prepared::{closure#0}
+  58: rawr_runtime::scope::opened
+  59: <rawr_resolve::intrinsic::Proof>::invoke_prepared
+  60: <rawr_lower::op::ExecutableOp>::invoke
+  61: <rawr_runtime::engine::Engine>::call_native
+  62: <rawr_runtime::engine::Engine>::exec_native_fn_call
+  63: <rawr_runtime::engine::Engine>::exec_fn_call
+  64: <rawr_runtime::engine::Engine>::make_function_call
+  65: <rawr_runtime::engine::Engine>::eval_fn_call_expr
+  66: <rawr_runtime::engine::Engine>::eval_stmt
+  67: <rawr_runtime::engine::Engine>::eval_stmts_from
+  68: <rawr_runtime::engine::Engine>::eval_stmt_block
+  69: <rawr_runtime::engine::Engine>::eval_stmt
+  70: <rawr_runtime::engine::Engine>::eval_stmts_from
+  71: <rawr_runtime::engine::Engine>::eval_stmt_block
+  72: <rawr_runtime::engine::Engine>::call_script_fn
+  73: <rawr_runtime::engine::Engine>::enter_script
+  74: <rawr_runtime::engine::Engine>::exec_fn_call
+  75: <rawr_runtime::engine::Engine>::make_function_call
+  76: <rawr_runtime::engine::Engine>::eval_fn_call_expr
+  77: <rawr_runtime::engine::Engine>::eval_stmt
+  78: <rawr_runtime::engine::Engine>::eval_stmts_from
+  79: <rawr_runtime::scope::region::{closure#0} as core::ops::function::FnOnce<(&mut dyn core::ops::function::FnMut<(rawr_runtime::types::dynamic::Dynamic,), Output = core::result::Result<rawr_runtime::types::dynamic::Dynamic, alloc::boxed::Box<rawr_runtime::types::error::EvalAltResult>>>,)>>::call_once::{shim:vtable#0}
+  80: <rawr_runtime::scope::Opening>::open
+  81: <rawr_runtime::engine::Engine>::eval_stmts_from
+  82: <rawr_runtime::engine::Engine>::eval_stmt_block
+  83: <rawr_runtime::engine::Engine>::eval_stmt
+  84: <rawr_runtime::engine::Engine>::eval_stmts_from
+  85: <rawr_runtime::engine::Engine>::eval_stmt_block
+  86: <rawr_runtime::engine::Engine>::call_script_fn
+  87: <rawr_runtime::engine::Engine>::call_fn_in
+  88: <rawr_runtime::engine::Engine>::call_hosted
+  89: <rawr_package::program::authority::Authority>::invoke_inner
+  90: rawr_runtime::island::invoke_main
+  91: rawr_generated_runner::__rawr_main::__rawr_profile::run
+  92: rawr_generated_runner::__rawr_main::owner::run_protocol::{closure#15}
+  93: <rawr_generated_runner::__rawr_main::owner::run_protocol::{closure#15} as core::ops::function::FnOnce<()>>::call_once
+  94: <core::panic::unwind_safe::AssertUnwindSafe<rawr_generated_runner::__rawr_main::owner::run_protocol::{closure#15}> as core::ops::function::FnOnce<()>>::call_once
+  95: std::panicking::catch_unwind::do_call::<core::panic::unwind_safe::AssertUnwindSafe<rawr_generated_runner::__rawr_main::owner::run_protocol::{closure#15}>, rawr_generated_runner::__rawr_main::Started>
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+--- rawr ---
+rawr: program exited, waiting for changes
+
+no shot combo-clicked
+finished

@@ -1,0 +1,403 @@
+## 2026-12-05T15:53:55.611Z
+edit1 swapped 24.5s
+edit2 swapped 3.3s
+row swapped 7.4s
+nest swapped 7.3s
+
+## 2026-12-05T16:26:13.349Z
+11:26  up 1 day, 18:32, 8 users, load averages: 15.07 10.81 11.62
+edit1 swapped 21.4s
+edit2 swapped 2.2s
+row swapped 6.3s
+nest swapped 7.4s
+
+## 2026-12-05T16:56:12.280Z
+11:56  up 1 day, 19:02, 8 users, load averages: 5.83 9.65 10.60
+edit1 swapped 23.6s
+
+## 2026-12-07T01:46:53.304Z
+row swapped 14.8s
+
+## 2026-12-07T01:47:07.275Z
+edit1 swapped 33.2s
+edit2 swapped 292.1s
+row swapped 14.8s
+nest swapped 17.7s
+
+## 2026-12-07T02:37:09.120Z
+edit1 swapped 25.1s
+
+## 2026-12-07T05:55:00.567Z
+== base
+edit1 swapped 23.6s
+edit2 swapped 2.7s
+row swapped 4.3s
+nest swapped 5.3s
+== main
+edit1 failed 197.3s
+edit2 failed 28.4s
+== base
+nest swapped 5.3s
+== main
+edit2 failed 28.4s
+
+## 2026-12-07T06:08:04.462Z
+== main
+edit1 failed 74.5s
+edit2 failed 2.0s
+row swapped 3.4s
+nest failed 3.7s
+
+## 2026-12-07T06:21:55.919Z
+== main
+edit1 swapped 92.7s
+edit2 swapped 3.1s
+row swapped 4.1s
+nest swapped 5.9s
+
+## 2026-12-07T07:37:50.118Z
+== main
+edit1 swapped 12.0s
+edit2 swapped 2.1s
+row swapped 2.0s
+nest swapped 2.9s
+
+## 2026-12-07T08:31:02.814Z
+== main
+edit1 swapped 14.6s
+edit2 swapped 2.3s
+row swapped 2.5s
+nest swapped 3.1s
+
+## 2026-12-07T09:06:44.394Z
+== main
+edit1 swapped 12.9s
+edit2 swapped 1.7s
+row swapped 2.6s
+nest swapped 3.3s
+== edit1: 4 compiles
+== edit2: 1 compiles
+== row: 1 compiles
+== nest: 1 compiles
+
+## 2026-12-07T11:28:31.407Z
+== main
+edit1 swapped 11.9s
+edit2 swapped 1.7s
+row swapped 1.8s
+nest swapped 2.8s
+== edit1: 4 compiles
+== edit2: 1 compiles
+== row: 1 compiles
+== nest: 1 compiles
+
+## 2026-12-07T12:19:49.331Z
+edit1 swapped 12.1s
+edit2 swapped 1.5s
+row swapped 2.7s
+nest swapped 2.6s
+
+## 2026-12-07T12:21:07.472Z
+== main
+edit1 swapped 12.6s
+edit2 swapped 1.5s
+row swapped 1.9s
+nest swapped 2.6s
+== edit1: 5 compiles
+== edit2: 1 compiles
+== row: 1 compiles
+== nest: 1 compiles
+7:21  up 3 days, 14:27, 12 users, load averages: 6.93 11.01 9.28
+
+## 2026-12-07T13:13:58.057Z
+edit1 failed 3.6s
+edit2 failed 4.0s
+row swapped 1.6s
+nest failed 4.5s
+
+## 2026-12-07T13:44:07.580Z
+edit1 failed 20.8s
+edit2 failed 10.7s
+row swapped 2.9s
+nest failed 9.9s
+
+## 2026-12-07T14:39:50.369Z
+edit1 swapped 13.2s
+edit2 swapped 1.7s
+row swapped 1.7s
+nest swapped 3.4s
+
+## 2026-12-07T16:59:36.691Z
+edit1 swapped 15.1s
+edit2 swapped 3.4s
+row swapped 3.1s
+nest swapped 3.9s
+
+## 2026-12-08T11:18:04.756Z
+== main
+edit1 swapped 6.0s
+edit2 swapped 4.5s
+row swapped 5.1s
+nest swapped 6.0s
+
+## 2026-12-08T11:19:10.236Z
+== main
+edit1 swapped 6.6s
+edit2 swapped 4.6s
+row swapped 5.0s
+nest swapped 6.4s
+
+## 2026-12-08T16:10:12.983Z
+== main
+edit1 swapped 3.9s
+edit2 swapped 0.7s
+row swapped 0.5s
+nest swapped 0.8s
+
+## 2026-12-08T16:11:12.307Z
+== main
+edit1 swapped 3.9s
+edit2 swapped 0.7s
+row swapped 0.5s
+nest swapped 0.7s
+
+## 2026-12-08T17:21:53.859Z
+== main
+edit1 swapped 2.2s
+edit2 swapped 1.7s
+row swapped 0.6s
+nest swapped 0.7s
+== main
+edit1 swapped 2.1s
+edit2 swapped 1.6s
+row swapped 0.6s
+nest swapped 0.6s
+
+## 2026-12-08T18:15:59.524Z
+== main
+edit1 swapped 2.1s
+edit2 swapped 0.6s
+row swapped 0.6s
+nest swapped 0.6s
+== main
+edit1 swapped 2.1s
+edit2 swapped 0.6s
+row swapped 0.6s
+nest swapped 0.6s
+
+## 2026-12-08T19:18:05.188Z
+== main
+edit1 swapped 1.5s
+edit2 swapped 0.6s
+row swapped 0.6s
+nest swapped 0.6s
+== main
+edit1 swapped 1.5s
+edit2 swapped 0.6s
+row swapped 0.5s
+nest swapped 0.7s
+
+## 2026-12-09T04:51:55.231Z
+== warm
+edit1 failed 0.5s
+edit2 failed 0.5s
+row swapped 0.5s
+nest failed 0.5s
+== timed
+edit1 failed 0.5s
+edit2 failed 0.5s
+row swapped 0.4s
+nest failed 0.5s
+
+## 2026-12-09T06:56:01.371Z
+edit1 swapped 4.0s
+edit1 swapped 4.0s
+
+## 2026-12-09T07:52:06.523Z
+== warm
+edit1 swapped 1.5s
+edit2 swapped 0.6s
+row swapped 0.6s
+nest swapped 0.6s
+== timed
+edit1 swapped 1.5s
+edit2 swapped 0.6s
+row swapped 0.6s
+nest swapped 0.6s
+
+## 2026-12-09T13:37:33.355Z
+edit1 failed 0.4s
+edit2 swapped 1.7s
+edit1 failed 0.4s
+edit2 swapped 1.7s
+
+## 2026-12-09T23:11:27.831Z
+== warm
+edit1 swapped 1.6s
+edit2 swapped 2.2s
+row swapped 0.7s
+nest swapped 1.2s
+== timed
+edit1 swapped 1.8s
+edit2 swapped 0.6s
+row swapped 0.6s
+nest swapped 0.6s
+edit1 swapped 1.8s
+edit2 swapped 0.6s
+row swapped 0.6s
+nest swapped 0.6s
+
+## 2026-12-12T02:37:27.479Z
+Fri Dec 11 21:37:27 EST 2026
+edit1 swapped 12.25s
+edit2 swapped 3.96s
+row swapped 3.07s
+nest swapped 3.65s
+21:37  up  5:12, 5 users, load averages: 12.12 16.39 13.65
+
+## 2026-12-12T02:42:15.963Z
+Fri Dec 11 21:42:15 EST 2026
+button swapped 5.45s
+
+## 2026-12-12T02:48:57.920Z
+Fri Dec 11 21:43:29 EST 2026
+21:43  up  5:19, 5 users, load averages: 5.29 12.26 12.82
+edit1 swapped 3.32s
+edit2 swapped 1.05s
+row swapped 0.86s
+nest swapped 1.48s
+button swapped 4.75s
+Fri Dec 11 21:48:57 EST 2026
+21:48  up  5:24, 5 users, load averages: 5.25 7.64 10.45
+
+## 2026-12-12T02:54:52.656Z
+21:53  up  5:29, 5 users, load averages: 33.81 27.24 18.84
+edit1 swapped 1.52s
+edit2 swapped 0.77s
+row swapped 0.81s
+nest swapped 1.13s
+button swapped 2.81s
+Fri Dec 11 21:54:52 EST 2026
+21:54  up  5:30, 5 users, load averages: 14.80 22.97 17.81
+
+## 2026-12-12T04:09:51.872Z
+edit1 swapped 2.59s
+edit2 swapped 0.85s
+row swapped 0.58s
+nest swapped 1.03s
+button swapped 2.92s
+Fri Dec 11 23:09:48 EST 2026
+
+## 2026-12-12T05:07:56.874Z
+Sat Dec 12 00:07:56 EST 2026
+edit1 swapped 1.57s
+edit2 swapped 0.83s
+row swapped 0.59s
+nest swapped 0.92s
+0:07  up  7:43, 5 users, load averages: 5.50 8.19 9.13
+
+## 2026-12-12T05:08:07.395Z
+edit1 swapped 1.57s
+edit2 swapped 0.83s
+row swapped 0.59s
+nest swapped 0.92s
+Sat Dec 12 00:08:07 EST 2026
+
+## 2026-12-12T05:12:14.486Z
+Sat Dec 12 00:10:20 EST 2026
+0:10  up  7:45, 5 users, load averages: 5.43 7.14 8.54
+== never seen: button
+button swapped 1.95s
+== never seen: container, padding, row, nested
+edit1 swapped 1.63s
+edit2 swapped 0.83s
+row swapped 0.60s
+nest swapped 0.97s
+== repeat: container, padding, row, nested
+edit1 swapped 0.82s
+edit2 swapped 0.57s
+row swapped 0.55s
+nest swapped 0.63s
+== repeat: button
+button swapped 0.82s
+Sat Dec 12 00:12:14 EST 2026
+0:12  up  7:47, 5 users, load averages: 3.58 5.88 7.86
+
+## 2026-12-13T09:31:24.014Z
+Sun Dec 13 04:26:30 EST 2026
+4:26  up 1 day, 12:02, 7 users, load averages: 5.90 12.15 14.18
+== first use: scrollable
+scroll failed 0.70s
+== first use: combo_box
+combo failed 0.36s
+== relaunch, then saves
+first launch 213.8s
+edit1 swapped 1.50s
+edit2 swapped 0.77s
+row swapped 0.56s
+nest swapped 0.91s
+Sun Dec 13 04:31:23 EST 2026
+4:31  up 1 day, 12:06, 7 users, load averages: 11.91 10.96 12.96
+
+## 2026-12-23T08:29:11.473Z
+Wed Dec 23 03:19:39 EST 2026
+3:19  up 11 days, 10:55, 8 users, load averages: 6.81 4.98 5.87
+== first use: scrollable
+scroll swapped 1.27s
+3:25  up 11 days, 11 hrs, 8 users, load averages: 12.19 16.70 12.03
+== first use: combo_box
+combo swapped 1.92s
+3:29  up 11 days, 11:04, 8 users, load averages: 9.31 13.03 11.43
+== relaunch, then saves
+
+## 2026-12-23T08:33:00.721Z
+== relaunch, then saves
+first launch 202.8s
+edit1 swapped 0.66s
+edit2 swapped 0.48s
+row swapped 0.44s
+nest swapped 0.53s
+Wed Dec 23 03:32:56 EST 2026
+3:32  up 11 days, 11:08, 8 users, load averages: 5.97 10.53 10.82
+
+## 2026-12-23T16:19:13.662Z
+im130 combo before: 25.77 25.48 22.25
+combo swapped 2.14s
+im130 after: 15.45 36.53 32.99
+im131 scroll before: 15.45 36.53 32.99
+scroll swapped 1.26s
+im131 after: 22.79 25.01 28.34
+
+## 2026-12-23T16:19:30.043Z
+combo swapped 1.92s\nfinished\n 3:29  up 11 days, 11:04, 8 users, load averages: 9.31 13.03 11.43\n== relaunch, then sav
+combo swapped 1.92s\nfinished\n 3:29  up 11 days, 11:04, 8 users, load averages: 9.31 13.03 11.43\n== relaunch, then sav
+edit1 swapped 0.66s\nedit2 swapped 0.48s\nrow swapped 0.44s\nnest swapped 0.53s\nfinished\nWed Dec 23 03:32:56 EST 2026\
+edit1 swapped 1.50s\nedit2 swapped 0.77s\nrow swapped 0.56s\nnest swapped 0.91s\nSun Dec 13 04:31:23 EST 2026\n 4:31  up
+edit1 swapped 1.57s\nedit2 swapped 0.83s\nrow swapped 0.59s\nnest swapped 0.92s\nfinished\n 0:07  up  7:43, 5 users, loa
+scroll swapped 1.27s\nfinished\n 3:25  up 11 days, 11 hrs, 8 users, load averages: 12.19 16.70 12.03\n== first use: comb
+
+## 2026-12-23T16:19:35.758Z
+Wed Dec 23 03:19:39 EST 2026
+3:19  up 11 days, 10:55, 8 users, load averages: 6.81 4.98 5.87
+== first use: scrollable
+scroll swapped 1.27s
+3:25  up 11 days, 11 hrs, 8 users, load averages: 12.19 16.70 12.03
+== first use: combo_box
+combo swapped 1.92s
+3:29  up 11 days, 11:04, 8 users, load averages: 9.31 13.03 11.43
+== relaunch, then saves
+== relaunch, then saves
+first launch 202.8s
+edit1 swapped 0.66s
+edit2 swapped 0.48s
+row swapped 0.44s
+nest swapped 0.53s
+Wed Dec 23 03:32:56 EST 2026
+3:32  up 11 days, 11:08, 8 users, load averages: 5.97 10.53 10.82
+combo swapped 1.92s\nfinished\n 3:29  up 11 days, 11:04, 8 users, load averages: 9.31 13.03 11.43\n== relaunch, then sav
+combo swapped 1.92s\nfinished\n 3:29  up 11 days, 11:04, 8 users, load averages: 9.31 13.03 11.43\n== relaunch, then sav
+edit1 swapped 0.66s\nedit2 swapped 0.48s\nrow swapped 0.44s\nnest swapped 0.53s\nfinished\nWed Dec 23 03:32:56 EST 2026\
+edit1 swapped 1.50s\nedit2 swapped 0.77s\nrow swapped 0.56s\nnest swapped 0.91s\nSun Dec 13 04:31:23 EST 2026\n 4:31  up
+edit1 swapped 1.57s\nedit2 swapped 0.83s\nrow swapped 0.59s\nnest swapped 0.92s\nfinished\n 0:07  up  7:43, 5 users, loa
+scroll swapped 1.27s\nfinished\n 3:25  up 11 days, 11 hrs, 8 users, load averages: 12.19 16.70 12.03\n== first use: comb
+

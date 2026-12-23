@@ -1,0 +1,3 @@
+launch 444.9s target/tmp/m1/fc5: running cursor 149, output cursor 19353 #149 running --- stderr --- rawr: 1 seeds include 1 names in 1 modules rawr: the opened modules were found in 2.7 s
+combo failed 0.95s
+finished

@@ -1,0 +1,7 @@
+launch 328.0s target/tmp/m1/fc8: failed cursor 107, output cursor 8003 #107 failed target/tmp/m1/fc8/src/main.rs: error[RAWR-FRAMEWORK-NATIVE]: rawr could not bui
+no shot base
+no shot base-clicked
+combo failed 265.30s
+no shot combo
+no shot combo-clicked
+finished

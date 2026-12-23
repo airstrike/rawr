@@ -1,0 +1,9 @@
+    Finished `local` profile [optimized] target(s) in 25.59s
+im130 combo before: 25.77 25.48 22.25
+combo swapped 2.14s
+finished
+im130 after: 15.45 36.53 32.99
+im131 scroll before: 15.45 36.53 32.99
+scroll swapped 1.26s
+finished
+im131 after: 22.79 25.01 28.34

@@ -1,0 +1,3 @@
+launch 217.5s target/tmp/m1/scroll-le67: failed cursor 68, output cursor 13867 #68 failed target/tmp/m1/scroll-le67/src/main.rs: error[RAWR-FRAMEWORK-NATIVE]: raw
+no shot base
+no shot base-clicked

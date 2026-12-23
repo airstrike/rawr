@@ -1,0 +1,3 @@
+launch 803.1s target/tmp/m1/scroll-le50: failed cursor 311, output cursor 27621 #311 failed target/tmp/m1/scroll-le50/src/main.rs: error[RAWR-FRAMEWORK-NATIVE]: r
+no shot base
+no shot base-clicked

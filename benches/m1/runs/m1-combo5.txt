@@ -1,0 +1,7 @@
+launch 560.4s target/tmp/m1/fc4: failed cursor 148, output cursor 14165 #74 preparing: `target/tmp/m1/fc4/target/rawr/expand/basis.identity` changed during startu
+no shot base
+no shot base-clicked
+combo failed 0.97s
+no shot combo
+no shot combo-clicked
+finished

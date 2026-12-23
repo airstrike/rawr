@@ -1,0 +1,6 @@
+launch 659.5s target/tmp/m1/tinted: running cursor 398, output cursor 18811 #398 running --- stderr --- rawr: 1 seeds include 1 names in 1 modules rawr: the opened modules were found in 2.
+edit1 swapped 12.25s
+edit2 swapped 3.96s
+row swapped 3.07s
+nest swapped 3.65s
+finished

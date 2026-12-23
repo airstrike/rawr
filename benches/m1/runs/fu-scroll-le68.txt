@@ -1,0 +1,7 @@
+launch 548.5s target/tmp/m1/scroll-le56: failed cursor 206, output cursor 26319 #206 failed target/tmp/m1/scroll-le56/src/main.rs: error[RAWR-FRAMEWORK-NATIVE]: r
+no shot base
+no shot base-clicked
+scroll failed 247.85s
+no shot scroll
+no shot scroll-clicked
+finished

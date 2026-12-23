@@ -1,0 +1,23 @@
+# Release build of rawr at 282db36da's parent tree (bc91cc47e..28749c627), 2026-12-23, through bench-first-use.sh.
+Wed Dec 23 03:19:39 EST 2026
+ 3:19  up 11 days, 10:55, 8 users, load averages: 6.81 4.98 5.87
+== first use: scrollable
+launch 344.3s target/tmp/m1/rel-scroll: running cursor 204, output cursor 6673 #204 running --- stderr --- rawr: 1 seeds include 1 nam
+scroll swapped 1.27s
+finished
+ 3:25  up 11 days, 11 hrs, 8 users, load averages: 12.19 16.70 12.03
+== first use: combo_box
+launch 200.4s target/tmp/m1/rel-combo: running cursor 68, output cursor 7715 #68 running --- stderr --- rawr: 1 seeds include 1 names 
+combo swapped 1.92s
+finished
+ 3:29  up 11 days, 11:04, 8 users, load averages: 9.31 13.03 11.43
+== relaunch, then saves
+first launch 202.8s
+launch 15.3s target/tmp/m1/rel-relaunch: running cursor 6, output cursor 83 #6 running --- stderr --- rawr: 1 seeds include 1 names in
+edit1 swapped 0.66s
+edit2 swapped 0.48s
+row swapped 0.44s
+nest swapped 0.53s
+finished
+Wed Dec 23 03:32:56 EST 2026
+ 3:32  up 11 days, 11:08, 8 users, load averages: 5.97 10.53 10.82

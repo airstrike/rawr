@@ -1,0 +1,3 @@
+launch 555.9s target/tmp/m1/scroll-le83: running cursor 132, output cursor 12988 #132 running --- stderr --- rawr: 1 seeds include 1 names in 1 modules rawr: the opened modules were found 
+scroll swapped 5.78s
+finished

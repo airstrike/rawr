@@ -1,0 +1,7 @@
+launch 150.8s target/tmp/m1/fc7: exited (status 134) cursor 74, output cursor 103 --- rawr --- rawr: 0 seeds include 0 names in 0 modules rawr: the opened modules were found in 4.0 s rawr:
+no shot base
+no shot base-clicked
+combo no event
+no shot combo
+no shot combo-clicked
+finished

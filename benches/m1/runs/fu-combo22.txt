@@ -1,0 +1,3 @@
+launch 212.5s target/tmp/m1/new-combo: running cursor 50, output cursor 6188 #50 running --- stderr --- rawr: 1 seeds include 1 names in 1 modules rawr: the opened modules were found in 1.
+combo failed 0.91s
+finished

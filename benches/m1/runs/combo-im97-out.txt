@@ -1,0 +1,3 @@
+launch 271.4s target/tmp/m1/im97: exited (status 101) cursor 126, output cursor 8459 #69 preparing: `target/tmp/rawr-home/prepared/7daef49c0fa2248f77c83ca0251aa94
+no shot base
+no shot base-clicked

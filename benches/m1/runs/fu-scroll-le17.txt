@@ -1,0 +1,3 @@
+launch 370.9s target/tmp/m1/scroll-le6: running cursor 51, output cursor 7244 #51 running --- stderr --- rawr: 1 seeds include 1 names in 1 modules rawr: the opened modules were found in 1
+scroll failed 4.86s
+finished

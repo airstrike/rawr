@@ -1,0 +1,3 @@
+launch 528.8s target/tmp/m1/scroll-le1: failed cursor 189, output cursor 12011 #67 preparing: `target/tmp/rawr-home/prepared/8b7aebc93ef6e55d5dc90af7817ab160.r2.r
+no shot base
+no shot base-clicked

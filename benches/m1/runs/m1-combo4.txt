@@ -1,0 +1,3 @@
+launch 0.0s error[RAWR-ENVIRONMENT-INPUT-NOT-FOUND]: cannot discover a Rawr target from `target/tmp/m1/fc4/target/tmp/m1/fc4`: the path does not exist   help: check the path, or create a
+no shot base
+no shot base-clicked

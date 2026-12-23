@@ -1,0 +1,6 @@
+launch 371.0s target/tmp/m1/im118: running cursor 195, output cursor 12115 #195 running --- stderr --- rawr: 1 seeds include 1 names in 1 modules rawr: the opened modules were found in 1.7
+combo swapped 3.20s
+opened: click at 200.0, 102.0 in `Tinted Iced - Iced` (1024.0 × 800.0 points); the agent cursor is there
+typed: type sent in `Tinted Iced - Iced` (1024.0 × 800.0 points)
+after: click at 12.0, 70.0 in `Tinted Iced - Iced` (1024.0 × 800.0 points); the agent cursor is there
+finished

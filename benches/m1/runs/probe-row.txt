@@ -1,0 +1,7 @@
+launch 187.8s target/tmp/rowcontrol: running cursor 61, output cursor 7161 #61 running --- stderr --- rawr: 0 seeds include 0 names in 0 modules rawr: the opened modules were found in 1.8 
+button swapped 3.06s
+after the clicks: rawr: the slot engine runs rawr.function.rowcontrol::__rawr_crate____rawr_source_iced_core__shell::__rawr_member__Bus__push#0b3a4b96b79d7600
+rawr: the slot engine runs rawr.function.rowcontrol::__rawr_crate____rawr_source_iced_core__shell::__rawr_member__Receipt__new
+rawr: the slot engine runs rawr.function.rowcontrol::__rawr_crate____rawr_source_iced_core__shell::__rawr_member__Receipt__tracking
+
+finished

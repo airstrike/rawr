@@ -1,0 +1,3 @@
+launch 476.6s target/tmp/m1/fc15: running cursor 173, output cursor 11081 #49 preparing: `target/tmp/rawr-home/prepared/a4774975e8d35a9edbbb81e9128da6a0.r2.refuse
+combo failed 1.19s
+finished

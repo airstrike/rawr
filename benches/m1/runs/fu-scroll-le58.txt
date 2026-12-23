@@ -1,0 +1,5 @@
+launch 298.9s target/tmp/m1/scroll-le46: failed cursor 123, output cursor 14144 #54 preparing: `target/tmp/rawr-home/prepared/edd321f403c83099a82055cab96c6bfa.r2.
+no shot base
+no shot base-clicked
+scroll restarted 282.75s
+finished

@@ -1,0 +1,15 @@
+launch 287.3s target/tmp/m1/scroll-le44: running cursor 107, output cursor 11070 #107 running --- stderr --- rawr: 1 seeds include 1 names in 1 modules rawr: the opened modules were found 
+scroll no event
+no shot scroll
+no shot scroll-clicked
+Traceback (most recent call last):
+  File "target/tmp/m1/m1.py", line 108, in <module>
+    call("stop"); server.terminate(); shutil.copy(BASE, P + "/src/main.rs"); print("finished", flush=True)
+                                      ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/shutil.py", line 489, in copy
+    copyfile(src, dst, follow_symlinks=follow_symlinks)
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/shutil.py", line 315, in copyfile
+    with open(dst, 'wb') as fdst:
+         ~~~~^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'target/tmp/m1/scroll-le44/src/main.rs'

@@ -1,0 +1,7 @@
+launch 322.0s target/tmp/m1/fc21: failed cursor 119, output cursor 12388 #119 failed target/tmp/m1/fc21/src/main.rs: error[RAWR-FRAMEWORK-NATIVE]: rawr could not 
+no shot base
+no shot base-clicked
+combo failed 177.04s
+no shot combo
+no shot combo-clicked
+finished

@@ -1,0 +1,3 @@
+    Finished `local` profile [optimized] target(s) in 44.73s
+launch 368.3s target/tmp/m1/im113: running cursor 118, output cursor 11272 #118 running --- stderr --- rawr: 1 seeds include 1 names in 1 modules rawr: the opened modules were found in 1.6
+target/tmp/sweep/combo-m1.sh: line 5: 91358 Terminated: 15          python3 target/tmp/m1/m1.py target/local/rawr "$3" "$1" "$2"
