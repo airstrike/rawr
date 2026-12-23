@@ -5,6 +5,9 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 ## Unreleased
 
 - The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors.
+
+## 0.5.27 (2026-12-23)
+
 - A save that first uses a crate widget helper the running program never imported, such as iced's `container`, swaps in place. The widget's type joins before the helper so both name the same type, and the click after it keeps the widget's own `diff`. (#2737; part of #2698)
 - A crate's function can be passed by its path where a crate function takes a function pointer, as rawr-hot's documented `Subscription::run(rawr_hot::generations)` does. A generic one works at the instance the pointer's type fixes. (#2738)
 - A projection such as `P::Message` of the opaque program that iced's `application(..)` or a builder method returns resolves to the type its `impl Program<Message = ..>` names, so a program's own generic function over `P: Program` type-checks as it does under cargo. (#2739)
