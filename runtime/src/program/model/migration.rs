@@ -358,12 +358,17 @@ impl Migration<'_> {
     /// native code holds by its handle that a call on another thread
     /// takes: when one is, or a cell the walk meets is borrowed, the values
     /// it missed wait for the next admission point (D1164).
+    ///
+    /// # Errors
+    ///
+    /// The refusal, with the index of the root whose value it is about
+    /// when it is one value's.
     pub fn survey(
         &self,
         roots: &mut [Dynamic],
         drops: bool,
         busy: usize,
-    ) -> Result<Survey, Refusal> {
+    ) -> Result<Survey, (Refusal, Option<usize>)> {
         let mut found = HashMap::new();
         let mut old = HashMap::new();
         let mut failure = None;
@@ -371,7 +376,8 @@ impl Migration<'_> {
             busy,
             ..Walk::default()
         };
-        for root in roots.iter_mut() {
+        let mut failed = None;
+        for (at, root) in roots.iter_mut().enumerate() {
             visit(root, &mut walk, &mut |value| {
                 let Some((identity, schema, variant)) = nominal_of(value) else {
                     return;
@@ -386,11 +392,14 @@ impl Migration<'_> {
                 *old.entry(identity.clone()).or_insert(0) += 1;
                 if failure.is_none() {
                     failure = plan.refusal(schema, variant);
+                    if failure.is_some() {
+                        failed = Some(at);
+                    }
                 }
             });
         }
         if let Some(refusal) = failure {
-            return Err(refusal);
+            return Err((refusal, failed));
         }
         for (identity, plan) in &self.plans {
             let live = nominal::census::count(identity);
@@ -399,19 +408,25 @@ impl Migration<'_> {
             }
             if found.get(identity).copied().unwrap_or(0) != live {
                 let path = plan.path.clone();
-                return Err(if walk.busy > 0 {
-                    Refusal::Busy { path }
-                } else {
-                    Refusal::Unreached { path }
-                });
+                return Err((
+                    if walk.busy > 0 {
+                        Refusal::Busy { path }
+                    } else {
+                        Refusal::Unreached { path }
+                    },
+                    None,
+                ));
             }
             if let Layout::Struct { dropped, .. } = &plan.layout
                 && let Some(field) = dropped.iter().find(|field| drops && !field.plain)
             {
-                return Err(Refusal::Dropping {
-                    path: plan.path.clone(),
-                    field: field.name.clone(),
-                });
+                return Err((
+                    Refusal::Dropping {
+                        path: plan.path.clone(),
+                        field: field.name.clone(),
+                    },
+                    None,
+                ));
             }
         }
         Ok(Survey { old })

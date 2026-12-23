@@ -639,17 +639,24 @@ impl Engine {
         this: Option<std::ptr::NonNull<Dynamic>>,
         held: Option<Held>,
     ) {
+        let lent = Lent {
+            scope: scope.map(std::ptr::NonNull::cast),
+            this,
+            held,
+        };
+        // A live crate frame's call lends its bindings to an admission's
+        // census too (D1202.1).
+        #[cfg(feature = "rust-import")]
+        crate::future::lend_crate_frame(global.level, &lent);
         if self.is_debugger_registered() {
-            global.debugger_mut().lend(Lent {
-                scope: scope.map(std::ptr::NonNull::cast),
-                this,
-                held,
-            });
+            global.debugger_mut().lend(lent);
         }
     }
     /// Drop what [`Self::lend`] lent, once the call returned.
     #[inline(always)]
     pub(crate) fn unlend_bindings(&self, global: &mut GlobalRuntimeState) {
+        #[cfg(feature = "rust-import")]
+        crate::future::unlend_crate_frame(global.level);
         if self.is_debugger_registered() {
             global.debugger_mut().unlend();
         }

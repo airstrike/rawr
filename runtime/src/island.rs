@@ -2424,6 +2424,18 @@ fn migrate(
             .collect::<Vec<_>>()
     });
     let held = roots.len();
+    // The locals of each live crate frame run from source, each a root
+    // (D1202.1), put back in place once the walk is over (D1202.2).
+    #[cfg(all(feature = "rust-import", feature = "debugging"))]
+    let (frames, framed) = {
+        let (frames, values) = crate::future::FrameRoots::take();
+        busy += frames.unreached;
+        let framed = values.len();
+        roots.extend(values);
+        (frames, framed)
+    };
+    #[cfg(not(all(feature = "rust-import", feature = "debugging")))]
+    let framed = 0;
     roots.extend(crate::types::nominal::roots::alive());
     let path_of = |identity: &type_def::Identity| {
         let type_def::Identity::Script(key) = identity else {
@@ -2453,15 +2465,39 @@ fn migrate(
         };
         Some(made.map_err(|error| crate::future::message(&error)))
     };
+    // A refusal of one value a crate frame holds names the frame and the
+    // local (D1202.4).
+    let named = |at: Option<usize>| -> Option<String> {
+        #[cfg(all(feature = "rust-import", feature = "debugging"))]
+        {
+            let (frame, local) = frames.named(at?.checked_sub(held)?)?;
+            Some(format!(" (`{frame}`'s `{local}`)"))
+        }
+        #[cfg(not(all(feature = "rust-import", feature = "debugging")))]
+        {
+            let _ = at;
+            None
+        }
+    };
+    let blocked = |refusal: program::model::migration::Refusal, at: Option<usize>| {
+        let said = format!("{refusal}{}", named(at).unwrap_or_default());
+        match refusal {
+            program::model::migration::Refusal::Busy { .. } => Blocked::Waits(said),
+            _ => Blocked::Refuses(said),
+        }
+    };
     let rewritten = migration
         .survey(&mut roots, drops, busy)
-        .and_then(|survey| migration.defaults(&survey, &made))
-        .and_then(|defaults| migration.rewrite(&mut roots, defaults))
-        .map_err(|refusal| match refusal {
-            program::model::migration::Refusal::Busy { .. } => Blocked::Waits(refusal.to_string()),
-            refusal => Blocked::Refuses(refusal.to_string()),
+        .map_err(|(refusal, at)| blocked(refusal, at))
+        .and_then(|survey| {
+            migration
+                .defaults(&survey, &made)
+                .and_then(|defaults| migration.rewrite(&mut roots, defaults))
+                .map_err(|refusal| blocked(refusal, None))
         });
-    roots.truncate(held);
+    roots.truncate(held + framed);
+    #[cfg(all(feature = "rust-import", feature = "debugging"))]
+    frames.restore(roots.drain(held..));
     kept(|kept| {
         for (handle, value) in handles.into_iter().zip(roots) {
             if let Some(held) = kept.values.get_mut(&handle) {

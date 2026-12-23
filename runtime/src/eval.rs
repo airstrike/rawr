@@ -29,7 +29,7 @@ pub use debugger::{
     DebuggerStatus, Undebuggable, Unreadable,
 };
 #[cfg(feature = "debugging")]
-pub use debugger::{Chained, FrameBindings, Held};
+pub use debugger::{Chained, FrameBindings, Held, Lent};
 pub use eval_context::{EvalContext, EvalContextFrameGuard};
 pub(crate) use site::Site;
 

@@ -1359,6 +1359,153 @@ thread_local! {
     };
 }
 
+/// What a live crate frame's call lends of it, for an admission's census
+/// (D1202.1): its bindings as the call site lent them (`Lent`), at the
+/// call depth the frame runs at, and the frame's function's name.
+#[cfg(all(feature = "rust-import", feature = "debugging"))]
+struct CrateLent {
+    level: usize,
+    frame: crate::ImmutableString,
+    lent: crate::eval::Lent,
+}
+
+#[cfg(all(feature = "rust-import", feature = "debugging"))]
+thread_local! {
+    /// The bindings each live crate frame on this thread lent the call it
+    /// is in, innermost last.
+    static CRATE_LENT: RefCell<Vec<CrateLent>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Note what a call made at depth `level` was lent of its caller, when the
+/// caller is a crate frame run from source (D1202.1).
+#[cfg(all(feature = "rust-import", feature = "debugging"))]
+pub(crate) fn lend_crate_frame(level: usize, lent: &crate::eval::Lent) {
+    let frame = FRAMES.with_borrow(|frames| {
+        (frames.kinds.last() == Some(&true))
+            .then(|| frames.crates.last().map(|(name, _)| name.clone()))
+            .flatten()
+    });
+    if let Some(frame) = frame {
+        CRATE_LENT.with_borrow_mut(|lents| {
+            lents.push(CrateLent {
+                level,
+                frame,
+                lent: lent.clone(),
+            });
+        });
+    }
+}
+
+/// Drop what [`lend_crate_frame`] noted for the call made at `level`,
+/// once it returned.
+#[cfg(all(feature = "rust-import", feature = "debugging"))]
+pub(crate) fn unlend_crate_frame(level: usize) {
+    CRATE_LENT.with_borrow_mut(|lents| {
+        if lents.last().is_some_and(|lent| lent.level == level) {
+            lents.pop();
+        }
+    });
+}
+
+/// Where a crate frame's value a census took is put back.
+#[cfg(all(feature = "rust-import", feature = "debugging"))]
+enum FramePlace {
+    Local(std::ptr::NonNull<crate::Scope<'static>>, usize),
+    This(std::ptr::NonNull<Dynamic>),
+}
+
+/// The values of the live crate frames on this thread, taken out of their
+/// places for an admission's census, which walks each as a root
+/// (D1202.1), and put back by [`FrameRoots::restore`] (D1202.2).
+#[cfg(all(feature = "rust-import", feature = "debugging"))]
+pub(crate) struct FrameRoots {
+    places: Vec<(FramePlace, crate::ImmutableString, crate::ImmutableString)>,
+    /// How many places the census can't reach: a binding a call holds by
+    /// reference, or a live crate frame whose call lent it nothing.
+    pub(crate) unreached: usize,
+}
+
+#[cfg(all(feature = "rust-import", feature = "debugging"))]
+impl FrameRoots {
+    /// The values each live crate frame's call lent: its locals and its
+    /// receiver, except the one the call holds by reference.
+    pub(crate) fn take() -> (Self, Vec<Dynamic>) {
+        let live = FRAMES.with_borrow(|frames| frames.crates.len());
+        let mut roots = Self {
+            places: Vec::new(),
+            unreached: 0,
+        };
+        let mut values = Vec::new();
+        CRATE_LENT.with_borrow(|lents| {
+            roots.unreached = live.saturating_sub(lents.len());
+            for CrateLent { frame, lent, .. } in lents {
+                let held = lent.held();
+                if let Some(this) = lent.this() {
+                    if held == Some(crate::eval::Held::This) {
+                        roots.unreached += 1;
+                    } else {
+                        // SAFETY: the call site lent its most recent borrow
+                        // of its receiver and uses it again only once the
+                        // call returns; the census runs inside that call,
+                        // on this thread (`Lent`).
+                        let value = unsafe { &mut *this.as_ptr() };
+                        values.push(std::mem::take(value));
+                        roots.places.push((
+                            FramePlace::This(this),
+                            frame.clone(),
+                            crate::ImmutableString::from("self"),
+                        ));
+                    }
+                }
+                let Some(pointer) = lent.scope() else {
+                    roots.unreached += 1;
+                    continue;
+                };
+                // SAFETY: as for the receiver, of the caller's scope.
+                let scope = unsafe { &mut *pointer.as_ptr() };
+                for index in 0..scope.len() {
+                    let name = crate::ImmutableString::from(scope.get_entry_by_index(index).0);
+                    let value = scope.get_mut_by_index(index);
+                    if held == Some(crate::eval::Held::Local(std::ptr::from_ref(value))) {
+                        roots.unreached += 1;
+                        continue;
+                    }
+                    values.push(std::mem::take(value));
+                    roots
+                        .places
+                        .push((FramePlace::Local(pointer, index), frame.clone(), name));
+                }
+            }
+        });
+        (roots, values)
+    }
+
+    /// The frame and the binding the value at `index` of [`Self::take`]'s
+    /// values came from.
+    pub(crate) fn named(&self, index: usize) -> Option<(&str, &str)> {
+        self.places
+            .get(index)
+            .map(|(_, frame, local)| (frame.as_str(), local.as_str()))
+    }
+
+    /// Put each of `values`, the census's walk over, back where
+    /// [`Self::take`] took it.
+    pub(crate) fn restore(self, values: impl IntoIterator<Item = Dynamic>) {
+        for ((place, ..), value) in self.places.into_iter().zip(values) {
+            match place {
+                // SAFETY: as in `take`, while the same call runs.
+                FramePlace::Local(scope, index) => unsafe {
+                    *(*scope.as_ptr()).get_mut_by_index(index) = value;
+                },
+                // SAFETY: as in `take`.
+                FramePlace::This(this) => unsafe {
+                    *this.as_ptr() = value;
+                },
+            }
+        }
+    }
+}
+
 /// A live script frame past `main`'s own, which ends as it drops
 /// ([`frame`]), with the program's callables it was given as a crate
 /// frame, which count as held while it lives (D1141.2).
