@@ -1,6 +1,6 @@
 {
   "repo": "airstrike/rawr",
-  "updated": "2026-12-12",
+  "updated": "2026-12-23",
   "version": "0.5.26",
   "examples": {
     "running": 55,
@@ -69,7 +69,13 @@
         {"text":"rawr is built on nightly-2026-11-26, named in a tracked `rust-toolchain.toml`, and rawr-import reads crate APIs with any nightly from nightly-2026-11-26 through nightly-2026-12-12. An older nightly is refused by name.","issues":[2840]},
         {"text":"A crate's code run from source counts with the crate's own static where rustc exported it from the floor, so compiled and interpreted calls of a function such as iced's `image::Id::unique` no longer hand out the same id. A mutable crate static rawr can't reach fails by name at its first use, naming #2798, and is never copied (D1198).","issues":[2843],"refs":[2798]},
         {"text":"rawr runs on nightly-2026-11-26 again. std's `Infallible` (iced's `Never`) is the `!` it now is, so a view that sends no message runs, and a crate's `Arc` of its own type crosses as the crate's pointer.","issues":[2844]},
-        {"text":"rawr's check gives nightly-2026-11-26's error codes for ambiguous types, now that the next trait solver is its default. An `.into()` or a derived `Default` that no use fixes is E0282, or the E0284 or E0283 of the operator that uses it. A crate call's type argument that only an outlives bound constrains is E0284 \"cannot satisfy `_: '_`\".","issues":[2845]}
+        {"text":"rawr's check gives nightly-2026-11-26's error codes for ambiguous types, now that the next trait solver is its default. An `.into()` or a derived `Default` that no use fixes is E0282, or the E0284 or E0283 of the operator that uses it. A crate call's type argument that only an outlives bound constrains is E0284 \"cannot satisfy `_: '_`\".","issues":[2845]},
+        {"text":"A first save that uses iced's `combo_box` swaps in with state kept. A native type unsized to a crate trait's object is recorded by the driver and held natively, `editor::State::update` is held at its closure slot, a borrowed literal crosses without reaching an adapter, and a type with more than 16 fields keeps its state when its fields or variants change.","issues":[2848],"refs":[2698]},
+        {"text":"A save that first uses a crate's code swaps in faster. Its bodies are read and lowered on every core, a crate module's imports are bound once, Cargo's configuration is read once, and each link of a call chain takes one round, not two.","issues":[2849],"refs":[2698,2732]},
+        {"text":"A save whose code run from source builds a crate struct with a private `Arc<dyn Fn>` field, as iced's `Waker::new` does, takes effect, with the program's closure as the callable.","issues":[2850],"refs":[2698]},
+        {"text":"A program restarted after a save that first used a crate type from source starts with that type from source again, rather than failing at one of its private fields.","issues":[2851],"refs":[2698]},
+        {"text":"A save that changes a type's fields keeps a value of it that a crate's code run from source holds in a local, as a from-source `run` holds the program's state. The frame's derived calls keep their names, and the value is migrated in place (D1201, D1202).","issues":[2852],"refs":[2698]},
+        {"text":"The driver records every implementation of a bound's trait outside the standard library, where it read none once a trait had more than 64. A widget trait with many impls keeps `impl Widget for Option<T>`, so a view's theme is inferred (D1203).","issues":[2853],"refs":[2698]}
       ]
     },
     "releases": [
@@ -6848,7 +6854,20 @@
     {"issue":2843,"title":"A crate body run from source counts with the crate's one static where rustc exported it","state":"closed","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2844,"title":"rawr on nightly-2026-11-26: Infallible is `!`, and Rc and Arc live in alloc::rcs","state":"closed","category":"Platforms"},
     {"issue":2845,"title":"rawr's check gives nightly-2026-11-26's error codes for ambiguous types","state":"closed","category":"Divergences from rustc"},
-    {"issue":2846,"title":"A generic run from source at start can't call its crate type's private associated function (E0599)","state":"open","category":"Divergences from rustc"}
+    {"issue":2846,"title":"A generic run from source at start can't call its crate type's private associated function (E0599)","state":"open","category":"Divergences from rustc"},
+    {"issue":2848,"title":"A first save that uses iced's combo_box swaps in with state kept","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2849,"title":"A save that first uses crate code reads and lowers it on every core","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2850,"title":"Build a crate struct with a private shared-callable field from source","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2851,"title":"A restart after a first-use save runs the crate type from source again","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2852,"title":"A field change keeps a value a from-source crate frame holds","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2853,"title":"The driver records every implementation of a relation's trait","state":"closed","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2854,"title":"type_name in native code at the runner's class names __RawrClass","state":"open","category":"Divergences from rustc"},
+    {"issue":2855,"title":"type_name of a crate type whose only name is an alias spells the alias, not rustc's name","state":"open","category":"Divergences from rustc"},
+    {"issue":2856,"title":"A program's crate index re-tokenizes every program module when one changes","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2857,"title":"Piece resolution dominates a first-use save","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2858,"title":"A captureless closure in a from-source body never matches a floor's closure slot","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2859,"title":"The census doesn't reach a from-source frame's temporaries or its closures' captures","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2860,"title":"A Miri test for the census's writes to a from-source frame's lent locals","state":"open","category":"Hot reload of a marked `main` (D555)"}
   ],
   "groups": [
     {
@@ -7658,7 +7677,7 @@
           "id": "per-example-gaps",
           "name": "Per-example gaps",
           "start": 47,
-          "size": 0.6,
+          "size": 0.7,
           "state": "now",
           "note": "2026-11-16: headless parity (scripts/cargo.mjs test vs rawr test, Emulator half included) agrees on all 56 iced examples. Gaps with an outcome of their own moved to its rows. Left here: todos' serde attributes (#1017), ratatui's Terminal::draw (#1373), the parity harness's clock (#2111).",
           "issues": [
@@ -7685,7 +7704,9 @@
             {"number":2147,"title":"table's sim_table result is missing from rawr test's output on Linux (nightly sweep)","state":"closed"},
             {"number":2163,"title":"rawr's home keeps an old protocol's inventories, 4.8 GB, beside the current protocol's","state":"closed"},
             {"number":2164,"title":"Tests that run rawr-import-driver use a stale debug driver after a protocol bump","state":"closed"},
-            {"number":2493,"title":"iced's pokedex draws a different frame under rawr each night, where cargo's is the same","state":"open"}
+            {"number":2493,"title":"iced's pokedex draws a different frame under rawr each night, where cargo's is the same","state":"open"},
+            {"number":2854,"title":"type_name in native code at the runner's class names __RawrClass","state":"open"},
+            {"number":2855,"title":"type_name of a crate type whose only name is an alias spells the alias, not rustc's name","state":"open"}
           ],
           "milestone": "0.5"
         },
@@ -8982,7 +9003,7 @@
           "id": "save-in-place-0-3",
           "name": "Save: re-lower only what changed",
           "start": 80,
-          "size": 1,
+          "size": 0.9,
           "state": "done",
           "note": "On iced's counter (M1, release, 2026-12-08): a first `container(..)` swaps in 1.5 s, a padding change in 0.6 s, a swap to a row in 0.5 s and a nested container in 0.7 s, each with state kept (D1186-D1188). On inboard (0.3.213): a body edit is on screen in 0.98 s, and a field change to a type native code holds restarts with no native build and settles in 2.5-2.9 s (#1755, #1865).",
           "issues": [
@@ -9037,7 +9058,7 @@
           "id": "save-in-place-0-5",
           "name": "Save: re-lower only what changed",
           "start": 80,
-          "size": 0.5,
+          "size": 0.6,
           "state": "done",
           "note": "On iced's counter (M1, release, 2026-12-08): a first `container(..)` swaps in 1.5 s, a padding change in 0.6 s, a swap to a row in 0.5 s and a nested container in 0.7 s, each with state kept (D1186-D1188). On inboard (0.3.213): a body edit is on screen in 0.98 s, and a field change to a type native code holds restarts with no native build and settles in 2.5-2.9 s (#1755, #1865).",
           "issues": [
@@ -9054,7 +9075,13 @@
             {"number":2724,"title":"A runner's start no longer spins on large crate types","state":"closed"},
             {"number":2725,"title":"RAWR_VERBOSE names the pieces a save joins","state":"closed"},
             {"number":2733,"title":"A cold check of the playground universe climbs eight passes","state":"closed"},
-            {"number":2737,"title":"A first container save from a base that never imported it fails, then crashes on the next click","state":"closed"}
+            {"number":2737,"title":"A first container save from a base that never imported it fails, then crashes on the next click","state":"closed"},
+            {"number":2848,"title":"A first save that uses iced's combo_box swaps in with state kept","state":"closed"},
+            {"number":2849,"title":"A save that first uses crate code reads and lowers it on every core","state":"closed"},
+            {"number":2850,"title":"Build a crate struct with a private shared-callable field from source","state":"closed"},
+            {"number":2851,"title":"A restart after a first-use save runs the crate type from source again","state":"closed"},
+            {"number":2852,"title":"A field change keeps a value a from-source crate frame holds","state":"closed"},
+            {"number":2853,"title":"The driver records every implementation of a relation's trait","state":"closed"}
           ],
           "milestone": "0.5"
         },
@@ -9111,7 +9138,12 @@
             {"number":2730,"title":"Crossing: a generic helper of an unopened module misses Label's construction","state":"open"},
             {"number":2731,"title":"A joining piece's fresh walks share closures; kept walks remap cheaply","state":"open"},
             {"number":2732,"title":"A crate type's first use builds its whole lowered template (D1188.4)","state":"open"},
-            {"number":2748,"title":"A save that adds an iced subscription to a running base has no native code for `futures::StreamExt`","state":"open"}
+            {"number":2748,"title":"A save that adds an iced subscription to a running base has no native code for `futures::StreamExt`","state":"open"},
+            {"number":2856,"title":"A program's crate index re-tokenizes every program module when one changes","state":"open"},
+            {"number":2857,"title":"Piece resolution dominates a first-use save","state":"open"},
+            {"number":2858,"title":"A captureless closure in a from-source body never matches a floor's closure slot","state":"open"},
+            {"number":2859,"title":"The census doesn't reach a from-source frame's temporaries or its closures' captures","state":"open"},
+            {"number":2860,"title":"A Miri test for the census's writes to a from-source frame's lent locals","state":"open"}
           ],
           "milestone": "0.6"
         },
