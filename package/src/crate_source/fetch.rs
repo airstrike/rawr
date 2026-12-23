@@ -59,6 +59,11 @@ pub(crate) struct ImplMember {
     pub(crate) owner: String,
     /// Its impl's bytes in the file's text.
     pub(crate) impl_bytes: Range<usize>,
+    /// Whether a type parameter of its impl is one only the trait's
+    /// arguments name, as `M` of `impl<S, M> Diffed<M> for Tallied<S>`:
+    /// a call's receiver fixes no such parameter of the function a piece
+    /// declares over the owner.
+    pub(crate) trait_only: bool,
 }
 
 /// The program's path to the program module that holds a crate module's
@@ -493,6 +498,7 @@ impl Configuration {
         name: &str,
     ) -> Option<Selected> {
         use super::impl_member::{self_type_bytes, Shape};
+        use rawr_resolve::project::polyglot::{placed, Token};
         let Some(Resolved::Item(trait_item)) = self.resolve(trait_path, Namespace::Type) else {
             return None;
         };
@@ -573,6 +579,28 @@ impl Configuration {
                 .filter(|member| member.kind == Kind::Fn && member.from_source)
                 .map(|_| Selected::Default);
         };
+        let trait_only = self
+            .crates
+            .text(header.id.module.package, &module.file)
+            .and_then(|text| {
+                let written = &text[block.header.clone()];
+                let bytes = self_type_bytes(written)?;
+                let named = placed(&written[bytes])
+                    .into_iter()
+                    .filter_map(|(token, _)| match token {
+                        Token::Ident(name, _) => Some(name),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                Some(
+                    block
+                        .parameters
+                        .iter()
+                        .filter(|parameter| !parameter.starts_with('\''))
+                        .any(|parameter| !named.contains(&parameter.as_str())),
+                )
+            })
+            .unwrap_or(false);
         let trait_name = self.crates.canonical(trait_item).name;
         let owner = rawr_runtime::naming::impl_owner(&trait_name, header.id.impl_);
         let mut canonical = self.crates.member_canonical(header.id, name);
@@ -589,6 +617,7 @@ impl Configuration {
             },
             owner,
             impl_bytes: block.bytes.clone(),
+            trait_only,
         })))
     }
 

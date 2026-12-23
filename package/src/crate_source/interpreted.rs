@@ -628,6 +628,13 @@ impl<'a> Boundary<'a> {
         if let super::fetch::Selected::Written(found) =
             configuration.impl_member(&path, owner, member)?
         {
+            // The function over the impl's owner takes a parameter only the
+            // trait's arguments name from no argument of the call, which
+            // rustc fixes by the bound the use is through (E0282 at the
+            // call): the use stays where the build holds it.
+            if found.trait_only {
+                return None;
+            }
             let at = over_owner(&path, &found, member)?;
             return Some(TraitMember::Written(found, at));
         }
