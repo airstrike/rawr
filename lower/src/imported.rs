@@ -2912,7 +2912,12 @@ fn generic_uses(uses: Vec<ImportedUse>) -> Vec<ImportedUse> {
 struct Deciding<'s> {
     sourcing: &'s dyn Sourcing,
     programs: Option<Programs>,
-    impls: Option<Vec<NativeImpl>>,
+    /// The program's impls that cross with a use, or `None` inside where
+    /// one can't be read yet, as an impl whose function gives an opaque
+    /// output the round hasn't revealed: a use that names a program type
+    /// then stays native this round, as the check decided it, where no
+    /// crossing impl would tell the verdict the build holds it (#2698).
+    impls: Option<Option<Vec<NativeImpl>>>,
     /// Each function a program module of a crate module declares, and
     /// each method of a crate type's inherent impl one gives it, by where
     /// it is declared.
@@ -3000,7 +3005,10 @@ impl<'s> Deciding<'s> {
             // An impl the reveal can't make yet crosses with no use.
             let impls = self
                 .impls
-                .get_or_insert_with(|| native_impls(program, models, programs).unwrap_or_default());
+                .get_or_insert_with(|| native_impls(program, models, programs).ok());
+            let Some(impls) = crossing_known(impls.as_deref(), using) else {
+                continue;
+            };
             let Some(place) = self
                 .sourcing
                 .source(using, impls, programs.source(using.source))
@@ -3177,10 +3185,11 @@ impl<'s> Deciding<'s> {
                 Need::Path(path) => sourcing.declared(path),
                 Need::Use(using) => {
                     let programs = programs.get_or_insert_with(|| Programs::of(program));
-                    let impls = impls.get_or_insert_with(|| {
-                        native_impls(program, models, programs).unwrap_or_default()
-                    });
-                    sourcing.source(using, impls, programs.source(using.source))
+                    let impls =
+                        impls.get_or_insert_with(|| native_impls(program, models, programs).ok());
+                    crossing_known(impls.as_deref(), using).and_then(|impls| {
+                        sourcing.source(using, impls, programs.source(using.source))
+                    })
                 }
                 Need::Type(_) => None,
             };
@@ -4233,6 +4242,50 @@ pub(super) fn native_impls(
         }
     }
     Ok(impls)
+}
+
+/// The program's impls the verdict of `using` reads: `impls` where the
+/// round read them, none for a use that names no program type, and `None`
+/// for one that names a program type where the round couldn't read them,
+/// whose verdict waits for a round that can.
+#[cfg(feature = "rust-import")]
+fn crossing_known<'i>(
+    impls: Option<&'i [NativeImpl]>,
+    using: &ImportedUse,
+) -> Option<&'i [NativeImpl]> {
+    match impls {
+        Some(impls) => Some(impls),
+        None if using.types.iter().any(names_script) => None,
+        None => Some(&[]),
+    }
+}
+
+/// Whether `ty` names a program type.
+#[cfg(feature = "rust-import")]
+fn names_script(ty: &rawr_import_vocabulary::classify::representability::convert::Type) -> bool {
+    use rawr_import_vocabulary::classify::representability::convert::Type;
+    match ty {
+        Type::Script { .. } => true,
+        Type::Nominal { arguments, .. } | Type::Tuple(arguments) => {
+            arguments.iter().any(names_script)
+        }
+        Type::Option(inner)
+        | Type::Range(inner)
+        | Type::Borrowed { ty: inner, .. }
+        | Type::Sequence { element: inner, .. }
+        | Type::ConstArray { element: inner, .. }
+        | Type::ProfileMessage { payload: inner, .. }
+        | Type::Projection { base: inner, .. } => names_script(inner),
+        Type::Result(ok, error) => names_script(ok) || names_script(error),
+        Type::FunctionItem { input, output } => names_script(input) || names_script(output),
+        Type::Object(object) => object.arguments().iter().any(names_script),
+        Type::Unit
+        | Type::Never
+        | Type::Builtin(_)
+        | Type::Parameter(_)
+        | Type::Inferred
+        | Type::Constant(_) => false,
+    }
 }
 
 /// One impl of the runner's for the script's impl `implementation` of the
