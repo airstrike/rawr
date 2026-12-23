@@ -158,7 +158,7 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // whose `TypeId` its bodies observe at concrete arguments (D1191.2).
 // Schema 128 keeps a struct's private fields, each with its visibility and
 // its type, in its shape (D1144.1, D1193.2).
-const PROTOCOL_SCHEMA: u32 = 137;
+const PROTOCOL_SCHEMA: u32 = 138;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -2342,15 +2342,13 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
     /// A selected item's bound `R: Trait<T>` that ties its parameter to
     /// another: the trait's implementations, so the classifier can read
     /// which self types give which trait arguments. rand's `random_range`
-    /// has `R: SampleRange<T>`, implemented for `Range<T>`. Only a trait
-    /// outside the sysroot with at most [`RELATION_IMPLEMENTATIONS`]
-    /// implementations is read.
+    /// has `R: SampleRange<T>`, implemented for `Range<T>`. Every
+    /// implementation of a trait outside the sysroot is read, however many
+    /// it has (D1203).
     fn request_relation_implementations(
         &mut self,
         obligation: TraitObligation<'tcx>,
     ) -> Result<(), String> {
-        /// More implementations than this are not read.
-        const RELATION_IMPLEMENTATIONS: usize = 64;
         // `P: Into<T>`, as Freya's `WindowConfig::new(impl Into<AppComponent>)`:
         // `T`'s implementations of `From<F>` for a parameter `F`, so the
         // classifier can read the callable one (D551.6), and those for a
@@ -2370,7 +2368,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             implementations.sort_unstable_by_key(|implementation| {
                 self.tcx.def_path_hash(implementation.id()).0.to_le_bytes()
             });
-            for implementation in implementations.into_iter().take(RELATION_IMPLEMENTATIONS) {
+            for implementation in implementations {
                 self.budget.edge(1)?;
                 if self.tcx.impl_polarity(implementation.id()) == ty::ImplPolarity::Positive {
                     self.request_implementation(implementation, obligation.relevance, None)?;
@@ -2512,9 +2510,6 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                     forwarding.extend(found.iter().map(|implementation| implementation.id()));
                 }
                 implementations.extend(found);
-                if implementations.len() > RELATION_IMPLEMENTATIONS {
-                    return Ok(());
-                }
             }
             // Its implementations for `&str`, which no crate type holds and
             // the program's string fills, as iced_test's `impl Selector for
@@ -2554,9 +2549,6 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 {
                     implementations.push(implementation);
                 }
-            }
-            if implementations.len() > RELATION_IMPLEMENTATIONS {
-                return Ok(());
             }
             implementations.sort_unstable_by_key(|implementation| {
                 self.tcx.def_path_hash(implementation.id()).0.to_le_bytes()
@@ -2631,9 +2623,6 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         // The selected crate's own relations: another selected crate's
         // impls are its own table's (#672).
         let mut implementations = self.implementations(obligation.trait_id)?;
-        if implementations.len() > RELATION_IMPLEMENTATIONS {
-            return Ok(());
-        }
         self.budget.edge(implementations.len())?;
         implementations.sort_unstable_by_key(|implementation| {
             self.tcx.def_path_hash(implementation.id()).0.to_le_bytes()
