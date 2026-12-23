@@ -420,6 +420,64 @@ impl<'g> Impls<'g> {
         given.holds(goal)
     }
 
+    /// Whether rustc rejects the generic struct or enum `definition` at the
+    /// first of `types`, as many as it has type parameters: a bound its
+    /// declaration writes that no crate impl can give at those types,
+    /// whatever the impl's own bounds, as `Draft<R: Renderer>` at a
+    /// renderer whose type no impl of `Renderer` is for. An impl for any
+    /// type, or one whose header no proof reads, may give it, so only a
+    /// bound on a crate type every impl of whose trait is for another type
+    /// refutes the instance.
+    pub(crate) fn refutes(
+        &self,
+        definition: rawr_identity::Definition,
+        types: &[convert::Type],
+    ) -> bool {
+        let Some(model::Kind::Struct { generics, .. } | model::Kind::Enum { generics, .. }) = self
+            .index
+            .generic_types
+            .get(&definition)
+            .and_then(|index| self.graph.definition_at(*index))
+            .map(model::Definition::kind)
+        else {
+            return false;
+        };
+        let Some(arguments) = types.get(..type_parameters_of(generics).count()) else {
+            return false;
+        };
+        let ty = convert::Type::Nominal {
+            definition,
+            arguments: arguments.into(),
+        };
+        self.declared(&ty).iter().any(|goal| self.refuted(goal))
+    }
+
+    /// Whether no crate impl can give `goal`: its type is a generic crate
+    /// struct or enum, and every impl of its trait is for another crate
+    /// type, or for the type at other arguments. A type a crate's alias
+    /// alone names is no struct the graph declares, and no header names
+    /// it, so it refutes nothing.
+    fn refuted(&self, goal: &Goal) -> bool {
+        let convert::Type::Nominal { definition, .. } = &goal.ty else {
+            return false;
+        };
+        if !self.index.generic_types.contains_key(definition) || self.holds(goal) {
+            return false;
+        }
+        let Some(candidates) = self.index.by_trait.get(&goal.trait_identity) else {
+            return false;
+        };
+        candidates.iter().all(|index| {
+            self.graph
+                .implementation_at(*index)
+                .and_then(|implementation| self.header_of(implementation))
+                .is_some_and(|header| {
+                    matches!(header.implemented.ty, convert::Type::Nominal { .. })
+                        && !header.implements(goal, &mut Bindings::new())
+                })
+        })
+    }
+
     /// The bounds the declaration of the generic struct or enum `ty` is an
     /// instance of writes, at its arguments. None where one is no bound a
     /// proof takes.

@@ -1225,6 +1225,7 @@ impl<'contract, B> Compiler<'contract, B> {
     /// of the program's entries or of what they anticipate takes.
     fn held_members(
         &self,
+        impls: &joined::Impls<'_>,
     ) -> Vec<(
         crate::classify::Outcome<'contract>,
         rawr_identity::Selector,
@@ -1311,6 +1312,16 @@ impl<'contract, B> Compiler<'contract, B> {
                 else {
                     continue;
                 };
+                // The trait's instance names no instance of the owner
+                // rustc compiles where the owner's own bounds can't hold
+                // there: the caller's impl applies at no such instance,
+                // as `impl<R: Renderer> Widget<M, T, R> for Drafting` at
+                // a renderer no `Renderer` impl is for. The owner's type
+                // parameters come first, as an inherent impl's own are
+                // first among its member's (`reach::fixed::held_fields`).
+                if impls.refutes(rawr_identity::Definition::authenticated(held.owner), &types) {
+                    continue;
+                }
                 found.push((outcome, selector.clone(), types));
             }
         }
@@ -1499,7 +1510,7 @@ impl<'contract, B> Compiler<'contract, B> {
         // (D1157.2, D1159.1).
         if !self.held.is_empty() {
             let before = self.anticipated.len();
-            for (outcome, selector, types) in self.held_members() {
+            for (outcome, selector, types) in self.held_members(&impls) {
                 self.anticipate(
                     outcome,
                     &selector,
