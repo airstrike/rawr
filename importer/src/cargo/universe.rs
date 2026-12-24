@@ -2,11 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-#[cfg(test)]
-use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as JsonValue};
@@ -2543,34 +2540,61 @@ fn normalize_optional_path_field(
     }
 }
 
+/// Where the path `value` a package's metadata names lies: under its
+/// `owner` (`None`) or under another package of the cohort, the path
+/// relative to it, and whether that path may climb with `..`. A relative
+/// path is as the manifest wrote it, so it may climb out of its package,
+/// as a workspace member's `readme = "../README.md"` does. An absolute
+/// path under no package of the cohort, as a dependency's dev-dependency
+/// on a workspace member the build never reaches, climbs from its owner.
+fn anchored<'p>(
+    value: &str,
+    owner: &ProtectedPackage,
+    packages: &'p BTreeMap<Arc<str>, ProtectedPackage>,
+) -> Result<(Option<&'p ProtectedPackage>, PathBuf, bool)> {
+    let path = Path::new(value);
+    if path.is_relative() {
+        return Ok((None, path.to_path_buf(), true));
+    }
+    if let Ok(relative) = path.strip_prefix(&owner.root) {
+        return Ok((None, relative.to_path_buf(), false));
+    }
+    if let Some((package, relative)) = packages.values().find_map(|package| {
+        path.strip_prefix(&package.root)
+            .ok()
+            .map(|relative| (package, relative))
+    }) {
+        return Ok((Some(package), relative.to_path_buf(), false));
+    }
+    let shared = owner
+        .root
+        .components()
+        .zip(path.components())
+        .take_while(|(left, right)| left == right)
+        .count();
+    if shared == 0 {
+        return Err(json_schema(&format!(
+            "protected Cargo path shares no root with its package: {value}"
+        )));
+    }
+    let mut climbed = PathBuf::new();
+    for _ in owner.root.components().skip(shared) {
+        climbed.push("..");
+    }
+    climbed.extend(path.components().skip(shared));
+    Ok((None, climbed, true))
+}
+
 fn normalized_path_len(
     value: &str,
     owner: &ProtectedPackage,
     packages: &BTreeMap<Arc<str>, ProtectedPackage>,
 ) -> Result<usize> {
-    let path = Path::new(value);
-    let (label_bytes, relative) = if path.is_relative() {
-        ("$SELF".len(), path)
-    } else if let Ok(relative) = path.strip_prefix(&owner.root) {
-        ("$SELF".len(), relative)
-    } else {
-        let (_, relative) = packages
-            .values()
-            .find_map(|package| {
-                path.strip_prefix(&package.root)
-                    .ok()
-                    .map(|relative| (package, relative))
-            })
-            .ok_or_else(|| {
-                json_schema(&format!(
-                    "protected Cargo path escaped the protected cohort: {value}"
-                ))
-            })?;
-        ("$PACKAGE/".len() + 64, relative)
+    let (package, relative, climbs) = anchored(value, owner, packages)?;
+    let label_bytes = match package {
+        None => "$SELF".len(),
+        Some(_) => "$PACKAGE/".len() + 64,
     };
-    // A relative path is as the manifest wrote it, so it may climb out of
-    // its package, as a workspace member's `readme = "../README.md"` does.
-    let climbs = path.is_relative();
     relative
         .components()
         .try_fold(label_bytes, |bytes, component| {
@@ -2601,26 +2625,7 @@ fn normalized_path_bytes(
     packages: &BTreeMap<Arc<str>, ProtectedPackage>,
     expected_bytes: usize,
 ) -> Result<Vec<u8>> {
-    let path = Path::new(value);
-    let (package, relative) = if path.is_relative() {
-        (None, path)
-    } else if let Ok(relative) = path.strip_prefix(&owner.root) {
-        (None, relative)
-    } else {
-        let (package, relative) = packages
-            .values()
-            .find_map(|package| {
-                path.strip_prefix(&package.root)
-                    .ok()
-                    .map(|relative| (package, relative))
-            })
-            .ok_or_else(|| {
-                json_schema(&format!(
-                    "protected Cargo path escaped the protected cohort: {value}"
-                ))
-            })?;
-        (Some(package), relative)
-    };
+    let (package, relative, climbs) = anchored(value, owner, packages)?;
     let mut normalized = Vec::new();
     normalized
         .try_reserve_exact(expected_bytes)
@@ -2635,7 +2640,6 @@ fn normalized_path_bytes(
             normalized.extend_from_slice(&key_token_bytes(&package.key));
         }
     }
-    let climbs = path.is_relative();
     for component in relative.components() {
         let component = match component {
             std::path::Component::Normal(component) => component,
@@ -4227,6 +4231,29 @@ mod tests {
             super::normalized_path_len("/fixture/package/../README.md", &package, &packages)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_path_under_no_package_of_the_cohort_climbs_from_its_owner() {
+        let package = super::ProtectedPackage {
+            key: super::Key {
+                name: "member".into(),
+                version: "1.0.0".into(),
+                source: "".into(),
+            },
+            root: std::path::PathBuf::from("/workspace/member").into(),
+        };
+        let packages = std::collections::BTreeMap::from([(
+            std::sync::Arc::<str>::from("member"),
+            package.clone(),
+        )]);
+        // A dev-dependency on a workspace member the build never reaches.
+        let probe = "/workspace/test/probe";
+        let length = super::normalized_path_len(probe, &package, &packages)
+            .expect("the path climbs from its owner");
+        let normalized = super::normalized_path_bytes(probe, &package, &packages, length)
+            .expect("its bytes are the length it measured");
+        assert_eq!(normalized, b"$SELF/../test/probe");
     }
 
     #[test]
