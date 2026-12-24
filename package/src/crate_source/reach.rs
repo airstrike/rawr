@@ -381,6 +381,7 @@ impl<'c> Walk<'c> {
             touched: BTreeSet::new(),
             touched_inherent: BTreeSet::new(),
             inherent: BTreeMap::new(),
+            by_name: BTreeMap::new(),
             waiting: BTreeMap::new(),
             missing: BTreeMap::new(),
             from: None,
@@ -428,6 +429,10 @@ struct Walk<'c> {
     touched_inherent: BTreeSet<usize>,
     /// The inherent impls of each type of a touched package.
     inherent: BTreeMap<ItemId, Vec<ImplId>>,
+    /// The members of reached types' inherent impls and of reached traits'
+    /// provided members, by name: what a method name called for the first
+    /// time reaches.
+    by_name: BTreeMap<String, Vec<Node>>,
     /// The trait impls of touched packages not reached yet, by each type
     /// or trait one waits for.
     waiting: BTreeMap<ItemId, Vec<ImplId>>,
@@ -728,9 +733,15 @@ impl Walk<'_> {
         if item.kind == Kind::Trait {
             self.traits.insert(id);
             for (index, member) in item.members.iter().enumerate() {
-                if member.provided
-                    && (self.called.contains(&member.name)
-                        || self.wanted.contains(&(id, member.name.clone())))
+                if !member.provided {
+                    continue;
+                }
+                self.by_name
+                    .entry(member.name.clone())
+                    .or_default()
+                    .push(Node::Provided(id, index));
+                if self.called.contains(&member.name)
+                    || self.wanted.contains(&(id, member.name.clone()))
                 {
                     self.visit(Node::Provided(id, index));
                 }
@@ -800,6 +811,7 @@ impl Walk<'_> {
     fn inherent_impl(&mut self, self_type: ItemId, impl_: ImplId) {
         self.inherent.entry(self_type).or_default().push(impl_);
         if self.types.contains(&self_type) {
+            self.name_inherent(impl_);
             self.reach_inherent(self_type, impl_);
         }
     }
@@ -808,6 +820,7 @@ impl Walk<'_> {
     /// and the trait impls it was the last type of.
     fn reach_type(&mut self, id: ItemId) {
         for impl_ in self.inherent.get(&id).cloned().unwrap_or_default() {
+            self.name_inherent(impl_);
             self.reach_inherent(id, impl_);
         }
         self.unblock(id);
@@ -815,6 +828,19 @@ impl Walk<'_> {
 
     /// The members of `impl_`, an inherent impl of the reached `type_`,
     /// that a call or a path names.
+    /// Index the members of `impl_`, an inherent impl of a type just
+    /// reached, by name.
+    fn name_inherent(&mut self, impl_: ImplId) {
+        let package = self.crates.package(impl_.module.package);
+        let members = &package.modules[impl_.module.module].impls[impl_.impl_].members;
+        for (index, member) in members.iter().enumerate() {
+            self.by_name
+                .entry(member.name.clone())
+                .or_default()
+                .push(Node::Member(impl_, index));
+        }
+    }
+
     fn reach_inherent(&mut self, type_: ItemId, impl_: ImplId) {
         let package = self.crates.package(impl_.module.package);
         let members = &package.modules[impl_.module.module].impls[impl_.impl_].members;
@@ -1274,15 +1300,10 @@ impl Walk<'_> {
         if !self.called.insert(name.to_owned()) {
             return;
         }
-        let types = self.types.iter().copied().collect::<Vec<_>>();
-        for type_ in types {
-            for impl_ in self.inherent.get(&type_).cloned().unwrap_or_default() {
-                self.reach_inherent(type_, impl_);
-            }
-        }
-        let traits = self.traits.iter().copied().collect::<Vec<_>>();
-        for trait_item in traits {
-            self.reach_provided(trait_item, name);
+        // Only the members named `name` are new: each other member of a
+        // reached type or trait was visited when its own name was.
+        for node in self.by_name.get(name).cloned().unwrap_or_default() {
+            self.visit(node);
         }
     }
 
