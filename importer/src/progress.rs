@@ -35,7 +35,7 @@
 //! whole time, counts it. A log, which has no row, keeps the wait's own
 //! line, Cargo's marked as Cargo's.
 //!
-//! A launch whose first step settles within [`QUIET`] prints nothing, so
+//! A launch that settles within [`QUIET`] of its start prints nothing, so
 //! warm launches stay silent; once shown, the block stays up to the moment
 //! the window appears. A launch that fails, or a process told to stop, as
 //! Ctrl+C tells it, leaves the block's last frame on the screen, what it
@@ -145,14 +145,11 @@ struct State {
     previous: Option<[usize; 4]>,
     current: [usize; 4],
     compiled: bool,
-    /// Whether this process shows a check's phases.
-    phases: bool,
-    phase: Option<&'static str>,
+    /// Whether the launch is a check's.
+    checking: bool,
     /// The step of its stage a launch named last, which names its task in
     /// place of the stage (#1763).
     step: Option<&'static str>,
-    /// Units Cargo finished in a check's extracting phase.
-    extracted: usize,
     /// What the observer heard last of this launch.
     observed: Option<String>,
 }
@@ -307,7 +304,6 @@ fn step_name(step: &'static str) -> &'static str {
         "classifying" => "classifying API items",
         "generating" => "generating bindings",
         "checking" => "checking the program",
-        EXTRACTING => NIGHTLY_CHECK,
         other => other,
     }
 }
@@ -315,9 +311,6 @@ fn step_name(step: &'static str) -> &'static str {
 /// The step of a launch's own sequence that the nightly's check of the
 /// dependencies is, whose unit graph counts its total ([`plan`]).
 pub(crate) const NIGHTLY_CHECK: &str = "type-checking dependencies";
-
-/// The phase whose line counts Cargo's finished units.
-const EXTRACTING: &str = "extracting";
 
 /// The printer thread's inbox ([`printer`]).
 static PRINTER: OnceLock<mpsc::Sender<Event>> = OnceLock::new();
@@ -349,12 +342,13 @@ enum Event {
         /// and its store.
         rawr: PathBuf,
         previous: Option<[usize; 4]>,
+        /// Whether the launch is a check's, which ends checked, not ready.
+        checking: bool,
     },
     Finish {
         success: bool,
         done: mpsc::Sender<()>,
     },
-    BeginPhases,
     /// `mark` is when the phase began, when it counts toward a round.
     Phase {
         phase: &'static str,
@@ -508,10 +502,25 @@ fn write_here(line: &str) {
 /// Start showing progress for one launch of the project at `project`, to
 /// its [`finish`], with `step`, the work the launch begins with.
 pub fn begin(project: &Path, step: &'static str) {
+    begin_launch(project, step, false);
+}
+
+/// [`begin`] for a check of the project at `project`: its block is headed
+/// `checking` and its report `checked in`, and it keeps no counts for the
+/// next cold launch, which a check's stages would skew.
+pub fn begin_check(project: &Path, step: &'static str) {
+    begin_launch(project, step, true);
+}
+
+fn begin_launch(project: &Path, step: &'static str, checking: bool) {
     let rawr = rawr_location::rawr_directory_here(project);
-    let previous = std::fs::read_to_string(rawr.join(PROGRESS))
-        .ok()
-        .and_then(|text| parse(&text));
+    let previous = if checking {
+        None
+    } else {
+        std::fs::read_to_string(rawr.join(PROGRESS))
+            .ok()
+            .and_then(|text| parse(&text))
+    };
     LAUNCHING.store(true, Ordering::Relaxed);
     let _ = send(Event::Begin {
         at: Instant::now(),
@@ -521,6 +530,7 @@ pub fn begin(project: &Path, step: &'static str) {
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
         rawr,
         previous,
+        checking,
     });
 }
 
@@ -589,11 +599,6 @@ pub(crate) fn task<T>(name: &'static str, work: impl FnOnce() -> T) -> T {
 pub fn finish(success: bool) {
     LAUNCHING.store(false, Ordering::Relaxed);
     let _ = ask(|done| Event::Finish { success, done });
-}
-
-/// Show a check's phases on the status line, to its [`finish`].
-pub fn begin_phases() {
-    let _ = send(Event::BeginPhases);
 }
 
 /// Enter `phase` of a check. During a launch, the phase is the step of
@@ -1857,10 +1862,8 @@ impl State {
             previous: None,
             current: [0; 4],
             compiled: false,
-            phases: false,
-            phase: None,
+            checking: false,
             step: None,
-            extracted: 0,
             observed: None,
         }
     }
@@ -2092,7 +2095,18 @@ impl State {
     /// it; once done, it is one row with its total.
     fn block(&self, now: Instant) -> Block {
         let header = Status(vec![
-            (format!("preparing {}", self.project), Tone::Label),
+            (
+                format!(
+                    "{} {}",
+                    if self.checking {
+                        "checking"
+                    } else {
+                        "preparing"
+                    },
+                    self.project
+                ),
+                Tone::Label,
+            ),
             (
                 Elapsed(self.launch.map_or(Duration::ZERO, |launch| {
                     now.saturating_duration_since(launch)
@@ -2271,6 +2285,7 @@ impl State {
             total,
             waited,
             entries,
+            checking: self.checking,
         }
     }
 }
@@ -2488,6 +2503,8 @@ struct Report {
     /// What the launch's own sequence waited for other processes' locks.
     waited: Duration,
     entries: Vec<Entry>,
+    /// Whether the launch was a check's, which ends checked, not ready.
+    checking: bool,
 }
 
 /// One task or group a launch's report names.
@@ -2499,6 +2516,15 @@ struct Entry {
 }
 
 impl Report {
+    /// How the launch ended: `checked in` a check, `ready in` a run.
+    const fn ended(&self) -> &'static str {
+        if self.checking {
+            "checked in"
+        } else {
+            "ready in"
+        }
+    }
+
     /// The report as one line, for a log: its whole time, then each
     /// entry's, the work done alongside said after a `;`.
     fn line(&self) -> String {
@@ -2509,7 +2535,7 @@ impl Report {
                 .map(|entry| format!("{} {}", entry.name, Elapsed(entry.took)))
                 .collect::<Vec<_>>()
         };
-        let mut line = format!("rawr: ready in {}", Elapsed(self.total));
+        let mut line = format!("rawr: {} {}", self.ended(), Elapsed(self.total));
         if !self.waited.is_zero() {
             line.push_str(&format!(", waited {}", Elapsed(self.waited)));
         }
@@ -2665,6 +2691,7 @@ impl Printer {
                 project,
                 rawr,
                 previous,
+                checking,
             } => {
                 self.clear();
                 let notes = std::mem::take(&mut self.line.notes);
@@ -2677,15 +2704,15 @@ impl Printer {
                         .filter(|home| !home.is_empty())
                         .map(PathBuf::from),
                 };
-                let file = rawr.join(PROGRESS);
-                self.line.start(at, step, Some(file), previous);
+                let file = (!checking).then(|| rawr.join(PROGRESS));
+                self.line.checking = checking;
+                self.line.start(at, step, file, previous);
                 self.next_draw = at + TICK;
             }
             Event::Finish { success, done } => {
                 self.finish(success);
                 let _ = done.send(());
             }
-            Event::BeginPhases => self.line.phases = true,
             Event::Phase { phase, mark } => self.phase(phase, mark),
             Event::Stage {
                 stage,
@@ -2697,11 +2724,6 @@ impl Printer {
                     self.mark(step, began);
                 }
                 self.line.advance(stage, step, at);
-                // The build that feeds extraction is a check's extracting
-                // phase; a launch's line names it by its step.
-                if stage == 2 && self.line.launch.is_none() {
-                    self.show_phase(EXTRACTING);
-                }
             }
             Event::Again { step, at, mark } => {
                 if let Some(began) = mark {
@@ -2713,12 +2735,6 @@ impl Printer {
             Event::Said { lane, said, at } => {
                 if self.line.launch.is_some() {
                     self.line.hear_in(lane, said, at);
-                } else if matches!(said, Said::Finished(_))
-                    && lane.is_none()
-                    && self.line.phase == Some(EXTRACTING)
-                {
-                    self.line.extracted += 1;
-                    self.draw();
                 }
             }
             Event::Alongside { name, lane, at } => self.line.begin_alongside(name, lane, at),
@@ -2804,8 +2820,6 @@ impl Printer {
             };
             self.above(text);
         }
-        self.line.phases = false;
-        self.line.phase = None;
         self.line.step = None;
     }
 
@@ -2816,23 +2830,12 @@ impl Printer {
         self.show_phase(phase);
     }
 
-    /// Show `phase` on the line: a launch's step, or a check's phase.
+    /// Name `phase` as the step a launch is on.
     fn show_phase(&mut self, phase: &'static str) {
-        if self.line.launch.is_some() {
-            if self.line.step != Some(phase) {
-                self.line.name_step(phase, Instant::now());
-                self.draw();
-            }
-            return;
+        if self.line.launch.is_some() && self.line.step != Some(phase) {
+            self.line.name_step(phase, Instant::now());
+            self.draw();
         }
-        if !self.line.phases || self.line.phase == Some(phase) {
-            return;
-        }
-        self.line.phase = Some(phase);
-        if phase == EXTRACTING {
-            self.line.extracted = 0;
-        }
-        self.draw();
     }
 
     /// Mark `phase` as begun `at` in the current round, unless it is the
@@ -2902,11 +2905,12 @@ impl Printer {
     }
 
     fn draw(&mut self) {
-        let (Some(_), Some(since)) = (self.line.launch, self.line.since) else {
-            self.draw_phase();
+        let (Some(launch), Some(_)) = (self.line.launch, self.line.since) else {
             return;
         };
-        if self.line.drawn == 0 && since.elapsed() < QUIET {
+        // From the launch's start: a launch of many short steps shows once
+        // it has run a second, as one long step does.
+        if self.line.drawn == 0 && launch.elapsed() < QUIET {
             return;
         }
         // A program that has the screen draws it alone.
@@ -2971,21 +2975,6 @@ impl Printer {
             1 => "\r\x1b[2K".to_owned(),
             lines => format!("\r\x1b[{}A\x1b[J", lines - 1),
         }
-    }
-
-    /// Draw a check's phase in place. A phase line is for a person at a
-    /// terminal; a log or a test reading stderr sees none of it.
-    fn draw_phase(&mut self) {
-        let Some(phase) = self.line.phase.filter(|_| self.line.phases) else {
-            return;
-        };
-        if !self.terminal || crate::process::terminal::raw() {
-            return;
-        }
-        let count = (phase == EXTRACTING).then_some((self.line.extracted, self.line.units));
-        let line = render_phase(step_name(phase), count, &Style::terminal());
-        self.write(&format!("\r\x1b[2K{line}"));
-        self.line.drawn = 1;
     }
 
     fn clear(&mut self) {
@@ -3174,7 +3163,7 @@ fn render_report(report: &Report, style: &Style) -> Vec<String> {
     let total = Elapsed(report.total).to_string();
     let separator = if style.unicode { " · " } else { " - " };
     let waited = (!report.waited.is_zero()).then(|| format!("waited {}", Elapsed(report.waited)));
-    let mut header = format!("rawr ready in {total}");
+    let mut header = format!("rawr {} {total}", report.ended());
     if let Some(waited) = &waited {
         header.push_str(separator);
         header.push_str(waited);
@@ -3187,7 +3176,7 @@ fn render_report(report: &Report, style: &Style) -> Vec<String> {
         let mut painted = format!(
             "{} {} {}",
             LIGHT_RED.paint("rawr", true, tc),
-            LIGHT_GRAY.paint("ready in", false, tc),
+            LIGHT_GRAY.paint(report.ended(), false, tc),
             MID_GRAY.paint(&total, false, tc),
         );
         if let Some(waited) = &waited {
@@ -3273,42 +3262,6 @@ fn styled_note(line: String, style: &Style) -> String {
         LIGHT_RED.paint("rawr", true, tc),
         LIGHT_GRAY.paint(text, false, tc)
     )
-}
-
-/// One check phase's line: its name, and `count`'s finished units of the
-/// planned total when the phase counts them.
-fn render_phase(phase: &str, count: Option<(usize, Option<usize>)>, style: &Style) -> String {
-    use palette::{LIGHT_GRAY, LIGHT_RED, RED};
-    let count = match count {
-        // Cargo may report more finished units than the plan listed.
-        Some((done, Some(total))) => format!("{} of {total}", done.min(total)),
-        Some((done, None)) => done.to_string(),
-        None => String::new(),
-    };
-    let line = if count.is_empty() {
-        format!("rawr > {phase}")
-    } else {
-        format!("rawr > {phase}  {count}")
-    };
-    let width = style.width.unwrap_or(usize::MAX);
-    if line.chars().count() >= width {
-        return line.chars().take(width.saturating_sub(1)).collect();
-    }
-    if !style.color {
-        return line;
-    }
-    let tc = style.truecolor;
-    let mut painted = format!(
-        "{} {} {}",
-        LIGHT_RED.paint("rawr", true, tc),
-        RED.paint(">", false, tc),
-        LIGHT_GRAY.paint(phase, false, tc),
-    );
-    if !count.is_empty() {
-        painted.push_str("  ");
-        painted.push_str(&LIGHT_RED.paint(&count, false, tc));
-    }
-    painted
 }
 
 #[cfg(test)]
@@ -3427,28 +3380,6 @@ mod tests {
             heard.is_none(),
             "an event the printer sends itself is never queued"
         );
-    }
-
-    #[test]
-    fn a_check_phase_line_names_the_phase_and_its_finished_units() {
-        assert_eq!(render_phase("resolving", None, &WIDE), "rawr > resolving");
-        assert_eq!(
-            render_phase(step_name(EXTRACTING), Some((12, Some(340))), &WIDE),
-            "rawr > type-checking dependencies  12 of 340"
-        );
-        assert_eq!(
-            render_phase(step_name(EXTRACTING), Some((400, Some(340))), &WIDE),
-            "rawr > type-checking dependencies  340 of 340"
-        );
-        assert_eq!(
-            render_phase(step_name(EXTRACTING), Some((7, None)), &WIDE),
-            "rawr > type-checking dependencies  7"
-        );
-        let narrow = Style {
-            width: Some(12),
-            ..WIDE
-        };
-        assert_eq!(render_phase("classifying", None, &narrow), "rawr > clas");
     }
 
     const WIDE: Style = Style {
@@ -3805,6 +3736,25 @@ mod tests {
              importing dependencies 58.0s, checking the program 23.0s, \
              resolving dependencies 1.0s, starting the program 4.0s; \
              alongside, compiling the runtime 1m19.0s"
+        );
+    }
+
+    #[test]
+    fn a_check_is_headed_checking_and_ends_checked() {
+        let (mut state, now) = launch(None);
+        state.project = "veere".into();
+        state.checking = true;
+        let at = |seconds| now + Duration::from_secs(seconds);
+        state.name_step(CHECKING, at(1));
+        assert_eq!(
+            state.block(at(3)).header.plain(" · "),
+            "checking veere · 3.0s"
+        );
+        let report = state.report(at(4));
+        assert!(report.line().starts_with("rawr: checked in 4.0s"));
+        assert_eq!(
+            render_report(&report, &Style::PLAIN)[0],
+            "rawr checked in 4.0s"
         );
     }
 

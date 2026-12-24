@@ -8,7 +8,7 @@
 //! `cargo test` runs them.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rawr_cli::color;
@@ -218,10 +218,19 @@ fn program(
 ) -> ExitCode {
     // What Cargo answered the load, which the run's owner keeps.
     let mut answers = rawr_resolve::project::cargo::Answers::new();
-    // A check's status line shows its load's phases too.
+    // A check shows its steps as a launch does, its load's among them.
     if check {
-        rawr_import::progress::begin_phases();
-        rawr_import::progress::phase("loading the program");
+        let directory = path
+            .map(|path| {
+                if path.is_file() {
+                    path.parent().map_or_else(PathBuf::new, Path::to_path_buf)
+                } else {
+                    path.clone()
+                }
+            })
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default();
+        rawr_import::progress::begin_check(&directory, "loading the program");
     }
     let loaded = match rawr_cli::base::load(path, rawr_cli::base::Build::Program, &mut answers) {
         Ok(loaded) => loaded,
