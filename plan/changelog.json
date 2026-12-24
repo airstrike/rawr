@@ -4,7 +4,9 @@
   "tracked_from": "0.3.12",
   "unreleased": {
     "notes": ["The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors."],
-    "entries": []
+    "entries": [
+      {"text":"An unnamed constant reads any value, as rustc does. `const _: () = unsafe { .. };` holds its items as a plain block does, so zerocopy 0.8 parses. A macro call inside the block declares its items, and `const _: () = assert!(..);` parses too.","issues":[2861]}
+    ]
   },
   "releases": [
     {

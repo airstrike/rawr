@@ -5,6 +5,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 ## Unreleased
 
 - The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors.
+- An unnamed constant reads any value, as rustc does. `const _: () = unsafe { .. };` holds its items as a plain block does, so zerocopy 0.8 parses. A macro call inside the block declares its items, and `const _: () = assert!(..);` parses too. (#2861)
 
 ## 0.5.27 (2026-12-23)
 

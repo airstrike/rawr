@@ -9,7 +9,12 @@
   },
   "changelog": {
     "intro": ["Each merge to main bumps the patch version. A minor version marks a milestone."],
-    "unreleased": {"notes":["The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors."],"entries":[]},
+    "unreleased": {
+      "notes": ["The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors."],
+      "entries": [
+        {"text":"An unnamed constant reads any value, as rustc does. `const _: () = unsafe { .. };` holds its items as a plain block does, so zerocopy 0.8 parses. A macro call inside the block declares its items, and `const _: () = assert!(..);` parses too.","issues":[2861]}
+      ]
+    },
     "releases": [
       {
         "version": "0.5.27",
@@ -6869,7 +6874,9 @@
     {"issue":2857,"title":"Piece resolution dominates a first-use save","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2858,"title":"A captureless closure in a from-source body never matches a floor's closure slot","state":"open","category":"Hot reload of a marked `main` (D555)"},
     {"issue":2859,"title":"The census doesn't reach a from-source frame's temporaries or its closures' captures","state":"open","category":"Hot reload of a marked `main` (D555)"},
-    {"issue":2860,"title":"A Miri test for the census's writes to a from-source frame's lent locals","state":"open","category":"Hot reload of a marked `main` (D555)"}
+    {"issue":2860,"title":"A Miri test for the census's writes to a from-source frame's lent locals","state":"open","category":"Hot reload of a marked `main` (D555)"},
+    {"issue":2861,"title":"An unnamed constant reads any value","state":"closed","category":"Divergences from rustc"},
+    {"issue":2862,"title":"Evaluate the value of an unnamed constant","state":"open","category":"Divergences from rustc"}
   ],
   "groups": [
     {
