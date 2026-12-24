@@ -2380,7 +2380,7 @@ impl<'a> Builder<'a> {
                     !dependencies.is_empty(),
                     &path_dependencies,
                 );
-                rawr_import_model::progress::hook::phase("finding what the program reaches");
+                rawr_import_model::progress::hook::phase("computing reachable items");
                 let prepared = super::crate_source::prepared::prepared(&program, &linked);
                 // A runner binds the program its check bound, with that
                 // check's refusals, which its snapshot holds.
