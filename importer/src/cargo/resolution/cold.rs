@@ -684,12 +684,13 @@ pub(in crate::cargo) fn shared_build(
     kind: crate::deps::nightly::Build,
     limits: &Limits,
 ) -> Result<(Box<[u8]>, Box<[(OsString, OsString)]>)> {
-    // One build directory per machine per pinned toolchain, in rawr's home
-    // (D700). Only this pinned nightly build uses it, so Cargo's freshness
+    // One build directory per volume per pinned toolchain, in rawr's home
+    // or at the root of the project's volume (D700). Only this pinned nightly build uses it, so Cargo's freshness
     // there is this build's alone, `cargo build` never sees its units, and a
     // second project rechecks only what its own closure adds.
     let home = home(request)?;
-    let shared = crate::deps::nightly_directory(&home);
+    let rawr = crate::location::rawr_directory(&request.project_root, request.config.environment());
+    let shared = crate::deps::nightly_directory(&home, &rawr);
     prefix.extend(shared_arguments(&shared));
     let tail = cargo::cargo_build_arguments(manifest, &request.target, &request.profile);
     let clean = prefix.clone();
@@ -770,7 +771,7 @@ pub(in crate::cargo) fn shared_build(
     };
     crate::deps::nightly::prune(&shared, &named, &key);
     drop(lock);
-    crate::deps::retire_nightly(&home, &shared);
+    crate::deps::retire_nightly(&shared);
     Ok((bytes, command.into_environment()))
 }
 

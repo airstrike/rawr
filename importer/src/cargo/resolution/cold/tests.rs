@@ -297,7 +297,11 @@ fn expected_reply(
         Command::Build => (
             {
                 // Bound or not, a build runs in the nightly's shared directory.
-                let shared = crate::deps::nightly_directory(&super::home(request).unwrap());
+                let rawr = crate::location::rawr_directory(
+                    &request.project_root,
+                    request.config.environment(),
+                );
+                let shared = crate::deps::nightly_directory(&super::home(request).unwrap(), &rawr);
                 prefix.extend(super::shared_arguments(&shared));
                 process::CargoAction::AuthoritativeBuild(request.parallelism)
             },

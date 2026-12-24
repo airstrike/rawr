@@ -45,14 +45,40 @@ fn open_lock(path: &Path) -> io::Result<File> {
 }
 
 /// The pinned nightly's check build directory, which feeds extraction: one
-/// per machine per pinned toolchain, in rawr's `home` (D700). Cargo alone
-/// judges what in it is fresh. A path crate's units are keyed there by its
-/// absolute path, since the harness's workspace root never contains it, so
-/// a same-named crate of another project never stands in for it.
+/// per volume per pinned toolchain (D700), for the project whose rawr
+/// directory is `rawr`. Cargo alone judges what in it is fresh. A path
+/// crate's units are keyed there by its absolute path, since the harness's
+/// workspace root never contains it, so a same-named crate of another
+/// project never stands in for it.
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
-pub(crate) fn nightly_directory(home: &Path) -> PathBuf {
-    home.join(NIGHTLY)
+pub(crate) fn nightly_directory(home: &Path, rawr: &Path) -> PathBuf {
+    nightly_home(home, rawr)
+        .join(NIGHTLY)
         .join(crate::cargo::toolchain::active().name())
+}
+
+/// The home of the nightly directories a project whose rawr directory is
+/// `rawr` builds in: rawr's `home` where the two share a volume, else
+/// `.rawr` at the root of the project's volume. A build's outputs are
+/// copied into the project's bundles, and a copy within a volume is a
+/// clone (`relocate`), where one across volumes writes every byte again.
+fn nightly_home(home: &Path, rawr: &Path) -> PathBuf {
+    use std::os::unix::fs::MetadataExt as _;
+    let existing = |path: &Path| {
+        path.ancestors()
+            .find_map(|path| Some((fs::canonicalize(path).ok()?, fs::metadata(path).ok()?.dev())))
+    };
+    let (Some((_, home_volume)), Some((project, volume))) = (existing(home), existing(rawr)) else {
+        return home.to_path_buf();
+    };
+    if home_volume == volume {
+        return home.to_path_buf();
+    }
+    project
+        .ancestors()
+        .take_while(|path| fs::metadata(path).is_ok_and(|metadata| metadata.dev() == volume))
+        .last()
+        .map_or_else(|| home.to_path_buf(), |root| root.join(".rawr"))
 }
 
 const NIGHTLY: &str = "nightly";
@@ -98,8 +124,11 @@ pub(crate) fn nightly_lock(
 /// no installed rawr uses and no build holds: by reference, never by age
 /// (D986). It never waits for a lock or reads free disk (D608.7).
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
-pub(crate) fn retire_nightly(home: &Path, current: &Path) {
-    let (root, current) = (home.join(NIGHTLY), current.to_path_buf());
+pub(crate) fn retire_nightly(current: &Path) {
+    let Some(root) = current.parent().map(Path::to_path_buf) else {
+        return;
+    };
+    let current = current.to_path_buf();
     let _ = std::thread::Builder::new()
         .name("rawr-nightly-cleanup".into())
         .spawn(move || {
@@ -584,7 +613,7 @@ mod tests {
         use std::time::{Duration, SystemTime};
         let home = std::env::temp_dir().join(format!("rawr-nightly-home-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
-        let current = super::nightly_directory(&home);
+        let current = super::nightly_directory(&home, &home);
         assert_eq!(
             current,
             home.join("nightly").join(crate::cargo::toolchain::CHANNEL)
@@ -651,7 +680,7 @@ mod tests {
     fn a_nightly_lock_waits_for_the_holder() {
         let home = std::env::temp_dir().join(format!("rawr-nightly-wait-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
-        let directory = super::nightly_directory(&home);
+        let directory = super::nightly_directory(&home, &home);
         let held = super::nightly_lock(&directory, &home).unwrap();
         let (sender, receiver) = std::sync::mpsc::channel();
         let waiting = directory.clone();

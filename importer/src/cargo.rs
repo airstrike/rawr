@@ -4187,7 +4187,7 @@ fn cargo_authoritative_environment(
     plan: &crate::extract::plan::Plan,
 ) -> Result<Box<[(OsString, OsString)]>> {
     let rawr = crate::location::rawr_directory(&request.project_root, request.config.environment());
-    let nightly = crate::deps::nightly_directory(&resolution::cold::home(request)?);
+    let nightly = crate::deps::nightly_directory(&resolution::cold::home(request)?, &rawr);
     request.config.recording_environment(
         plan.target_directory(),
         native,

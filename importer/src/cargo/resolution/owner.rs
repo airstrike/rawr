@@ -86,6 +86,7 @@ impl Ready {
             rawr: Some(self.evaluation.cached.context.rawr().to_path_buf()),
             nightly: Some(crate::deps::nightly_directory(
                 &rawr_location::env::home_in(self.evaluation.cached.context.cargo_home()),
+                self.evaluation.cached.context.rawr(),
             )),
             flags: self.evaluation.compile_flags(),
         }
@@ -913,9 +914,10 @@ impl Evaluation {
         // A resolution made before the nightly's stale build-script run is
         // cleaned holds that run's outputs: it is a miss, so the cold build
         // cleans and runs the script again (D742).
-        let nightly = crate::deps::nightly_directory(&rawr_location::env::home_in(
-            self.cached.context.cargo_home(),
-        ));
+        let nightly = crate::deps::nightly_directory(
+            &rawr_location::env::home_in(self.cached.context.cargo_home()),
+            self.cached.context.rawr(),
+        );
         if crate::bindings::Stale::of(&nightly).awaits(self.cached.context.rawr()) {
             return Err(node::Error::Transform(
                 "a build script's run in the nightly directory is stale".into(),
@@ -1927,6 +1929,7 @@ impl SharedReady {
             rawr: Some(self.evaluation.cached.context.rawr().to_path_buf()),
             nightly: Some(crate::deps::nightly_directory(
                 &rawr_location::env::home_in(self.evaluation.cached.context.cargo_home()),
+                self.evaluation.cached.context.rawr(),
             )),
             flags: self.evaluation.compile_flags(),
         }
