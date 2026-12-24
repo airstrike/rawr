@@ -5,7 +5,9 @@ use std::io::{Read, Write};
 /// Candidate-bound evidence for the distinct resident compile exchange.
 pub mod resident;
 
-pub const FRAME_BYTES: usize = 8 * 1024 * 1024;
+/// The most bytes a frame's `u32` length prefix can say: the wire's own
+/// bound, never a cap on what a program may send.
+pub const FRAME_BYTES: usize = u32::MAX as usize;
 pub const DIAGNOSTIC_BYTES: usize = 16 * 1024 * 1024;
 pub const STREAM_TAIL_BYTES: usize = 1024 * 1024;
 pub const VERSION: u32 = 15;
@@ -134,12 +136,6 @@ impl Decoder {
         }
         if self.body.is_empty() {
             let length = u32::from_be_bytes(self.header) as usize;
-            if length > FRAME_BYTES {
-                return Err(Error::Oversized {
-                    limit: FRAME_BYTES,
-                    actual: length,
-                });
-            }
             if length < PREFIX_BYTES {
                 return Err(Error::Truncated);
             }

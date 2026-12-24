@@ -77,17 +77,10 @@ fn consumed_rejection_survives_pin_cleanup_without_claiming_owner_loss() {
 }
 
 #[test]
-fn hot_observation_payload_accounts_for_the_entire_early_identity() {
+fn hot_observation_payload_leads_with_the_entire_early_identity() {
     let identity = [19; 56];
-    let maximum = rawr_import_model::protocol::FRAME_BYTES - 5 - identity.len();
-    let payload = observation_payload(&identity, &vec![1; maximum]).unwrap();
-    assert_eq!(payload.len() + 5, rawr_import_model::protocol::FRAME_BYTES);
+    let payload = observation_payload(&identity, &[1; 8]).unwrap();
+    assert_eq!(payload.len(), identity.len() + 8);
     assert_eq!(&payload[..56], &identity);
-    assert!(matches!(
-        observation_payload(&identity, &vec![1; maximum + 1]),
-        Err(Error::Protocol(
-            rawr_import_model::protocol::Error::Oversized { .. }
-        ))
-    ));
     assert!(observation_payload(&identity, &[]).is_err());
 }

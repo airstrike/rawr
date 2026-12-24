@@ -16,15 +16,7 @@ fn bounded_frame_round_trips_without_stdio_semantics() {
 }
 
 #[test]
-fn oversized_and_partial_frames_fail_before_partial_authority() {
-    let announced = u32::try_from(protocol::FRAME_BYTES + 1)
-        .expect("the governed limit fits the wire prefix")
-        .to_be_bytes();
-    assert!(matches!(
-        protocol::receive(&mut Cursor::new(announced)),
-        Err(protocol::Error::Oversized { .. })
-    ));
-
+fn partial_frames_fail_before_partial_authority() {
     let mut partial = Vec::from(9_u32.to_be_bytes());
     partial.extend_from_slice(&1_u32.to_be_bytes());
     assert!(matches!(
@@ -54,13 +46,6 @@ fn oversized_and_partial_frames_fail_before_partial_authority() {
     assert!(matches!(
         protocol::receive(&mut Cursor::new(4_u32.to_be_bytes())),
         Err(protocol::Error::Truncated)
-    ));
-    assert!(matches!(
-        Frame::new(
-            Tag::Report,
-            vec![0; protocol::FRAME_BYTES].into_boxed_slice()
-        ),
-        Err(protocol::Error::Oversized { .. })
     ));
 }
 
@@ -134,15 +119,6 @@ fn snapshot_transport_binds_exact_frames_and_rejects_drift_or_bad_shape() {
             Box::from(*b"malformed"),
         ),
         Err(rawr_import_model::supervisor::snapshot::Error::Malformed)
-    ));
-
-    let mut oversized = rawr_import_model::supervisor::snapshot::Bytes::capture(&limits);
-    oversized
-        .entry("application.rs")
-        .expect("the bounded entry fits");
-    assert!(matches!(
-        oversized.file("application.rs", &vec![0; protocol::FRAME_BYTES]),
-        Err(rawr_import_model::supervisor::snapshot::Error::Oversized { .. })
     ));
 }
 
