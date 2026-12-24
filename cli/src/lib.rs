@@ -652,12 +652,13 @@ fn program(
     program: &[OsString],
     handed: Option<events::Handed>,
 ) -> ExitCode {
-    let loaded = base::load(
+    let loaded = base::load_own(
         path,
         base::Build::Program,
         &mut rawr_resolve::project::cargo::Answers::new(),
     )
-    .and_then(|loaded| served(loaded, arguments, handed.as_ref()));
+    .and_then(|loaded| served(loaded, arguments, handed.as_ref()))
+    .and_then(|served| whole(served, path, base::Build::Program));
     match loaded {
         Ok(Served::Base(loaded)) => on_base(*loaded, check, program, handed),
         Ok(Served::Handed(code)) => code,
@@ -670,7 +671,7 @@ fn program(
 /// program on the base language goes to the binary that provides `rawr run
 /// --web`, which runs it on a runner of rawr and std alone.
 fn on_web(path: Option<&PathBuf>, arguments: &[OsString]) -> ExitCode {
-    match base::load(
+    match base::load_own(
         path,
         base::Build::Program,
         &mut rawr_resolve::project::cargo::Answers::new(),
@@ -693,16 +694,36 @@ fn on_web(path: Option<&PathBuf>, arguments: &[OsString]) -> ExitCode {
 /// `rawr test`: load the program for its tests once, then run them here
 /// or hand it to the binary that serves it.
 fn test(path: Option<&PathBuf>, arguments: &[OsString], options: &harness::Options) -> ExitCode {
-    match base::load(
+    match base::load_own(
         path,
         base::Build::Test,
         &mut rawr_resolve::project::cargo::Answers::new(),
     )
     .and_then(|loaded| served(loaded, arguments, None))
+    .and_then(|served| whole(served, path, base::Build::Test))
     {
         Ok(Served::Base(loaded)) => harness::run(*loaded, options),
         Ok(Served::Handed(code)) => code,
         Err(report) => failure(&report),
+    }
+}
+
+/// A program kept here, loaded whole: the crate sources its dependencies
+/// run from, which the load that judged who serves it left out, read
+/// again only when it has dependencies.
+fn whole(
+    served: Served,
+    path: Option<&PathBuf>,
+    build: base::Build,
+) -> Result<Served, rawr_runtime::diagnostic::Report> {
+    match served {
+        Served::Base(loaded) if loaded.graph.declares_rust_import() => base::load(
+            path,
+            build,
+            &mut rawr_resolve::project::cargo::Answers::new(),
+        )
+        .map(|loaded| Served::Base(Box::new(loaded))),
+        served => Ok(served),
     }
 }
 

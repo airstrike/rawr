@@ -1354,6 +1354,21 @@ impl Graph {
         builder.load(target)
     }
 
+    /// [`Graph::load_with_cells`] without the crate sources a dependency
+    /// runs from: the program's own sources alone, which say who serves
+    /// it (its facts) before the binary that serves it loads it whole.
+    pub fn load_own_with_cells(
+        engine: &Engine,
+        target: &project::Target,
+        cells: &super::Cells,
+        answers: &mut project::cargo::Answers,
+    ) -> Result<Self, Error> {
+        let mut builder = Builder::new(engine, answers);
+        builder.cells = Some(cells);
+        builder.reads_crate_sources = false;
+        builder.load(target)
+    }
+
     /// Parse one immutable in-memory snapshot through the package graph
     /// loader: a runner's, or one file whose inline modules make a crate.
     #[doc(hidden)]
@@ -1792,6 +1807,8 @@ struct Builder<'a> {
     /// What Cargo answered, lent by the load's caller.
     answers: &'a mut project::cargo::Answers,
     cells: Option<&'a super::Cells>,
+    /// Whether the load reads the crate sources a dependency runs from.
+    reads_crate_sources: bool,
     /// A generation's parses, read and never written (`load_snapshot_reading`).
     parses: Option<&'a super::Parses>,
     snapshot: Option<&'a super::snapshot::Snapshot>,
@@ -1879,6 +1896,7 @@ impl<'a> Builder<'a> {
             engine,
             answers,
             cells: None,
+            reads_crate_sources: true,
             parses: None,
             snapshot: None,
             entry: None,
@@ -1930,7 +1948,9 @@ impl<'a> Builder<'a> {
             },
         };
         let entry_package = self.load_package(request)?;
-        self.load_crate_sources(entry_package, None)?;
+        if self.reads_crate_sources {
+            self.load_crate_sources(entry_package, None)?;
+        }
         let entry_source = self.packages[entry_package.0].source;
         Ok(Graph {
             packages: self.packages.into_boxed_slice(),
@@ -2332,6 +2352,7 @@ impl<'a> Builder<'a> {
                 let rawr = rawr_location::rawr_directory_here(&self.packages[package.0].root);
                 let name = &self.packages[package.0].name;
                 let key = program_key(&self.sources, name);
+                rawr_import_model::progress::hook::phase("reading crate sources");
                 // The concrete items the linked crates' generic bodies
                 // name, which the runner is prepared with from the first
                 // start (D1120.5).
@@ -2359,6 +2380,7 @@ impl<'a> Builder<'a> {
                     !dependencies.is_empty(),
                     &path_dependencies,
                 );
+                rawr_import_model::progress::hook::phase("finding what the program reaches");
                 let prepared = super::crate_source::prepared::prepared(&program, &linked);
                 // A runner binds the program its check bound, with that
                 // check's refusals, which its snapshot holds.

@@ -218,21 +218,29 @@ fn program(
 ) -> ExitCode {
     // What Cargo answered the load, which the run's owner keeps.
     let mut answers = rawr_resolve::project::cargo::Answers::new();
+    // A check's status line shows its load's phases too.
+    if check {
+        rawr_import::progress::begin_phases();
+        rawr_import::progress::phase("loading the program");
+    }
     let loaded = match rawr_cli::base::load(path, rawr_cli::base::Build::Program, &mut answers) {
         Ok(loaded) => loaded,
-        Err(report) => return failure(&report),
+        Err(report) => {
+            rawr_import::progress::stop();
+            return failure(&report);
+        }
     };
     rawr_cli::cells::keep("rawr-import", &loaded.cells, &loaded.graph);
     // A program that imports no Rust runs on the base language, unless the
     // caller takes its runner: that runner is rawr and std alone.
     if !loaded.graph.declares_rust_import() && !rawr_import::universe::delivery::delivers() {
+        rawr_import::progress::stop();
         return rawr_cli::on_base(loaded, check, arguments, handed);
     }
     let rawr_cli::base::Loaded { target, graph, .. } = loaded;
     if check {
         // rustc checks the crate while Rawr works.
         let cargo = rawr_cli::cargo::begin(&graph);
-        rawr_import::progress::begin_phases();
         let checked = owner::check(&target, Some(graph), &Plain::PROGRAM);
         rawr_import::progress::phase("waiting for cargo check");
         let cargo = cargo.map(rawr_cli::cargo::Pending::finish);

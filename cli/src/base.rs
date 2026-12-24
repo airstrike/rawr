@@ -79,12 +79,43 @@ pub fn load(
     build: Build,
     answers: &mut project::cargo::Answers,
 ) -> Result<Loaded, diagnostic::Report> {
+    load_reading(path, build, answers, rawr_package::Graph::load_with_cells)
+}
+
+/// [`load`] without the crate sources a dependency runs from: enough to
+/// judge who serves the program, which the binary it is handed to loads
+/// whole.
+pub fn load_own(
+    path: Option<&PathBuf>,
+    build: Build,
+    answers: &mut project::cargo::Answers,
+) -> Result<Loaded, diagnostic::Report> {
+    load_reading(
+        path,
+        build,
+        answers,
+        rawr_package::Graph::load_own_with_cells,
+    )
+}
+
+/// [`load`], loading the graph with `graph`.
+fn load_reading(
+    path: Option<&PathBuf>,
+    build: Build,
+    answers: &mut project::cargo::Answers,
+    graph: fn(
+        &rawr_runtime::Engine,
+        &project::Target,
+        &Cells,
+        &mut project::cargo::Answers,
+    ) -> Result<rawr_package::Graph, rawr_package::Error>,
+) -> Result<Loaded, diagnostic::Report> {
     let target = discover(path, answers)?;
     if let Some(package) = target.project().and_then(project::Project::package) {
         crate::cargo::settle(package.manifest());
     }
     let cells = Cells::new(build.cells(&target));
-    let graph = rawr_package::Graph::load_with_cells(&build.parser(), &target, &cells, answers)
+    let graph = graph(&build.parser(), &target, &cells, answers)
         .map_err(|error| compile_report(&error, &target))?;
     let mut sheet = Sheet::default();
     sheet.update(&graph.loaded());
