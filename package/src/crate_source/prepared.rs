@@ -1860,28 +1860,59 @@ pub(crate) fn configuration_key(program: &Program) -> Option<String> {
     Some(key(&graph, &others, directory))
 }
 
-/// Each Rust file under `directory`, by its path and text, into `digest`.
+/// Each Rust file under `directory`, by its path and the digest of its
+/// text, into `digest`. A file is read once per process while its length
+/// and modification time stay, so the keys of a round's sets and cells,
+/// and of the rounds after it, read a workspace's sources once.
 pub(super) fn sources(directory: &Path, digest: &mut sha2::Sha256) {
     use sha2::Digest as _;
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
     };
-    let mut entries = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .collect::<Vec<_>>();
-    entries.sort();
-    for path in entries {
-        if path.is_dir() {
+    let mut entries = entries.flatten().collect::<Vec<_>>();
+    entries.sort_by_key(std::fs::DirEntry::path);
+    for entry in entries {
+        let path = entry.path();
+        let directory = match entry.file_type() {
+            Ok(kind) if kind.is_symlink() => path.is_dir(),
+            Ok(kind) => kind.is_dir(),
+            Err(_) => false,
+        };
+        if directory {
             sources(&path, digest);
         } else if path.extension().is_some_and(|extension| extension == "rs")
-            && let Ok(text) = std::fs::read(&path)
+            && let Some(text) = source_digest(&path)
         {
             digest.update(path.as_os_str().as_encoded_bytes());
             digest.update([0]);
-            digest.update(&text);
+            digest.update(text);
         }
     }
+}
+
+/// The digest of the text of the file at `path`, kept for the process
+/// while the file's length and modification time stay.
+fn source_digest(path: &Path) -> Option<[u8; 32]> {
+    use sha2::Digest as _;
+    use std::sync::{Mutex, OnceLock};
+    type Stamp = (u64, Option<std::time::SystemTime>);
+    type Digests = std::collections::HashMap<std::path::PathBuf, (Stamp, [u8; 32])>;
+    static DIGESTS: OnceLock<Mutex<Digests>> = OnceLock::new();
+    let metadata = std::fs::metadata(path).ok()?;
+    let stamp = (metadata.len(), metadata.modified().ok());
+    let digests = DIGESTS.get_or_init(Mutex::default);
+    if let Ok(known) = digests.lock()
+        && let Some((kept, digest)) = known.get(path)
+        && *kept == stamp
+    {
+        return Some(*digest);
+    }
+    let text = std::fs::read(path).ok()?;
+    let digest: [u8; 32] = sha2::Sha256::digest(&text).into();
+    if let Ok(mut known) = digests.lock() {
+        known.insert(path.to_path_buf(), (stamp, digest));
+    }
+    Some(digest)
 }
 
 /// `prepared` as its file holds it: one item per line, its module's path
@@ -2233,6 +2264,31 @@ fn read(text: &str) -> Prepared {
 
 #[cfg(test)]
 mod tests {
+    /// A source file read once is read again when it changes, so a
+    /// key the memo of its digest gives follows an edit.
+    #[test]
+    fn an_edited_source_changes_the_sources_digest() {
+        use sha2::Digest as _;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("rawr-package is a member of rawr's workspace")
+            .join("target/tmp")
+            .join(format!("rawr-prepared-{}-sources", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        std::fs::write(root.join("nested/a.rs"), "fn a() {}").unwrap();
+        let digest = || {
+            let mut digest = sha2::Sha256::new();
+            super::sources(&root, &mut digest);
+            digest.finalize()
+        };
+        let first = digest();
+        assert_eq!(digest(), first);
+        std::fs::write(root.join("nested/a.rs"), "fn a() { 1; }").unwrap();
+        assert_ne!(digest(), first);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A set made from cells of one format is never read for those of
     /// another, whose records hold more (D1126.3).
     #[test]
