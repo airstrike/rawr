@@ -2861,6 +2861,12 @@
     {"t":"T2859","issue":2859,"title":"T2859: The census doesn't reach a from-source frame's temporaries or its closures' captures","state":"open","category":"Hot reload of a marked `main` (D555)","labels":["hot reload"],"gantt":{"group":"parity","row":"save-in-place"},"decisions":["D1202"],"commit":null,"release":null},
     {"t":"T2860","issue":2860,"title":"T2860: A Miri test for the census's writes to a from-source frame's lent locals","state":"open","category":"Hot reload of a marked `main` (D555)","labels":["hot reload"],"gantt":{"group":"parity","row":"save-in-place"},"decisions":["D1202"],"commit":null,"release":null},
     {"t":"T2861","issue":2861,"title":"T2861: An unnamed constant reads any value","state":"closed","category":"Divergences from rustc","labels":["rustc divergence"],"gantt":null,"decisions":[],"commit":"85527e0bc","release":null},
-    {"t":"T2862","issue":2862,"title":"T2862: Evaluate the value of an unnamed constant","state":"open","category":"Divergences from rustc","labels":["rustc divergence"],"gantt":null,"decisions":[],"commit":null,"release":null}
+    {"t":"T2862","issue":2862,"title":"T2862: Evaluate the value of an unnamed constant","state":"open","category":"Divergences from rustc","labels":["rustc divergence"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2863","issue":2863,"title":"T2863: Reach visits only the members a new method name names","state":"closed","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":"ca1d6e1e2","release":null},
+    {"t":"T2864","issue":2864,"title":"T2864: rawr reads crate sources once, in the binary it hands a program to","state":"closed","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":"3ac4df35a","release":null},
+    {"t":"T2865","issue":2865,"title":"T2865: A runner frame carries what its length prefix says","state":"closed","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":"286f76264","release":null},
+    {"t":"T2866","issue":2866,"title":"T2866: A path dev-dependency outside the build no longer stops a check","state":"closed","category":"Importer","labels":["importer"],"gantt":null,"decisions":[],"commit":"c1b5ffa4c","release":null},
+    {"t":"T2867","issue":2867,"title":"T2867: rawr check shows rawr run's block of steps","state":"closed","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":"469fcb237","release":null},
+    {"t":"T2868","issue":2868,"title":"T2868: Index a SmallVec through its Index impl","state":"open","category":"No glue (D593)","labels":["no glue"],"gantt":null,"decisions":[],"commit":null,"release":null}
   ]
 }

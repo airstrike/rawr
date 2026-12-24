@@ -6,6 +6,11 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 
 - The next milestone is 0.6, Rust as rustc has it: code rustc accepts runs in rawr with rustc's semantics and errors.
 - An unnamed constant reads any value, as rustc does. `const _: () = unsafe { .. };` holds its items as a plain block does, so zerocopy 0.8 parses. A macro call inside the block declares its items, and `const _: () = assert!(..);` parses too. (#2861)
+- Finding what a program reaches in its crate sources visits only the members a newly called method name names. A check of a 31-crate workspace no longer walks for minutes. (#2863)
+- `rawr` judges who serves a program from its own sources and hands it over before reading any crate sources, so a program with dependencies has its crate sources read once. (#2864)
+- A program's snapshot of sources reaches its runner whatever its size. An 8 MiB cap on a runner frame refused a large workspace. (#2865)
+- A dependency's path dev-dependency on a workspace member the build never reaches no longer stops a check with "protected Cargo path escaped the protected cohort". (#2866)
+- `rawr check` shows `rawr run`'s block, each step with its time, from loading the program on, and ends `rawr checked in`. A launch made of many short steps now shows once a second has passed. (#2867)
 
 ## 0.5.27 (2026-12-23)
 
