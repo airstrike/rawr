@@ -272,11 +272,17 @@ impl<'tcx> Closure<'tcx> {
             flags: Flags::default(),
         };
         let body = tcx.mir_for_ctfe(def_id);
-        let body = Instance::new_raw(def_id, args).instantiate_mir_and_normalize_erasing_regions(
-            tcx,
-            ty::TypingEnv::fully_monomorphized(),
-            ty::EarlyBinder::bind(tcx, body.clone()),
-        );
+        // A body whose types rustc can't normalize here may read anything,
+        // so the const keeps a value per class.
+        let Ok(body) = Instance::new_raw(def_id, args)
+            .try_instantiate_mir_and_normalize_erasing_regions(
+                tcx,
+                ty::TypingEnv::fully_monomorphized(),
+                ty::EarlyBinder::bind(tcx, body.clone()),
+            )
+        else {
+            return Some(tcx.def_path_str(def_id));
+        };
         Reader {
             closure: &mut closure,
             body: &body,
@@ -310,11 +316,19 @@ impl<'tcx> Closure<'tcx> {
             return;
         }
         let body = tcx.instance_mir(instance.def);
-        let body = instance.instantiate_mir_and_normalize_erasing_regions(
+        // A body whose types rustc can't normalize here, as an `async fn`'s
+        // future's `Output`, may read anything: it is flagged as reading
+        // its types' identity.
+        let Ok(body) = instance.try_instantiate_mir_and_normalize_erasing_regions(
             tcx,
             ty::TypingEnv::fully_monomorphized(),
             ty::EarlyBinder::bind(tcx, body.clone()),
-        );
+        ) else {
+            self.flags
+                .identity
+                .get_or_insert_with(|| tcx.def_path_str(instance.def_id()));
+            return;
+        };
         let mut reader = Reader {
             closure: self,
             body: &body,

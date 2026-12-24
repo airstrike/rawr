@@ -92,11 +92,16 @@ impl<'tcx> Sites<'tcx> {
         {
             return;
         }
-        let body = instance.instantiate_mir_and_normalize_erasing_regions(
+        // A body whose types rustc can't normalize here, as an `async fn`'s
+        // future's `Output`, is read no more than a call `try_resolve`
+        // can't resolve.
+        let Ok(body) = instance.try_instantiate_mir_and_normalize_erasing_regions(
             tcx,
             ty::TypingEnv::fully_monomorphized(),
             ty::EarlyBinder::bind(tcx, tcx.instance_mir(instance.def).clone()),
-        );
+        ) else {
+            return;
+        };
         Reader {
             tcx,
             body: &body,
