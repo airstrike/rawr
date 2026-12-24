@@ -1876,11 +1876,12 @@ fn parse_extern_crate(
     })
 }
 
-/// The rest of `const _: T = { .. };` after `const`: an unnamed constant,
-/// as a derive writes to hold its impls. The block's items join the file's
-/// items as a function body's do, its imports scoped to the block
-/// (`extern crate serde as _serde;`). Rust evaluates the block once and
-/// nothing names it, so a block of items alone has nothing to run.
+/// The rest of `const _: T = { .. };` or `const _: T = unsafe { .. };`
+/// after `const`: an unnamed constant, as a derive writes to hold its
+/// impls. The block's items join the file's items as a function body's
+/// do, its imports scoped to the block
+/// (`extern crate serde as _serde;`), and a macro call's items with them.
+/// Nothing names the value, and rawr doesn't evaluate its statements.
 fn parse_anonymous_const(
     input: &mut TokenStream,
     tokenizer_control: &TokenizerControl,
@@ -1893,23 +1894,41 @@ fn parse_anonymous_const(
         input.next();
     }
     expect(input, Token::Equals, "after the type of `const _`")?;
-    let open = expect(input, Token::LeftBrace, "to start the block of `const _`")?;
-    let (_, body) = parse_body_syntax(input, tokenizer_control, open)?;
-    if let Some(token) = body
-        .tokens()
-        .iter()
-        .find(|token| !matches!(token.kind(), crate::item::BodyTokenKind::Semicolon))
-    {
-        return Err(PERR::Unexpected {
-            message: "a statement in the block of `const _` is not supported yet".into(),
-            label: "only items are supported here".into(),
-            note: None,
-            help: None,
-            span: token.span(),
-        }
-        .into_err(token.span().start()));
+    let unsafe_block = input
+        .peek()
+        .is_some_and(|(token, _)| is_word(token, "unsafe"));
+    if unsafe_block {
+        input.next();
     }
+    if !unsafe_block && !matches!(input.peek(), Some((Token::LeftBrace, _))) {
+        return skip_anonymous_const_value(input, start);
+    }
+    let open = expect(input, Token::LeftBrace, "to start the block of `const _`")?;
+    parse_body_syntax(input, tokenizer_control, open)?;
     let semicolon = expect(input, Token::SemiColon, "after the block of `const _`")?;
+    SKIPPED.with_borrow_mut(|skipped| skipped.push(Span::new(start, after(semicolon, 1))));
+    Ok(())
+}
+
+/// The rest of `const _: T = value;` after `=`, for a value that isn't a
+/// block (`assert!(N > 0)`). Nothing names it, and rawr doesn't evaluate
+/// it, so a failing assertion goes unreported.
+fn skip_anonymous_const_value(input: &mut TokenStream, start: Position) -> ParseResult<()> {
+    let mut scan = ScanState::default();
+    let semicolon = loop {
+        match scan.next(input).expect("token streams always end with EOF") {
+            (Token::SemiColon, position) if scan.delimiter_depth == 0 => break position,
+            (Token::EOF, position) => {
+                return Err(PERR::MissingToken(
+                    Token::SemiColon.into(),
+                    "to end a constant".into(),
+                )
+                .into_err(position));
+            }
+            (Token::LexError(error), position) => return Err(error.into_err(position)),
+            _ => {}
+        }
+    };
     SKIPPED.with_borrow_mut(|skipped| skipped.push(Span::new(start, after(semicolon, 1))));
     Ok(())
 }
@@ -8274,6 +8293,40 @@ mod tests {
             .iter()
             .map(|attribute| attribute.text.as_str())
             .collect()
+    }
+
+    #[test]
+    fn an_unnamed_constant_reads_any_value() {
+        let source = r#"
+macro_rules! known {
+    ($name:ident) => { impl $name { fn known() -> i64 { 1 } } };
+}
+const _: () = unsafe {
+    struct Held;
+    known!(Held);
+};
+const _: () = assert!(1 > 0);
+const _: [u8; 2] = [0; 2];
+fn after() {}
+"#;
+        let unit = Engine::new().parse_unit(source).unwrap();
+        let names = unit
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Parsed::Struct(item) => Some(item.name.text.as_str()),
+                Parsed::Function(item) => Some(item.name.text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(names.contains(&"Held"), "{names:?}");
+        assert!(names.contains(&"after"), "{names:?}");
+        assert!(
+            unit.items()
+                .iter()
+                .any(|item| matches!(item, Parsed::Impl(_))),
+            "the impl `known!` expands to is an item"
+        );
     }
 
     #[test]
