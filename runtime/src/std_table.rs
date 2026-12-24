@@ -32,6 +32,9 @@ struct Table {
     /// The definitions of std's stable traits, by their last segment
     /// (`traits_named`).
     trait_names: OnceLock<HashMap<&'static str, Vec<&'static str>>>,
+    /// The shortest stable path through `std` of each definition, by the
+    /// definition's path after its crate (`public_path`).
+    public_paths: OnceLock<HashMap<&'static str, &'static str>>,
     /// The directory it was read from; `None` for the embedded table.
     directory: Option<PathBuf>,
 }
@@ -56,6 +59,7 @@ impl Table {
             trait_functions: OnceLock::new(),
             type_names: OnceLock::new(),
             trait_names: OnceLock::new(),
+            public_paths: OnceLock::new(),
             directory,
         }
     }
@@ -160,6 +164,40 @@ impl Table {
                 }
             }
             names
+        })
+    }
+
+    /// The shortest stable path through `std` of each definition, outside
+    /// the prelude, by the definition's path after its crate, gathered in
+    /// one pass over the `std::` paths. Of two paths of one length, the
+    /// first in the table's order names it.
+    fn public_paths(&self) -> &HashMap<&'static str, &'static str> {
+        self.public_paths.get_or_init(|| {
+            let mut paths = HashMap::<&'static str, &'static str>::new();
+            let found = self
+                .paths
+                .from("std::")
+                .iter()
+                .take_while(|line| line.starts_with("std::"))
+                .map(|line| path_line(line))
+                .filter(|found| {
+                    found.stability == Stability::Stable
+                        && !found.path.starts_with("std::prelude::")
+                });
+            for found in found {
+                let Some((_, defined)) = found.definition.split_once("::") else {
+                    continue;
+                };
+                paths
+                    .entry(defined)
+                    .and_modify(|shortest| {
+                        if found.path.len() < shortest.len() {
+                            *shortest = found.path;
+                        }
+                    })
+                    .or_insert(found.path);
+            }
+            paths
         })
     }
 
@@ -598,22 +636,7 @@ pub fn public_path(definition: &str) -> Option<&'static str> {
     if !is_root(root) {
         return None;
     }
-    Table::get()
-        .paths
-        .from("std::")
-        .iter()
-        .take_while(|line| line.starts_with("std::"))
-        .map(|line| path_line(line))
-        .filter(|found| {
-            found
-                .definition
-                .split_once("::")
-                .is_some_and(|(_, defined)| defined == rest)
-                && found.stability == Stability::Stable
-                && !found.path.starts_with("std::prelude::")
-        })
-        .map(|found| found.path)
-        .min_by_key(|path| path.len())
+    Table::get().public_paths().get(rest).copied()
 }
 
 /// The definition of the one type of std's crates, stable or not, named
