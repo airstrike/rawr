@@ -251,7 +251,6 @@ impl Record {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     #[test]
     fn the_calls_entry_is_tracked_by_the_wrapper() {
