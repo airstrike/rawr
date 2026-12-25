@@ -50,13 +50,16 @@ use rustc_middle::ty::{self, TyCtxt, TypeVisitableExt as _};
 use rustc_span::def_id::DefId;
 
 /// The variable a unit of the crate at `manifest` tracks in its env
-/// dep-info, when [`record::CALLS`] names the crate.
-pub(super) fn named(manifest: &std::path::Path) -> Option<String> {
+/// dep-info and its value, when [`record::CALLS`] names the crate.
+pub(super) fn named(manifest: &std::path::Path) -> Option<(&'static str, String)> {
     let roots = std::env::var(crate::record::CALLS).ok()?;
     roots
         .lines()
         .any(|root| std::path::Path::new(root) == manifest)
-        .then(|| crate::record::calls_entry(manifest))
+        .then(|| {
+            let value = std::env::var(crate::record::CALLS_ENTRY).unwrap_or_default();
+            (crate::record::CALLS_ENTRY, value)
+        })
 }
 
 /// The record of the crate `tcx` checks, as its file holds it.

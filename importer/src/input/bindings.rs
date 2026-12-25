@@ -932,12 +932,12 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// A crate whose calls rawr records (D1131.1) tracks its own calls
-    /// entry, which only rawr's build sets: its table is still shared.
+    /// A crate whose calls rawr records (D1131.1) tracks the calls entry,
+    /// which only rawr's build sets: its table is still shared.
     #[test]
     fn a_calls_entry_rawr_sets_is_no_input_of_a_shared_table() {
         let (root, mut baseline, build, current) = fixture();
-        let entry = rawr_import_model::record::calls_entry(&root);
+        let entry = rawr_import_model::record::CALLS_ENTRY.to_owned();
         let mut recipes = std::mem::take(&mut baseline.recipes).into_vec();
         recipes.push(proof::Recipe::Environment {
             package_id: PACKAGE.into(),

@@ -215,7 +215,7 @@ struct Checked {
     artifact: PathBuf,
     recorded: bool,
     /// The variable that names this unit's calls, when they are recorded.
-    called: Option<String>,
+    called: Option<(&'static str, String)>,
     /// The file this unit's layouts go to, when they are recorded
     /// (`layout`); its exported statics go beside it (`statics`).
     laid_out: Option<PathBuf>,
@@ -235,15 +235,16 @@ impl rustc_driver::Callbacks for Checked {
     ) -> rustc_driver::Compilation {
         // Cargo checks the unit again when the record's roots or this
         // driver change, as it does for clippy's arguments. A recorded
-        // unit's calls are tracked by its own entry only, so naming
-        // another crate checks no other unit again.
+        // unit's calls are tracked by one entry every build sets to the
+        // protocol, with the value read here, so naming other crates
+        // checks no unit again.
         let mut tracked = compiler.sess.env_depinfo.lock();
         if self.recorded {
             let roots = env::var(record::ROOTS).unwrap_or_default();
             tracked.insert((Symbol::intern(record::ROOTS), Some(Symbol::intern(&roots))));
         }
-        if let Some(called) = &self.called {
-            tracked.insert((Symbol::intern(called), Some(Symbol::intern("1"))));
+        if let Some((entry, value)) = &self.called {
+            tracked.insert((Symbol::intern(entry), Some(Symbol::intern(value))));
         }
         if self.laid_out.is_some() {
             let value = env::var(layout::VARIABLE).unwrap_or_default();

@@ -43,21 +43,12 @@ pub const LAYOUT: &str = "RAWR_IMPORT_LAYOUT";
 /// crate trait's object, by the pointer and the trait's path).
 pub const TOUCH: &str = "+";
 
-/// The variable a unit of the crate at `manifest` tracks in its env
-/// dep-info when [`CALLS`] names it, which the caller sets to the
-/// extraction protocol beside [`CALLS`]: the unit's own entry, so naming
-/// another crate checks no other unit again (D1132.3), and a new protocol
-/// checks it again.
-#[must_use]
-pub fn calls_entry(manifest: &Path) -> String {
-    use sha2::Digest as _;
-    let digest = sha2::Sha256::digest(manifest.as_os_str().as_encoded_bytes());
-    let mut entry = format!("{CALLS}_");
-    for byte in &digest[..8] {
-        entry.push_str(&format!("{byte:02x}"));
-    }
-    entry
-}
+/// The variable every unit whose calls the wrapper records tracks in its
+/// env dep-info, which rawr sets to the extraction protocol in each of its
+/// builds: one value that stays across rounds and runs, so the set of
+/// crates [`CALLS`] names checks no unit again, and a new protocol checks
+/// each again (D1132.3).
+pub const CALLS_ENTRY: &str = "RAWR_IMPORT_CALLS_PROTOCOL";
 
 /// The prefix of the variable that gives a unit of one package the
 /// project build's output of the package's build script, as a [`Script`]
@@ -110,7 +101,7 @@ pub fn replayed_beside(out_dir: &Path) -> Option<PathBuf> {
 const REPLAYED: &str = "rawr-replayed.json";
 
 /// Whether `key` is a variable rawr's wrapper tracks in a unit's env
-/// dep-info: [`ROOTS`], a unit's own [`calls_entry`] or its
+/// dep-info: [`ROOTS`], [`CALLS_ENTRY`] or a unit's own
 /// [`script_entry`]. Rawr sets them for its own checks; they decide which
 /// record the wrapper writes and are in the unit's fingerprint, but no
 /// compiled API reads them.
@@ -123,7 +114,7 @@ pub fn is_tracked_by_wrapper(key: &str) -> bool {
                 digest.len() == 16 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
             })
     };
-    key == ROOTS || entry(CALLS) || entry(SCRIPT)
+    key == ROOTS || key == CALLS_ENTRY || entry(SCRIPT)
 }
 
 /// The file the calls of the unit whose artifact is `artifact` go to,
@@ -263,13 +254,9 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn each_crate_has_its_own_calls_entry() {
-        let iced = super::calls_entry(Path::new("/w/iced/core"));
-        assert_eq!(iced, super::calls_entry(Path::new("/w/iced/core")));
-        assert_ne!(iced, super::calls_entry(Path::new("/w/iced/widget")));
-        assert!(iced.starts_with("RAWR_IMPORT_CALLS_"), "{iced}");
-        assert_eq!(iced.len(), "RAWR_IMPORT_CALLS_".len() + 16);
-        assert!(super::is_tracked_by_wrapper(&iced));
+    fn the_calls_entry_is_tracked_by_the_wrapper() {
+        assert!(super::is_tracked_by_wrapper(super::CALLS_ENTRY));
+        assert!(!super::is_tracked_by_wrapper(super::CALLS));
     }
 
     #[test]

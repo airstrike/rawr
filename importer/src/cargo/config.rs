@@ -1256,22 +1256,18 @@ impl Provenance {
             ));
         }
         if !called.is_empty() {
-            let called = roots(called);
             environment.push((
                 OsString::from(rawr_import_model::record::CALLS),
-                OsString::from(joined(&called)),
+                OsString::from(joined(&roots(called))),
             ));
-            // Each unit's own entry, which its env dep-info tracks, set to
-            // the record's protocol: a driver that records more, as a
-            // concrete body no other crate reaches (#2810), checks the
-            // unit again where Cargo kept it fresh.
-            for root in &called {
-                environment.push((
-                    OsString::from(rawr_import_model::record::calls_entry(root)),
-                    OsString::from(rawr_import_model::extract::PROTOCOL.to_string()),
-                ));
-            }
         }
+        // Set in every build, named crates or none: a unit that recorded
+        // its calls once tracks it, and stays fresh in a build that names
+        // other crates, or none (D1132.3).
+        environment.push((
+            OsString::from(rawr_import_model::record::CALLS_ENTRY),
+            OsString::from(rawr_import_model::extract::PROTOCOL.to_string()),
+        ));
         Ok(environment.into_boxed_slice())
     }
 
