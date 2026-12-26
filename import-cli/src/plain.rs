@@ -800,6 +800,37 @@ fn again(reason: impl std::fmt::Display) {
     }
 }
 
+thread_local! {
+    /// The parse cells this thread's plain preparations load the program
+    /// through, one for each directory, remembering each parse: a round
+    /// reads a source an earlier round, or the load before the first,
+    /// read from memory rather than from its cell (#1618).
+    static CELLS: std::cell::RefCell<Vec<std::rc::Rc<rawr_package::Cells>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Keep `cells`, which the program was first loaded through, for the
+/// rounds that load it again through their directory.
+pub(crate) fn offer_cells(cells: rawr_package::Cells) {
+    CELLS.with_borrow_mut(|kept| {
+        kept.retain(|held| held.directory() != cells.directory());
+        kept.push(std::rc::Rc::new(cells));
+    });
+}
+
+/// The parse cells in `directory` this thread's rounds share, remembering
+/// each parse.
+fn round_cells(directory: std::path::PathBuf) -> std::rc::Rc<rawr_package::Cells> {
+    CELLS.with_borrow_mut(|kept| {
+        if let Some(held) = kept.iter().find(|held| held.directory() == directory) {
+            return std::rc::Rc::clone(held);
+        }
+        let cells = std::rc::Rc::new(rawr_package::Cells::new(directory).remember());
+        kept.push(std::rc::Rc::clone(&cells));
+        cells
+    })
+}
+
 /// One round of [`prepare_resolving`].
 #[allow(
     clippy::too_many_arguments,
@@ -824,12 +855,13 @@ fn prepare_round(
     crate::superseded::phase("loading the program")?;
     // The program's parses, read from its cells and remembered: each round's
     // check loads the program again, and a demand changes none of its
-    // sources, so no round parses one the check read already (#1618). An
-    // owner's cells outlast the preparation, and the program a save loaded
-    // through them before it prepared is this preparation's (#1849).
+    // sources, so no round parses or reads one an earlier round read
+    // already (#1618). An owner's cells outlast the preparation, and the
+    // program a save loaded through them before it prepared is this
+    // preparation's (#1849).
     let cells = match kept.as_deref_mut() {
         Some(kept) => kept.cells(build.cells(target)),
-        None => std::rc::Rc::new(rawr_package::Cells::new(build.cells(target)).remember()),
+        None => round_cells(build.cells(target)),
     };
     let loaded = kept
         .as_deref_mut()
@@ -1643,6 +1675,21 @@ fn prepare_round(
 
 #[cfg(test)]
 mod tests {
+    /// Each round loads the program through the cells the first load
+    /// offered for its directory, so it reads what they remember rather
+    /// than reading each cell again.
+    #[test]
+    fn each_round_loads_through_the_cells_the_first_load_offered() {
+        let directory = std::env::temp_dir().join("rawr-round-cells");
+        let other = std::env::temp_dir().join("rawr-round-cells-other");
+        super::offer_cells(rawr_package::Cells::new(&directory).remember());
+        let first = super::round_cells(directory.clone());
+        assert!(std::rc::Rc::ptr_eq(&first, &super::round_cells(directory)));
+        let elsewhere = super::round_cells(other.clone());
+        assert!(!std::rc::Rc::ptr_eq(&first, &elsewhere));
+        assert!(std::rc::Rc::ptr_eq(&elsewhere, &super::round_cells(other)));
+    }
+
     /// A round after one that refused prepared items, whose program names
     /// fewer paths, resolves the last round's again; one whose program
     /// names a path they don't cover, or that resolves the program's own,

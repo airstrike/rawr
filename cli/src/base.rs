@@ -79,7 +79,30 @@ pub fn load(
     build: Build,
     answers: &mut project::cargo::Answers,
 ) -> Result<Loaded, diagnostic::Report> {
-    load_reading(path, build, answers, rawr_package::Graph::load_with_cells)
+    load_reading(
+        path,
+        build,
+        answers,
+        rawr_package::Graph::load_with_cells,
+        Cells::new,
+    )
+}
+
+/// [`load`] through cells that remember each parse they read or make, for
+/// a process that loads the program again: each later load reads an
+/// unchanged source from memory rather than from its cell.
+pub fn load_remembering(
+    path: Option<&PathBuf>,
+    build: Build,
+    answers: &mut project::cargo::Answers,
+) -> Result<Loaded, diagnostic::Report> {
+    load_reading(
+        path,
+        build,
+        answers,
+        rawr_package::Graph::load_with_cells,
+        |directory| Cells::new(directory).remember(),
+    )
 }
 
 /// [`load`] without the crate sources a dependency runs from: enough to
@@ -95,10 +118,12 @@ pub fn load_own(
         build,
         answers,
         rawr_package::Graph::load_own_with_cells,
+        Cells::new,
     )
 }
 
-/// [`load`], loading the graph with `graph`.
+/// [`load`], loading the graph with `graph` through the cells `cells`
+/// opens in their directory.
 fn load_reading(
     path: Option<&PathBuf>,
     build: Build,
@@ -109,12 +134,13 @@ fn load_reading(
         &Cells,
         &mut project::cargo::Answers,
     ) -> Result<rawr_package::Graph, rawr_package::Error>,
+    cells: fn(PathBuf) -> Cells,
 ) -> Result<Loaded, diagnostic::Report> {
     let target = discover(path, answers)?;
     if let Some(package) = target.project().and_then(project::Project::package) {
         crate::cargo::settle(package.manifest());
     }
-    let cells = Cells::new(build.cells(&target));
+    let cells = cells(build.cells(&target));
     let graph = graph(&build.parser(), &target, &cells, answers)
         .map_err(|error| compile_report(&error, &target))?;
     let mut sheet = Sheet::default();

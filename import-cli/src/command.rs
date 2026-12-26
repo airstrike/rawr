@@ -232,7 +232,13 @@ fn program(
             .unwrap_or_default();
         rawr_import::progress::begin_check(&directory, "loading the program");
     }
-    let loaded = match rawr_cli::base::load(path, rawr_cli::base::Build::Program, &mut answers) {
+    // Through cells that remember each parse, which the preparation's
+    // rounds load the program again through.
+    let loaded = match rawr_cli::base::load_remembering(
+        path,
+        rawr_cli::base::Build::Program,
+        &mut answers,
+    ) {
         Ok(loaded) => loaded,
         Err(report) => {
             rawr_import::progress::stop();
@@ -246,7 +252,13 @@ fn program(
         rawr_import::progress::stop();
         return rawr_cli::on_base(loaded, check, arguments, handed);
     }
-    let rawr_cli::base::Loaded { target, graph, .. } = loaded;
+    let rawr_cli::base::Loaded {
+        target,
+        graph,
+        cells,
+        ..
+    } = loaded;
+    crate::plain::offer_cells(cells);
     if check {
         // rustc checks the crate while Rawr works.
         let cargo = rawr_cli::cargo::begin(&graph);
