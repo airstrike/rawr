@@ -28,8 +28,8 @@ pub(crate) struct Reads {
 
 /// One canonicalization's reads, sent for the next.
 enum Read {
-    Bodies(fragment::Kept),
-    Settled(settled::Kept),
+    Bodies(Box<fragment::Kept>),
+    Settled(Box<settled::Kept>),
 }
 
 /// What one preparation's canonicalizations read the kept bodies and
@@ -59,8 +59,8 @@ impl Reads {
     pub(crate) fn reading(&mut self) -> Reading {
         for read in self.sent.try_iter() {
             match read {
-                Read::Bodies(bodies) => self.bodies = Some(Arc::new(bodies)),
-                Read::Settled(settled) => self.settled = Some(Arc::new(settled)),
+                Read::Bodies(bodies) => self.bodies = Some(Arc::from(bodies)),
+                Read::Settled(settled) => self.settled = Some(Arc::from(settled)),
             }
         }
         Reading {
@@ -98,11 +98,11 @@ impl Reading {
     /// Keep `bodies` for the next preparation, in place of those kept.
     pub(super) fn keep_bodies(&self, bodies: fragment::Kept) {
         // An owner that has gone keeps nothing.
-        let _ = self.send.send(Read::Bodies(bodies));
+        let _ = self.send.send(Read::Bodies(Box::new(bodies)));
     }
 
     /// Keep `settled` for the next preparation, in place of the one kept.
     pub(super) fn keep_settled(&self, settled: settled::Kept) {
-        let _ = self.send.send(Read::Settled(settled));
+        let _ = self.send.send(Read::Settled(Box::new(settled)));
     }
 }
