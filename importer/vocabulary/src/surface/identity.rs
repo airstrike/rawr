@@ -8,6 +8,8 @@ use crate::classify::representability::convert;
 
 const DEFINITION_DOMAIN: &[u8] = b"rawr.identity.definition/v1";
 const EXPORT_DOMAIN: &[u8] = b"rawr.identity.export/v1";
+const ITEM_DOMAIN: &[u8] = b"rawr.identity.item/v1";
+const BINDING_DOMAIN: &[u8] = b"rawr.identity.binding/v1";
 const IMPLEMENTATION_DOMAIN: &[u8] = b"rawr.identity.implementation/v1";
 const OPERATION_DOMAIN: &[u8] = b"rawr.identity.operation/v3";
 const VALUE_DOMAIN: &[u8] = b"rawr.identity.value/v1";
@@ -465,28 +467,47 @@ pub fn is_projected(bytes: &[u8; 32]) -> bool {
 }
 
 impl Export {
-    pub fn imported(export: &ledger::Export) -> Self {
-        let mut framed = Framed::new(EXPORT_DOMAIN);
-        framed.definition(export.target());
-        framed.export_key(export.key());
-        framed.count(export.aliases().len());
-        for alias in export.aliases() {
-            framed.strings(alias.from());
-            framed.strings(alias.to());
-        }
-        framed.count(export.reexports().len());
-        for reexport in export.reexports() {
-            framed.byte(reexport_kind(reexport.kind()));
-            match reexport.item() {
-                Some(item) => {
-                    framed.byte(1);
-                    framed.unit(item.unit());
-                    framed.bytes(item.def_path_hash().as_bytes());
-                }
-                None => framed.byte(0),
+    /// What a binding resolves to (D1208.1): `definition`, the variant of
+    /// it a binding names (`pub use Alignment::Center;`), and the type an
+    /// alias carries when it stands for that type (`pub type Duration =
+    /// TimeDelta;`). No path, root alias or hop is part of it.
+    pub fn item(
+        definition: &api::Definition,
+        variant: Option<&str>,
+        carried: Option<&api::Definition>,
+    ) -> Self {
+        let mut framed = Framed::new(ITEM_DOMAIN);
+        framed.definition(definition);
+        match variant {
+            Some(variant) => {
+                framed.byte(1);
+                framed.bytes(variant.as_bytes());
             }
+            None => framed.byte(0),
+        }
+        match carried {
+            Some(carried) => {
+                framed.byte(1);
+                framed.definition(carried);
+            }
+            None => framed.byte(0),
         }
         Self(framed.finish())
+    }
+
+    /// A binding that names no definition, as a primitive or a derive does,
+    /// by the module it binds in, its name and its namespace (D1208.1).
+    pub fn binding(module: &api::Definition, name: &str, namespace: api::Namespace) -> Self {
+        let mut framed = Framed::new(BINDING_DOMAIN);
+        framed.definition(module);
+        framed.bytes(name.as_bytes());
+        framed.byte(self::namespace(namespace));
+        Self(framed.finish())
+    }
+
+    /// The item `export` reaches: its target and the variant it names.
+    pub fn imported(export: &ledger::Export) -> Self {
+        Self::item(export.target(), export.variant(), None)
     }
 
     pub fn unresolved(export: &api::Export) -> Self {
@@ -495,11 +516,6 @@ impl Export {
         framed.export_key(export);
         Self(framed.finish())
     }
-
-    /// The export no path is: where a classification record writes an
-    /// implementation set that every path to its target shares
-    /// (`classify::sets`). No framed export digests to it.
-    pub const NOWHERE: Self = Self([0; 32]);
 
     /// Borrow the semantic digest bytes.
     #[must_use]
@@ -694,20 +710,20 @@ impl Identity {
         (self.definition, self.export, self.implementation)
     }
 
+    /// The operation `selector` of the item `export`, whose target is
+    /// `target`, through `implementation` when it is an associated one.
     pub fn imported(
-        export: &ledger::Export,
+        target: &api::Definition,
+        export: Export,
         implementation: Option<&model::Implementation>,
         selector: Selector,
-    ) -> Result<Self, crate::Error> {
-        let definition = of(export.target());
-        let export = Export::imported(export);
-        let implementation = implementation.map(Implementation::of);
-        Ok(Self::seal(
-            Some(definition),
+    ) -> Self {
+        Self::seal(
+            Some(of(target)),
             export,
-            implementation,
+            implementation.map(Implementation::of),
             selector,
-        ))
+        )
     }
 
     /// A member of an opaque type, through the implementation of its trait
@@ -715,25 +731,17 @@ impl Identity {
     /// a member of each opaque type that implements the trait, as `boxed`
     /// is of what `explain` and `outlined` each give, and each is its own.
     pub fn opaque_member(
-        export: &ledger::Export,
+        target: &api::Definition,
+        export: Export,
         implementation: Implementation,
         selector: Selector,
     ) -> Self {
-        Self::seal(
-            Some(of(export.target())),
-            Export::imported(export),
-            Some(implementation),
-            selector,
-        )
+        Self::seal(Some(of(target)), export, Some(implementation), selector)
     }
 
-    pub fn unavailable(export: &api::Export) -> Result<Self, crate::Error> {
-        Ok(Self::seal(
-            None,
-            Export::unresolved(export),
-            None,
-            Selector::Unavailable,
-        ))
+    /// An item no Rust code can use, by what its binding resolves to.
+    pub fn unavailable(export: Export) -> Self {
+        Self::seal(None, export, None, Selector::Unavailable)
     }
 
     pub fn selected(&self, selector: Selector) -> Self {
@@ -785,29 +793,6 @@ impl Identity {
             self.semantic = framed.finish();
             self.impls = impls;
         }
-    }
-
-    /// The same operation reached through the export `export`, sealed
-    /// again: an associated item's identity at another path to its
-    /// implementation's target.
-    pub fn at_export(&self, export: Export) -> Self {
-        let mut sealed = Self::seal_instance(
-            self.definition,
-            export,
-            self.implementation,
-            self.selector.clone(),
-            self.types.clone(),
-            self.constants.clone(),
-            self.binders.clone(),
-            self.callable,
-            self.functions.clone(),
-            self.mappers.clone(),
-            self.predicates.clone(),
-            self.slots.clone(),
-        );
-        sealed.with_impls(self.impls.clone());
-        sealed.hook.clone_from(&self.hook);
-        sealed
     }
 
     fn seal(
@@ -1051,43 +1036,23 @@ impl Identity {
     }
 }
 
-/// An identity where a path reads it: an associated item of a set every
-/// path to its implementations' target shares, at the export of the path
-/// that reads the set (D1162.3). It names that export without sealing it:
-/// its digest is sealed only when asked for ([`Self::semantic`],
-/// [`Self::to_identity`]).
+/// An identity as a contract's outcome reads it, the same at every path
+/// that reaches its item (D1208.1).
 #[derive(Clone, Copy, Debug)]
 pub struct Placed<'a> {
     identity: &'a Identity,
-    /// The export it is read at, when that is another than its own.
-    export: Option<Export>,
 }
 
 impl<'a> Placed<'a> {
-    /// `identity` at its own export.
     #[must_use]
     pub const fn own(identity: &'a Identity) -> Self {
-        Self {
-            identity,
-            export: None,
-        }
+        Self { identity }
     }
 
-    /// `identity` read at `export`.
-    pub const fn at(identity: &'a Identity, export: Export) -> Self {
-        Self {
-            identity,
-            export: Some(export),
-        }
-    }
-
-    /// The identity, when it is read at its own export.
+    /// The identity.
     #[must_use]
     pub const fn unplaced(&self) -> Option<&'a Identity> {
-        match self.export {
-            None => Some(self.identity),
-            Some(_) => None,
-        }
+        Some(self.identity)
     }
 
     #[must_use]
@@ -1097,10 +1062,7 @@ impl<'a> Placed<'a> {
 
     #[must_use]
     pub const fn export(&self) -> Export {
-        match self.export {
-            Some(export) => export,
-            None => self.identity.export,
-        }
+        self.identity.export
     }
 
     #[must_use]
@@ -1113,62 +1075,42 @@ impl<'a> Placed<'a> {
         &self.identity.selector
     }
 
-    /// What [`Identity::binding`] gives of the identity sealed here.
+    /// What [`Identity::binding`] gives of the identity.
     pub const fn binding(&self) -> Binding {
         (self.definition(), self.export(), self.implementation())
     }
 
-    /// Whether the identity sealed here binds what `other` binds.
+    /// Whether the identity binds what `other` binds.
     pub fn same_binding(&self, other: &Identity) -> bool {
         self.binding() == other.binding()
     }
 
-    /// The identity sealed at the export it is read at.
     #[must_use]
     pub fn to_identity(&self) -> Identity {
-        match self.export {
-            None => self.identity.clone(),
-            Some(export) => self.identity.at_export(export),
-        }
+        self.identity.clone()
     }
 
-    /// The digest of the identity sealed here.
+    /// The identity's digest.
     #[must_use]
-    pub fn semantic(&self) -> [u8; 32] {
-        match self.export {
-            None => self.identity.semantic,
-            Some(export) => self.identity.at_export(export).semantic,
-        }
+    pub const fn semantic(&self) -> [u8; 32] {
+        self.identity.semantic
     }
 
-    /// [`Identity::selected`] of the identity sealed here.
+    /// [`Identity::selected`] of the identity.
     pub fn selected(&self, selector: Selector) -> Identity {
-        Identity::seal(
-            self.definition(),
-            self.export(),
-            self.implementation(),
-            selector,
-        )
+        self.identity.selected(selector)
     }
 
-    /// [`Identity::instantiated`] of the identity sealed here.
+    /// [`Identity::instantiated`] of the identity.
     pub fn instantiated(
         &self,
         selector: Selector,
         instance: super::instance::Arguments,
     ) -> Identity {
-        match self.export {
-            None => self.identity.instantiated(selector, instance),
-            Some(export) => Identity {
-                export,
-                ..self.identity.clone()
-            }
-            .instantiated(selector, instance),
-        }
+        self.identity.instantiated(selector, instance)
     }
 
-    /// What [`Identity::checked_retained_bytes_with`] counts, which no
-    /// export changes.
+    /// What [`Identity::checked_retained_bytes_with`] counts.
     pub fn checked_retained_bytes_with(&self, selector: &Selector) -> Option<usize> {
         self.identity.checked_retained_bytes_with(selector)
     }
@@ -1182,59 +1124,11 @@ impl<'a> Placed<'a> {
         self.identity
             .checked_retained_bytes_with_instance(selector, instance)
     }
-
-    /// The fields the identity's order compares, in its order, its digest
-    /// left out: equal fields seal one digest.
-    #[allow(clippy::type_complexity)]
-    fn ordered(
-        &self,
-    ) -> (
-        (
-            Option<Definition>,
-            Export,
-            Option<Implementation>,
-            &'a Selector,
-            &'a [convert::Type],
-            &'a [convert::Constant],
-            &'a [super::instance::Binder],
-        ),
-        (
-            Option<super::callable::Class>,
-            &'a [super::instance::FunctionItem],
-            &'a [super::instance::EventMapper],
-            &'a [Implementation],
-            &'a [super::instance::Slot],
-            &'a [super::instance::ScriptImpl],
-            Option<&'a Hook>,
-        ),
-    ) {
-        let identity = self.identity;
-        (
-            (
-                identity.definition,
-                self.export(),
-                identity.implementation,
-                &identity.selector,
-                &identity.types,
-                &identity.constants,
-                &identity.binders,
-            ),
-            (
-                identity.callable,
-                &identity.functions,
-                &identity.mappers,
-                &identity.predicates,
-                &identity.slots,
-                &identity.impls,
-                identity.hook.as_ref(),
-            ),
-        )
-    }
 }
 
 impl PartialEq for Placed<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.ordered() == other.ordered()
+        self.identity == other.identity
     }
 }
 
@@ -1248,13 +1142,13 @@ impl PartialOrd for Placed<'_> {
 
 impl Ord for Placed<'_> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.ordered().cmp(&other.ordered())
+        self.identity.cmp(other.identity)
     }
 }
 
 impl PartialEq<Identity> for Placed<'_> {
     fn eq(&self, other: &Identity) -> bool {
-        *self == Placed::own(other)
+        self.identity == other
     }
 }
 
@@ -1873,16 +1767,6 @@ const fn namespace(namespace: api::Namespace) -> u8 {
         api::Namespace::Type => 0,
         api::Namespace::Value => 1,
         api::Namespace::Macro => 2,
-    }
-}
-
-const fn reexport_kind(kind: ledger::ReexportKind) -> u8 {
-    match kind {
-        ledger::ReexportKind::Single => 0,
-        ledger::ReexportKind::Glob => 1,
-        ledger::ReexportKind::ExternCrate => 2,
-        ledger::ReexportKind::MacroUse => 3,
-        ledger::ReexportKind::MacroExport => 4,
     }
 }
 

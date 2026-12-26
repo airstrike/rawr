@@ -15,9 +15,9 @@
 //! it ([`Fragment`]). A later classification that takes the record, and
 //! whose passes change the same of it, writes those bytes into its
 //! contract rather than encoding the plan again, and a plan reads what the
-//! item gives it by their digest (`resolved`). An export's record keeps
-//! its outcome once, and its ledgers in a set every path to its target
-//! shares (`sets`, D1145.2): its bytes are encoded again when it is taken.
+//! item gives it by their digest (`resolved`). An item's record, keyed by
+//! what its bindings resolve to (D1208.1), keeps its outcome once, with
+//! its ledgers: its bytes are encoded again when it is taken.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -25,47 +25,31 @@ use std::sync::{Arc, OnceLock};
 use serde::ser::SerializeStruct as _;
 use serde::{Deserialize, Serialize};
 
+use super::place::ItemKey;
 use super::premise::{Digest, Key};
-use super::sets::{self, Sets, Shared};
-use super::{
-    Context, DefinitionPlan, Error, ImplementationRecord, OpaqueBound, OutcomeEvidence,
-    OutcomeRecord,
-};
+use super::{Context, DefinitionPlan, Error, OpaqueBound, OutcomeEvidence, OutcomeRecord};
 use rawr_import_vocabulary::classify::representability;
 
 /// What classifications found for each item, and what each read: for an
 /// item classified under other reads, a record of each, newest first.
-/// Written with the implementation sets its export records name, each
-/// once, after them (`sets`).
 #[derive(Default)]
 pub struct Items {
     /// Every key an item read, with its digest in the classified graph.
     pub(super) keys: Box<[(Key, Digested)]>,
     pub(super) definitions:
         BTreeMap<rawr_import_vocabulary::api::identity::Definition, Vec<Definition>>,
-    pub(super) exports: BTreeMap<rawr_import_vocabulary::api::identity::Export, Vec<Export>>,
-    /// How many definitions and exports the classification that gave
-    /// these classified anew, rather than taking an earlier record.
+    pub(super) items: BTreeMap<ItemKey, Vec<Item>>,
+    /// How many definitions and items the classification that gave these
+    /// classified anew, rather than taking an earlier record.
     fresh: Fresh,
 }
 
 impl Serialize for Items {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sets = BTreeMap::<Digested, &[ImplementationRecord]>::new();
-        for record in self.exports.values().flatten() {
-            if let Some(shared) = &record.implementations {
-                let set = shared
-                    .set
-                    .as_deref()
-                    .ok_or_else(|| serde::ser::Error::custom("an export's set was not read"))?;
-                sets.insert(Digested(shared.digest), &set.records);
-            }
-        }
-        let mut state = serializer.serialize_struct("Items", 4)?;
+        let mut state = serializer.serialize_struct("Items", 3)?;
         state.serialize_field("keys", &self.keys)?;
         state.serialize_field("definitions", &Entries(&self.definitions))?;
-        state.serialize_field("exports", &Entries(&self.exports))?;
-        state.serialize_field("implementations", &Entries(&sets))?;
+        state.serialize_field("items", &Entries(&self.items))?;
         state.end()
     }
 }
@@ -80,19 +64,15 @@ impl<'de> Deserialize<'de> for Items {
             definitions:
                 BTreeMap<rawr_import_vocabulary::api::identity::Definition, Vec<Definition>>,
             #[serde(deserialize_with = "from_entries")]
-            exports: BTreeMap<rawr_import_vocabulary::api::identity::Export, Vec<Export>>,
-            #[serde(default, deserialize_with = "from_entries")]
-            implementations: BTreeMap<Digested, Box<[ImplementationRecord]>>,
+            items: BTreeMap<ItemKey, Vec<Item>>,
         }
         let stored = Stored::deserialize(deserializer)?;
-        let mut items = Self {
+        Ok(Self {
             keys: stored.keys,
             definitions: stored.definitions,
-            exports: stored.exports,
+            items: stored.items,
             fresh: Fresh::default(),
-        };
-        items.resolve(stored.implementations);
-        Ok(items)
+        })
     }
 }
 
@@ -176,17 +156,13 @@ pub(super) struct Opaque {
     pub(super) bound: BTreeMap<rawr_import_vocabulary::api::identity::Definition, OpaqueBound>,
 }
 
-/// One export's classification.
+/// One item's classification.
 #[derive(Clone, Deserialize, Serialize)]
-pub(super) struct Export {
-    /// The digest of the export's path itself.
+pub(super) struct Item {
+    /// The digest of what the item read of the binding that reaches it.
     #[serde(with = "rawr_import_vocabulary::hex")]
     own: Digest,
-    /// The outcome, with no ledgers when `implementations` holds them.
     pub(super) outcome: OutcomeRecord,
-    /// The outcome's ledgers, as the set every path to its target shares.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) implementations: Option<Shared>,
     pub(super) charged: Charged,
     premises: Box<[u32]>,
     /// Whether the classification that gave the record classified the item.
@@ -204,10 +180,7 @@ enum Record<'a> {
         &'a rawr_import_vocabulary::api::identity::Definition,
         &'a Definition,
     ),
-    Export(
-        &'a rawr_import_vocabulary::api::identity::Export,
-        &'a Export,
-    ),
+    Item(&'a ItemKey, &'a Item),
 }
 
 /// What one item's classification retained, and the scratch it peaked at.
@@ -226,10 +199,10 @@ impl Items {
         self.definitions.keys()
     }
 
-    /// The key of each export the items read, in order.
+    /// The key of each item the items read, in order.
     #[cfg(any(test, feature = "test-fixtures"))]
-    pub fn exports(&self) -> impl Iterator<Item = &rawr_import_vocabulary::api::identity::Export> {
-        self.exports.keys()
+    pub fn items(&self) -> impl Iterator<Item = &ItemKey> {
+        self.items.keys()
     }
 
     /// How many items the classification that gave these classified anew.
@@ -238,19 +211,15 @@ impl Items {
     }
 
     /// The records the classification that gave these classified anew, by
-    /// the owner `definition` gives each definition and `export` each
-    /// export: what a later one has not yet kept of each owner's. Each is
-    /// borrowed, so an owner's part is made only when it is published
-    /// ([`Self::part`]) and no copy of every record is held at once.
-    /// `export` is given each export with the definition its path names,
-    /// for an imported path.
+    /// the owner `definition` gives each definition, and each item by the
+    /// owner it gives the definition whose crate holds the item
+    /// (`ItemKey::owner`): what a later one has not yet kept of each
+    /// owner's. Each is borrowed, so an owner's part is made only when it
+    /// is published ([`Self::part`]) and no copy of every record is held
+    /// at once.
     pub fn fresh_owners<O: Ord>(
         &self,
         mut definition: impl FnMut(&rawr_import_vocabulary::api::identity::Definition) -> O,
-        mut export: impl FnMut(
-            &rawr_import_vocabulary::api::identity::Export,
-            Option<&rawr_identity::Definition>,
-        ) -> O,
     ) -> BTreeMap<O, Vec<Anew<'_>>> {
         let mut owners = BTreeMap::<O, Vec<Anew<'_>>>::new();
         for (id, records) in &self.definitions {
@@ -261,12 +230,12 @@ impl Items {
                     .push(Anew(Record::Definition(id, record)));
             }
         }
-        for (key, records) in &self.exports {
+        for (key, records) in &self.items {
             for record in records.iter().filter(|record| record.fresh) {
                 owners
-                    .entry(export(key, record.target()))
+                    .entry(definition(key.owner()))
                     .or_default()
-                    .push(Anew(Record::Export(key, record)));
+                    .push(Anew(Record::Item(key, record)));
             }
         }
         owners
@@ -279,7 +248,7 @@ impl Items {
         for Anew(record) in fresh {
             match record {
                 Record::Definition(id, record) => gathered.carry_definition(id, self, record),
-                Record::Export(key, record) => gathered.carry_export(key, self, record),
+                Record::Item(key, record) => gathered.carry_item(key, self, record),
             }
         }
         gathered.carried()
@@ -297,7 +266,7 @@ impl Items {
             let Self {
                 keys,
                 definitions,
-                exports,
+                items,
                 ..
             } = items;
             for (id, records) in definitions {
@@ -305,48 +274,13 @@ impl Items {
                     gathered.carry_owned_definition(&id, &keys, record);
                 }
             }
-            for (export, records) in exports {
+            for (key, records) in items {
                 for record in records {
-                    gathered.carry_owned_export(&export, &keys, record);
+                    gathered.carry_owned_item(&key, &keys, record);
                 }
             }
         }
         gathered.carried()
-    }
-
-    /// Give each export record the set its layer holds of the digest it
-    /// names, from `sets`, and drop a record whose set is not there.
-    pub(super) fn resolve(&mut self, sets: BTreeMap<Digested, Box<[ImplementationRecord]>>) {
-        let sets = sets
-            .into_iter()
-            .map(|(digest, records)| {
-                let set = Arc::new(sets::Held {
-                    digest: digest.0,
-                    records,
-                });
-                (digest, set)
-            })
-            .collect::<BTreeMap<_, _>>();
-        self.exports.retain(|_, records| {
-            records.retain_mut(|record| match &mut record.implementations {
-                Some(shared) => {
-                    shared.set = sets.get(&Digested(shared.digest)).cloned();
-                    shared.set.is_some()
-                }
-                None => true,
-            });
-            !records.is_empty()
-        });
-    }
-
-    /// The digests of the sets these items' export records name.
-    pub(super) fn named_sets(&self) -> std::collections::BTreeSet<Digested> {
-        self.exports
-            .values()
-            .flatten()
-            .filter_map(|record| record.implementations.as_ref())
-            .map(|shared| Digested(shared.digest))
-            .collect()
     }
 }
 
@@ -386,19 +320,19 @@ impl<'items> Check<'items> {
             })
     }
 
-    /// An earlier record of the export `export`, whose own digest is `own`,
+    /// An earlier record of the item `key`, whose own digest is `own`,
     /// whose every key reads the same in `context`.
-    pub(super) fn export(
+    pub(super) fn item(
         &self,
-        export: &rawr_import_vocabulary::api::identity::Export,
+        key: &ItemKey,
         own: Digest,
         context: &Context<'_>,
-    ) -> Option<Carried<'items, Export>> {
+    ) -> Option<Carried<'items, Item>> {
         self.sources
             .iter()
             .enumerate()
             .find_map(|(source, (items, holds))| {
-                let record = items.exports.get(export)?.iter().find(|record| {
+                let record = items.items.get(key)?.iter().find(|record| {
                     record.own == own && hold(items, holds, &record.premises, context)
                 })?;
                 Some(Carried { source, record })
@@ -446,9 +380,7 @@ pub(super) struct Gathered {
     /// key, whose digest is read once every item is found.
     keys: Vec<(Key, Option<Digest>)>,
     definitions: BTreeMap<rawr_import_vocabulary::api::identity::Definition, Vec<Definition>>,
-    exports: BTreeMap<rawr_import_vocabulary::api::identity::Export, Vec<Export>>,
-    /// The implementation sets the export records share, each held once.
-    sets: Sets,
+    items: BTreeMap<ItemKey, Vec<Item>>,
     fresh: Fresh,
 }
 
@@ -523,32 +455,15 @@ impl Gathered {
         );
     }
 
-    fn carry_export(
-        &mut self,
-        export: &rawr_import_vocabulary::api::identity::Export,
-        earlier: &Items,
-        record: &Export,
-    ) {
-        self.carry_owned_export(export, &earlier.keys, record.clone());
+    fn carry_item(&mut self, key: &ItemKey, earlier: &Items, record: &Item) {
+        self.carry_owned_item(key, &earlier.keys, record.clone());
     }
 
-    fn carry_owned_export(
-        &mut self,
-        export: &rawr_import_vocabulary::api::identity::Export,
-        keys: &[(Key, Digested)],
-        mut record: Export,
-    ) {
+    fn carry_owned_item(&mut self, key: &ItemKey, keys: &[(Key, Digested)], mut record: Item) {
         record.premises = self.carried_premises(keys, &record.premises);
         record.fresh = false;
-        if let Some(Shared {
-            digest,
-            set: Some(set),
-        }) = &mut record.implementations
-        {
-            *set = self.sets.intern(*digest, || Arc::clone(set));
-        }
         candidate(
-            self.exports.entry(export.clone()).or_default(),
+            self.items.entry(key.clone()).or_default(),
             record,
             |kept, record| kept.own == record.own && kept.premises == record.premises,
         );
@@ -582,18 +497,12 @@ impl Gathered {
         }
     }
 
-    /// The implementation sets these items' export records share, for a
-    /// fresh record to take its set from ([`Export::new`]).
-    pub(super) const fn sets(&self) -> &Sets {
-        &self.sets
-    }
-
-    /// Gather the export `export`, whose own digest is `own`.
-    pub(super) fn export(
+    /// Gather the item `key`, whose own digest is `own`.
+    pub(super) fn item(
         &mut self,
-        export: &rawr_import_vocabulary::api::identity::Export,
+        key: &ItemKey,
         own: Digest,
-        found: Found<'_, Export>,
+        found: Found<'_, Item>,
         check: Option<&Check<'_>>,
     ) {
         match found {
@@ -602,13 +511,13 @@ impl Gathered {
                 record.own = own;
                 record.fresh = true;
                 record.premises = self.premises(&keys);
-                self.exports.insert(export.clone(), vec![record]);
+                self.items.insert(key.clone(), vec![record]);
             }
             Found::Carried(Carried { source, record }) => {
                 let earlier = check
                     .expect("a carried record is one of the checked items")
                     .source(source);
-                self.carry_export(export, earlier, record);
+                self.carry_item(key, earlier, record);
             }
         }
     }
@@ -647,7 +556,7 @@ impl Gathered {
                 })
                 .collect(),
             definitions: self.definitions,
-            exports: self.exports,
+            items: self.items,
             fresh: self.fresh,
         }
     }
@@ -664,7 +573,7 @@ impl Gathered {
                 })
                 .collect(),
             definitions: self.definitions,
-            exports: self.exports,
+            items: self.items,
             fresh: self.fresh,
         }
     }
@@ -689,26 +598,13 @@ impl Definition {
     }
 }
 
-impl Export {
+impl Item {
     /// A fresh record of `outcome`, its own digest and premises given when
-    /// gathered: the outcome without its ledgers and the set it names, when
-    /// it reads its target's set (`sets`), so every path to the target
-    /// shares the set rather than holding its own (#2698, D1162).
+    /// gathered.
     pub(super) fn new(outcome: &OutcomeRecord, charged: Charged) -> Self {
-        let (record, implementations) = match &outcome.shared {
-            Some(shared) => (
-                sets::bare(outcome),
-                Some(Shared {
-                    digest: *shared.digest(),
-                    set: Some(Arc::clone(&shared.set)),
-                }),
-            ),
-            None => (outcome.clone(), None),
-        };
         Self {
             own: [0; 32],
-            outcome: record,
-            implementations,
+            outcome: outcome.clone(),
             charged,
             premises: Box::default(),
             fresh: false,
@@ -716,90 +612,12 @@ impl Export {
     }
 
     /// The outcome again, each plan it names found in `plans`, the plans of
-    /// the graph it is carried into, and the set it reads held once in
-    /// `sets`, its plans found there too.
-    pub(super) fn outcome_in(
-        &self,
-        plans: &[DefinitionPlan],
-        sets: &Sets,
-    ) -> Result<OutcomeRecord, Error> {
+    /// the graph it is carried into.
+    pub(super) fn outcome_in(&self, plans: &[DefinitionPlan]) -> Result<OutcomeRecord, Error> {
         let mut outcome = self.outcome.clone();
-        if let Some(shared) = &self.implementations {
-            let set = shared.set.as_ref().ok_or(Error::Canonical)?;
-            let set = match sets.get(&shared.digest) {
-                Some(held) => held,
-                None => {
-                    let seated = seated(&set.records, plans)?;
-                    sets.intern(shared.digest, || match seated {
-                        Some(records) => Arc::new(sets::Held {
-                            digest: shared.digest,
-                            records,
-                        }),
-                        None => Arc::clone(set),
-                    })
-                }
-            };
-            outcome.shared = Some(sets::Placed::whole(set));
-        }
         reseat(&mut outcome, plans)?;
         Ok(outcome)
     }
-
-    /// The indices of the keys the record read, in its items' keys.
-    #[cfg(test)]
-    pub(super) fn premises(&self) -> &[u32] {
-        &self.premises
-    }
-
-    /// The definition the export's path names, for an imported path.
-    fn target(&self) -> Option<&rawr_identity::Definition> {
-        match &self.outcome.evidence {
-            OutcomeEvidence::Plan { definition, .. } => Some(definition),
-            OutcomeEvidence::Inline(_) => None,
-        }
-    }
-}
-
-/// `set` with each plan it names at its index in `plans`, when one is
-/// elsewhere there: the set of a record carried into another graph.
-fn seated(
-    set: &[ImplementationRecord],
-    plans: &[DefinitionPlan],
-) -> Result<Option<Box<[ImplementationRecord]>>, Error> {
-    fn moves(outcome: &OutcomeRecord, plans: &[DefinitionPlan]) -> Result<bool, Error> {
-        if let OutcomeEvidence::Plan { definition, index } = &outcome.evidence {
-            let found = plans
-                .binary_search_by_key(definition, DefinitionPlan::definition)
-                .map_err(|_| Error::Cardinality)?;
-            if found != *index as usize {
-                return Ok(true);
-            }
-        }
-        for implementation in &outcome.implementations {
-            for associated in &implementation.associated {
-                if moves(associated, plans)? {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
-    }
-    let mut moved = false;
-    for implementation in set {
-        for associated in &implementation.associated {
-            moved |= moves(associated, plans)?;
-        }
-    }
-    if !moved {
-        return Ok(None);
-    }
-    let mut set = set.to_vec().into_boxed_slice();
-    for implementation in &mut set {
-        for associated in &mut implementation.associated {
-            reseat(associated, plans)?;
-        }
-    }
-    Ok(Some(set))
 }
 
 /// Point each plan `outcome` names at its index in `plans`.
@@ -861,41 +679,24 @@ mod tests {
         ]
     }
 
-    /// The paths whose ledgers are the same at no path name one set of
-    /// them, held once, and no record keeps them itself (D1145.2).
+    /// Each item is held once, by its key, with its ledgers, and the items
+    /// read back as they were written (D1208.1).
     #[test]
-    fn the_paths_to_a_target_share_one_set_of_its_ledgers() {
+    fn each_item_is_held_once_by_its_key() {
         let limits = rawr_import_vocabulary::limits::Limits::standard();
         let authority = Authority::production(&limits);
-        let mut shared = 0;
         for graph in fixtures() {
-            let (_, _, items) = graph
+            let (parts, _, items) = graph
                 .classify_items_on(&Policy::standard(), authority, 8, &[])
                 .expect("the fixture classifies");
-            let mut sets = std::collections::BTreeMap::new();
-            for record in items.exports.values().flatten() {
-                let Some(set) = &record.implementations else {
-                    continue;
-                };
-                assert!(record.outcome.implementations.is_empty());
-                let arc = set.set.as_ref().expect("a fresh record holds its set");
-                let paths = sets.entry(set.digest).or_insert((arc, 0));
-                assert!(std::sync::Arc::ptr_eq(paths.0, arc), "a set is held once");
-                paths.1 += 1;
-            }
-            shared += sets.values().filter(|(_, paths)| *paths > 1).count();
+            assert_eq!(items.items.len(), parts.outcome_records().len());
             let text = serde_json::to_string(&items).expect("the items write");
             let read: super::Items = serde_json::from_str(&text).expect("the items read back");
-            assert_eq!(read.named_sets(), items.named_sets());
             assert_eq!(
                 serde_json::to_string(&read).expect("the items write again"),
                 text
             );
         }
-        assert!(
-            shared > 0,
-            "a fixture reaches a target with impls by two paths"
-        );
     }
 
     /// A classification that takes every item's record from one of the
@@ -940,9 +741,10 @@ mod tests {
             let (alone, alone_scratch, _) = full
                 .classify_items_on(&Policy::standard(), authority, 8, &[])
                 .expect("the grown graph classifies");
+            let full_items = alone.outcome_records().len();
             for dropped in 0..exports {
                 let earlier = crate::test_fixture::with_exports(&fixture, |index| index != dropped);
-                let (_, _, items) = earlier
+                let (earlier_parts, _, items) = earlier
                     .classify_items_on(&Policy::standard(), authority, 8, &[])
                     .expect("the earlier graph classifies");
                 let (grown, grown_scratch, carried) = full
@@ -954,13 +756,16 @@ mod tests {
                     (grown.allocation.items, grown.allocation.bytes),
                 );
                 assert_eq!(alone_scratch, grown_scratch);
+                // A path to an item the earlier graph reached by another
+                // path adds no item (D1208.1).
                 assert!(
-                    carried.fresh().exports >= 1,
-                    "the path the earlier graph lacked is classified"
+                    carried.fresh().exports >= 1
+                        || earlier_parts.outcome_records().len() == full_items,
+                    "the item the earlier graph lacked is classified"
                 );
                 assert!(
-                    carried.fresh().exports < exports || exports == 1,
-                    "the paths both graphs name are carried"
+                    carried.fresh().exports < full_items || full_items == 1,
+                    "the items both graphs hold are carried"
                 );
             }
         }
@@ -1030,14 +835,15 @@ mod tests {
                 );
                 // An export's record keeps its outcome, not its bytes, so
                 // each outcome is encoded (D1145.2).
+                let items = alone.outcome_records().len();
                 assert_eq!(
                     (fresh.encoded.definitions, fresh.encoded.exports),
-                    (fresh.definitions + definitions, full.exports().len()),
+                    (fresh.definitions + definitions, items),
                     "only the plans classified anew or changed are encoded: export {dropped} dropped"
                 );
                 assert!(
-                    fresh.exports < full.exports().len() || full.exports().len() == 1,
-                    "the paths both graphs name are carried"
+                    fresh.exports < items || items == 1,
+                    "the items both graphs hold are carried"
                 );
                 assert!(
                     grown.resolved.is_some(),

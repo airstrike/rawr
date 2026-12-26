@@ -164,8 +164,7 @@ impl Implementations {
     }
 
     /// Put `records`, one list of implementation ledgers, and the lists of
-    /// their associated outcomes, in the order the classification keeps:
-    /// a set's, which every path to its target reads (`sets`).
+    /// their associated outcomes, in the order the classification keeps.
     pub(super) fn restore_ledgers(&self, records: &mut [ImplementationRecord]) {
         // Stable: the others keep their order.
         records.sort_by_cached_key(|record| self.index(record.identity).ok_or(()));

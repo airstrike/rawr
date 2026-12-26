@@ -100,46 +100,6 @@ pub(super) fn record<T>(graph: &api::Graph, work: impl FnOnce() -> T) -> (T, Vec
     (done, keys)
 }
 
-/// What a part of one item's classification read: what an item that
-/// takes the part's result instead of classifying it reads all the same
-/// (D1162.1).
-#[derive(Default)]
-pub(super) struct Part {
-    noted: api::reads::Noted,
-    memos: std::collections::BTreeSet<Memo>,
-}
-
-/// Run `work`, a part of the classification of the item this thread
-/// classifies, and give what it read apart, noted for the item too.
-pub(super) fn part<T>(work: impl FnOnce() -> T) -> (T, Part) {
-    let mut saved = Saved(Some(MEMOS.take()));
-    let (done, noted) = api::reads::record(work);
-    let memos = MEMOS.replace(
-        saved
-            .0
-            .take()
-            .expect("the outer memos stay set aside while the work runs"),
-    );
-    let part = Part { noted, memos };
-    replay(&part);
-    (done, part)
-}
-
-/// Note what `part` read for the item this thread classifies, which takes
-/// the part's result.
-pub(super) fn replay(part: &Part) {
-    api::reads::replay(&part.noted);
-    if api::reads::recording() {
-        MEMOS.with_borrow_mut(|memos| {
-            for memo in &part.memos {
-                if !memos.contains(memo) {
-                    memos.insert(memo.clone());
-                }
-            }
-        });
-    }
-}
-
 /// The memos noted before a [`record`], put back when it ends, by return
 /// or unwind.
 struct Saved(Option<std::collections::BTreeSet<Memo>>);

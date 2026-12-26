@@ -138,41 +138,6 @@ pub(crate) fn record<T>(work: impl FnOnce() -> T) -> (T, Noted) {
     (done, noted)
 }
 
-/// Note `noted` again, what a piece of work read whose result this
-/// thread takes rather than doing the work, when it records and is not
-/// paused.
-pub(crate) fn replay(noted: &Noted) {
-    note(|into| {
-        into.definitions.extend(&noted.definitions);
-        into.absent_definitions.extend(
-            noted
-                .absent_definitions
-                .iter()
-                .filter(|id| !into.absent_definitions.contains(*id))
-                .cloned()
-                .collect::<Vec<_>>(),
-        );
-        into.implementations.extend(&noted.implementations);
-        into.absent_implementations.extend(
-            noted
-                .absent_implementations
-                .iter()
-                .filter(|id| !into.absent_implementations.contains(*id))
-                .cloned()
-                .collect::<Vec<_>>(),
-        );
-        for (group, ids) in &noted.groups {
-            let into = into.groups.entry(*group).or_default();
-            for id in ids {
-                if !into.contains(id) {
-                    into.insert(id.clone());
-                }
-            }
-        }
-        into.ledgers.extend(&noted.ledgers);
-    });
-}
-
 /// What a thread noted and how before a [`record`], put back when it ends.
 struct Outer {
     recording: bool,

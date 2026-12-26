@@ -16,6 +16,7 @@ use crate::contract::{self, Classified, Contract};
 pub mod instrumentation;
 mod items;
 mod layout;
+mod place;
 mod premise;
 mod resolved;
 mod sets;
@@ -23,17 +24,19 @@ mod slice;
 mod wanted;
 
 pub use items::{Anew, Items};
+pub use place::ItemKey;
+pub(crate) use place::Places;
 use rawr_import_vocabulary::classify::std_binding::Std;
 pub use wanted::Wanted;
 
-const CONTRACT_SCHEMA: u32 = 8;
+const CONTRACT_SCHEMA: u32 = 9;
 /// The classification's version: what this module decides about each path
 /// of an API. Bump it when a change alters a classified outcome or its
 /// encoding. A bump classifies each API again, and with the contract's
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 388;
+const CLASSIFIER_VERSION: u32 = 389;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -69,20 +72,14 @@ type Crossing = (u32, Box<[model::Type]>, model::Type, bool);
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct OutcomeRecord {
-    export: rawr_import_vocabulary::api::identity::Export,
     identity: rawr_import_vocabulary::surface::identity::Identity,
     name: Box<str>,
     origin: Option<representability::origin::Set>,
     evidence: OutcomeEvidence,
-    /// The outcome's own ledgers, none when it reads a set's (`shared`).
+    /// The item's ledgers, at no path.
     implementations: Box<[ImplementationRecord]>,
-    /// The set of ledgers every path to the outcome's target shares, as
-    /// this path reads it (`sets`, D1162). An outcome a record keeps names
-    /// its set apart (`items::Export`).
-    #[serde(skip)]
-    shared: Option<sets::Placed>,
-    /// The variant of its enum this path re-exports, as `pub use
-    /// Alignment::Center;` does.
+    /// The variant of its enum the item is, as `pub use
+    /// Alignment::Center;` names it.
     variant: Option<Box<str>>,
     /// The trait's own method an impl's member is an instance of, as each
     /// `into` of `Degrees` that core's blanket `Into` gives through a
@@ -107,8 +104,7 @@ enum OutcomeEvidence {
         definition: rawr_identity::Definition,
         index: u32,
     },
-    /// Shared, never copied: every path to a target places one set of its
-    /// ledgers (`sets`), and each placement shares its items' plans.
+    /// Shared, never copied: an impl's items with one rejection share it.
     Inline(std::sync::Arc<representability::Representability>),
 }
 
@@ -120,18 +116,18 @@ enum OutcomeEvidence {
 #[derive(Clone, Copy, Debug)]
 pub struct Outcome<'contract> {
     record: &'contract OutcomeRecord,
-    /// Where the record, an item of a set, is read (D1162.3).
-    at: Option<At<'contract>>,
+    /// Where the record is read.
+    at: At<'contract>,
     representability: &'contract representability::Representability,
     definitions: &'contract [DefinitionPlan],
 }
 
-/// Where an item of a set is read: the outcome of the path that reads
-/// the set, the items of it that path rejects, and the item's place
-/// there (`sets::Rejections`).
+/// Where an item is read: the path that reads its outermost item, the
+/// items there that path rejects, and the item's place there
+/// (`sets::Rejections`).
 #[derive(Clone, Copy, Debug)]
 struct At<'contract> {
-    owner: &'contract OutcomeRecord,
+    owner: &'contract place::Place,
     rejected: &'contract sets::Rejections,
     place: u32,
 }
@@ -230,6 +226,13 @@ struct Drained {
     draining: Cell<bool>,
 }
 
+/// An item and its key as the store writes it, its ledgers in the order
+/// `implementations` gives (`layout`).
+struct LaidItem<'a> {
+    key: &'a ItemKey,
+    laid: Laid<'a, OutcomeRecord>,
+}
+
 /// Outcome or implementation records as the store writes them, each list
 /// of implementation ledgers in the order `implementations` gives
 /// (`layout`).
@@ -251,7 +254,7 @@ pub(crate) struct ImplementationRecord {
 pub struct ImplementationOutcome<'contract> {
     record: &'contract ImplementationRecord,
     /// Where its items are read, the place before its first item.
-    at: Option<At<'contract>>,
+    at: At<'contract>,
     definitions: &'contract [DefinitionPlan],
 }
 
@@ -259,7 +262,7 @@ pub struct ImplementationOutcome<'contract> {
 struct Ledgers<'contract> {
     records: std::slice::Iter<'contract, ImplementationRecord>,
     /// Where the next ledger's items are read, the place before its first.
-    at: Option<At<'contract>>,
+    at: At<'contract>,
     definitions: &'contract [DefinitionPlan],
 }
 
@@ -267,13 +270,13 @@ struct Ledgers<'contract> {
 struct Associated<'contract> {
     records: std::slice::Iter<'contract, OutcomeRecord>,
     /// Where the next item is read, the place before it.
-    at: Option<At<'contract>>,
+    at: At<'contract>,
     definitions: &'contract [DefinitionPlan],
 }
 
 /// The classification as the store writes it: support, definition plans
-/// and each outcome's implementation ledgers in source order (`layout`),
-/// outcomes in export order.
+/// and each item's implementation ledgers in source order (`layout`),
+/// items in key order, and each binding a path reads with its item.
 #[derive(Serialize)]
 struct Canonical<'a> {
     #[serde(with = "rawr_import_vocabulary::hex")]
@@ -283,17 +286,8 @@ struct Canonical<'a> {
     compiler_abi: u32,
     support: CanonicalSupport<'a>,
     definitions: Spliced<'a>,
-    sets: HeldSets<'a>,
-    outcomes: Drained,
-}
-
-/// The sets of ledgers the outcomes read, as the store writes them: each
-/// once, in the order the outcomes first name them, its ledgers in the
-/// order `implementations` gives (`layout`), and its digest, which an
-/// outcome names it by (D1162.2).
-struct HeldSets<'a> {
-    sets: Vec<&'a sets::Held>,
-    implementations: &'a layout::Implementations,
+    items: Drained,
+    bindings: &'a [(u32, u32)],
 }
 
 #[derive(Deserialize, Serialize)]
@@ -306,16 +300,15 @@ struct StoredCanonical {
     compiler_abi: u32,
     support: Box<[StoredSupportOutcome]>,
     definitions: Box<[DefinitionPlan]>,
-    sets: Box<[StoredSet]>,
-    outcomes: Box<[StoredOutcome]>,
+    items: Box<[StoredItem]>,
+    bindings: Box<[(u32, u32)]>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct StoredSet {
-    #[serde(with = "rawr_import_vocabulary::hex")]
-    digest: [u8; 32],
-    implementations: Box<[StoredImplementation]>,
+struct StoredItem {
+    key: ItemKey,
+    outcome: StoredOutcome,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -337,17 +330,12 @@ enum StoredSupportOutcome {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct StoredOutcome {
-    export: rawr_import_vocabulary::api::identity::Export,
     identity: rawr_import_vocabulary::surface::identity::Identity,
     name: Box<str>,
     origin: Option<representability::origin::Set>,
     definition_plan: Option<rawr_identity::Definition>,
     representability: Option<representability::Representability>,
     implementations: Box<[StoredImplementation]>,
-    /// The digest of the set of ledgers the outcome reads, in place of its
-    /// own, and the places of the set's items its path rejects.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    set: Option<StoredShared>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     variant: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -358,15 +346,6 @@ struct StoredOutcome {
     std_trait: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     outputs: Option<Box<representability::signature::Outputs>>,
-}
-
-#[derive(Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-struct StoredShared {
-    #[serde(with = "rawr_import_vocabulary::hex")]
-    digest: [u8; 32],
-    #[serde(default, skip_serializing_if = "<[u32]>::is_empty")]
-    rejected: Box<[u32]>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -381,7 +360,11 @@ pub struct ClassifiedParts {
     // Shared, never copied: an owner keeps a classification between saves
     // and hands each save's contract the same parts.
     definitions: std::sync::Arc<[DefinitionPlan]>,
+    /// Each item, at no path, in key order (`keys`).
     outcomes: std::sync::Arc<[OutcomeRecord]>,
+    keys: std::sync::Arc<[ItemKey]>,
+    /// The paths the items are read at (`place`).
+    places: std::sync::Arc<place::Places>,
     support: std::sync::Arc<SupportLedger>,
     /// How many bytes the canonical encoding is: the parts are its decoding,
     /// so they never hold it beside them.
@@ -591,6 +574,9 @@ fn own_opaques(
 /// ask, shared by every worker classifying the graph.
 #[derive(Default)]
 struct Shared<'graph> {
+    /// The paths the graph's bindings spell and the items they reach
+    /// (`place::spell`).
+    spelled: std::sync::OnceLock<place::Spelled>,
     /// The crate type aliases that are the only name of the type they
     /// name, by definition index (`instance_aliases`).
     instance_aliases: std::sync::OnceLock<Box<[usize]>>,
@@ -1137,7 +1123,7 @@ impl<'graph> Context<'graph> {
                     .checked_add(std::mem::size_of::<SupportLedger>())
                     .ok_or_else(arithmetic)?,
             )?;
-            context.retain_items(graph.exports().len())?;
+            context.retain_items(context.paths().items.len())?;
             context.support = context.support_ledger()?;
             Ok(())
         })();
@@ -1511,18 +1497,6 @@ impl<'graph> Context<'graph> {
         self.retain(0, span.retained_bytes())
     }
 
-    fn retain_export(
-        &self,
-        export: &rawr_import_vocabulary::api::identity::Export,
-    ) -> Result<(), Error> {
-        let bytes = export.retained_bytes().ok_or(Error::Limit {
-            resource: "classified retained bytes",
-            limit: self.byte_limit,
-            actual: usize::MAX,
-        })?;
-        self.retain(0, bytes)
-    }
-
     fn retain_selector(&self, selector: &rawr_identity::Selector) -> Result<(), Error> {
         let bytes = selector.retained_bytes().ok_or(Error::Limit {
             resource: "classified retained bytes",
@@ -1580,15 +1554,6 @@ impl<'graph> Context<'graph> {
 
     fn retain_inline_representability(&self) -> Result<(), Error> {
         self.retain(0, std::mem::size_of::<representability::Representability>())
-    }
-
-    fn retain_outcome_common(
-        &self,
-        export: &rawr_import_vocabulary::api::identity::Export,
-        name: &str,
-    ) -> Result<(), Error> {
-        self.retain_export(export)?;
-        self.retain_str(name)
     }
 
     fn retain_form(&self, fields: &model::FieldSet) -> Result<(), Error> {
@@ -4334,27 +4299,23 @@ impl<'contract> Outcome<'contract> {
     /// Borrow the exact reversible export path proved by this classified entry.
     #[must_use]
     pub fn export(&self) -> &'contract rawr_import_vocabulary::api::identity::Export {
-        match self.at {
-            Some(at) if self.record.export == sets::nowhere_export() => &at.owner.export,
-            _ => &self.record.export,
-        }
+        &self.at.owner.export
     }
 
-    /// The stable symbolic entry identity, at the path that reads it.
+    /// The stable symbolic entry identity, the same at every path that
+    /// reads its item (D1208.1).
     #[must_use]
-    pub fn identity(&self) -> rawr_import_vocabulary::surface::identity::Placed<'contract> {
-        use rawr_import_vocabulary::surface::identity::{Export, Placed};
-        match self.at {
-            Some(at) if self.record.identity.export() == Export::NOWHERE => {
-                Placed::at(&self.record.identity, at.owner.identity.export())
-            }
-            _ => Placed::own(&self.record.identity),
-        }
+    pub const fn identity(&self) -> rawr_import_vocabulary::surface::identity::Placed<'contract> {
+        rawr_import_vocabulary::surface::identity::Placed::own(&self.record.identity)
     }
 
-    /// Return the unchanged Rust declaration name.
+    /// Return the unchanged Rust declaration name, or for an item with no
+    /// declaration, the name the path that reads it gives.
     #[must_use]
     pub fn name(&self) -> &'contract str {
+        if self.record.name.is_empty() {
+            return export_name_ref(&self.at.owner.export);
+        }
         &self.record.name
     }
 
@@ -4405,18 +4366,10 @@ impl<'contract> Outcome<'contract> {
     pub fn origin(&self) -> Option<representability::origin::At<'contract>> {
         use representability::origin::At as Origin;
         let origin = self.record.origin.as_ref()?;
-        Some(match self.at {
-            Some(At {
-                owner:
-                    OutcomeRecord {
-                        origin: Some(owner),
-                        ..
-                    },
-                ..
-            }) if *origin.source() == sets::nowhere_source() => {
-                Origin::placed(origin, owner.source())
-            }
-            _ => Origin::own(origin),
+        Some(if *origin.source() == sets::nowhere_source() {
+            Origin::placed(origin, &self.at.owner.source)
+        } else {
+            Origin::own(origin)
         })
     }
 
@@ -4425,52 +4378,41 @@ impl<'contract> Outcome<'contract> {
     pub fn implementations(
         self,
     ) -> impl ExactSizeIterator<Item = ImplementationOutcome<'contract>> + 'contract {
-        let (records, at) = match &self.record.shared {
-            Some(shared) => (
-                shared.records(),
-                Some(At {
-                    owner: self.record,
-                    rejected: &shared.rejected,
-                    place: 0,
-                }),
-            ),
-            None => (&*self.record.implementations, self.at),
-        };
         Ledgers {
-            records: records.iter(),
-            at,
+            records: self.record.implementations.iter(),
+            at: self.at,
             definitions: self.definitions,
         }
-    }
-
-    /// The set this outcome's ledgers are, when every path to its target
-    /// shares them: what an index of its items keys them by (D1162.3).
-    pub(crate) fn set(&self) -> Option<&'contract sets::Held> {
-        self.record.shared.as_ref().map(|shared| &*shared.set)
     }
 }
 
 impl<'contract> Outcome<'contract> {
+    /// `record`, an item, read at `place`.
     pub(crate) fn new(
         record: &'contract OutcomeRecord,
+        place: &'contract place::Place,
         definitions: &'contract [DefinitionPlan],
     ) -> Self {
-        Self {
+        Self::item(
             record,
-            at: None,
-            representability: record.representability(definitions),
+            At {
+                owner: place,
+                rejected: &place.rejected,
+                place: 0,
+            },
             definitions,
-        }
+        )
     }
 
     /// `record`, an item read `at`.
     fn item(
         record: &'contract OutcomeRecord,
-        at: Option<At<'contract>>,
+        at: At<'contract>,
         definitions: &'contract [DefinitionPlan],
     ) -> Self {
         let representability = at
-            .and_then(|at| at.rejected.get(at.place))
+            .rejected
+            .get(at.place)
             .unwrap_or_else(|| record.representability(definitions));
         Self {
             record,
@@ -4487,14 +4429,12 @@ impl<'contract> Iterator for Ledgers<'contract> {
     fn next(&mut self) -> Option<Self::Item> {
         let record = self.records.next()?;
         let at = self.at;
-        if let Some(next) = &mut self.at
-            && !next.rejected.is_empty()
-        {
-            next.place = record
+        if !self.at.rejected.is_empty() {
+            self.at.place = record
                 .associated
                 .iter()
                 .map(sets::places)
-                .fold(next.place, u32::saturating_add);
+                .fold(self.at.place, u32::saturating_add);
         }
         Some(ImplementationOutcome {
             record,
@@ -4515,14 +4455,12 @@ impl<'contract> Iterator for Associated<'contract> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let record = self.records.next()?;
-        let at = self.at.map(|at| At {
-            place: at.place.saturating_add(1),
-            ..at
-        });
-        if let Some(next) = &mut self.at
-            && !next.rejected.is_empty()
-        {
-            next.place = next.place.saturating_add(sets::places(record));
+        let at = At {
+            place: self.at.place.saturating_add(1),
+            ..self.at
+        };
+        if !self.at.rejected.is_empty() {
+            self.at.place = self.at.place.saturating_add(sets::places(record));
         }
         Some(Outcome::item(record, at, self.definitions))
     }
@@ -4543,9 +4481,7 @@ impl OutcomeRecord {
         ledgers(&self.implementations)
     }
 
-    /// The items the outcome retains: itself and its `ledgers`. A set it
-    /// reads is retained once for every outcome that reads it
-    /// ([`shared_items`]).
+    /// The items the outcome retains: itself and its `ledgers`.
     pub(crate) fn retained_items(&self) -> Option<usize> {
         let (implementations, associated) = self.ledgers()?;
         implementations.checked_add(associated)?.checked_add(1)
@@ -4570,18 +4506,11 @@ fn ledgers(implementations: &[ImplementationRecord]) -> Option<(usize, usize)> {
         )
 }
 
-/// The items the sets `outcomes` read retain, each set once.
-pub(crate) fn shared_items(outcomes: &[OutcomeRecord]) -> Option<usize> {
-    held_sets(outcomes)
-        .iter()
-        .flat_map(|set| set.records.iter())
-        .try_fold(0_usize, |items, implementation| {
-            implementation
-                .associated
-                .iter()
-                .try_fold(items.checked_add(1)?, |items, associated| {
-                    items.checked_add(associated.retained_items()?)
-                })
+/// The bytes `keys`, a classification's item keys, hold.
+fn keys_bytes(keys: &[ItemKey]) -> Option<usize> {
+    keys.iter()
+        .try_fold(std::mem::size_of_val(keys), |bytes, key| {
+            bytes.checked_add(key.retained_bytes()?)
         })
 }
 
@@ -4603,6 +4532,7 @@ fn recount_retained_usage(
     graph: &api::Graph,
     definitions: &[DefinitionPlan],
     outcomes: &[OutcomeRecord],
+    keys: &[ItemKey],
     support: &SupportLedger,
     canonical_bytes: usize,
 ) -> Option<(usize, usize)> {
@@ -4621,7 +4551,7 @@ fn recount_retained_usage(
     for outcome in outcomes {
         audit.outcome(outcome)?;
     }
-    audit.sets(outcomes)?;
+    audit.add(0, keys_bytes(keys)?)?;
     audit.support(support)?;
     audit.add(0, canonical_bytes)?;
     Some((audit.items, audit.bytes))
@@ -4637,6 +4567,7 @@ pub(crate) fn classification_evidence(
     graph: &api::Graph,
     definitions: &[DefinitionPlan],
     outcomes: &[OutcomeRecord],
+    keys: &[ItemKey],
     support: &SupportLedger,
     canonical_bytes: usize,
     final_usage: contract::Usage,
@@ -4650,13 +4581,8 @@ pub(crate) fn classification_evidence(
         return None;
     }
     let transaction = graph.transaction();
-    // Each set is counted once, with the outcomes' own ledgers.
-    let sets = held_sets(outcomes);
-    let (implementation_ledgers, associated) = outcomes
-        .iter()
-        .map(OutcomeRecord::ledgers)
-        .chain(sets.iter().map(|set| ledgers(&set.records)))
-        .try_fold(
+    let (implementation_ledgers, associated) =
+        outcomes.iter().map(OutcomeRecord::ledgers).try_fold(
             (0_usize, 0_usize),
             |(implementations, associated), counted| {
                 let (inner, below) = counted?;
@@ -4699,7 +4625,7 @@ pub(crate) fn classification_evidence(
     for outcome in outcomes {
         outcome_audit.outcome(outcome)?;
     }
-    outcome_audit.sets(outcomes)?;
+    outcome_audit.add(0, keys_bytes(keys)?)?;
     let mut support_audit = DriverAudit { items: 0, bytes: 0 };
     support_audit.support(support)?;
     let expected_final_bytes = graph_usage
@@ -4910,7 +4836,6 @@ impl DriverAudit {
     }
 
     fn outcome(&mut self, outcome: &OutcomeRecord) -> Option<()> {
-        self.add(0, outcome.export.retained_bytes()?)?;
         self.add(0, outcome.name.len())?;
         if let Some(variant) = &outcome.variant {
             self.add(0, variant.len())?;
@@ -4940,30 +4865,6 @@ impl DriverAudit {
             )?;
             for associated in &implementation.associated {
                 self.outcome(associated)?;
-            }
-        }
-        Some(())
-    }
-
-    /// The sets `outcomes` read, each once, and the items of each that
-    /// paths reject, each list of them once.
-    fn sets(&mut self, outcomes: &[OutcomeRecord]) -> Option<()> {
-        for set in held_sets(outcomes) {
-            self.add(0, std::mem::size_of::<sets::Held>())?;
-            self.ledger(&set.records)?;
-        }
-        let mut seen = std::collections::HashSet::new();
-        for shared in outcomes
-            .iter()
-            .filter_map(|outcome| outcome.shared.as_ref())
-        {
-            if !seen.insert(std::sync::Arc::as_ptr(&shared.rejected)) {
-                continue;
-            }
-            for place in shared.rejected.places() {
-                let representability = shared.rejected.get(place)?;
-                self.add(0, std::mem::size_of::<representability::Representability>())?;
-                self.representability(representability)?;
             }
         }
         Some(())
@@ -5157,99 +5058,6 @@ impl Serialize for Drained {
     }
 }
 
-impl Serialize for HeldSets<'_> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        let mut sequence = serializer.serialize_seq(Some(self.sets.len()))?;
-        for set in &self.sets {
-            sequence.serialize_element(&LaidSet {
-                set,
-                implementations: self.implementations,
-            })?;
-        }
-        sequence.end()
-    }
-}
-
-/// One set as the store writes it.
-struct LaidSet<'a> {
-    set: &'a sets::Held,
-    implementations: &'a layout::Implementations,
-}
-
-impl Serialize for LaidSet<'_> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        let records = self
-            .implementations
-            .order(&self.set.records)
-            .map_err(serde::ser::Error::custom)?;
-        let mut state = serializer.serialize_struct("Set", 2)?;
-        /// A digest as the store writes it.
-        struct Written<'a>(&'a [u8; 32]);
-        impl Serialize for Written<'_> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                rawr_import_vocabulary::hex::serialize(self.0, serializer)
-            }
-        }
-        state.serialize_field("digest", &Written(&self.set.digest))?;
-        state.serialize_field(
-            "implementations",
-            &Laid {
-                records: records.as_slice(),
-                implementations: self.implementations,
-            },
-        )?;
-        state.end()
-    }
-}
-
-#[cfg(test)]
-std::thread_local! {
-    /// Whether a classification on this thread shares each target's
-    /// ledgers: a test turns it off to classify each path's own, the copy
-    /// a set's view at the path equals (`sets`).
-    pub(super) static SHARING: Cell<bool> = const { Cell::new(true) };
-}
-
-/// Whether a classification shares each target's ledgers (D1162.1).
-fn sharing() -> bool {
-    #[cfg(test)]
-    return SHARING.get();
-    #[cfg(not(test))]
-    true
-}
-
-/// The digest of `set`'s canonical bytes, its ledgers in the order
-/// `implementations` gives.
-fn set_digest(
-    set: &[ImplementationRecord],
-    implementations: &layout::Implementations,
-) -> Result<premise::Digest, Error> {
-    let records = implementations.order(set)?;
-    let bytes = serde_json::to_vec(&Laid {
-        records: records.as_slice(),
-        implementations,
-    })
-    .map_err(|_| Error::Encoding)?;
-    Ok(Sha256::digest(&bytes).into())
-}
-
-/// The sets `outcomes` read, each once, in the order they first name them.
-fn held_sets(outcomes: &[OutcomeRecord]) -> Vec<&sets::Held> {
-    let mut seen = std::collections::HashSet::new();
-    outcomes
-        .iter()
-        .filter_map(|outcome| outcome.shared.as_ref())
-        .filter(|shared| seen.insert(*shared.digest()))
-        .map(|shared| &*shared.set)
-        .collect()
-}
-
 impl Serialize for DefinitionPlan {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -5268,8 +5076,7 @@ impl Serialize for Laid<'_, OutcomeRecord> {
         S: Serializer,
     {
         let record = self.records;
-        let mut state = serializer.serialize_struct("Outcome", 13)?;
-        state.serialize_field("export", &record.export)?;
+        let mut state = serializer.serialize_struct("Outcome", 11)?;
         state.serialize_field("identity", &record.identity)?;
         state.serialize_field("name", &record.name)?;
         state.serialize_field("origin", &record.origin)?;
@@ -5294,16 +5101,6 @@ impl Serialize for Laid<'_, OutcomeRecord> {
                 implementations: self.implementations,
             },
         )?;
-        match &record.shared {
-            Some(shared) => state.serialize_field(
-                "set",
-                &StoredShared {
-                    digest: *shared.digest(),
-                    rejected: shared.rejected.places().collect(),
-                },
-            )?,
-            None => state.skip_field("set")?,
-        }
         match &record.variant {
             Some(variant) => state.serialize_field("variant", variant)?,
             None => state.skip_field("variant")?,
@@ -5324,6 +5121,18 @@ impl Serialize for Laid<'_, OutcomeRecord> {
             Some(outputs) => state.serialize_field("outputs", outputs)?,
             None => state.skip_field("outputs")?,
         }
+        state.end()
+    }
+}
+
+impl Serialize for LaidItem<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut state = serializer.serialize_struct("Item", 2)?;
+        state.serialize_field("key", self.key)?;
+        state.serialize_field("outcome", &self.laid)?;
         state.end()
     }
 }
@@ -5471,7 +5280,7 @@ impl api::Graph {
         let check = (!earlier.is_empty()).then(|| items::Check::new(earlier));
         let mut gathered = items::Gathered::default();
         let result = (|| {
-            context.retain_array::<OutcomeRecord>(self.exports().len())?;
+            context.retain_array::<OutcomeRecord>(context.paths().items.len())?;
             context.retain_array::<DefinitionPlan>(self.definitions().len())?;
             context.retain_items(self.definitions().len())?;
             let order = (0..self.definitions().len()).collect::<Vec<_>>();
@@ -5504,29 +5313,40 @@ impl api::Graph {
                 .map(|(plan, id, kept)| (plan, (id, kept)))
                 .unzip();
             let dropped = drop_unnameable_fields(&context, &mut definitions);
-            let exports = self.exports().collect::<Vec<_>>();
+            let spelled = context.paths();
+            // What each item reads of the binding that first names it.
+            let inputs = api::reads::paused(|| {
+                let bindings = self.bindings().collect::<Vec<_>>();
+                let rejections = self
+                    .rejections()
+                    .map(|rejection| (rejection.target(), rejection))
+                    .collect::<Rejected<'_>>();
+                spelled
+                    .items
+                    .iter()
+                    .map(|(key, binding)| {
+                        let binding = bindings.get(*binding as usize).ok_or(Error::Cardinality)?;
+                        Ok((key, Input::of(key, binding, &rejections)?))
+                    })
+                    .collect::<Result<Vec<_>, Error>>()
+            })?;
             let seed = context.seed();
             let checked = check.as_ref();
-            let sets = gathered.sets();
-            sets.lay_out(layout::Implementations::of(self)?);
-            let shared = sharing().then_some(sets);
             let (outcomes, workers_done) = crate::parallel::try_map_with_on(
                 workers,
-                &exports,
+                &inputs,
                 || seed.context(),
-                |worker, path| {
-                    let own = premise::encoded(path);
-                    if let Some(carried) =
-                        checked.and_then(|check| check.export(path.key(), own, worker))
-                    {
+                |worker, (key, input)| {
+                    let own = premise::encoded(&(key, input));
+                    if let Some(carried) = checked.and_then(|check| check.item(key, own, worker)) {
                         worker.carry(carried.record.charged)?;
-                        let outcome = carried.record.outcome_in(&definitions, sets)?;
+                        let outcome = carried.record.outcome_in(&definitions)?;
                         return Ok::<_, Error>((outcome, own, items::Found::Carried(carried)));
                     }
                     worker.start_item();
                     let (outcome, keys, charged) =
-                        worker.measured(|| worker.classify(path, &definitions, shared))?;
-                    let record = items::Export::new(&outcome, charged);
+                        worker.measured(|| worker.classify(input, &definitions))?;
+                    let record = items::Item::new(&outcome, charged);
                     Ok((outcome, own, items::Found::Fresh { record, keys }))
                 },
             );
@@ -5534,24 +5354,23 @@ impl api::Graph {
                 context.absorb(worker)?;
             }
             let outcomes = outcomes?;
-            if outcomes.len() != self.exports().len() {
+            if outcomes.len() != inputs.len() {
                 return Err(Error::Cardinality);
             }
-            let mut outcomes = exports
+            let mut outcomes = inputs
                 .iter()
                 .zip(outcomes)
-                .map(|(path, (outcome, own, found))| {
-                    gathered.export(path.key(), own, found, check.as_ref());
+                .map(|((key, _), (outcome, own, found))| {
+                    gathered.item(key, own, found, check.as_ref());
                     outcome
                 })
                 .collect::<Vec<_>>();
-            let rejected =
-                enforce_nameability(&context, &definitions, &mut outcomes, gathered.sets())?;
-            // Each set is charged once, with the items of it each root
-            // rejects (`ledgers`).
-            let mut shared = DriverAudit { items: 0, bytes: 0 };
-            shared.sets(&outcomes).ok_or(Error::Cardinality)?;
-            context.retain(shared.items, shared.bytes)?;
+            let keys = inputs
+                .into_iter()
+                .map(|(key, _)| key.clone())
+                .collect::<Vec<_>>();
+            context.retain(0, keys_bytes(&keys).ok_or_else(arithmetic)?)?;
+            let rejected = enforce_nameability(&context, &definitions, &mut outcomes)?;
             let support_order = layout::support(self)?;
             let definition_order = layout::definitions(self, &definitions)?;
             let implementations = layout::Implementations::of(self)?;
@@ -5577,19 +5396,22 @@ impl api::Graph {
                     }
                 })
                 .collect::<Result<Vec<_>, Error>>()?;
-            // Each outcome's bytes are its own, so they are encoded across
-            // the workers. A record keeps its outcome once, not its bytes
+            // Each item's bytes are its own, so they are encoded across the
+            // workers. A record keeps its outcome once, not its bytes
             // (D1145.2), so each is encoded.
-            let outcome_work = outcomes.iter().zip(rejected).collect::<Vec<_>>();
+            let outcome_work = outcomes.iter().zip(&keys).zip(rejected).collect::<Vec<_>>();
             let (outcome_fragments, _) = crate::parallel::try_map_with_on(
                 workers,
                 &outcome_work,
                 || (),
-                |(), (outcome, rejected)| {
+                |(), ((outcome, key), rejected)| {
                     items::Fragment::of(
-                        &Laid {
-                            records: *outcome,
-                            implementations: &implementations,
+                        &LaidItem {
+                            key,
+                            laid: Laid {
+                                records: *outcome,
+                                implementations: &implementations,
+                            },
                         },
                         rejected.clone(),
                     )
@@ -5598,19 +5420,16 @@ impl api::Graph {
             let outcome_fragments = outcome_fragments?;
             encoded.exports = outcome_fragments.len();
             gathered.encoded(encoded);
-            let mut resolved_sets = resolved::Sets::default();
             let resolved = outcomes
                 .iter()
                 .zip(&outcome_fragments)
                 .map(|(outcome, fragment)| {
-                    resolved::digest(
-                        outcome,
-                        fragment,
-                        |index| plan_fragments.get(index as usize).map(|plan| plan.digest),
-                        &mut resolved_sets,
-                    )
+                    resolved::digest(outcome, fragment, |index| {
+                        plan_fragments.get(index as usize).map(|plan| plan.digest)
+                    })
                 })
                 .collect::<std::sync::Arc<[_]>>();
+            let bindings = spelled.bindings();
             let canonical_value = Canonical {
                 semantic_api: &semantic_api,
                 schema: policy.schema,
@@ -5624,14 +5443,11 @@ impl api::Graph {
                     fragments: &plan_fragments,
                     order: &definition_order,
                 },
-                sets: HeldSets {
-                    sets: held_sets(&outcomes),
-                    implementations: &implementations,
-                },
-                outcomes: Drained {
+                items: Drained {
                     fragments: std::cell::RefCell::new(outcome_fragments.into_iter()),
                     draining: Cell::new(false),
                 },
+                bindings: &bindings,
             };
             // Counted first, so the buffer is allocated once at its size,
             // never grown past it.
@@ -5641,7 +5457,7 @@ impl api::Graph {
             if encoded.bytes.try_reserve_exact(counted.bytes).is_err() {
                 return Err(Error::Allocation);
             }
-            canonical_value.outcomes.draining.set(true);
+            canonical_value.items.draining.set(true);
             let result = serde_json::to_writer(&mut encoded, &canonical_value);
             if encoded.exhausted {
                 return Err(Error::Allocation);
@@ -5661,10 +5477,11 @@ impl api::Graph {
                 usize::MAX,
                 usize::MAX,
             )?;
+            let places = place::Places::new(self, spelled, &outcomes)?;
             let fingerprint = contract::fingerprint::Fingerprint(Sha256::digest(&canonical).into());
             Ok((
                 definitions.into_boxed_slice(),
-                outcomes.into_boxed_slice(),
+                (outcomes.into_boxed_slice(), keys.into_boxed_slice(), places),
                 canonical.into_boxed_slice(),
                 fingerprint,
                 allocation,
@@ -5672,7 +5489,8 @@ impl api::Graph {
             ))
         })();
         context.observe_result(&result);
-        let (definitions, outcomes, canonical, fingerprint, allocation, resolved) = result?;
+        let (definitions, (outcomes, keys, places), canonical, fingerprint, allocation, resolved) =
+            result?;
         let items = gathered.finish(&context);
         #[cfg(not(target_arch = "wasm32"))]
         crate::progress::hook::classified(items.fresh().definitions);
@@ -5682,6 +5500,8 @@ impl api::Graph {
             ClassifiedParts {
                 definitions: definitions.into(),
                 outcomes: outcomes.into(),
+                keys: keys.into(),
+                places: places.into(),
                 support: support.into(),
                 canonical: canonical.len(),
                 encoded: Some(canonical),
@@ -5717,6 +5537,27 @@ pub(crate) fn encoded_whole(
         }
     }
 
+    /// The items, each encoded from its value.
+    struct Items<'a> {
+        records: &'a [OutcomeRecord],
+        keys: &'a [ItemKey],
+        implementations: &'a layout::Implementations,
+    }
+
+    impl Serialize for Items<'_> {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.collect_seq(self.records.iter().zip(self.keys).map(|(records, key)| {
+                LaidItem {
+                    key,
+                    laid: Laid {
+                        records,
+                        implementations: self.implementations,
+                    },
+                }
+            }))
+        }
+    }
+
     #[derive(Serialize)]
     struct Whole<'a> {
         #[serde(with = "rawr_import_vocabulary::hex")]
@@ -5726,8 +5567,8 @@ pub(crate) fn encoded_whole(
         compiler_abi: u32,
         support: CanonicalSupport<'a>,
         definitions: Plans<'a>,
-        sets: HeldSets<'a>,
-        outcomes: Laid<'a, [OutcomeRecord]>,
+        items: Items<'a>,
+        bindings: &'a [(u32, u32)],
     }
 
     let support = layout::support(graph).expect("the graph's support lays out");
@@ -5746,14 +5587,12 @@ pub(crate) fn encoded_whole(
             plans: &parts.definitions,
             order: &definitions,
         },
-        sets: HeldSets {
-            sets: held_sets(&parts.outcomes),
+        items: Items {
+            records: &parts.outcomes,
+            keys: &parts.keys,
             implementations: &implementations,
         },
-        outcomes: Laid {
-            records: &*parts.outcomes,
-            implementations: &implementations,
-        },
+        bindings: &api::reads::paused(|| place::spell(graph)).bindings(),
     })
     .expect("a classification encodes")
 }
@@ -5764,9 +5603,40 @@ pub(crate) fn encoded_whole(
 pub(crate) fn resolved_digests(
     graph: &api::Graph,
     outcomes: &[OutcomeRecord],
+    keys: &[ItemKey],
+    places: &place::Places,
     plans: &[DefinitionPlan],
 ) -> Result<std::sync::Arc<[[u8; 32]]>, Error> {
-    resolved::digests(graph, outcomes, plans)
+    Ok(resolved::placed(
+        &resolved::digests(graph, outcomes, keys, plans)?,
+        places,
+    ))
+}
+
+/// Each of `items` at each of `places`, in path order.
+pub(crate) fn outcomes<'a>(
+    items: &'a [OutcomeRecord],
+    places: &'a place::Places,
+    definitions: &'a [DefinitionPlan],
+) -> impl ExactSizeIterator<Item = Outcome<'a>> {
+    places
+        .places
+        .iter()
+        .map(move |place| Outcome::new(&items[place.item as usize], place, definitions))
+}
+
+/// The outcome of the item at `item` of `items`, read at the first path
+/// that reads it.
+pub(crate) fn item_outcome<'a>(
+    items: &'a [OutcomeRecord],
+    places: &'a place::Places,
+    definitions: &'a [DefinitionPlan],
+    item: u32,
+) -> Option<Outcome<'a>> {
+    let place = places
+        .places
+        .get(*places.first.get(item as usize)? as usize)?;
+    Some(Outcome::new(items.get(item as usize)?, place, definitions))
 }
 
 impl ClassifiedParts {
@@ -5842,6 +5712,8 @@ impl ClassifiedParts {
         Ok(Self {
             definitions: std::sync::Arc::clone(&self.definitions),
             outcomes: std::sync::Arc::clone(&self.outcomes),
+            keys: std::sync::Arc::clone(&self.keys),
+            places: std::sync::Arc::clone(&self.places),
             support: std::sync::Arc::clone(&self.support),
             canonical: self.canonical,
             encoded: None,
@@ -5855,20 +5727,21 @@ impl ClassifiedParts {
         })
     }
 
+    /// Each outcome at each path the bindings spell, in path order: the
+    /// one place a classification's paths are spelled (D1208.1).
     pub(crate) fn outcomes(&self) -> impl ExactSizeIterator<Item = Outcome<'_>> {
-        self.outcomes
-            .iter()
-            .map(|outcome| Outcome::new(outcome, &self.definitions))
+        outcomes(&self.outcomes, &self.places, &self.definitions)
     }
 
     /// What a facade reads of each outcome, by digest, in outcome order:
-    /// as the classification read them, or encoded now from `graph`, the
-    /// graph classified.
+    /// each item's as the classification read them, or encoded now from
+    /// `graph`, the graph classified, at the path that reads it.
     pub(crate) fn resolved(&self, graph: &api::Graph) -> Result<std::sync::Arc<[[u8; 32]]>, Error> {
-        match &self.resolved {
-            Some(resolved) => Ok(std::sync::Arc::clone(resolved)),
-            None => resolved::digests(graph, &self.outcomes, &self.definitions),
-        }
+        let items = match &self.resolved {
+            Some(resolved) => std::sync::Arc::clone(resolved),
+            None => resolved::digests(graph, &self.outcomes, &self.keys, &self.definitions)?,
+        };
+        Ok(resolved::placed(&items, &self.places))
     }
 
     /// The contract these parts seal with `graph`, the graph whose
@@ -5887,6 +5760,8 @@ impl ClassifiedParts {
             graph,
             self.definitions,
             self.outcomes,
+            self.keys,
+            self.places,
             self.support,
             self.canonical,
             self.fingerprint,
@@ -5911,6 +5786,7 @@ impl ClassifiedParts {
             // The plans are stored in source order (`layout`) and kept in
             // digest order.
             stored.definitions.sort_unstable();
+            let spelled = api::reads::paused(|| place::spell(graph));
             // The inputs the classification was made against come first,
             // so a replay against another API or policy names the first
             // that differs (D1167.1).
@@ -5929,7 +5805,7 @@ impl ClassifiedParts {
                     Differing::CompilerAbi,
                 ),
                 (
-                    stored.outcomes.len() != graph.exports().len(),
+                    stored.items.len() != spelled.items.len(),
                     Differing::Exports,
                 ),
                 (
@@ -5946,40 +5822,36 @@ impl ClassifiedParts {
 
             let definitions = stored.definitions;
             let layout = layout::Implementations::of(graph)?;
-            // Each set is read once, and each outcome that names it shares
-            // it (D1162.2).
-            let mut held = Held::default();
-            for set in stored.sets {
-                let mut records = Vec::new();
-                records
-                    .try_reserve_exact(set.implementations.len())
-                    .map_err(|_| Error::Allocation)?;
-                for implementation in set.implementations {
-                    records.push(implementation.into_record(&definitions)?);
-                }
-                let mut records = records.into_boxed_slice();
-                layout.restore_ledgers(&mut records);
-                let set = std::sync::Arc::new(sets::Held {
-                    digest: set.digest,
-                    records,
-                });
-                if held.sets.insert(set.digest, set).is_some() {
-                    return Err(Error::Canonical);
-                }
+            if *stored.bindings != *spelled.bindings() {
+                return Err(Error::Stale(Differing::Exports));
             }
             let mut outcomes = Vec::new();
             outcomes
-                .try_reserve_exact(stored.outcomes.len())
+                .try_reserve_exact(stored.items.len())
                 .map_err(|_| Error::Allocation)?;
-            for outcome in stored.outcomes {
-                outcomes.push(outcome.into_shared(&definitions, &mut held)?);
+            let mut keys = Vec::new();
+            keys.try_reserve_exact(stored.items.len())
+                .map_err(|_| Error::Allocation)?;
+            for (item, (key, _)) in stored.items.into_vec().into_iter().zip(&spelled.items) {
+                if item.key != *key {
+                    return Err(Error::Stale(Differing::Exports));
+                }
+                outcomes.push(item.outcome.into_record(&definitions)?);
+                keys.push(item.key);
             }
             layout.restore(&mut outcomes);
             let outcomes = outcomes.into_boxed_slice();
+            let places = place::Places::new(graph, &spelled, &outcomes)?;
             let support = SupportLedger::decode(stored.support, graph)?;
-            let retained =
-                recount_retained_usage(graph, &definitions, &outcomes, &support, bytes.len())
-                    .ok_or(Error::Cardinality)?;
+            let retained = recount_retained_usage(
+                graph,
+                &definitions,
+                &outcomes,
+                &keys,
+                &support,
+                bytes.len(),
+            )
+            .ok_or(Error::Cardinality)?;
             let allocation = contract::Usage::classified(
                 graph,
                 &definitions,
@@ -5993,6 +5865,8 @@ impl ClassifiedParts {
             Ok(Self {
                 definitions: definitions.into(),
                 outcomes: outcomes.into(),
+                keys: keys.into(),
+                places: places.into(),
                 support: support.into(),
                 canonical: bytes.len(),
                 encoded: None,
@@ -6033,50 +5907,8 @@ fn shared_rejection(
     }
 }
 
-/// The sets a stored classification holds, by digest, and the rejections
-/// its outcomes read them with, each held once.
-#[derive(Default)]
-struct Held {
-    sets: HashMap<[u8; 32], sets::Set>,
-    rejections: HashMap<StoredShared, std::sync::Arc<sets::Rejections>>,
-}
-
 impl StoredOutcome {
-    /// The outcome, its set found in `held`.
-    fn into_shared(
-        mut self,
-        definitions: &[DefinitionPlan],
-        held: &mut Held,
-    ) -> Result<OutcomeRecord, Error> {
-        let shared = self.set.take();
-        let mut record = self.into_record(definitions)?;
-        if let Some(shared) = shared {
-            if !record.implementations.is_empty() {
-                return Err(Error::Canonical);
-            }
-            let set = held.sets.get(&shared.digest).ok_or(Error::Canonical)?;
-            let rejected = match held.rejections.entry(shared) {
-                std::collections::hash_map::Entry::Occupied(found) => {
-                    std::sync::Arc::clone(found.get())
-                }
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    let rejections =
-                        sets::Rejections::of_places(&set.records, &entry.key().rejected)?;
-                    std::sync::Arc::clone(entry.insert(std::sync::Arc::new(rejections)))
-                }
-            };
-            record.shared = Some(sets::Placed {
-                set: std::sync::Arc::clone(set),
-                rejected,
-            });
-        }
-        Ok(record)
-    }
-
     fn into_record(self, definitions: &[DefinitionPlan]) -> Result<OutcomeRecord, Error> {
-        if self.set.is_some() {
-            return Err(Error::Canonical);
-        }
         let evidence = match (self.definition_plan, self.representability) {
             (Some(definition), None) => {
                 let index = definitions
@@ -6100,13 +5932,11 @@ impl StoredOutcome {
             implementations.push(implementation.into_record(definitions)?);
         }
         Ok(OutcomeRecord {
-            export: self.export,
             identity: self.identity,
             name: self.name,
             origin: self.origin,
             evidence,
             implementations: implementations.into_boxed_slice(),
-            shared: None,
             variant: self.variant,
             member: self.member,
             trait_of: self.trait_of,
@@ -6390,9 +6220,11 @@ fn drop_unnameable_fields(context: &Context<'_>, plans: &mut [DefinitionPlan]) -
     let graph = context.graph;
     use representability::Representability as R;
     let mut exported = std::collections::BTreeSet::new();
-    for path in graph.exports() {
-        if let ledger::Path::Imported(export) = path {
-            exported.insert(graph.surface_definition(export.target()));
+    for (key, _) in &context.paths().items {
+        if let ItemKey::Definition { definition, .. } = key
+            && graph.definition_index(definition).is_some()
+        {
+            exported.insert(graph.surface_definition(definition));
         }
     }
     for (_, _, target) in context.passing() {
@@ -6688,11 +6520,15 @@ fn field_type_nameable(
     }
 }
 
+/// Reject each item, and each associated item under it, whose types Rawr
+/// code can't name, giving each item's rejected places. Whether a type is
+/// nameable reads no path (`definition_nameable`): a path whose own
+/// segments Rawr code can't name rejects its item where it reads it
+/// (`place::Places`).
 fn enforce_nameability(
     context: &Context<'_>,
     plans: &[DefinitionPlan],
     outcomes: &mut [OutcomeRecord],
-    sets: &sets::Sets,
 ) -> Result<Vec<Vec<u32>>, Error> {
     context.scratch_arrays::<rawr_identity::Definition>(plans.len(), 2)?;
     let mut names = Names::new(context, plans);
@@ -6709,19 +6545,6 @@ fn enforce_nameability(
         .map(|outcome| {
             let mut rejected = Vec::new();
             enforce_outcome_nameability(context, &mut names, outcome, &mut 0, &mut rejected)?;
-            // A set's items are read once for each root and whether the
-            // path's own segments are nameable: all a placed item's
-            // nameability reads of its path.
-            let export = &outcome.export;
-            if let Some(shared) = &mut outcome.shared {
-                shared.rejected = sets.rejections(
-                    &shared.set,
-                    export.root_alias(),
-                    path_nameable(export),
-                    || set_rejections(&mut names, &shared.set.records, export),
-                )?;
-                rejected.extend(shared.rejected.places());
-            }
             Ok(rejected)
         })
         .collect()
@@ -6732,54 +6555,12 @@ fn path_nameable(export: &rawr_import_vocabulary::api::identity::Export) -> bool
     facade_segment_nameable(export.root_alias()) && export.path().all(facade_segment_nameable)
 }
 
-/// Whether Rawr code can name `outcome`, read at `export`.
-fn outcome_nameable(
-    names: &mut Names<'_>,
-    outcome: &OutcomeRecord,
-    export: &rawr_import_vocabulary::api::identity::Export,
-) -> bool {
+/// Whether Rawr code can name the types of `outcome`.
+fn outcome_nameable(names: &mut Names<'_>, outcome: &OutcomeRecord) -> bool {
     names.visiting.clear();
     names.resolved.clear();
-    path_nameable(export)
-        && (!matches!(outcome.evidence, OutcomeEvidence::Plan { .. })
-            || representability_nameable(
-                outcome.representability(names.plans),
-                export.root_alias(),
-                names,
-            )
-            .0)
-}
-
-/// The items of `set` a path at `export` rejects as unnameable, each read
-/// at that path. They are charged with their set, once
-/// (`DriverAudit::sets`).
-fn set_rejections(
-    names: &mut Names<'_>,
-    set: &[ImplementationRecord],
-    export: &rawr_import_vocabulary::api::identity::Export,
-) -> Result<sets::Rejections, Error> {
-    let nowhere = sets::nowhere_export();
-    let mut rejected = Vec::new();
-    sets::walk(set, &mut 0, &mut |place, item| {
-        let at = if item.export == nowhere {
-            export
-        } else {
-            &item.export
-        };
-        if !outcome_nameable(names, item, at) {
-            let span = item
-                .origin
-                .as_ref()
-                .ok_or(Error::Cardinality)?
-                .declaration();
-            rejected.push(sets::Rejection {
-                place,
-                representability: sets::unnameable(span),
-            });
-        }
-        Ok(())
-    })?;
-    Ok(sets::Rejections::new(rejected))
+    !matches!(outcome.evidence, OutcomeEvidence::Plan { .. })
+        || representability_nameable(outcome.representability(names.plans), "", names).0
 }
 
 /// Reject `outcome`, and each associated outcome under it, whose types
@@ -6793,7 +6574,7 @@ fn enforce_outcome_nameability(
     place: &mut u32,
     rejected: &mut Vec<u32>,
 ) -> Result<(), Error> {
-    let nameable = outcome_nameable(names, outcome, &outcome.export);
+    let nameable = outcome_nameable(names, outcome);
     if !nameable {
         let span = outcome
             .origin
@@ -7075,63 +6856,145 @@ impl OutcomeRecord {
     }
 }
 
+/// What an item's classification reads of the binding that reaches it
+/// (D1208.1): a definition, or a binding target the import can't complete.
+#[derive(Serialize)]
+enum Input {
+    /// A definition, or the variant of an enum it is.
+    Imported {
+        definition: rawr_import_vocabulary::api::identity::Definition,
+        variant: Option<Box<str>>,
+    },
+    /// A binding target the import can't complete: the item's identity,
+    /// why, and the Rust position responsible.
+    Rejected {
+        export: rawr_import_vocabulary::surface::identity::Export,
+        reason: ledger::Reason,
+        span: model::Span,
+    },
+}
+
+/// Each rejected binding target, by its definition.
+type Rejected<'graph> =
+    BTreeMap<&'graph rawr_import_vocabulary::api::identity::Definition, &'graph ledger::Rejection>;
+
+impl Input {
+    /// What the item `key`, which `binding` first names, reads, its
+    /// definition rejected when `rejections` hold it.
+    fn of(
+        key: &ItemKey,
+        binding: &ledger::Binding,
+        rejections: &Rejected<'_>,
+    ) -> Result<Self, Error> {
+        use rawr_import_vocabulary::surface::identity::Export;
+        Ok(match (key, binding.target()) {
+            (
+                ItemKey::Definition {
+                    definition,
+                    variant,
+                },
+                _,
+            ) => match rejections.get(definition) {
+                Some(rejection) => Self::Rejected {
+                    export: Export::item(definition, variant.as_deref(), None),
+                    reason: rejection.reason().clone(),
+                    span: rejection.span().clone(),
+                },
+                None => Self::Imported {
+                    definition: definition.clone(),
+                    variant: variant.clone(),
+                },
+            },
+            (
+                ItemKey::Binding {
+                    module,
+                    name,
+                    namespace,
+                },
+                ledger::Bound::Unsupported { compiler_kind },
+            ) => Self::Rejected {
+                export: Export::binding(module, name, *namespace),
+                reason: ledger::Reason::UnsupportedPublicPath {
+                    compiler_kind: compiler_kind.clone(),
+                },
+                span: binding.span().clone(),
+            },
+            (
+                ItemKey::Binding {
+                    module,
+                    name,
+                    namespace,
+                },
+                ledger::Bound::Unavailable {
+                    crate_name,
+                    stable_crate_id,
+                },
+            ) => Self::Rejected {
+                export: Export::binding(module, name, *namespace),
+                reason: ledger::Reason::ExternalAuthorityUnavailable {
+                    crate_name: crate_name.clone(),
+                    stable_crate_id: stable_crate_id.clone(),
+                },
+                span: binding.span().clone(),
+            },
+            (ItemKey::Binding { .. }, ledger::Bound::Definition(_)) => {
+                return Err(Error::Cardinality);
+            }
+        })
+    }
+}
+
+/// An item as its ledgers read it: the definition whose members it has,
+/// the export identity its operations are framed with (D1208.1), and its
+/// source, which is no path: a view places it at the binding that reaches
+/// it.
+struct Item {
+    target: rawr_import_vocabulary::api::identity::Definition,
+    export: rawr_import_vocabulary::surface::identity::Export,
+    span: model::Span,
+}
+
+impl Item {
+    const fn target(&self) -> &rawr_import_vocabulary::api::identity::Definition {
+        &self.target
+    }
+
+    const fn span(&self) -> &model::Span {
+        &self.span
+    }
+
+    /// The item at `target` instead, its identity kept: an alias that
+    /// passes its parameters on has the members of the type it names.
+    fn retargeted(&self, target: rawr_import_vocabulary::api::identity::Definition) -> Self {
+        Self {
+            target,
+            export: self.export,
+            span: self.span.clone(),
+        }
+    }
+}
+
 impl<'graph> Context<'graph> {
     fn classify(
         &self,
-        path: &ledger::Path,
+        input: &Input,
         definitions: &[DefinitionPlan],
-        sets: Option<&sets::Sets>,
     ) -> Result<OutcomeRecord, Error> {
-        match path {
-            ledger::Path::Excluded {
+        match input {
+            Input::Rejected {
+                export,
                 reason,
-                policy_span,
-                source_span,
-                ..
+                span,
             } => {
-                let name = export_name_ref(path.key());
-                self.retain_outcome_common(path.key(), name)?;
-                self.retain_str(reason)?;
-                self.retain_span(policy_span)?;
-                self.retain_span(source_span)?;
-                self.retain_inline_representability()?;
-                Ok(OutcomeRecord {
-                    export: path.key().clone(),
-                    identity: rawr_import_vocabulary::surface::identity::Identity::unavailable(
-                        path.key(),
-                    )?,
-                    name: name.into(),
-                    origin: None,
-                    evidence: OutcomeEvidence::Inline(std::sync::Arc::new(
-                        representability::Representability::Excluded(
-                            representability::exclude::Reason::policy(
-                                reason.clone(),
-                                policy_span.clone(),
-                                source_span.clone(),
-                            ),
-                        ),
-                    )),
-                    implementations: Box::default(),
-                    shared: None,
-                    variant: None,
-                    member: None,
-                    trait_of: None,
-                    std_trait: None,
-                    outputs: None,
-                })
-            }
-            ledger::Path::Rejected { reason, span, .. } => {
-                let name = export_name_ref(path.key());
-                self.retain_outcome_common(path.key(), name)?;
                 self.retain_ledger_reason(reason)?;
                 self.retain_span(span)?;
                 self.retain_inline_representability()?;
                 Ok(OutcomeRecord {
-                    export: path.key().clone(),
                     identity: rawr_import_vocabulary::surface::identity::Identity::unavailable(
-                        path.key(),
-                    )?,
-                    name: name.into(),
+                        *export,
+                    ),
+                    // A rejected item is named by the path that reads it.
+                    name: Box::default(),
                     origin: None,
                     evidence: OutcomeEvidence::Inline(std::sync::Arc::new(
                         representability::Representability::Rejected(
@@ -7139,7 +7002,6 @@ impl<'graph> Context<'graph> {
                         ),
                     )),
                     implementations: Box::default(),
-                    shared: None,
                     variant: None,
                     member: None,
                     trait_of: None,
@@ -7147,26 +7009,33 @@ impl<'graph> Context<'graph> {
                     outputs: None,
                 })
             }
-            ledger::Path::Imported(export) => {
-                let definition_index = self
-                    .graph
-                    .definition_index(export.target())
-                    .ok_or(Error::Cardinality)?;
+            Input::Imported {
+                definition: id,
+                variant,
+            } => {
+                let definition_index = self.graph.definition_index(id).ok_or(Error::Cardinality)?;
                 let definition = self
                     .graph
                     .definition_at(definition_index)
                     .ok_or(Error::Cardinality)?;
-                // `pub type Duration = TimeDelta;` is another path to the
+                // `pub type Duration = TimeDelta;` is another name of the
                 // type it names, with that type's members. So is an alias
                 // that passes its parameters on to a type no import names
                 // otherwise, as iced's `widget::Text` is
-                // `core::widget::Text`'s only name.
+                // `core::widget::Text`'s only name. The alias keeps its
+                // own identity and carries the type's (D1208.1).
                 let aliased = self
                     .alias_target(definition)
                     .or_else(|| self.sole_alias_target(definition));
-                let retargeted = aliased.map(|target| export.retargeted(target.id().clone()));
-                let target = export.target();
-                let export = retargeted.as_ref().unwrap_or(export);
+                let export = Item {
+                    target: aliased.map_or_else(|| id.clone(), |target| target.id().clone()),
+                    export: rawr_import_vocabulary::surface::identity::Export::item(
+                        id,
+                        variant.as_deref(),
+                        aliased.map(model::Definition::id),
+                    ),
+                    span: sets::nowhere_source(),
+                };
                 let definition = aliased.unwrap_or(definition);
                 let implementation = match definition.owner() {
                     model::Owner::Implementation(owner) => {
@@ -7189,12 +7058,13 @@ impl<'graph> Context<'graph> {
                 };
                 self.retain_selector(&selector)?;
                 let identity = rawr_import_vocabulary::surface::identity::Identity::imported(
-                    export,
+                    export.target(),
+                    export.export,
                     implementation,
                     selector,
-                )?;
+                );
                 let name = definition.display_path().last().unwrap_or("<unnamed>");
-                self.retain_outcome_common(export.key(), name)?;
+                self.retain_str(name)?;
                 self.retain_span(export.span())?;
                 self.retain_span(definition.span())?;
                 let origin = representability::origin::Set::new(
@@ -7204,10 +7074,10 @@ impl<'graph> Context<'graph> {
                 let evidence = plan_evidence(definitions, definition)?;
                 // A re-exported variant is its enum's variant, whose members
                 // are the enum's.
-                let variant = match export.variant() {
+                let variant = match variant {
                     Some(variant) => {
                         self.retain_str(variant)?;
-                        Some(Box::from(variant))
+                        Some(variant.clone())
                     }
                     None => None,
                 };
@@ -7221,16 +7091,11 @@ impl<'graph> Context<'graph> {
                     .then(|| self.passed_on_target(definition))
                     .flatten()
                     .map(|target| export.retargeted(target.id().clone()));
-                let here = sets::Place::new(
-                    export.key().clone(),
-                    identity.export(),
-                    Some(export.span().clone()),
-                );
-                let (implementations, shared) = if variant.is_some() {
-                    (Box::default(), None)
+                let implementations = if variant.is_some() {
+                    Box::default()
                 } else {
-                    self.ledgers(target, sets, &here, || match &passed_on {
-                        Some(passed_on) => self.implementations(passed_on, definitions),
+                    match &passed_on {
+                        Some(passed_on) => self.implementations(passed_on, definitions)?,
                         None => {
                             // A function's members are only those of the
                             // opaque type it gives (`opaque_implementations`).
@@ -7240,74 +7105,29 @@ impl<'graph> Context<'graph> {
                             // but is no member of the function.
                             let mut records = match definition.kind() {
                                 model::Kind::Function { .. } => Vec::new(),
-                                _ => self.implementations(export, definitions)?.into_vec(),
+                                _ => self.implementations(&export, definitions)?.into_vec(),
                             };
-                            records.extend(self.opaque_implementations(export, definition)?);
-                            records.extend(self.self_member_implementations(export, definition)?);
-                            records.extend(self.object_member_implementations(export, definition)?);
-                            Ok(records.into_boxed_slice())
+                            records.extend(self.opaque_implementations(&export, definition)?);
+                            records.extend(self.self_member_implementations(&export, definition)?);
+                            records
+                                .extend(self.object_member_implementations(&export, definition)?);
+                            records.into_boxed_slice()
                         }
-                    })?
+                    }
                 };
-                // What the trait's outputs read is the outcome's own, not
-                // what its ledgers left, which a path that takes them
-                // never classified.
                 self.start_item();
                 Ok(OutcomeRecord {
-                    export: export.key().clone(),
                     identity,
                     name: name.into(),
                     origin: Some(origin),
                     evidence,
                     implementations,
-                    shared,
                     variant,
                     member: None,
                     trait_of: None,
                     std_trait: None,
                     outputs: self.trait_outputs(definition)?.map(Box::new),
                 })
-            }
-        }
-    }
-
-    /// The ledgers of `target` at `here`: the set every path to the target
-    /// shares, taken from `sets` when another path classified it and noting
-    /// what classifying it read, else classified by `ledger` and given to
-    /// `sets` for the other paths, unless they name this path apart
-    /// (D1162.1). A set is charged once, when every outcome is in.
-    fn ledgers(
-        &self,
-        target: &rawr_import_vocabulary::api::identity::Definition,
-        sets: Option<&sets::Sets>,
-        here: &sets::Place,
-        ledger: impl FnOnce() -> Result<Box<[ImplementationRecord]>, Error>,
-    ) -> Result<(Box<[ImplementationRecord]>, Option<sets::Placed>), Error> {
-        let Some(sets) = sets else {
-            return Ok((ledger()?, None));
-        };
-        match sets.target(target) {
-            Some(sets::Target::Shared(set, reads)) => {
-                premise::replay(&reads);
-                Ok((Box::default(), Some(sets::Placed::whole(set))))
-            }
-            Some(sets::Target::Empty(reads)) => {
-                premise::replay(&reads);
-                Ok((Box::default(), None))
-            }
-            Some(sets::Target::Own) => Ok((ledger()?, None)),
-            None => {
-                let retained = (self.retained_items.get(), self.retained_bytes.get());
-                let (records, reads) = premise::part(ledger);
-                let records = records?;
-                match sets.share(target, &records, here, reads)? {
-                    Some(set) => {
-                        self.retained_items.set(retained.0);
-                        self.retained_bytes.set(retained.1);
-                        Ok((Box::default(), Some(sets::Placed::whole(set))))
-                    }
-                    None => Ok((records, None)),
-                }
             }
         }
     }
@@ -7350,20 +7170,31 @@ impl<'graph> Context<'graph> {
             .then_some(target)
     }
 
+    /// The paths the graph's bindings spell and the items they reach,
+    /// read once for the classification. An item reads them through the
+    /// memos made of them, never whole.
+    fn paths(&self) -> &place::Spelled {
+        self.shared
+            .spelled
+            .get_or_init(|| api::reads::paused(|| place::spell(self.graph)))
+    }
+
     /// The definitions some import exports, by root (`exported_by_root`),
     /// read once for the classification.
     fn exported(&self) -> &Exported<'graph> {
         premise::note(|| premise::Memo::Exported);
         self.shared
             .exported
-            .get_or_init(|| api::reads::paused(|| exported_by_root(self.graph)))
+            .get_or_init(|| api::reads::paused(|| exported_by_root(self.graph, self.paths())))
     }
 
     /// `sole_passing_aliases`, read once for the classification.
     fn passing(&self) -> &[Passing<'graph>] {
         premise::note(|| premise::Memo::Passing);
         self.shared.passing.get_or_init(|| {
-            api::reads::paused(|| sole_passing_aliases(self.graph, self.exported()).into())
+            api::reads::paused(|| {
+                sole_passing_aliases(self.graph, self.paths(), self.exported()).into()
+            })
         })
     }
 
@@ -7441,7 +7272,7 @@ impl<'graph> Context<'graph> {
 
     fn implementations(
         &self,
-        export: &ledger::Export,
+        export: &Item,
         definitions: &[DefinitionPlan],
     ) -> Result<Box<[ImplementationRecord]>, Error> {
         let mut outcomes = Vec::new();
@@ -7596,12 +7427,13 @@ impl<'graph> Context<'graph> {
                 };
                 self.retain_selector(&selector)?;
                 let item_identity = rawr_import_vocabulary::surface::identity::Identity::imported(
-                    export,
+                    export.target(),
+                    export.export,
                     Some(implementation),
                     selector,
-                )?;
+                );
                 let name = definition.display_path().last().unwrap_or("<unnamed>");
-                self.retain_outcome_common(export.key(), name)?;
+                self.retain_str(name)?;
                 self.retain_span(export.span())?;
                 self.retain_span(definition.span())?;
                 let origin = representability::origin::Set::new(
@@ -7627,13 +7459,11 @@ impl<'graph> Context<'graph> {
                     }
                 };
                 associated.push(OutcomeRecord {
-                    export: export.key().clone(),
                     identity: item_identity,
                     name: name.into(),
                     origin: Some(origin),
                     evidence,
                     implementations,
-                    shared: None,
                     variant: None,
                     member: trait_member(implementation, definition)
                         .then(|| self.graph.surface_definition(definition.id())),
@@ -7740,7 +7570,7 @@ impl<'graph> Context<'graph> {
     /// type parameters, which the opaque type's arguments are, its own.
     fn opaque_implementations(
         &self,
-        export: &ledger::Export,
+        export: &Item,
         definition: &model::Definition,
     ) -> Result<Vec<ImplementationRecord>, Error> {
         let model::Kind::Function {
@@ -7763,7 +7593,7 @@ impl<'graph> Context<'graph> {
     /// method's own, as the method's signature declares them.
     fn inherent_opaque_implementations(
         &self,
-        export: &ledger::Export,
+        export: &Item,
         implementation: &model::Implementation,
         method: &model::Definition,
     ) -> Result<Box<[ImplementationRecord]>, Error> {
@@ -7799,7 +7629,7 @@ impl<'graph> Context<'graph> {
     /// own, so the members are its self member's (`surface::member`).
     fn method_opaque_implementations(
         &self,
-        export: &ledger::Export,
+        export: &Item,
         definition: &model::Definition,
         method: &model::Definition,
     ) -> Result<Box<[ImplementationRecord]>, Error> {
@@ -7861,7 +7691,7 @@ impl<'graph> Context<'graph> {
     /// (`opaque_implementations`).
     fn opaque_records(
         &self,
-        export: &ledger::Export,
+        export: &Item,
         definition: &model::Definition,
         generics: &model::Generics,
         opaques: &[&model::Type],
@@ -7956,13 +7786,14 @@ impl<'graph> Context<'graph> {
                     self.retain_selector(&selector)?;
                     let identity =
                         rawr_import_vocabulary::surface::identity::Identity::opaque_member(
-                            export,
+                            export.target(),
+                            export.export,
                             rawr_import_vocabulary::surface::identity::Implementation::opaque(
                                 id, trait_id,
                             ),
                             selector,
                         );
-                    self.retain_outcome_common(export.key(), name)?;
+                    self.retain_str(name)?;
                     self.retain_span(export.span())?;
                     self.retain_span(method.span())?;
                     let origin = representability::origin::Set::new(
@@ -7979,13 +7810,11 @@ impl<'graph> Context<'graph> {
                         method_generics,
                     )?;
                     outcomes.push(OutcomeRecord {
-                        export: export.key().clone(),
                         identity,
                         name: name.into(),
                         origin: Some(origin),
                         evidence,
                         implementations: Box::default(),
-                        shared: None,
                         variant: None,
                         member: None,
                         trait_of: None,
@@ -8118,7 +7947,7 @@ impl<'graph> Context<'graph> {
     /// output gives, whose type may have an inherent method of the name.
     fn self_member_implementations(
         &self,
-        export: &ledger::Export,
+        export: &Item,
         definition: &model::Definition,
     ) -> Result<Vec<ImplementationRecord>, Error> {
         let model::Kind::Trait {
@@ -8159,10 +7988,13 @@ impl<'graph> Context<'graph> {
             };
             self.retain_selector(&selector)?;
             let identity = rawr_import_vocabulary::surface::identity::Identity::imported(
-                export, None, selector,
-            )?;
+                export.target(),
+                export.export,
+                None,
+                selector,
+            );
             let name = method.display_path().last().unwrap_or("<unnamed>");
-            self.retain_outcome_common(export.key(), name)?;
+            self.retain_str(name)?;
             self.retain_span(export.span())?;
             self.retain_span(method.span())?;
             let origin =
@@ -8176,13 +8008,11 @@ impl<'graph> Context<'graph> {
             )?;
             let implementations = self.method_opaque_implementations(export, definition, method)?;
             outcomes.push(OutcomeRecord {
-                export: export.key().clone(),
                 identity,
                 name: name.into(),
                 origin: Some(origin),
                 evidence,
                 implementations,
-                shared: None,
                 variant: None,
                 member: None,
                 trait_of: None,
@@ -8221,7 +8051,7 @@ impl<'graph> Context<'graph> {
     /// on an object here.
     fn object_member_implementations(
         &self,
-        export: &ledger::Export,
+        export: &Item,
         definition: &model::Definition,
     ) -> Result<Vec<ImplementationRecord>, Error> {
         let model::Kind::Trait {
@@ -8336,10 +8166,13 @@ impl<'graph> Context<'graph> {
             };
             self.retain_selector(&selector)?;
             let identity = rawr_import_vocabulary::surface::identity::Identity::imported(
-                export, None, selector,
-            )?;
+                export.target(),
+                export.export,
+                None,
+                selector,
+            );
             let name = method.display_path().last().unwrap_or("<unnamed>");
-            self.retain_outcome_common(export.key(), name)?;
+            self.retain_str(name)?;
             self.retain_span(export.span())?;
             self.retain_span(method.span())?;
             let origin =
@@ -8356,13 +8189,11 @@ impl<'graph> Context<'graph> {
                 method,
             )?;
             outcomes.push(OutcomeRecord {
-                export: export.key().clone(),
                 identity,
                 name: name.into(),
                 origin: Some(origin),
                 evidence,
                 implementations: Box::default(),
-                shared: None,
                 variant: None,
                 member: None,
                 trait_of: None,
@@ -8460,7 +8291,7 @@ impl<'graph> Context<'graph> {
     /// type.
     fn parameter_members(
         &self,
-        export: &ledger::Export,
+        export: &Item,
         definition: &model::Definition,
     ) -> Result<Vec<OutcomeRecord>, Error> {
         let model::Kind::Trait { associated, .. } = definition.kind() else {
@@ -8556,7 +8387,7 @@ impl<'graph> Context<'graph> {
     /// future would run in a frame of the parameter.
     fn parameter_member(
         &self,
-        export: &ledger::Export,
+        export: &Item,
         definition: &model::Definition,
         method: &model::Definition,
         name: &str,
@@ -8596,9 +8427,13 @@ impl<'graph> Context<'graph> {
             item: rawr_import_vocabulary::surface::identity::self_member(definition.id(), id),
         };
         self.retain_selector(&selector)?;
-        let identity =
-            rawr_import_vocabulary::surface::identity::Identity::imported(export, None, selector)?;
-        self.retain_outcome_common(export.key(), name)?;
+        let identity = rawr_import_vocabulary::surface::identity::Identity::imported(
+            export.target(),
+            export.export,
+            None,
+            selector,
+        );
+        self.retain_str(name)?;
         self.retain_span(export.span())?;
         self.retain_span(method.span())?;
         let origin =
@@ -8619,13 +8454,11 @@ impl<'graph> Context<'graph> {
                 )
             })));
         Ok(Some(OutcomeRecord {
-            export: export.key().clone(),
             identity,
             name: name.into(),
             origin: Some(origin),
             evidence,
             implementations,
-            shared: None,
             variant: None,
             member: None,
             trait_of: None,
@@ -16812,18 +16645,24 @@ fn passing_target<'graph>(
 /// declares the type, as the generated code spells it.
 fn sole_passing_aliases<'graph>(
     graph: &'graph api::Graph,
+    spelled: &place::Spelled,
     exported: &Exported<'_>,
 ) -> Vec<Passing<'graph>> {
-    graph
-        .exports()
-        .filter_map(|path| match path {
-            ledger::Path::Imported(export) => Some(export),
-            _ => None,
-        })
-        .filter_map(|export| {
-            let alias = graph.definition_at(graph.definition_index(export.target())?)?;
+    let roots = graph
+        .roots()
+        .map(ledger::Root::root_alias)
+        .collect::<std::collections::BTreeSet<_>>();
+    spelled
+        .paths
+        .iter()
+        .filter_map(|(export, _, item)| {
+            let (ItemKey::Definition { definition, .. }, _) = spelled.items.get(*item as usize)?
+            else {
+                return None;
+            };
+            let alias = graph.definition_at(graph.definition_index(definition)?)?;
             let target = passing_target(graph, alias)?;
-            let root = export.key().root_alias();
+            let root = *roots.get(export.root_alias())?;
             (!exported
                 .get(root)
                 .is_some_and(|exported| exported.contains(&graph.surface_definition(target.id()))))
@@ -17285,7 +17124,8 @@ fn rustc_type_name(graph: &api::Graph, ty: &model::Type) -> Option<String> {
 
 /// definition index (`Context::instance_aliases`).
 pub(crate) fn instance_aliases(graph: &api::Graph) -> Box<[usize]> {
-    instance_aliases_among(graph, &exported_by_root(graph))
+    let spelled = api::reads::paused(|| place::spell(graph));
+    instance_aliases_among(graph, &exported_by_root(graph, &spelled))
 }
 
 /// [`instance_aliases`], with the definitions `exported` by each root.
@@ -17329,17 +17169,30 @@ fn instance_aliases_among(graph: &api::Graph, exported: &Exported<'_>) -> Box<[u
 /// name a type is a question about one crate: a type another root of the
 /// same graph re-exports, as `iced_test` re-exports iced's renderers, is
 /// still unnamed in the crate that doesn't.
-fn exported_by_root(
-    graph: &api::Graph,
-) -> BTreeMap<&str, std::collections::BTreeSet<rawr_identity::Definition>> {
+fn exported_by_root<'graph>(
+    graph: &'graph api::Graph,
+    spelled: &place::Spelled,
+) -> BTreeMap<&'graph str, std::collections::BTreeSet<rawr_identity::Definition>> {
+    let roots = graph
+        .roots()
+        .map(ledger::Root::root_alias)
+        .collect::<std::collections::BTreeSet<_>>();
     let mut exported = BTreeMap::<_, std::collections::BTreeSet<_>>::new();
-    for path in graph.exports() {
-        if let ledger::Path::Imported(export) = path {
-            exported
-                .entry(export.key().root_alias())
-                .or_default()
-                .insert(graph.surface_definition(export.target()));
-        }
+    for (export, _, item) in &spelled.paths {
+        let Some((ItemKey::Definition { definition, .. }, _)) = spelled.items.get(*item as usize)
+        else {
+            continue;
+        };
+        let (Some(root), Some(_)) = (
+            roots.get(export.root_alias()),
+            graph.definition_index(definition),
+        ) else {
+            continue;
+        };
+        exported
+            .entry(*root)
+            .or_default()
+            .insert(graph.surface_definition(definition));
     }
     exported
 }
@@ -21188,8 +21041,9 @@ mod tests {
             .and_then(|items| items.checked_add(support_items))
             .and_then(|items| items.checked_add(support_rejections))
             .expect("fixture support item count fits usize");
+        // Each item is retained once, whatever paths read it (D1208.1).
         let outcome_items = contract
-            .outcomes()
+            .items()
             .map(|outcome| {
                 1 + outcome.implementations().len()
                     + outcome
@@ -21292,7 +21146,8 @@ mod tests {
             outcomes[0].identity().definition(),
             outcomes[6].identity().definition()
         );
-        assert_ne!(
+        // Two paths to one item read one identity (D1208.1).
+        assert_eq!(
             outcomes[0].identity().export(),
             outcomes[6].identity().export()
         );
@@ -21304,7 +21159,7 @@ mod tests {
             .iter()
             .map(|outcome| outcome.identity().export())
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(exports.len(), outcomes.len());
+        assert_eq!(exports.len(), contract.items().count());
     }
 
     #[test]
@@ -22119,8 +21974,10 @@ mod tests {
                 &rawr_import_vocabulary::limits::Limits::standard(),
             )
             .expect("the representability-family graph classifies");
+        // The excluded path binds nothing: an exclusion is the
+        // configuration's, resolved to a binding (D1208.2).
         let outcomes = contract.outcomes().collect::<Vec<_>>();
-        assert_eq!(outcomes.len(), 5);
+        assert_eq!(outcomes.len(), 4);
         assert!(matches!(
             outcomes[0].representability(),
             Representability::Value(_)
@@ -22136,18 +21993,12 @@ mod tests {
             Representability::FunctionItem(plan)
                 if plan.signature().parameters().len() == 1
         ));
-        assert!(matches!(
-            outcomes[3].representability(),
-            Representability::Excluded(reason)
-                if reason.policy_span().file() == "fixture/src/lib.rs"
-                    && reason.source_span().file() == "fixture/src/lib.rs"
-        ));
         assert!(outcomes
             .iter()
             .all(|outcome| outcome.representability().is_demandable()
                 == matches!(outcome.representability(), Representability::Method(_))));
         assert!(matches!(
-            outcomes[4].representability(),
+            outcomes[3].representability(),
             Representability::Rejected(reason)
                 if reason.kind() == rawr_import_vocabulary::classify::representability::reject::Kind::Extraction
                     && matches!(

@@ -603,21 +603,16 @@ impl Sources {
     }
 
     /// The entries that keep a record of an item `wanted` holds of
-    /// `graph`, as [`Self::publish`] places them: a definition's in its
-    /// crate's, and a path's in the crate of the definition it reaches or
-    /// its root's. The project's entry is always one.
+    /// `graph`, as [`Self::publish`] places them: a definition's and an
+    /// item's in the crate that holds it (`ItemKey::owner`). The project's
+    /// entry is always one.
     fn keeping(&self, graph: &api::Graph, wanted: &Wanted) -> BTreeSet<Entry> {
         let owners = Owners::of(self, &Items::default(), graph);
         let mut keeping = wanted
             .definitions()
             .map(|id| owners.definition(id))
             .collect::<BTreeSet<_>>();
-        for (export, target) in graph.export_targets() {
-            if wanted.holds_export(export) {
-                keeping.extend(target.map(|target| owners.definition(target)));
-                keeping.insert(owners.root(export.root_alias()));
-            }
-        }
+        keeping.extend(wanted.items().map(|key| owners.definition(key.owner())));
         keeping.insert(Entry::Project);
         keeping
     }
@@ -646,10 +641,7 @@ impl Sources {
     /// the records it classified anew.
     pub(crate) fn publish(&self, items: &Items, graph: &api::Graph, loaded: &mut Loaded) {
         let owners = Owners::of(self, items, graph);
-        let fresh = items.fresh_owners(
-            |id| owners.definition(id),
-            |export, target| owners.export(export.root_alias(), target),
-        );
+        let fresh = items.fresh_owners(|id| owners.definition(id));
         if crate::progress::verbose() {
             let crates = fresh.keys().filter(|entry| **entry != Entry::Project);
             let shared = crates.clone().filter(|entry| entry.shared()).count();
@@ -822,23 +814,6 @@ impl<'g> Owners<'g> {
         self.roots.get(alias).cloned().unwrap_or(Entry::Project)
     }
 
-    /// The entry that keeps a path from the root `alias` naming `target`:
-    /// its root's when the project keeps the root, as its own crates and
-    /// path crates are, else its definition's, or its root's when it names
-    /// none. A shared crate's entry so keeps only the paths to its items
-    /// from shared crates, never one project's: those grew core's entry by
-    /// every project's paths to its items, read again by none of the others.
-    fn export(&self, alias: &str, target: Option<&rawr_identity::Definition>) -> Entry {
-        let root = self.root(alias);
-        if !root.shared() {
-            return root;
-        }
-        target
-            .and_then(|target| self.surface.get(target))
-            .cloned()
-            .unwrap_or(root)
-    }
-
     /// The entry that keeps a contribution belonging to `owner`.
     fn contribution(&self, owner: Owner<'_>) -> Entry {
         match owner {
@@ -1000,7 +975,7 @@ fn publish<T: Layer>(directory: &Path, key: &str, kind: Kind, part: &T) -> io::R
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet, HashMap};
+    use std::collections::{BTreeMap, BTreeSet};
     use std::os::unix::fs::MetadataExt as _;
     use std::path::PathBuf;
 
@@ -1127,15 +1102,15 @@ mod tests {
         )
         .expect("the entry reads back");
         assert_eq!(whole.definitions().count(), items.definitions().count());
-        assert_eq!(whole.exports().count(), items.exports().count());
+        assert_eq!(whole.items().count(), items.items().count());
         let wanted = Wanted::default().missing(&other);
         let read: super::Items = super::read(&directory, "crate", Kind::Records, &wanted)
             .expect("the entry reads back for the other graph");
         let ids = other.definition_ids().collect::<BTreeSet<_>>();
-        let keys = other.export_keys().collect::<BTreeSet<_>>();
+        let keys = wanted.items().collect::<BTreeSet<_>>();
         assert!(
             read.definitions().all(|id| ids.contains(id))
-                && read.exports().all(|export| keys.contains(export)),
+                && read.items().all(|key| keys.contains(key)),
             "a record of an item the other graph lacks is skipped"
         );
         assert!(
@@ -1252,56 +1227,6 @@ mod tests {
             joined.unit_entry(&patched),
             super::Entry::Crate { shared: false, .. }
         ));
-    }
-
-    /// A path from a root the project keeps is kept in the root's entry,
-    /// though the item it names is a shared crate's: no shared entry grows
-    /// by one project's paths. A path from a shared crate's root is kept
-    /// in the entry of the item's crate, and one naming no item in its
-    /// root's.
-    #[test]
-    fn a_projects_own_paths_are_kept_in_its_own_entry() {
-        use rawr_import_vocabulary::api::identity::{
-            Authority, Compilation, Definition, Namespace, Package, Unit,
-        };
-        let source = "registry+https://github.com/rust-lang/crates.io-index";
-        let unit = Unit::new(
-            Authority::Cargo(Package::new(
-                format!("{source}#iced_core@1.0.0").into(),
-                "iced_core".into(),
-                "1.0.0".into(),
-                source.into(),
-            )),
-            "/iced_core/src/lib.rs".into(),
-            "lib".into(),
-            "iced_core".into(),
-            Compilation::Target,
-            Box::default(),
-            "0123456789abcdef".into(),
-        );
-        let sources = super::Sources::new(
-            Vec::new(),
-            Box::default(),
-            Some(std::path::Path::new("/project/target/rawr")),
-            Some(std::path::Path::new("/home/rawr/bindings")),
-            super::super::flags::Flags::default(),
-        );
-        let shared = sources.unit_entry(&unit);
-        assert!(shared.shared(), "a registry crate's entry is shared");
-        let item = rawr_import_vocabulary::surface::identity::of(&Definition::new(
-            unit,
-            "1".into(),
-            Namespace::Type,
-        ));
-        let owners = super::Owners {
-            units: HashMap::new(),
-            surface: BTreeMap::from([(item, shared.clone())]),
-            roots: BTreeMap::from([("program", super::Entry::Project), ("iced", shared.clone())]),
-            sources: &sources,
-        };
-        assert_eq!(owners.export("program", Some(&item)), super::Entry::Project);
-        assert_eq!(owners.export("iced", Some(&item)), shared);
-        assert_eq!(owners.export("iced", None), shared);
     }
 
     /// A Cargo crate's entry is keyed by the flags its project compiles

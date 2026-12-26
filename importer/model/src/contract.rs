@@ -36,7 +36,12 @@ pub struct Contract<P: Phase> {
     graph: api::Graph,
     support: std::sync::Arc<crate::classify::SupportLedger>,
     definitions: std::sync::Arc<[crate::classify::DefinitionPlan]>,
+    /// Each item, at no path, in key order (`keys`).
     outcomes: std::sync::Arc<[crate::classify::OutcomeRecord]>,
+    #[allow(dead_code, reason = "read only by the classification evidence lane")]
+    keys: std::sync::Arc<[crate::classify::ItemKey]>,
+    /// The paths the items are read at.
+    places: std::sync::Arc<crate::classify::Places>,
     /// How many bytes the canonical classified encoding is.
     #[allow(dead_code, reason = "read only by the classification evidence lane")]
     canonical: usize,
@@ -60,58 +65,22 @@ pub struct Contract<P: Phase> {
     phase: std::marker::PhantomData<fn() -> P>,
 }
 
-/// The outcomes each binding is found under, each set of ledgers read
-/// once (D1162.3).
+/// The items each identity's binding is found under, each item walked
+/// once: an identity is the same at every path to its item (D1208.1).
 #[derive(Default)]
 struct Bindings {
-    /// Each binding of an outcome or an item of its own ledgers, with the
-    /// index of each outcome it is under.
+    /// Each binding of an item or an item of its ledgers, with the index of
+    /// each item it is under.
     own: std::collections::HashMap<rawr_import_vocabulary::surface::identity::Binding, Vec<u32>>,
-    /// Each set item's definition and implementation, at no path, with the
-    /// sets that hold it, by their index in `readers`' keys.
-    shared: std::collections::HashMap<
-        (
-            Option<rawr_identity::Definition>,
-            Option<rawr_import_vocabulary::surface::identity::Implementation>,
-        ),
-        Vec<u32>,
-    >,
-    /// The outcomes that read each set, by the set and the export they
-    /// read it at.
-    readers: std::collections::HashMap<
-        (u32, rawr_import_vocabulary::surface::identity::Export),
-        Vec<u32>,
-    >,
-    /// Each implementation an outcome's ledgers hold.
+    /// Each implementation an item's ledgers hold.
     implementations:
         std::collections::HashSet<rawr_import_vocabulary::surface::identity::Implementation>,
 }
 
 impl Bindings {
-    /// The index of each outcome `identity`'s binding may be under, in
-    /// order.
-    fn candidates(
-        &self,
-        identity: &rawr_import_vocabulary::surface::identity::Identity,
-    ) -> Vec<u32> {
-        let mut found = self
-            .own
-            .get(&identity.binding())
-            .cloned()
-            .unwrap_or_default();
-        for set in self
-            .shared
-            .get(&(identity.definition(), identity.implementation()))
-            .into_iter()
-            .flatten()
-        {
-            if let Some(readers) = self.readers.get(&(*set, identity.export())) {
-                found.extend_from_slice(readers);
-            }
-        }
-        found.sort_unstable();
-        found.dedup();
-        found
+    /// The items whose ledgers may hold `identity`, in order.
+    fn candidates(&self, identity: &rawr_import_vocabulary::surface::identity::Identity) -> &[u32] {
+        self.own.get(&identity.binding()).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -154,6 +123,8 @@ impl Contract<Classified> {
         graph: api::Graph,
         definitions: std::sync::Arc<[crate::classify::DefinitionPlan]>,
         outcomes: std::sync::Arc<[crate::classify::OutcomeRecord]>,
+        keys: std::sync::Arc<[crate::classify::ItemKey]>,
+        places: std::sync::Arc<crate::classify::Places>,
         support: std::sync::Arc<crate::classify::SupportLedger>,
         canonical: usize,
         fingerprint: fingerprint::Fingerprint,
@@ -164,6 +135,8 @@ impl Contract<Classified> {
             support,
             definitions,
             outcomes,
+            keys,
+            places,
             canonical,
             fingerprint,
             allocation,
@@ -196,14 +169,25 @@ impl Contract<Classified> {
     /// What a facade reads of each outcome, by digest, in outcome order.
     #[cfg(test)]
     pub(crate) fn resolved(&self) -> Result<std::sync::Arc<[[u8; 32]]>, crate::classify::Error> {
-        crate::classify::resolved_digests(&self.graph, &self.outcomes, &self.definitions)
+        crate::classify::resolved_digests(
+            &self.graph,
+            &self.outcomes,
+            &self.keys,
+            &self.places,
+            &self.definitions,
+        )
     }
 
-    /// Iterate over exactly one closed outcome per selected export path.
+    /// Each item's outcome, read at the first path that reads it.
+    #[cfg(test)]
+    pub(crate) fn items(&self) -> impl Iterator<Item = crate::classify::Outcome<'_>> {
+        (0..self.outcomes.len()).filter_map(|index| self.item(u32::try_from(index).ok()?))
+    }
+
+    /// Iterate over exactly one closed outcome per path the bindings
+    /// spell: each item read at each path that reaches it (D1208.1).
     pub fn outcomes(&self) -> impl ExactSizeIterator<Item = crate::classify::Outcome<'_>> {
-        self.outcomes
-            .iter()
-            .map(|outcome| crate::classify::Outcome::new(outcome, &self.definitions))
+        crate::classify::outcomes(&self.outcomes, &self.places, &self.definitions)
     }
 
     /// Whether a Rust path Rawr names (`alias::a::b`, root alias first)
@@ -477,6 +461,7 @@ impl Contract<Classified> {
             &self.graph,
             &self.definitions,
             &self.outcomes,
+            &self.keys,
             &self.support,
             self.canonical,
             self.allocation,
@@ -502,8 +487,7 @@ impl Contract<Classified> {
         bindings
             .candidates(identity)
             .iter()
-            .filter_map(|index| self.outcomes.get(*index as usize))
-            .map(|outcome| crate::classify::Outcome::new(outcome, &self.definitions))
+            .filter_map(|index| self.item(*index))
             .find_map(|outcome| binding_outcome(outcome, identity))
     }
 
@@ -517,8 +501,7 @@ impl Contract<Classified> {
         bindings
             .candidates(identity)
             .iter()
-            .filter_map(|index| self.outcomes.get(*index as usize))
-            .map(|outcome| crate::classify::Outcome::new(outcome, &self.definitions))
+            .filter_map(|index| self.item(*index))
             .find(|outcome| {
                 outcome
                     .implementations()
@@ -527,10 +510,14 @@ impl Contract<Classified> {
             })
     }
 
-    /// Each binding the outcomes and their associated outcomes have, with
-    /// the outcomes, in order, it is found under: one walk of the contract
-    /// in place of one per lookup. A set's items are walked once, at no
-    /// path, and found at each path that reads the set (D1162.3).
+    /// The item at `index`, read at the first path that reads it.
+    fn item(&self, index: u32) -> Option<crate::classify::Outcome<'_>> {
+        crate::classify::item_outcome(&self.outcomes, &self.places, &self.definitions, index)
+    }
+
+    /// Each binding the items and their associated items have, with the
+    /// items, in order, it is found under: one walk of each item in place
+    /// of one per lookup.
     fn index_bindings(&self) -> Bindings {
         fn walk(
             outcome: crate::classify::Outcome<'_>,
@@ -552,43 +539,17 @@ impl Contract<Classified> {
             }
         }
         let mut bindings = Bindings::default();
-        let mut sets = std::collections::HashMap::<[u8; 32], u32>::new();
-        for (index, outcome) in self.outcomes().enumerate() {
+        for index in 0..self.outcomes.len() {
             let Ok(index) = u32::try_from(index) else {
                 break;
+            };
+            let Some(outcome) = self.item(index) else {
+                continue;
             };
             bindings
                 .implementations
                 .extend(outcome.implementations().map(|ledger| ledger.identity()));
-            let Some(set) = outcome.set() else {
-                walk(outcome, index, &mut bindings.own);
-                continue;
-            };
-            let own = bindings
-                .own
-                .entry(outcome.identity().binding())
-                .or_default();
-            if own.last() != Some(&index) {
-                own.push(index);
-            }
-            let next = u32::try_from(sets.len()).unwrap_or(u32::MAX);
-            let held = *sets.entry(*set.digest()).or_insert_with(|| {
-                set.items(&mut |identity| {
-                    let found = bindings
-                        .shared
-                        .entry((identity.definition(), identity.implementation()))
-                        .or_default();
-                    if found.last() != Some(&next) {
-                        found.push(next);
-                    }
-                });
-                next
-            });
-            let readers = bindings
-                .readers
-                .entry((held, outcome.identity().export()))
-                .or_default();
-            readers.push(index);
+            walk(outcome, index, &mut bindings.own);
         }
         bindings
     }
@@ -642,7 +603,6 @@ impl Usage {
                     items.checked_add(outcome.retained_items()?)
                 })
             })
-            .and_then(|items| items.checked_add(crate::classify::shared_items(outcomes)?))
             .ok_or(crate::classify::Error::Limit {
                 resource: "classified retained items",
                 limit: item_limit,

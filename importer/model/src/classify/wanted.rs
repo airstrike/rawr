@@ -2,12 +2,9 @@
 //! records layer read for them alone.
 //!
 //! A crate's entry keeps every record any classification on the machine
-//! made of its items: each path to them from every project's roots, up to
-//! four reads each. `core`'s entry holds paths to its items through every
-//! crate that re-exports one, gigabytes for a program that reads a few
-//! thousand. A classification looks a record up only by the identity of an
-//! item its graph holds, so a layer read for a graph keeps those alone, and
-//! skips the rest as it parses.
+//! made of its items, up to four reads each. A classification looks a
+//! record up only by the key of an item its graph holds, so a layer read
+//! for a graph keeps those alone, and skips the rest as it parses.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -17,13 +14,14 @@ use serde::de::{self, Deserialize, DeserializeSeed, IgnoredAny, MapAccess, SeqAc
 
 use super::api;
 use super::items::Items;
+use super::place::{self, ItemKey};
 
-/// The definitions and exports of a graph: the items whose records a
-/// classification of it may take.
+/// The definitions and items of a graph: what a classification of it may
+/// take records of.
 #[derive(Default)]
 pub struct Wanted {
     definitions: BTreeSet<rawr_import_vocabulary::api::identity::Definition>,
-    exports: BTreeSet<rawr_import_vocabulary::api::identity::Export>,
+    items: BTreeSet<ItemKey>,
     /// The definitions as a facade's kept contribution names the one its
     /// path reaches, and the paths that reach none as it names them: a
     /// contribution of another graph's outcome is skipped as it is parsed.
@@ -38,10 +36,14 @@ impl Wanted {
             .definition_ids()
             .filter(|id| !self.definitions.contains(*id))
             .collect::<Vec<_>>();
-        let exports = graph
-            .export_keys()
-            .filter(|export| !self.exports.contains(*export))
-            .collect::<Vec<_>>();
+        let items = api::reads::paused(|| place::spell(graph))
+            .items
+            .into_vec()
+            .into_iter()
+            .map(|(key, _)| key)
+            .filter(|key| !self.items.contains(key))
+            .collect();
+        let exports = graph.export_keys().collect::<Vec<_>>();
         Self {
             targets: definitions
                 .iter()
@@ -52,7 +54,7 @@ impl Wanted {
                 .filter_map(|export| crate::surface::facade::unnamed(export).ok())
                 .collect(),
             definitions: definitions.into_iter().cloned().collect(),
-            exports: exports.into_iter().cloned().collect(),
+            items,
         }
     }
 
@@ -71,7 +73,7 @@ impl Wanted {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.definitions.is_empty() && self.exports.is_empty()
+        self.definitions.is_empty() && self.items.is_empty()
     }
 
     /// The definitions these hold.
@@ -81,9 +83,14 @@ impl Wanted {
         self.definitions.iter()
     }
 
-    /// Whether these hold the export `export`.
-    pub fn holds_export(&self, export: &rawr_import_vocabulary::api::identity::Export) -> bool {
-        self.exports.contains(export)
+    /// Whether these hold the item `key`.
+    pub fn holds_item(&self, key: &ItemKey) -> bool {
+        self.items.contains(key)
+    }
+
+    /// The items these hold.
+    pub fn items(&self) -> impl Iterator<Item = &ItemKey> {
+        self.items.iter()
     }
 
     /// The reader of a records layer that keeps the records of these
@@ -95,7 +102,7 @@ impl Wanted {
     /// Add `other`'s items to these.
     pub fn extend(&mut self, other: Self) {
         self.definitions.extend(other.definitions);
-        self.exports.extend(other.exports);
+        self.items.extend(other.items);
         self.targets.extend(other.targets);
         self.unnamed.extend(other.unnamed);
     }
@@ -109,11 +116,7 @@ impl<'de> DeserializeSeed<'de> for Read<'_> {
     type Value = Items;
 
     fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<Items, D::Error> {
-        deserializer.deserialize_struct(
-            "Items",
-            &["keys", "definitions", "exports", "implementations"],
-            self,
-        )
+        deserializer.deserialize_struct("Items", &["keys", "definitions", "items"], self)
     }
 }
 
@@ -126,26 +129,20 @@ impl<'de> Visitor<'de> for Read<'_> {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Items, A::Error> {
         let mut items = Items::default();
-        let mut sets = BTreeMap::new();
         while let Some(field) = map.next_key::<Box<str>>()? {
             match &*field {
                 "keys" => items.keys = map.next_value()?,
                 "definitions" => {
                     items.definitions = map.next_value_seed(Selection::new(&self.0.definitions))?;
                 }
-                "exports" => {
-                    items.exports = map.next_value_seed(Selection::new(&self.0.exports))?;
-                }
-                // The sets the records read name, written after them.
-                "implementations" => {
-                    sets = map.next_value_seed(Selection::new(&items.named_sets()))?;
+                "items" => {
+                    items.items = map.next_value_seed(Selection::new(&self.0.items))?;
                 }
                 _ => {
                     map.next_value::<IgnoredAny>()?;
                 }
             }
         }
-        items.resolve(sets);
         Ok(items)
     }
 }
