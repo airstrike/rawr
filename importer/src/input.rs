@@ -450,20 +450,6 @@ impl Evidence {
             if unit_matches.next().is_some() {
                 return Err(input("ambiguous-selected-unit-output", unit.semantic_key()));
             }
-            // Cargo's public message has no platform, so a crate built for the
-            // host and for the target with one feature set gives two equal
-            // keys (unicode-ident under naga and under proc-macro2). The
-            // target's build sits under its triple, `<build>/<triple>/<profile>/deps`.
-            let placed = |artifact: &&Artifact| {
-                output.platform().is_none_or(|platform| {
-                    artifact
-                        .dep_info
-                        .ancestors()
-                        .nth(3)
-                        .and_then(Path::file_name)
-                        .is_some_and(|name| name == platform)
-                })
-            };
             let mut matches = messages.matching(output).iter().copied();
             let artifact = matches
                 .next()
@@ -471,13 +457,9 @@ impl Evidence {
             let artifact = match matches.next() {
                 None => artifact,
                 Some(other) => {
-                    let mut placed = [artifact, other].into_iter().chain(matches).filter(placed);
-                    match (placed.next(), placed.next()) {
-                        (Some(artifact), None) => artifact,
-                        _ => {
-                            return Err(input("ambiguous-selected-artifact", unit.semantic_key()));
-                        }
-                    }
+                    let twins = [artifact, other].into_iter().chain(matches);
+                    placed_twin(output.platform(), twins)
+                        .ok_or_else(|| input("ambiguous-selected-artifact", unit.semantic_key()))?
                 }
             };
             let mut metadata = artifact
@@ -2056,6 +2038,49 @@ fn freshness_digest(resource: &'static str, path: &Path, expected: usize) -> Res
     Ok(digest)
 }
 
+/// The one of `twins`, Cargo messages with equal public keys, that was built
+/// for `platform`; `None` when no single one was.
+///
+/// Cargo's public message has no platform, so a crate built for the host and
+/// for the target with one feature set gives two equal keys (unicode-ident
+/// under naga and under proc-macro2, libc under most of a workspace). The
+/// target's build sits under its triple beside the host's profile,
+/// `<build>/<triple>/<profile>` against `<build>/<profile>`, and its dep-info
+/// lies at whatever depth below that the layout puts it: `deps/<name>.d` in
+/// Cargo's old layout, `build/<package>/<hash>/out/<name>.d` in the pinned
+/// Cargo's. So the target's twin is the one whose dep-info, past the
+/// directories every twin's shares, starts with the triple. A host output
+/// has no platform and takes every twin, so its twins stay ambiguous; the
+/// units extracted are the harness's own dependencies, built for the target.
+#[cfg(feature = "rustc-driver")]
+fn placed_twin<'a>(
+    platform: Option<&str>,
+    twins: impl Iterator<Item = &'a Artifact> + Clone,
+) -> Option<&'a Artifact> {
+    let mut paths = twins.clone().map(|twin| twin.dep_info.as_path());
+    let first = paths.next()?;
+    let shared = paths.fold(first.components().count(), |shared, path| {
+        let common = first
+            .components()
+            .zip(path.components())
+            .take_while(|(left, right)| left == right)
+            .count();
+        shared.min(common)
+    });
+    let mut placed = twins.filter(|twin| {
+        platform.is_none_or(|platform| {
+            twin.dep_info
+                .components()
+                .nth(shared)
+                .is_some_and(|part| part.as_os_str() == platform)
+        })
+    });
+    match (placed.next(), placed.next()) {
+        (Some(twin), None) => Some(twin),
+        _ => None,
+    }
+}
+
 /// The length and SHA-256 of one selected `.rmeta`, bound by the physical
 /// capture bound and charged as a whole read of it is. A file whose identity
 /// is unchanged since it was hashed is not read again (#1846).
@@ -2600,6 +2625,68 @@ mod build_message_tests {
             )
             .expect_err("ambiguous Cargo semantic contexts reject authority");
         assert!(format!("{ambiguous}").contains("ambiguous-extern-artifact-join"));
+    }
+
+    /// The host's and the target's builds of one crate, with dep-info at
+    /// `<build>/<platform>/<rest>` and `<build>/<rest>`.
+    #[cfg(feature = "rustc-driver")]
+    fn twins(build: &str, host: &str, target: &str) -> [Artifact; 2] {
+        let output = output("libc", "lib", "lib");
+        let mut host_twin = artifact(&output);
+        host_twin.dep_info = PathBuf::from(format!("{build}/{host}"));
+        let mut target_twin = artifact(&output);
+        target_twin.dep_info = PathBuf::from(format!("{build}/aarch64-apple-darwin/{target}"));
+        [host_twin, target_twin]
+    }
+
+    #[cfg(feature = "rustc-driver")]
+    #[test]
+    fn the_target_twin_is_placed_in_the_old_build_dir_layout() {
+        let [host, target] = twins(
+            "/fixture/target",
+            "debug/deps/libc-1111.d",
+            "debug/deps/libc-2222.d",
+        );
+        let placed = super::placed_twin(Some("aarch64-apple-darwin"), [&host, &target].into_iter())
+            .expect("the target's twin is under its triple");
+        assert_eq!(placed.dep_info, target.dep_info);
+    }
+
+    #[cfg(feature = "rustc-driver")]
+    #[test]
+    fn the_target_twin_is_placed_in_the_new_build_dir_layout() {
+        let [host, target] = twins(
+            "/Volumes/fixture/.rawr/nightly/nightly-2026-11-26",
+            "debug/build/libc/91c51648a8b6938b/out/libc-91c51648a8b6938b.d",
+            "debug/build/libc/32dc2ceb949759e3/out/libc-32dc2ceb949759e3.d",
+        );
+        // Either order of Cargo's messages.
+        for twins in [[&host, &target], [&target, &host]] {
+            let placed = super::placed_twin(Some("aarch64-apple-darwin"), twins.into_iter())
+                .expect("the target's twin is under its triple");
+            assert_eq!(placed.dep_info, target.dep_info);
+        }
+    }
+
+    #[cfg(feature = "rustc-driver")]
+    #[test]
+    fn a_triple_above_the_build_dir_places_no_twin_by_itself() {
+        let [host, target] = twins(
+            "/fixture/aarch64-apple-darwin/target",
+            "debug/build/libc/1111/out/libc-1111.d",
+            "debug/build/libc/2222/out/libc-2222.d",
+        );
+        let placed = super::placed_twin(Some("aarch64-apple-darwin"), [&host, &target].into_iter())
+            .expect("only the twin past the shared build directory is placed");
+        assert_eq!(placed.dep_info, target.dep_info);
+        assert!(
+            super::placed_twin(
+                Some("x86_64-unknown-linux-gnu"),
+                [&host, &target].into_iter()
+            )
+            .is_none(),
+            "a twin under another triple is no unit's"
+        );
     }
 
     fn output(name: &str, target_kind: &str, crate_type: &str) -> unit::Output {
