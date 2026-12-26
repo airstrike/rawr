@@ -29,7 +29,7 @@ pub(crate) mod interned;
 pub(crate) mod model;
 
 use model::{
-    Alias, Binding, Export, ExportTarget, Id, Implementation, Namespace, Reexport,
+    Alias, Binding, Export, ExportTarget, Id, Implementation, ModuleAlias, Namespace, Reexport,
     ScalarPredicateProof, Span,
 };
 
@@ -819,9 +819,18 @@ struct ForeignRoot {
     depth: usize,
 }
 
+/// The path a module is kept at, the first that reaches it in path order
+/// (D1206.1), with the re-export hops along it.
+struct Kept {
+    path: Vec<String>,
+    reexports: Vec<Reexport>,
+}
+
 /// What one walk produced.
 pub(crate) struct Extracted {
     pub(crate) reachable: Vec<Export>,
+    /// Each other path a module is reached at, beside its kept one.
+    modules: Vec<ModuleAlias>,
     definitions: Vec<Defined>,
     implementations: Vec<Implementation>,
     scalar_predicate_proofs: Vec<ScalarPredicateProof>,
@@ -850,6 +859,7 @@ impl Extracted {
             index: &self.index,
             inventory: self.inventory.as_ref(),
             implemented: &self.implemented,
+            modules: &self.modules,
         })
         .map(|body| super::sidecar::intern(&body))
         .map_err(|error| format!("failed to encode compiler sidecar: {error}"))
@@ -906,6 +916,14 @@ pub(crate) struct Engine<'o, O: Oracle> {
     /// The segment a `$crate` of a macro defined in the selected crate reads
     /// as, which a whole walk records too (#404).
     own_segment: Option<String>,
+    /// Each module the walk reaches, at the path it is kept at.
+    kept: BTreeMap<Hash, Kept>,
+    /// The modules walked with every name the walk holds, and those walked
+    /// for only some names (`only_names`) since those names were set.
+    walked: BTreeSet<Hash>,
+    walked_for_some: BTreeSet<Hash>,
+    /// Each other path a module is reached at, beside its kept one.
+    modules: Vec<ModuleAlias>,
 }
 
 impl<'o, O: Oracle> Engine<'o, O> {
@@ -951,6 +969,10 @@ impl<'o, O: Oracle> Engine<'o, O> {
             only_names: None,
             walking: Vec::new(),
             own_segment: None,
+            kept: BTreeMap::new(),
+            walked: BTreeSet::new(),
+            walked_for_some: BTreeSet::new(),
+            modules: Vec::new(),
         }
     }
 
@@ -969,6 +991,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
         let index = self.oracle.index()?;
         if let Seed::Whole = seed {
             // Whole-crate seeding: every public path of the selected crate.
+            self.keep(vec![(root, Vec::new())])?;
             self.walk(root, Vec::new(), &[], 0, false)?;
             self.drain()?;
             for foreign in std::mem::take(&mut self.foreign_roots) {
@@ -996,6 +1019,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
                         .map(|krate| krate.segment.clone()),
                 )
                 .collect::<Vec<_>>();
+            let mut roots = Vec::new();
             for name in segments {
                 let Some(segment) = self.oracle.segment(&name)? else {
                     continue;
@@ -1009,7 +1033,11 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 }
                 self.crate_roots
                     .push((segment.root, name.clone(), segment.krate));
-                self.walk(segment.root, vec![name], &[], 1, true)?;
+                roots.push((segment.root, vec![name]));
+            }
+            self.keep(roots.clone())?;
+            for (module, path) in roots {
+                self.walk(module, path, &[], 1, true)?;
             }
         } else {
             for demanded in seed.paths() {
@@ -1036,11 +1064,17 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 self.resolve_members()?;
                 self.drain()?;
             }
+            self.keep(vec![(root, Vec::new())])?;
             self.walk(root, Vec::new(), &[], 0, true)?;
             let hidden = self.hidden_alias_targets();
             // A macro's `$crate` paths, under the segment naming its crate.
-            for (module, segment, _) in std::mem::take(&mut self.crate_roots) {
-                self.walk(module, vec![segment], &[], 1, true)?;
+            let roots = std::mem::take(&mut self.crate_roots)
+                .into_iter()
+                .map(|(module, segment, _)| (module, vec![segment]))
+                .collect::<Vec<_>>();
+            self.keep(roots.clone())?;
+            for (module, path) in roots {
+                self.walk(module, path, &[], 1, true)?;
             }
             // Each type only an alias names, under the segment naming its
             // crate; nothing else of that crate.
@@ -1051,9 +1085,15 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     .collect::<Vec<_>>();
                 roots.sort_unstable();
                 roots.dedup();
+                let roots = roots
+                    .into_iter()
+                    .map(|(module, segment)| (module, vec![segment]))
+                    .collect::<Vec<_>>();
+                self.keep(roots.clone())?;
                 self.only_names = Some(hidden.iter().map(|target| target.target).collect());
-                for (module, segment) in roots {
-                    self.walk(module, vec![segment], &[], 1, true)?;
+                self.walked_for_some.clear();
+                for (module, path) in roots {
+                    self.walk(module, path, &[], 1, true)?;
                 }
                 self.only_names = None;
             }
@@ -1068,11 +1108,17 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     .map(|(segment, _)| segment.clone())
                     .collect::<Vec<_>>();
                 segments.dedup();
-                self.only_names = Some(unnamed.into_iter().map(|(_, key)| key).collect());
+                let mut roots = Vec::new();
                 for name in segments {
                     if let Some(segment) = self.oracle.segment(&name)? {
-                        self.walk(segment.root, vec![name], &[], 1, true)?;
+                        roots.push((segment.root, vec![name]));
                     }
+                }
+                self.keep(roots.clone())?;
+                self.only_names = Some(unnamed.into_iter().map(|(_, key)| key).collect());
+                self.walked_for_some.clear();
+                for (module, path) in roots {
+                    self.walk(module, path, &[], 1, true)?;
                 }
                 self.only_names = None;
             }
@@ -1105,11 +1151,17 @@ impl<'o, O: Oracle> Engine<'o, O> {
         scalar_predicate_proofs.sort_unstable();
         let mut reachable = std::mem::take(&mut self.reachable);
         reachable.sort_unstable();
+        // Walks for only some names may name a path another walk named.
+        reachable.dedup();
+        let mut modules = std::mem::take(&mut self.modules);
+        modules.sort_unstable();
+        modules.dedup();
         if let Some(inventory) = &mut self.inventory {
             inventory.inherent.sort_unstable();
         }
         Ok(Extracted {
             reachable,
+            modules,
             definitions,
             implementations,
             scalar_predicate_proofs,
@@ -1662,13 +1714,89 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 "external public module traversal depth exceeded".to_owned(),
             ));
         }
-        if self.walking.contains(&module) {
+        // A module reached again is an alias of the path it is kept at,
+        // and is walked there, once (D1206.2). One that re-exports its own
+        // ancestor is not walked into again.
+        let (prefix, inherited, depth) = match self.kept.get(&module) {
+            Some(kept) if kept.path != prefix => {
+                if prefix.starts_with(&kept.path) {
+                    return Ok(());
+                }
+                let to = kept.path.clone();
+                let hops = kept.reexports.clone();
+                for root_alias in &self.aliases {
+                    self.modules.push(ModuleAlias {
+                        root_alias: root_alias.clone(),
+                        path: prefix.clone(),
+                        to: to.clone(),
+                    });
+                }
+                let depth = to.len();
+                (to, hops, depth)
+            }
+            _ => (prefix, inherited.to_vec(), depth),
+        };
+        if self.walking.contains(&module) || self.walked.contains(&module) {
+            return Ok(());
+        }
+        let first = if self.only_names.is_some() {
+            self.walked_for_some.insert(module)
+        } else {
+            self.walked.insert(module)
+        };
+        if !first {
             return Ok(());
         }
         self.walking.push(module);
-        let walked = self.walk_children(module, prefix, inherited, depth, names_only);
+        let walked = self.walk_children(module, prefix, &inherited, depth, names_only);
         self.walking.pop();
         walked
+    }
+
+    /// Keep each module `roots` reach that no earlier pass kept, at the
+    /// first path that reaches it in path order (D1206.1): a path is taken
+    /// in order, and a module's children are reached below the path it is
+    /// kept at, since a path through another of its paths comes later.
+    fn keep(&mut self, roots: Vec<(Hash, Vec<String>)>) -> Result<(), Fault> {
+        let mut frontier = BTreeMap::<Vec<String>, (Hash, Vec<Reexport>)>::new();
+        for (module, path) in roots {
+            frontier.entry(path).or_insert((module, Vec::new()));
+        }
+        while let Some((path, (module, reexports))) = frontier.pop_first() {
+            if self.kept.contains_key(&module) {
+                continue;
+            }
+            if path.len() > MAX_DEPTH {
+                return Err(Fault::Error(
+                    "external public module traversal depth exceeded".to_owned(),
+                ));
+            }
+            let children = self.oracle.module(module)?;
+            for child in children.iter() {
+                let Some(export) = &child.export else {
+                    continue;
+                };
+                let ChildTarget::Definition {
+                    module: Some(nested),
+                    ..
+                } = &export.target
+                else {
+                    continue;
+                };
+                if self.kept.contains_key(&nested.module) {
+                    continue;
+                }
+                let mut below = path.clone();
+                below.push(child.name.clone());
+                frontier.entry(below).or_insert_with(|| {
+                    let mut hops = reexports.clone();
+                    hops.extend(export.reexports.iter().cloned());
+                    (nested.module, hops)
+                });
+            }
+            self.kept.insert(module, Kept { path, reexports });
+        }
+        Ok(())
     }
 
     fn walk_children(
@@ -2733,6 +2861,92 @@ mod tests {
                 .iter()
                 .any(|path| path.starts_with("inner::outer::inner")),
             "{paths:?}"
+        );
+    }
+
+    /// A chain of module re-exports names each item once, at the first path
+    /// in path order that reaches its module, and each other path to a
+    /// module is one alias of the path it is kept at (D1206).
+    #[test]
+    fn a_chain_of_module_reexports_names_each_item_once() {
+        let mut fixture = Fixture::default();
+        exporting(&mut fixture);
+        let child = |name: &str, byte: u8, into: Option<Hash>| Child {
+            name: name.to_owned(),
+            landing: None,
+            export: Some(ChildExport {
+                binding: Binding::Nameable,
+                variant: None,
+                span: span(),
+                reexports: Vec::new(),
+                hops: Vec::new(),
+                target: ChildTarget::Definition {
+                    key: key(byte),
+                    id: id(byte),
+                    error: None,
+                    display_path: vec![name.to_owned()],
+                    request: Box::new(Ok((
+                        Request {
+                            key: key(byte),
+                            owner: raw(r#"{"kind":"free"}"#),
+                            level: Level::Shape,
+                        },
+                        None,
+                    ))),
+                    module: into.map(|module| Nested {
+                        module,
+                        foreign: false,
+                    }),
+                },
+            }),
+        };
+        // `pub mod widget { pub use crate::core; }`, `pub use widget as
+        // zeta;` and `core::deep::Thing`, with `zeta` walked first.
+        fixture.modules.get_mut(&hash(0)).unwrap().extend([
+            child("zeta", 6, Some(hash(6))),
+            child("core", 5, Some(hash(5))),
+            child("widget", 6, Some(hash(6))),
+        ]);
+        fixture
+            .modules
+            .insert(hash(6), vec![child("core", 5, Some(hash(5)))]);
+        fixture
+            .modules
+            .insert(hash(5), vec![child("deep", 7, Some(hash(7)))]);
+        fixture
+            .modules
+            .insert(hash(7), vec![child("Thing", 8, None)]);
+        for byte in [1, 5, 6, 7, 8] {
+            fixture
+                .units
+                .insert(Unit::Shape(key(byte)), vec![definition(byte)]);
+        }
+        let extracted = Engine::new(
+            &mut fixture,
+            root(),
+            vec!["fixture".to_owned()],
+            String::new(),
+        )
+        .run(Seed::Whole)
+        .unwrap();
+        let things = extracted
+            .reachable
+            .iter()
+            .filter(|export| export.path.last().is_some_and(|name| name == "Thing"))
+            .map(|export| export.path.join("::"))
+            .collect::<Vec<_>>();
+        assert_eq!(things, ["core::deep::Thing"]);
+        let modules = extracted
+            .modules
+            .iter()
+            .map(|alias| (alias.path.join("::"), alias.to.join("::")))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            modules,
+            [
+                ("widget::core".to_owned(), "core".to_owned()),
+                ("zeta".to_owned(), "widget".to_owned()),
+            ]
         );
     }
 

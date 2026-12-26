@@ -61,6 +61,19 @@ pub(crate) struct Fragment {
     /// The nominal definitions whose own crate's trait impls naming them
     /// are all among `implementations` (D1190).
     pub(crate) implemented: Vec<Id>,
+    /// Each other path a module is reached at, beside its kept one
+    /// (D1206.2).
+    pub(crate) modules: Vec<ModuleAlias>,
+}
+
+/// A path at which a module is reached that is not the path it is kept
+/// at: what lies below `path` is what lies below `to` (D1206.2).
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModuleAlias {
+    pub(crate) root_alias: String,
+    pub(crate) path: Vec<String>,
+    pub(crate) to: Vec<String>,
 }
 
 /// A fragment as written: its body's ids lead its body's fields, which name
@@ -82,6 +95,8 @@ struct Written {
     index: Vec<rawr_import_vocabulary::api::ledger::Name>,
     #[serde(default)]
     implemented: Vec<Id>,
+    #[serde(default)]
+    modules: Vec<ModuleAlias>,
 }
 
 impl From<Written> for Fragment {
@@ -97,6 +112,7 @@ impl From<Written> for Fragment {
             scalar_predicate_proofs: written.scalar_predicate_proofs,
             index: written.index,
             implemented: written.implemented,
+            modules: written.modules,
         }
     }
 }
@@ -1119,6 +1135,8 @@ pub(crate) fn decode_handshakes(bytes: &[u8]) -> Result<Document> {
         index: IgnoredAny,
         #[serde(default)]
         implemented: IgnoredAny,
+        #[serde(default)]
+        modules: IgnoredAny,
     }
     let shell: Shell = super::sidecar::read(bytes).map_err(|error| Error::Extraction {
         code: "sidecar-schema",
@@ -1143,6 +1161,7 @@ pub(crate) fn decode_handshakes(bytes: &[u8]) -> Result<Document> {
             scalar_predicate_proofs: Vec::new(),
             index: Vec::new(),
             implemented: Vec::new(),
+            modules: Vec::new(),
         })
         .collect();
     Ok(Document {

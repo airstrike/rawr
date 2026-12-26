@@ -204,6 +204,21 @@ pub(crate) struct Body<'body> {
     /// `implementations` (D1190).
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub(crate) implemented: &'body [Id],
+    /// Each path at which a module is reached again, beside the path the
+    /// module is kept at, in order (D1206.2).
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub(crate) modules: &'body [ModuleAlias],
+}
+
+/// A path at which a module is reached that is not the path it is kept
+/// at, as `pub use iced_core as core;` reaches iced_core's root: what lies
+/// below `path` is what lies below `to` (D1206.2).
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModuleAlias {
+    pub(crate) root_alias: String,
+    pub(crate) path: Vec<String>,
+    pub(crate) to: Vec<String>,
 }
 
 /// A completed intrinsic traversal, separate from demand-selected tables.

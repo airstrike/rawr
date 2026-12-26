@@ -158,8 +158,10 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // whose `TypeId` its bodies observe at concrete arguments (D1191.2).
 // Schema 128 keeps a struct's private fields, each with its visibility and
 // its type, in its shape (D1144.1, D1193.2). Schema 139 writes a unit
-// table's objects once each (table schema 11).
-const PROTOCOL_SCHEMA: u32 = 139;
+// table's objects once each (table schema 11). Schema 140 walks a module
+// reached at several paths once, at the first in path order, and lists
+// each other path as an alias of it (D1206).
+const PROTOCOL_SCHEMA: u32 = 140;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
