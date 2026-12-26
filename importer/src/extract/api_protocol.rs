@@ -2971,7 +2971,7 @@ fn bound(fragment: &Value) -> Value {
             .collect::<Vec<_>>();
         format!("module:{}", names.join("::"))
     };
-    let mut named = BTreeMap::<(String, String, String), Value>::new();
+    let mut named = BTreeMap::<(String, String, String, String, String), Value>::new();
     let mut passages = BTreeMap::<(String, String), Value>::new();
     for export in exports {
         let path = export["path"].as_array().cloned().unwrap_or_default();
@@ -3018,15 +3018,22 @@ fn bound(fragment: &Value) -> Value {
             module(prefix),
             last.as_str().unwrap_or_default().to_owned(),
             export["namespace"].as_str().unwrap_or_default().to_owned(),
+            export["target"].to_string(),
+            export["reexports"].to_string(),
         );
         named.entry(key).or_insert(binding);
     }
     let mut bindings = Vec::new();
     for ((module, name), passage) in passages {
-        let key = (module, name, "type".to_owned());
-        match named.get_mut(&key) {
-            Some(binding) => binding["opens"] = passage["opens"].clone(),
-            None => bindings.push(passage),
+        let opened = named
+            .iter_mut()
+            .filter(|((at, named, namespace, _, _), _)| {
+                *at == module && *named == name && namespace == "type"
+            })
+            .map(|(_, binding)| binding["opens"] = passage["opens"].clone())
+            .count();
+        if opened == 0 {
+            bindings.push(passage);
         }
     }
     bindings.extend(named.into_values());

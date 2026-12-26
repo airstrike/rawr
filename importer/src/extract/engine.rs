@@ -1114,18 +1114,22 @@ impl<'o, O: Oracle> Engine<'o, O> {
         // Walks for only some names may pass through or name a binding
         // another walk named: it is named if any walk named it.
         let mut bindings = std::mem::take(&mut self.bindings);
+        // A module holds several anonymous imports of one name (`pub use
+        // Trait as _;`), so a binding is its name, its target and the `use`
+        // items it is through.
+        let key = |bound: &ModuleBinding| {
+            (
+                bound.module.clone(),
+                bound.name.clone(),
+                bound.namespace,
+                bound.target.clone(),
+                bound.reexports.clone(),
+            )
+        };
         bindings.sort_unstable_by(|left, right| {
-            (&left.module, &left.name, left.namespace, left.passage).cmp(&(
-                &right.module,
-                &right.name,
-                right.namespace,
-                right.passage,
-            ))
+            (key(left), left.passage).cmp(&(key(right), right.passage))
         });
-        bindings.dedup_by(|later, kept| {
-            (&later.module, &later.name, later.namespace)
-                == (&kept.module, &kept.name, kept.namespace)
-        });
+        bindings.dedup_by(|later, kept| key(later) == key(kept));
         if let Some(inventory) = &mut self.inventory {
             inventory.inherent.sort_unstable();
         }
