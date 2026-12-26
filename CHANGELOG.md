@@ -11,6 +11,12 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A program's snapshot of sources reaches its runner whatever its size. An 8 MiB cap on a runner frame refused a large workspace. (#2865)
 - A dependency's path dev-dependency on a workspace member the build never reaches no longer stops a check with "protected Cargo path escaped the protected cohort". (#2866)
 - `rawr check` shows `rawr run`'s block, each step with its time, from loading the program on, and ends `rawr checked in`. A launch made of many short steps now shows once a second has passed. (#2867)
+- Reachability looks up std's public path of a definition in an index built once, where each lookup scanned every std path. A check of a large workspace no longer holds the step for over a minute. (#2869)
+- A check reads each workspace source once per process while its length and modification time stay, where each round's keys read every file again. (#2870)
+- A project on another volume than rawr's home builds its dependencies in a nightly directory at its own volume's root, so the copies into its bundles are clones. (#2871)
+- A second `rawr check` type-checks only the crates that changed. Each crate whose calls rawr records tracked an entry whose value never matched the build's, so every build checked those crates and every crate depending on one again. (#2872)
+- rawr tells a crate's host build from its target build in the pinned Cargo's build-dir layout, so a workspace with a crate built for both gets past reading the type-check output. (#2873)
+- A trait impl's member is called through a path that spells references, slices and projections inside its arguments, as polars's `NamedFrom<T, [Option<&str>]>` and image's `ConvertBuffer<ImageBuffer<ToType, Vec<<ToType as Pixel>::Subpixel>>>`, where the classifier panicked. (#2874)
 
 ## 0.5.27 (2026-12-23)
 

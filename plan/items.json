@@ -2867,6 +2867,14 @@
     {"t":"T2865","issue":2865,"title":"T2865: A runner frame carries what its length prefix says","state":"closed","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":"286f76264","release":null},
     {"t":"T2866","issue":2866,"title":"T2866: A path dev-dependency outside the build no longer stops a check","state":"closed","category":"Importer","labels":["importer"],"gantt":null,"decisions":[],"commit":"c1b5ffa4c","release":null},
     {"t":"T2867","issue":2867,"title":"T2867: rawr check shows rawr run's block of steps","state":"closed","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":"469fcb237","release":null},
-    {"t":"T2868","issue":2868,"title":"T2868: Index a SmallVec through its Index impl","state":"open","category":"No glue (D593)","labels":["no glue"],"gantt":null,"decisions":[],"commit":null,"release":null}
+    {"t":"T2868","issue":2868,"title":"T2868: Index a SmallVec through its Index impl","state":"open","category":"No glue (D593)","labels":["no glue"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2869","issue":2869,"title":"T2869: std's public path of a definition comes from an index built once","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2870","issue":2870,"title":"T2870: A check reads each workspace source once","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2871","issue":2871,"title":"T2871: A project on another volume builds in a nightly directory on that volume","state":"open","category":"Shared dependency cache (D607)","labels":["shared bindings"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2872","issue":2872,"title":"T2872: A unit whose calls rawr records tracks one entry with the value the build set","state":"open","category":"Shared dependency cache (D607)","labels":["shared bindings"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2873","issue":2873,"title":"T2873: Tell a crate's host build from its target build in the new build-dir layout","state":"open","category":"Importer","labels":["importer"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2874","issue":2874,"title":"T2874: Spell references, slices and projections inside a trait impl's arguments","state":"open","category":"No glue (D593)","labels":["no glue"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2875","issue":2875,"title":"T2875: Bound the classifier's memory on a large workspace","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2876","issue":2876,"title":"T2876: `rawr cache clean` cleans a volume's nightly directory","state":"open","category":"Shared dependency cache (D607)","labels":["shared bindings"],"gantt":null,"decisions":[],"commit":null,"release":null}
   ]
 }
