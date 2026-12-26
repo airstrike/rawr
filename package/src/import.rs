@@ -3247,17 +3247,15 @@ fn imported_paths<'contract>(
         let definition = outcome.identity().definition();
         // The names of the type's associated items so far, by which an
         // opaque type a method gives is apart from its namesakes'.
-        let mut seen = Vec::new();
+        let mut seen = std::collections::HashMap::<&str, usize>::new();
         for (implementation, associated) in outcome.implementations().flat_map(|implementation| {
             implementation
                 .associated()
                 .map(move |associated| (implementation.identity(), associated))
         }) {
-            let sibling = seen
-                .iter()
-                .filter(|name| **name == associated.name())
-                .count();
-            seen.push(associated.name());
+            let count = seen.entry(associated.name()).or_default();
+            let sibling = *count;
+            *count += 1;
             // A trait's method over its `Self` is reached beside the trait
             // (`surface::member`).
             if definition.is_some_and(|definition| {
@@ -4733,17 +4731,15 @@ fn build<'contract>(
         } else {
             entry.relative.to_string()
         };
-        let mut seen = Vec::new();
+        let mut seen = std::collections::HashMap::<&str, usize>::new();
         for associated in entry
             .outcome
             .implementations()
             .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
         {
-            let sibling = seen
-                .iter()
-                .filter(|name| **name == associated.name())
-                .count();
-            seen.push(associated.name());
+            let count = seen.entry(associated.name()).or_default();
+            let sibling = *count;
+            *count += 1;
             let path_bytes = owner
                 .len()
                 .checked_add(2)
@@ -6059,17 +6055,15 @@ fn opaque_types(
     // Each path to the type declares it, as `next` of the iterator a type's
     // method gives is reached through each.
     for entry in &facade.entries {
-        let mut seen = Vec::new();
+        let mut seen = std::collections::HashMap::<&str, usize>::new();
         for associated in entry
             .outcome
             .implementations()
             .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
         {
-            let sibling = seen
-                .iter()
-                .filter(|name| **name == associated.name())
-                .count();
-            seen.push(associated.name());
+            let count = seen.entry(associated.name()).or_default();
+            let sibling = *count;
+            *count += 1;
             visit(
                 &rawr_import_vocabulary::surface::opaque::inherent_owner(
                     &entry.relative,
