@@ -9,6 +9,7 @@
 //! [`Digests`] says what a graph gives each, as a digest of its content.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -53,15 +54,16 @@ pub(crate) enum Ledger {
     Blankets,
 }
 
-/// What a recorded piece of work read, by position in the graph it read.
+/// What a recorded piece of work read, by position in the graph it read,
+/// each read once however often the work makes it.
 #[derive(Clone, Default)]
 pub(crate) struct Noted {
-    pub(crate) definitions: Vec<u32>,
-    pub(crate) absent_definitions: Vec<identity::Definition>,
-    pub(crate) implementations: Vec<u32>,
-    pub(crate) absent_implementations: Vec<identity::Definition>,
-    pub(crate) groups: Vec<(Group, identity::Definition)>,
-    pub(crate) ledgers: Vec<Ledger>,
+    pub(crate) definitions: BTreeSet<u32>,
+    pub(crate) absent_definitions: BTreeSet<identity::Definition>,
+    pub(crate) implementations: BTreeSet<u32>,
+    pub(crate) absent_implementations: BTreeSet<identity::Definition>,
+    pub(crate) groups: BTreeMap<Group, BTreeSet<identity::Definition>>,
+    pub(crate) ledgers: BTreeSet<Ledger>,
 }
 
 /// One read a recorded piece of work made of a graph, by identity: what
@@ -78,18 +80,14 @@ impl Noted {
     /// Each read, by identity in `graph`, the graph they were made of, each
     /// once, in order.
     pub(crate) fn reads(self, graph: &Graph) -> Vec<Read> {
-        let mut definitions = self.definitions;
-        definitions.sort_unstable();
-        definitions.dedup();
-        let mut implementations = self.implementations;
-        implementations.sort_unstable();
-        implementations.dedup();
+        let definitions = self.definitions;
+        let implementations = self.implementations;
         let mut reads = Vec::with_capacity(
             definitions.len()
                 + self.absent_definitions.len()
                 + implementations.len()
                 + self.absent_implementations.len()
-                + self.groups.len()
+                + self.groups.values().map(BTreeSet::len).sum::<usize>()
                 + self.ledgers.len(),
         );
         reads.extend(definitions.into_iter().filter_map(|index| {
@@ -109,7 +107,7 @@ impl Noted {
         reads.extend(
             self.groups
                 .into_iter()
-                .map(|(group, id)| Read::Group(group, id)),
+                .flat_map(|(group, ids)| ids.into_iter().map(move |id| Read::Group(group, id))),
         );
         reads.extend(self.ledgers.into_iter().map(Read::Ledger));
         reads.sort_unstable();
@@ -143,15 +141,33 @@ pub(crate) fn record<T>(work: impl FnOnce() -> T) -> (T, Noted) {
 /// paused.
 pub(crate) fn replay(noted: &Noted) {
     note(|into| {
-        into.definitions.extend_from_slice(&noted.definitions);
-        into.absent_definitions
-            .extend_from_slice(&noted.absent_definitions);
-        into.implementations
-            .extend_from_slice(&noted.implementations);
-        into.absent_implementations
-            .extend_from_slice(&noted.absent_implementations);
-        into.groups.extend_from_slice(&noted.groups);
-        into.ledgers.extend_from_slice(&noted.ledgers);
+        into.definitions.extend(&noted.definitions);
+        into.absent_definitions.extend(
+            noted
+                .absent_definitions
+                .iter()
+                .filter(|id| !into.absent_definitions.contains(*id))
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        into.implementations.extend(&noted.implementations);
+        into.absent_implementations.extend(
+            noted
+                .absent_implementations
+                .iter()
+                .filter(|id| !into.absent_implementations.contains(*id))
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        for (group, ids) in &noted.groups {
+            let into = into.groups.entry(*group).or_default();
+            for id in ids {
+                if !into.contains(id) {
+                    into.insert(id.clone());
+                }
+            }
+        }
+        into.ledgers.extend(&noted.ledgers);
     });
 }
 
@@ -203,27 +219,46 @@ fn note(read: impl FnOnce(&mut Noted)) {
 }
 
 pub(crate) fn definition(index: usize) {
-    note(|noted| noted.definitions.push(index as u32));
+    note(|noted| {
+        noted.definitions.insert(index as u32);
+    });
 }
 
 pub(super) fn absent_definition(id: &identity::Definition) {
-    note(|noted| noted.absent_definitions.push(id.clone()));
+    note(|noted| {
+        if !noted.absent_definitions.contains(id) {
+            noted.absent_definitions.insert(id.clone());
+        }
+    });
 }
 
 pub(super) fn implementation(index: usize) {
-    note(|noted| noted.implementations.push(index as u32));
+    note(|noted| {
+        noted.implementations.insert(index as u32);
+    });
 }
 
 pub(super) fn absent_implementation(id: &identity::Definition) {
-    note(|noted| noted.absent_implementations.push(id.clone()));
+    note(|noted| {
+        if !noted.absent_implementations.contains(id) {
+            noted.absent_implementations.insert(id.clone());
+        }
+    });
 }
 
 pub(super) fn group(group: Group, id: &identity::Definition) {
-    note(|noted| noted.groups.push((group, id.clone())));
+    note(|noted| {
+        let ids = noted.groups.entry(group).or_default();
+        if !ids.contains(id) {
+            ids.insert(id.clone());
+        }
+    });
 }
 
 pub(super) fn ledger(ledger: Ledger) {
-    note(|noted| noted.ledgers.push(ledger));
+    note(|noted| {
+        noted.ledgers.insert(ledger);
+    });
 }
 
 /// The digest of what a graph gives one read; [`ABSENT`] for an identity

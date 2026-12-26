@@ -60,13 +60,16 @@ pub(super) enum Key {
 }
 
 thread_local! {
-    static MEMOS: RefCell<Vec<Memo>> = const { RefCell::new(Vec::new()) };
+    static MEMOS: RefCell<std::collections::BTreeSet<Memo>> =
+        const { RefCell::new(std::collections::BTreeSet::new()) };
 }
 
 /// Note that the item being classified on this thread read `memo`.
 pub(super) fn note(memo: impl FnOnce() -> Memo) {
     if api::reads::recording() {
-        MEMOS.with_borrow_mut(|memos| memos.push(memo()));
+        MEMOS.with_borrow_mut(|memos| {
+            memos.insert(memo());
+        });
     }
 }
 
@@ -103,7 +106,7 @@ pub(super) fn record<T>(graph: &api::Graph, work: impl FnOnce() -> T) -> (T, Vec
 #[derive(Default)]
 pub(super) struct Part {
     noted: api::reads::Noted,
-    memos: Vec<Memo>,
+    memos: std::collections::BTreeSet<Memo>,
 }
 
 /// Run `work`, a part of the classification of the item this thread
@@ -127,13 +130,19 @@ pub(super) fn part<T>(work: impl FnOnce() -> T) -> (T, Part) {
 pub(super) fn replay(part: &Part) {
     api::reads::replay(&part.noted);
     if api::reads::recording() {
-        MEMOS.with_borrow_mut(|memos| memos.extend(part.memos.iter().cloned()));
+        MEMOS.with_borrow_mut(|memos| {
+            for memo in &part.memos {
+                if !memos.contains(memo) {
+                    memos.insert(memo.clone());
+                }
+            }
+        });
     }
 }
 
 /// The memos noted before a [`record`], put back when it ends, by return
 /// or unwind.
-struct Saved(Option<Vec<Memo>>);
+struct Saved(Option<std::collections::BTreeSet<Memo>>);
 
 impl Drop for Saved {
     fn drop(&mut self) {
