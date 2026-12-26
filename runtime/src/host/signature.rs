@@ -1,6 +1,6 @@
 //! Typed callable signatures in static host facades.
 
-use crate::{capability, host, ImmutableString};
+use crate::{capability, host, ImmutableString, Shared};
 
 /// A validated callable signature before facade path resolution.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -75,7 +75,8 @@ impl Outlived {
 pub struct Relation {
     parameter: ImmutableString,
     arguments: Box<[Pattern]>,
-    cases: Box<[Case]>,
+    /// Shared by every relation whose source names an equal list.
+    cases: Shared<[Case]>,
     /// The bound's trait, by its definition identity, whose impl headers
     /// fix what no case does (D604).
     trait_identity: Option<[u8; 32]>,
@@ -109,7 +110,8 @@ pub struct Case {
 pub struct Projection {
     pub(crate) ty: Pattern,
     pub(crate) value: Pattern,
-    pub(crate) cases: Box<[(Pattern, Pattern)]>,
+    /// Shared by every projection whose source names an equal list.
+    pub(crate) cases: Shared<[(Pattern, Pattern)]>,
     /// The associated type the bound names, by its trait's definition
     /// identity and its name, where an opaque type that is `ty` gives it
     /// from its own bound.
@@ -123,7 +125,7 @@ impl Projection {
     pub fn new(
         ty: Pattern,
         value: Pattern,
-        cases: Box<[(Pattern, Pattern)]>,
+        cases: Shared<[(Pattern, Pattern)]>,
         associated: Option<([u8; 32], ImmutableString)>,
     ) -> Self {
         Self {
@@ -206,7 +208,7 @@ impl Relation {
     pub fn new(
         parameter: impl Into<ImmutableString>,
         arguments: Box<[Pattern]>,
-        cases: Box<[Case]>,
+        cases: Shared<[Case]>,
     ) -> Self {
         Self {
             parameter: parameter.into(),

@@ -6,6 +6,7 @@ use rawr_runtime::{capability, diagnostic, host, receiver, ImmutableString};
 
 pub mod runner;
 
+mod cases;
 mod converted;
 #[cfg(not(target_arch = "wasm32"))]
 mod copied;
@@ -3452,6 +3453,8 @@ struct Surface<'contract> {
     objects: std::collections::BTreeMap<[u8; 32], host::facade::Supertraits>,
     /// How many workers a facade's items convert on (`converted`).
     workers: usize,
+    /// How every facade's items convert their types.
+    types: Types,
 }
 
 impl<'contract> Surface<'contract> {
@@ -3473,6 +3476,7 @@ impl<'contract> Surface<'contract> {
             headers: rawr_import_model::surface::headers::Index::new(contract.raw_graph()),
             objects,
             workers,
+            types: Types::default(),
         }
     }
 }
@@ -3499,7 +3503,13 @@ struct Entry<'contract> {
     outcome: rawr_import_model::classify::Outcome<'contract>,
 }
 
-struct Types;
+/// How the install converts a classified type, with each case list the
+/// signatures' relations name converted once for every facade it builds
+/// (`cases`).
+#[derive(Default)]
+struct Types {
+    cases: std::sync::Mutex<cases::Converted>,
+}
 
 fn relative_path(
     key: &rawr_import_vocabulary::api::identity::Export,
@@ -4347,7 +4357,7 @@ fn build<'contract>(
         };
         type_entries.insert(entry_index, (entry.definition, index));
     }
-    let types = Types;
+    let types = &surface.types;
     // An item left out for naming a type parameter it doesn't declare is
     // reported under `RAWR_VERBOSE=1`, its crate types named by the
     // facade's paths to them.
@@ -4484,7 +4494,7 @@ fn build<'contract>(
         let (parameters, defaults, implemented) = match entry.outcome.representability() {
             Representability::Struct(plan) => (
                 names(plan.parameters(), allocation)?,
-                defaults(&types, plan.parameters(), allocation)?,
+                defaults(types, plan.parameters(), allocation)?,
                 implemented([
                     plan.copy(),
                     plan.default(),
@@ -4501,7 +4511,7 @@ fn build<'contract>(
             ),
             Representability::Enum(plan) => (
                 names(plan.parameters(), allocation)?,
-                defaults(&types, plan.parameters(), allocation)?,
+                defaults(types, plan.parameters(), allocation)?,
                 implemented([
                     plan.copy(),
                     plan.default(),
@@ -4535,7 +4545,7 @@ fn build<'contract>(
                     builder.type_alias(
                         entry.relative.as_ref(),
                         names(plan.parameters(), allocation)?,
-                        defaults(&types, plan.parameters(), allocation)?,
+                        defaults(types, plan.parameters(), allocation)?,
                         types.convert(plan.ty(), plan.parameters(), allocation)?,
                     )?;
                 }
@@ -4557,7 +4567,7 @@ fn build<'contract>(
                 allocation.retain(items, bytes)?;
                 let new_shape = match entry.outcome.representability() {
                     Representability::Struct(plan) => {
-                        let (fields, withheld) = struct_fields(plan, &types, declared, allocation)?;
+                        let (fields, withheld) = struct_fields(plan, types, declared, allocation)?;
                         host::type_def::Shape::Struct {
                             form: match plan.form() {
                                 rawr_import_vocabulary::api::model::FieldForm::Unit => {
@@ -4786,7 +4796,7 @@ fn build<'contract>(
     for (path, member) in &facade.opaque_members {
         take(&mut steps, path.clone(), *member, false);
     }
-    let mut converted = converted::convert(&jobs, allocation, surface.workers).into_iter();
+    let mut converted = converted::convert(&jobs, types, allocation, surface.workers).into_iter();
     for step in steps {
         match step {
             converted::Step::Retain(bytes) => allocation.retain(1, bytes)?,
@@ -4848,7 +4858,7 @@ fn build<'contract>(
                 host::item::Definition::function(
                     path,
                     callable_signature(
-                        &types,
+                        types,
                         plan.signature(),
                         plan.call(),
                         plan.crossings(),
@@ -4870,7 +4880,7 @@ fn build<'contract>(
         builder.item(
             host::item::Definition::function(
                 path,
-                signature(&types, plan.signature(), allocation)?,
+                signature(types, plan.signature(), allocation)?,
             )?
             .imported(member.identity().selector().try_clone()?)
             .lending_static(lent_static(plan.signature()))
@@ -4927,7 +4937,7 @@ fn build<'contract>(
             instance
         };
         let receiver = types.convert_input(&instance, &[], allocation)?;
-        let signature = signature_with(&types, plan.signature(), Some(receiver), allocation)?;
+        let signature = signature_with(types, plan.signature(), Some(receiver), allocation)?;
         let lent = (lent_static(plan.signature()) << 1)
             | u32::from(
                 instance
@@ -4966,7 +4976,7 @@ fn build<'contract>(
         // A callable `Self`, as a function is of iced's `Function::with`,
         // is the closure's type.
         let signature = callable_signature(
-            &types,
+            types,
             plan.signature(),
             plan.call(),
             plan.crossings(),
@@ -6677,7 +6687,7 @@ fn signature_with(
     if let Some(instance) = fixed_instance(types, signature, allocation)? {
         builder.instance(instance);
     }
-    relations(&mut builder, signature)?;
+    relations(types, &mut builder, signature)?;
     Ok(builder.finish())
 }
 
@@ -6715,12 +6725,23 @@ fn declare_parameters(
     Ok(())
 }
 
-/// The signature's relations, each a relation of `builder`'s.
+/// The signature's relations, each a relation of `builder`'s, each case
+/// list converted once in `types` for every signature that names it.
 fn relations(
+    types: &Types,
     builder: &mut host::signature::Builder,
     signature: &representability::signature::Signature,
 ) -> Result<(), Error> {
     let parameters = signature.parameters();
+    let pattern = |ty: &representability::convert::Type| converted_pattern(ty, parameters);
+    let mut converted = types
+        .cases
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let cases::Converted {
+        relations,
+        projections,
+    } = &mut *converted;
     for source in signature.relations() {
         let Some(parameter) = parameters
             .iter()
@@ -6728,39 +6749,47 @@ fn relations(
         else {
             continue;
         };
-        if let Some(relation) = relation(
-            parameter.name(),
-            source.arguments(),
-            source.cases().iter().map(|case| {
-                (
-                    case.this(),
-                    case.arguments(),
-                    case.projections()
+        let Ok(cases) = relations.convert(source.shared_cases(), parameters, || {
+            Ok::<_, std::convert::Infallible>(converted_cases(
+                source.cases().iter().map(|case| {
+                    let held = case
+                        .projections()
                         .iter()
-                        .map(|projection| {
-                            (
+                        .filter_map(|projection| {
+                            let Ok(cases) =
+                                projections.convert(projection.shared_cases(), parameters, || {
+                                    Ok::<_, std::convert::Infallible>(converted_projection_cases(
+                                        projection.cases(),
+                                        pattern,
+                                    ))
+                                });
+                            converted_projection(
                                 projection.ty(),
                                 projection.value(),
-                                projection
-                                    .cases()
-                                    .iter()
-                                    .map(|(this, at)| (this, at))
-                                    .collect(),
+                                cases,
                                 projection.associated().map(|associated| {
                                     (associated.trait_identity(), associated.name())
                                 }),
+                                pattern,
                             )
                         })
-                        .collect(),
-                )
-            }),
+                        .collect();
+                    (case.this(), case.arguments(), held)
+                }),
+                pattern,
+            ))
+        });
+        if let Some(relation) = relation(
+            parameter.name(),
+            source.arguments(),
+            cases,
             source.trait_identity(),
             source
                 .associated()
                 .map(|associated| (associated.trait_identity(), associated.name())),
             source.std_trait(),
             source.is_exhaustive(),
-            |ty| converted_pattern(ty, parameters),
+            pattern,
         ) {
             builder.relation(relation)?;
         }
@@ -6768,53 +6797,23 @@ fn relations(
     Ok(())
 }
 
-/// A case's bounds that fix an associated type, each `(ty, value, cases,
-/// associated)` (`host::signature::Projection`).
-pub(crate) type CaseProjections<'a, T> = Vec<(
-    &'a T,
-    &'a T,
-    Vec<(&'a T, &'a T)>,
-    Option<([u8; 32], &'a str)>,
-)>;
+/// A relation's cases as host patterns, and whether a case that can't be
+/// one was dropped.
+#[derive(Clone)]
+pub(crate) struct Cases {
+    list: rawr_runtime::Shared<[host::signature::Case]>,
+    dropped: bool,
+}
 
-/// A relation on `parameter`, its types made patterns by `pattern`: `None`
-/// when one of its trait arguments can't be one. A case that can't be is
-/// dropped, and a relation without cases, a trait or an associated type is
-/// none. A case's projection that can't be is dropped from it. Its cases
-/// are every impl of its trait when `exhaustive` says the source's are and
-/// none was dropped.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn relation<'a, T: 'a>(
-    parameter: &str,
-    arguments: &'a [T],
-    cases: impl Iterator<Item = (&'a T, &'a [T], CaseProjections<'a, T>)>,
-    trait_identity: Option<[u8; 32]>,
-    associated: Option<([u8; 32], &str)>,
-    std_trait: Option<&str>,
-    exhaustive: bool,
+/// Each of `cases`, its types made patterns by `pattern`, with its bounds
+/// that fix an associated type: a case that can't be is dropped.
+pub(crate) fn converted_cases<'a, T: 'a>(
+    cases: impl Iterator<Item = (&'a T, &'a [T], Box<[host::signature::Projection]>)>,
     pattern: impl Fn(&T) -> Option<host::signature::Pattern>,
-) -> Option<host::signature::Relation> {
+) -> Cases {
     let mut dropped = false;
-    let arguments = arguments
-        .iter()
-        .map(&pattern)
-        .collect::<Option<Box<[_]>>>()?;
-    let cases = cases
+    let list = cases
         .filter_map(|(this, implemented, projections)| {
-            let projections = projections
-                .into_iter()
-                .filter_map(|(ty, value, cases, associated)| {
-                    Some(host::signature::Projection::new(
-                        pattern(ty)?,
-                        pattern(value)?,
-                        cases
-                            .into_iter()
-                            .map(|(this, at)| Some((pattern(this)?, pattern(at)?)))
-                            .collect::<Option<_>>()?,
-                        associated.map(|(identity, name)| (identity, name.into())),
-                    ))
-                })
-                .collect();
             let case = (|| {
                 Some(host::signature::Case::new(
                     pattern(this)?,
@@ -6827,13 +6826,64 @@ pub(crate) fn relation<'a, T: 'a>(
             dropped |= case.is_none();
             Some(case?.with_projections(projections))
         })
-        .collect::<Box<[_]>>();
-    (!cases.is_empty() || trait_identity.is_some() || associated.is_some()).then(|| {
-        host::signature::Relation::new(parameter, arguments, cases)
+        .collect();
+    Cases { list, dropped }
+}
+
+/// A projection's cases as patterns: `None` when one of them can't be.
+pub(crate) fn converted_projection_cases<T>(
+    cases: &[(T, T)],
+    pattern: impl Fn(&T) -> Option<host::signature::Pattern>,
+) -> Option<rawr_runtime::Shared<[(host::signature::Pattern, host::signature::Pattern)]>> {
+    cases
+        .iter()
+        .map(|(this, at)| Some((pattern(this)?, pattern(at)?)))
+        .collect()
+}
+
+/// A case's bound `<ty as Trait>::Name == value` whose cases are `cases`:
+/// `None` when `ty`, `value` or the cases can't be patterns.
+pub(crate) fn converted_projection<T>(
+    ty: &T,
+    value: &T,
+    cases: Option<rawr_runtime::Shared<[(host::signature::Pattern, host::signature::Pattern)]>>,
+    associated: Option<([u8; 32], &str)>,
+    pattern: impl Fn(&T) -> Option<host::signature::Pattern>,
+) -> Option<host::signature::Projection> {
+    Some(host::signature::Projection::new(
+        pattern(ty)?,
+        pattern(value)?,
+        cases?,
+        associated.map(|(identity, name)| (identity, name.into())),
+    ))
+}
+
+/// A relation on `parameter` of `cases`, its trait arguments made patterns
+/// by `pattern`: `None` when one of them can't be one. A relation without
+/// cases, a trait or an associated type is none. Its cases are every impl
+/// of its trait when `exhaustive` says the source's are and none was
+/// dropped.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn relation<T>(
+    parameter: &str,
+    arguments: &[T],
+    cases: Cases,
+    trait_identity: Option<[u8; 32]>,
+    associated: Option<([u8; 32], &str)>,
+    std_trait: Option<&str>,
+    exhaustive: bool,
+    pattern: impl Fn(&T) -> Option<host::signature::Pattern>,
+) -> Option<host::signature::Relation> {
+    let arguments = arguments
+        .iter()
+        .map(&pattern)
+        .collect::<Option<Box<[_]>>>()?;
+    (!cases.list.is_empty() || trait_identity.is_some() || associated.is_some()).then(|| {
+        host::signature::Relation::new(parameter, arguments, cases.list)
             .of_trait(trait_identity)
             .of_associated(associated.map(|(identity, name)| (identity, name.into())))
             .of_std(std_trait.map(Into::into))
-            .of_exhaustive(exhaustive && !dropped)
+            .of_exhaustive(exhaustive && !cases.dropped)
     })
 }
 
@@ -7081,7 +7131,7 @@ fn callable_signature(
     }
     // A closure's input the receiver fixes, as `P::State` of
     // `.subscription(|state| ..)`, as the facade's signature keeps them.
-    relations(&mut builder, signature)?;
+    relations(types, &mut builder, signature)?;
     Ok(builder.finish())
 }
 
@@ -7514,6 +7564,56 @@ mod tests {
                 assert_eq!(form.same_inputs(against).unwrap(), index == other);
             }
         }
+    }
+
+    /// Signatures whose relations name one case list, each its own
+    /// allocation of it as two layers give, hold one host list of it; one
+    /// whose cases name a parameter its signature names apart holds its
+    /// own.
+    #[test]
+    fn signatures_naming_one_case_list_share_its_host_cases() {
+        use super::representability::convert::Type;
+        use super::representability::signature::{
+            Case, Kind, Parameter, Relation, Signature, IMPL_PARAMETER,
+        };
+        let signature = |names: [&str; 2], cases: Vec<Case>| {
+            let parameters = (0..)
+                .zip(names)
+                .map(|(index, name)| Parameter::new(index, name.into(), Kind::Type))
+                .collect();
+            Signature::new(parameters, Box::new([Type::Parameter(0)]), Type::Unit).with_relations(
+                Box::new([Relation::new(
+                    0,
+                    Box::new([Type::Parameter(1)]),
+                    std::sync::Arc::from(cases),
+                )]),
+            )
+        };
+        let impls = || {
+            vec![
+                Case::new(Type::Unit, Box::new([Type::Parameter(IMPL_PARAMETER)])),
+                Case::new(Type::Parameter(IMPL_PARAMETER), Box::new([Type::Unit])),
+            ]
+        };
+        let named = || vec![Case::new(Type::Unit, Box::new([Type::Parameter(1)]))];
+        let types = super::Types::default();
+        let host = |signature: &Signature| {
+            let mut builder = rawr_runtime::host::signature::Builder::new();
+            super::relations(&types, &mut builder, signature).unwrap();
+            builder.finish()
+        };
+        let first = host(&signature(["R", "T"], impls()));
+        let second = host(&signature(["S", "U"], impls()));
+        assert_eq!(first.relations()[0].cases(), second.relations()[0].cases());
+        assert!(std::ptr::eq(
+            first.relations()[0].cases(),
+            second.relations()[0].cases()
+        ));
+
+        let first = host(&signature(["R", "T"], named()));
+        let second = host(&signature(["R", "U"], named()));
+        let [first, second] = [&first, &second].map(|host| host.relations()[0].cases());
+        assert_ne!(first, second, "each names its own parameter");
     }
 
     /// A dependency macro's expansion that calls a macro through its own

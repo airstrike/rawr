@@ -60,14 +60,14 @@ pub(super) struct Converted {
 }
 
 impl Converted {
-    fn new(job: &Job<'_>, allocation: &Allocation) -> Self {
+    fn new(job: &Job<'_>, types: &Types, allocation: &Allocation) -> Self {
         let reached = |item: &host::item::Definition| !job.alias || item.receiver().is_none();
         let mut retained = allocation.fork();
-        let item = super::imported_item(&Types, &job.path, job.outcome, &mut retained)
+        let item = super::imported_item(types, &job.path, job.outcome, &mut retained)
             .map(|item| item.filter(reached));
         let values = item.is_ok().then(|| {
             let mut retained = allocation.fork();
-            let values = super::imported_values(&Types, &job.path, job.outcome, &mut retained)
+            let values = super::imported_values(types, &job.path, job.outcome, &mut retained)
                 .map(|values| values.filter(reached));
             (values, retained)
         });
@@ -120,11 +120,17 @@ pub(super) fn workers() -> usize {
     }
 }
 
-/// Each of `jobs` converted, in their order, on at most `workers` threads,
-/// each conversion retaining into a fork of `allocation`. Each result is
-/// its job's alone, so the order the workers finish in changes nothing.
-pub(super) fn convert(jobs: &[Job<'_>], allocation: &Allocation, workers: usize) -> Vec<Converted> {
-    let one = |job: &Job<'_>| Converted::new(job, allocation);
+/// Each of `jobs` converted by `types`, in their order, on at most
+/// `workers` threads, each conversion retaining into a fork of
+/// `allocation`. Each result is its job's alone, so the order the workers
+/// finish in changes nothing.
+pub(super) fn convert(
+    jobs: &[Job<'_>],
+    types: &Types,
+    allocation: &Allocation,
+    workers: usize,
+) -> Vec<Converted> {
+    let one = |job: &Job<'_>| Converted::new(job, types, allocation);
     let workers = workers.min(jobs.len().div_ceil(CHUNK));
     if workers <= 1 {
         return jobs.iter().map(one).collect();
@@ -191,7 +197,7 @@ mod tests {
                 .collect::<Vec<_>>();
             assert!(jobs.len() > 1, "the fixture has items to spread");
             let converted = |workers| {
-                super::convert(&jobs, &allocation, workers)
+                super::convert(&jobs, &super::Types::default(), &allocation, workers)
                     .into_iter()
                     .map(|mut converted| {
                         let mut retained = allocation.fork();

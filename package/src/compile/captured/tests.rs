@@ -391,8 +391,12 @@ fn shapes_loaded(held: Shapes) -> host::facade::Definition {
                 let message = host::signature::Pattern::Parameter("M".into());
                 signature
                     .relation(
-                        host::signature::Relation::new(own, Box::from([message]), Box::default())
-                            .of_trait(Some(identity)),
+                        host::signature::Relation::new(
+                            own,
+                            Box::from([message]),
+                            Default::default(),
+                        )
+                        .of_trait(Some(identity)),
                     )
                     .unwrap();
             }
@@ -536,7 +540,7 @@ fn shapes_loaded(held: Shapes) -> host::facade::Definition {
         ));
         signature
             .relation(
-                host::signature::Relation::new(&*object, Box::default(), Box::default())
+                host::signature::Relation::new(&*object, Box::default(), Default::default())
                     .of_trait(Some(visit_identity)),
             )
             .unwrap();

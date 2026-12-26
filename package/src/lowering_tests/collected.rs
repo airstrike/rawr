@@ -986,7 +986,7 @@ fn instance_facade() -> facade::Definition {
             signature::Relation::new(
                 "I",
                 Box::new([signature::Pattern::Parameter("T".into())]),
-                Box::default(),
+                Default::default(),
             )
             .of_associated(Some(([12; 32], "Item".into()))),
         )

@@ -1448,39 +1448,39 @@ pub(crate) fn signature(
         builder.instance(ty(instance)?);
     }
     for relation in signature.relations() {
+        let rooted_pattern = |source: &facade::Type| {
+            pattern(source, &|nominal| {
+                ty(nominal).ok().and_then(|ty| rooted(root, ty))
+            })
+        };
+        let cases = super::converted_cases(
+            relation.cases().iter().map(|case| {
+                let projections = case
+                    .projections()
+                    .iter()
+                    .filter_map(|projection| {
+                        super::converted_projection(
+                            projection.ty(),
+                            projection.value(),
+                            super::converted_projection_cases(projection.cases(), rooted_pattern),
+                            projection.associated(),
+                            rooted_pattern,
+                        )
+                    })
+                    .collect();
+                (case.this(), case.arguments(), projections)
+            }),
+            rooted_pattern,
+        );
         if let Some(relation) = super::relation(
             relation.parameter(),
             relation.arguments(),
-            relation.cases().iter().map(|case| {
-                (
-                    case.this(),
-                    case.arguments(),
-                    case.projections()
-                        .iter()
-                        .map(|projection| {
-                            (
-                                projection.ty(),
-                                projection.value(),
-                                projection
-                                    .cases()
-                                    .iter()
-                                    .map(|(this, at)| (this, at))
-                                    .collect(),
-                                projection.associated(),
-                            )
-                        })
-                        .collect(),
-                )
-            }),
+            cases,
             relation.trait_identity(),
             relation.associated(),
             relation.std_trait(),
             relation.is_exhaustive(),
-            |source| {
-                pattern(source, &|nominal| {
-                    ty(nominal).ok().and_then(|ty| rooted(root, ty))
-                })
-            },
+            rooted_pattern,
         ) {
             builder.relation(relation)?;
         }
