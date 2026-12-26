@@ -680,6 +680,7 @@ impl Arguments {
         &self,
         representability: &representability::Representability,
     ) -> Result<(), crate::Error> {
+        use representability::signature::Kind;
         let form = self.form(representability);
         let parameters = match (form, representability) {
             (Some(item), _) => item.signature().parameters(),
@@ -714,10 +715,34 @@ impl Arguments {
             }
             _ => return Err(crate::Error::InstanceMismatch),
         };
+        // A struct's or an enum's instance is its arguments in order, as
+        // Rust writes them: a const parameter's is its value, as `3` of
+        // `Dial<3>`. A function's types fill its type parameters, and its
+        // constants its const parameters.
+        let structural = form.is_none();
+        if structural
+            && (parameters.len() != self.types.len()
+                || !parameters.iter().zip(&self.types).all(|(parameter, ty)| {
+                    match parameter.kind() {
+                        Kind::Type => !matches!(ty, convert::Type::Constant(_)),
+                        Kind::Constant => matches!(ty, convert::Type::Constant(_)),
+                        Kind::Callable | Kind::Future => false,
+                    }
+                }))
+        {
+            return Err(crate::Error::InstanceMismatch);
+        }
+        let argument = |index: u32| {
+            parameters
+                .iter()
+                .filter(|parameter| structural || parameter.kind() == Kind::Type)
+                .position(|parameter| parameter.index() == index)
+                .and_then(|position| self.types.get(position))
+        };
         // A member whose values the bridge can't write at these types is
         // no member at them, as rangemap's `IntoIter<K, V>::next` gives a
         // `Range<K>`, which no Rawr value is at the runner's class (#2778).
-        let written = |ty: &convert::Type| ranges_written(ty, parameters, &self.types);
+        let written = |ty: &convert::Type| ranges_written(ty, &argument);
         let held = match (form, representability) {
             (Some(item), _) => {
                 let signature = item.signature();
@@ -736,13 +761,16 @@ impl Arguments {
         if !held {
             return Err(crate::Error::InstanceMismatch);
         }
+        if structural {
+            return Ok(());
+        }
         let type_parameters = parameters
             .iter()
-            .filter(|parameter| parameter.kind() == representability::signature::Kind::Type)
+            .filter(|parameter| parameter.kind() == Kind::Type)
             .count();
         let constant_parameters = parameters
             .iter()
-            .filter(|parameter| parameter.kind() == representability::signature::Kind::Constant)
+            .filter(|parameter| parameter.kind() == Kind::Constant)
             .count();
         // A call whose callables are slots needs each parameter to cross.
         // A crate's own callable value fills the one callable parameter a
@@ -1057,23 +1085,18 @@ impl Binder {
 }
 
 /// Whether each `Range` `ty` holds is of an element the bridge writes
-/// where `types` fill `parameters`' type parameters in order: a number or
-/// a `char`, as Rawr's ranges are. A parameter `types` doesn't fill stays
-/// as the plan classified it.
-fn ranges_written(
+/// where `argument` gives the type filling a parameter by its index: a
+/// number or a `char`, as Rawr's ranges are. A parameter `argument`
+/// doesn't fill stays as the plan classified it.
+fn ranges_written<'a>(
     ty: &convert::Type,
-    parameters: &[representability::signature::Parameter],
-    types: &[convert::Type],
+    argument: &dyn Fn(u32) -> Option<&'a convert::Type>,
 ) -> bool {
-    let written = |ty: &convert::Type| ranges_written(ty, parameters, types);
+    let written = |ty: &convert::Type| ranges_written(ty, argument);
     match ty {
         convert::Type::Range(element) => {
             let filled = match element.as_ref() {
-                convert::Type::Parameter(index) => parameters
-                    .iter()
-                    .filter(|parameter| parameter.kind() == representability::signature::Kind::Type)
-                    .position(|parameter| parameter.index() == *index)
-                    .and_then(|position| types.get(position)),
+                convert::Type::Parameter(index) => argument(*index),
                 _ => None,
             };
             filled.is_none_or(|element| {
@@ -1393,6 +1416,50 @@ mod tests {
         };
         assert!(matches!(at(class), Err(crate::Error::InstanceMismatch)));
         assert!(at(convert::Type::Builtin(convert::Builtin::U32)).is_ok());
+    }
+
+    /// A struct's instance is its arguments in order, a const parameter's
+    /// as its value, as `Dial<3>` of `struct Dial<const STEPS: u32>` is
+    /// (#2210). A type where the const goes, or a value where a type goes,
+    /// is no instance of it.
+    #[test]
+    fn a_structs_instance_holds_its_const_argument_in_order() {
+        use crate::classify::representability::{signature, structure, Representability};
+        let dial = Representability::Struct(structure::Plan::new(
+            None,
+            Box::new([
+                signature::Parameter::new(0, "T".into(), signature::Kind::Type),
+                signature::Parameter::new(1, "STEPS".into(), signature::Kind::Constant),
+            ]),
+            crate::api::model::FieldForm::Record,
+            Box::default(),
+            false,
+            true,
+            false,
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+        ));
+        let standard = crate::limits::Limits::standard();
+        let at = |types: Box<[convert::Type]>| {
+            super::Arguments::new(types, Box::default(), Box::default(), None, &standard)
+                .expect("the arguments are bounded")
+                .matches(&dial)
+        };
+        let number = || convert::Type::Builtin(convert::Builtin::U32);
+        let three = || convert::Type::Constant("3".into());
+        assert!(at(Box::new([number(), three()])).is_ok());
+        assert!(matches!(
+            at(Box::new([three(), number()])),
+            Err(crate::Error::InstanceMismatch)
+        ));
+        assert!(matches!(
+            at(Box::new([number()])),
+            Err(crate::Error::InstanceMismatch)
+        ));
     }
 
     /// A structural row at the class serves each program type the runner
