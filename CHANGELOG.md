@@ -17,6 +17,8 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A second `rawr check` type-checks only the crates that changed. Each crate whose calls rawr records tracked an entry whose value never matched the build's, so every build checked those crates and every crate depending on one again. (#2872)
 - rawr tells a crate's host build from its target build in the pinned Cargo's build-dir layout, so a workspace with a crate built for both gets past reading the type-check output. (#2873)
 - A trait impl's member is called through a path that spells references, slices and projections inside its arguments, as polars's `NamedFrom<T, [Option<&str>]>` and image's `ConvertBuffer<ImageBuffer<ToType, Vec<<ToType as Pixel>::Subpixel>>>`, where the classifier panicked. (#2874)
+- A check finds a classification key it has seen by reference, where each read copied the key twice to look it up. (#2877)
+- A classified layer writes each relation's and projection's case list once and names it by place, and a classification holds one copy of each in memory. Records that repeated every impl of a trait in each signature naming it, up to 69 MB for one impl and 2.7 GB for one crate, shrink by orders of magnitude, and so do their save and load. (#2878; part of #2875)
 
 ## 0.5.27 (2026-12-23)
 

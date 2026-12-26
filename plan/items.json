@@ -2875,6 +2875,10 @@
     {"t":"T2873","issue":2873,"title":"T2873: Tell a crate's host build from its target build in the new build-dir layout","state":"open","category":"Importer","labels":["importer"],"gantt":null,"decisions":[],"commit":null,"release":null},
     {"t":"T2874","issue":2874,"title":"T2874: Spell references, slices and projections inside a trait impl's arguments","state":"open","category":"No glue (D593)","labels":["no glue"],"gantt":null,"decisions":[],"commit":null,"release":null},
     {"t":"T2875","issue":2875,"title":"T2875: Bound the classifier's memory on a large workspace","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
-    {"t":"T2876","issue":2876,"title":"T2876: `rawr cache clean` cleans a volume's nightly directory","state":"open","category":"Shared dependency cache (D607)","labels":["shared bindings"],"gantt":null,"decisions":[],"commit":null,"release":null}
+    {"t":"T2876","issue":2876,"title":"T2876: `rawr cache clean` cleans a volume's nightly directory","state":"open","category":"Shared dependency cache (D607)","labels":["shared bindings"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2877","issue":2877,"title":"T2877: A classification finds a key it has indexed by reference","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2878","issue":2878,"title":"T2878: Write each relation's and projection's case list once per classified layer","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2879","issue":2879,"title":"T2879: Share implementation sets across classified entries","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2880","issue":2880,"title":"T2880: Share relation case lists in the facade and the package import","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null}
   ]
 }

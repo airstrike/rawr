@@ -23,7 +23,9 @@
         {"text":"A project on another volume than rawr's home builds its dependencies in a nightly directory at its own volume's root, so the copies into its bundles are clones.","issues":[2871]},
         {"text":"A second `rawr check` type-checks only the crates that changed. Each crate whose calls rawr records tracked an entry whose value never matched the build's, so every build checked those crates and every crate depending on one again.","issues":[2872]},
         {"text":"rawr tells a crate's host build from its target build in the pinned Cargo's build-dir layout, so a workspace with a crate built for both gets past reading the type-check output.","issues":[2873]},
-        {"text":"A trait impl's member is called through a path that spells references, slices and projections inside its arguments, as polars's `NamedFrom<T, [Option<&str>]>` and image's `ConvertBuffer<ImageBuffer<ToType, Vec<<ToType as Pixel>::Subpixel>>>`, where the classifier panicked.","issues":[2874]}
+        {"text":"A trait impl's member is called through a path that spells references, slices and projections inside its arguments, as polars's `NamedFrom<T, [Option<&str>]>` and image's `ConvertBuffer<ImageBuffer<ToType, Vec<<ToType as Pixel>::Subpixel>>>`, where the classifier panicked.","issues":[2874]},
+        {"text":"A check finds a classification key it has seen by reference, where each read copied the key twice to look it up.","issues":[2877]},
+        {"text":"A classified layer writes each relation's and projection's case list once and names it by place, and a classification holds one copy of each in memory. Records that repeated every impl of a trait in each signature naming it, up to 69 MB for one impl and 2.7 GB for one crate, shrink by orders of magnitude, and so do their save and load.","issues":[2878],"refs":[2875]}
       ]
     },
     "releases": [
@@ -6901,7 +6903,11 @@
     {"issue":2873,"title":"Tell a crate's host build from its target build in the new build-dir layout","state":"open","category":"Importer"},
     {"issue":2874,"title":"Spell references, slices and projections inside a trait impl's arguments","state":"open","category":"No glue (D593)"},
     {"issue":2875,"title":"Bound the classifier's memory on a large workspace","state":"open","category":"Health"},
-    {"issue":2876,"title":"`rawr cache clean` cleans a volume's nightly directory","state":"open","category":"Shared dependency cache (D607)"}
+    {"issue":2876,"title":"`rawr cache clean` cleans a volume's nightly directory","state":"open","category":"Shared dependency cache (D607)"},
+    {"issue":2877,"title":"A classification finds a key it has indexed by reference","state":"open","category":"Health"},
+    {"issue":2878,"title":"Write each relation's and projection's case list once per classified layer","state":"open","category":"Health"},
+    {"issue":2879,"title":"Share implementation sets across classified entries","state":"open","category":"Health"},
+    {"issue":2880,"title":"Share relation case lists in the facade and the package import","state":"open","category":"Health"}
   ],
   "groups": [
     {
