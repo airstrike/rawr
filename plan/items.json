@@ -2888,6 +2888,10 @@
     {"t":"T2886","issue":2886,"title":"T2886: An extraction table writes each distinct object once","state":"open","category":"Shared dependency cache (D607)","labels":["shared bindings"],"gantt":null,"decisions":[],"commit":null,"release":null},
     {"t":"T2887","issue":2887,"title":"T2887: Read a project's crate-module parse cells in one pass","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
     {"t":"T2888","issue":2888,"title":"T2888: An edit to one workspace crate reruns the configured and prepared walks in full","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
-    {"t":"T2889","issue":2889,"title":"T2889: Compress the extraction record stream","state":"open","category":"Shared dependency cache (D607)","labels":["shared bindings"],"gantt":null,"decisions":[],"commit":null,"release":null}
+    {"t":"T2889","issue":2889,"title":"T2889: Compress the extraction record stream","state":"open","category":"Shared dependency cache (D607)","labels":["shared bindings"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2890","issue":2890,"title":"T2890: A classified item notes each read and memo once","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2891","issue":2891,"title":"T2891: An API table holds items once, with module re-exports as aliases","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2892","issue":2892,"title":"T2892: Code that reads classified paths follows module aliases","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":["D1206","D390","D1123"],"commit":null,"release":null},
+    {"t":"T2893","issue":2893,"title":"T2893: Rename the code's facade to API table","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null}
   ]
 }

@@ -24,6 +24,8 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A check whose crates lack some cells of calls keeps its prepared set in rawr's home, so each round and each later check reads it instead of walking every linked crate again. (#2884)
 - A check's rounds share the parses its first load read, a load reads its crate modules' parse cells ahead on background threads, and the crates' package graph reads each package's index once while its files hold. (#2885)
 - A recorded extraction table writes each distinct object once and names it by index, about 3x smaller on a large workspace (extraction protocol 139). (#2886)
+- A classified item notes each read once, where each read appended a copy however often the item made it. A large workspace's classification holds about 10 GB where it held over 30. (#2890; part of #2875)
+- A dependency's API table holds each item once, at the first public path that reaches its module. Each other path to a module, through a re-exported crate, a renamed module, a glob or a crate's hidden segment, is one alias that lookups follow, where every path through the re-export graph was listed (iced_core's table listed 1.5 million entries for about 2,100 items). Extraction protocol 140. (#2891; part of #2875)
 
 ## 0.5.27 (2026-12-23)
 
