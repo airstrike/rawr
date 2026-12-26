@@ -61,19 +61,11 @@ pub(crate) struct Fragment {
     /// The nominal definitions whose own crate's trait impls naming them
     /// are all among `implementations` (D1190).
     pub(crate) implemented: Vec<Id>,
-    /// Each other path a module is reached at, beside the one it is
-    /// spelled at (`spelling`).
-    pub(crate) modules: Vec<ModuleAlias>,
-}
-
-/// A path at which a module is reached that is not the path it is
-/// spelled at: what lies below `path` is what lies below `to`.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ModuleAlias {
-    pub(crate) root_alias: String,
-    pub(crate) path: Vec<String>,
-    pub(crate) to: Vec<String>,
+    /// Each public binding the walk named or passed through, in the
+    /// module it binds in (D1207.2).
+    pub(crate) bindings: Vec<ModuleBinding>,
+    /// The roots the walk started from, in order.
+    pub(crate) roots: Vec<RootModule>,
 }
 
 /// A fragment as written: its body's ids lead its body's fields, which name
@@ -128,13 +120,13 @@ pub(crate) struct RootModule {
     pub(crate) module: String,
 }
 
-/// The exports and module aliases `bindings` spell from `roots`, under
-/// each of `root_aliases` (`spelling`).
+/// The exports `bindings` spell from `roots`, under each of
+/// `root_aliases` (`spelling`): the paths classification still reads.
 pub(crate) fn spelled(
     root_aliases: &[String],
     roots: &[RootModule],
     bindings: &[ModuleBinding],
-) -> (Vec<Export>, Vec<ModuleAlias>) {
+) -> Vec<Export> {
     let edges = bindings
         .iter()
         .map(|bound| super::spelling::Edge {
@@ -185,25 +177,14 @@ pub(crate) fn spelled(
         }
     }
     exports.sort_unstable();
-    let mut modules = Vec::new();
-    for root_alias in root_aliases {
-        for (path, to) in &spelled.aliases {
-            modules.push(ModuleAlias {
-                root_alias: root_alias.clone(),
-                path: path.clone(),
-                to: to.clone(),
-            });
-        }
-    }
-    modules.sort_unstable();
-    (exports, modules)
+    exports
 }
 
 impl From<Written> for Fragment {
     fn from(written: Written) -> Self {
         written.ids.close();
         let Root::Selected { aliases } = &written.handshake.root;
-        let (reachable, modules) = spelled(aliases, &written.roots, &written.bindings);
+        let reachable = spelled(aliases, &written.roots, &written.bindings);
         Self {
             #[cfg(feature = "rustc-driver")]
             inventory: written.inventory,
@@ -214,7 +195,8 @@ impl From<Written> for Fragment {
             scalar_predicate_proofs: written.scalar_predicate_proofs,
             index: written.index,
             implemented: written.implemented,
-            modules,
+            bindings: written.bindings,
+            roots: written.roots,
         }
     }
 }
@@ -1262,7 +1244,8 @@ pub(crate) fn decode_handshakes(bytes: &[u8]) -> Result<Document> {
             scalar_predicate_proofs: Vec::new(),
             index: Vec::new(),
             implemented: Vec::new(),
-            modules: Vec::new(),
+            bindings: Vec::new(),
+            roots: Vec::new(),
         })
         .collect();
     Ok(Document {

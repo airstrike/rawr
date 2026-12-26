@@ -650,50 +650,192 @@ impl Index {
     }
 }
 
-/// A path under a root alias at which a module is reached that is not the
-/// path the module is kept at, as `pub use iced_core as core;` reaches
-/// iced_core's root: what lies below `path` is what lies below `to`, both
-/// below the root alias (D1206.2). A module's entries are held once, at
-/// the path it is kept at.
+/// A public binding of a module, as `pub use iced_core as core;` binds
+/// `core` in iced's root: held once, by its module's identity, in the
+/// entry of the crate that defines the module, whatever paths reach it
+/// (D1207.2). A binding may name a module of any crate.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Module {
-    root_alias: Box<str>,
-    path: Box<[Box<str>]>,
-    to: Box<[Box<str>]>,
+pub struct Binding {
+    module: identity::Definition,
+    name: Box<str>,
+    namespace: identity::Namespace,
+    target: Bound,
+    /// The module the binding names, whose own bindings follow it.
+    #[serde(default, skip_serializing_if = "crate::written::none")]
+    opens: Option<identity::Definition>,
+    /// The binding's own re-export hops.
+    reexports: Box<[Reexport]>,
+    span: model::Span,
+    /// A re-exported enum variant, as `pub use Alignment::Center;`: the
+    /// variant's name, and the target is its enum.
+    #[serde(default, skip_serializing_if = "crate::written::none")]
+    variant: Option<Box<str>>,
+    /// An anonymous import, as `pub use Trait as _;`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    anonymous: bool,
 }
 
-impl Module {
+/// What a binding names.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+pub enum Bound {
+    /// A definition, a module among them.
+    Definition(identity::Definition),
+    /// A name with no compiler definition, as a primitive or a derive.
+    Unsupported {
+        /// The exact compiler kind.
+        compiler_kind: Box<str>,
+    },
+}
+
+impl Binding {
     #[must_use]
-    pub const fn new(root_alias: Box<str>, path: Box<[Box<str>]>, to: Box<[Box<str>]>) -> Self {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a binding is each of its compiler facts"
+    )]
+    pub const fn new(
+        module: identity::Definition,
+        name: Box<str>,
+        namespace: identity::Namespace,
+        target: Bound,
+        opens: Option<identity::Definition>,
+        reexports: Box<[Reexport]>,
+        span: model::Span,
+        variant: Option<Box<str>>,
+        anonymous: bool,
+    ) -> Self {
         Self {
-            root_alias,
-            path,
-            to,
+            module,
+            name,
+            namespace,
+            target,
+            opens,
+            reexports,
+            span,
+            variant,
+            anonymous,
         }
     }
 
-    /// The root alias both paths are below.
+    /// The module the binding is in.
+    #[must_use]
+    pub const fn module(&self) -> &identity::Definition {
+        &self.module
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn namespace(&self) -> identity::Namespace {
+        self.namespace
+    }
+
+    #[must_use]
+    pub const fn target(&self) -> &Bound {
+        &self.target
+    }
+
+    /// The module the binding names, if it names one.
+    #[must_use]
+    pub const fn opens(&self) -> Option<&identity::Definition> {
+        self.opens.as_ref()
+    }
+
+    #[must_use]
+    pub fn reexports(&self) -> &[Reexport] {
+        &self.reexports
+    }
+
+    #[must_use]
+    pub const fn span(&self) -> &model::Span {
+        &self.span
+    }
+
+    #[must_use]
+    pub fn variant(&self) -> Option<&str> {
+        self.variant.as_deref()
+    }
+
+    #[must_use]
+    pub const fn anonymous(&self) -> bool {
+        self.anonymous
+    }
+
+    pub fn retain(&self, retained: &mut Retained) -> Option<()> {
+        retained.node()?;
+        self.module.retain(retained)?;
+        retained.string(&self.name)?;
+        match &self.target {
+            Bound::Definition(id) => id.retain(retained)?,
+            Bound::Unsupported { compiler_kind } => retained.string(compiler_kind)?,
+        }
+        if let Some(opens) = &self.opens {
+            opens.retain(retained)?;
+        }
+        retained.slice(&self.reexports)?;
+        for reexport in &self.reexports {
+            reexport.retain(retained)?;
+        }
+        if let Some(variant) = &self.variant {
+            retained.string(variant)?;
+        }
+        self.span.retain(retained)
+    }
+}
+
+/// A root a selected crate's walk started from, under its root alias: its
+/// own crate's root at the empty path, or a crate's root under the segment
+/// naming it (`__rawr_crate_*`). `order` keeps the walk's order, which a
+/// spelling follows (D1207.4).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Root {
+    root_alias: Box<str>,
+    order: u32,
+    path: Box<[Box<str>]>,
+    module: identity::Definition,
+}
+
+impl Root {
+    #[must_use]
+    pub const fn new(
+        root_alias: Box<str>,
+        order: u32,
+        path: Box<[Box<str>]>,
+        module: identity::Definition,
+    ) -> Self {
+        Self {
+            root_alias,
+            order,
+            path,
+            module,
+        }
+    }
+
     #[must_use]
     pub fn root_alias(&self) -> &str {
         &self.root_alias
     }
 
-    /// The path the module is reached at again.
+    /// The path below the root alias, empty or one segment.
     pub fn path(&self) -> impl ExactSizeIterator<Item = &str> {
         self.path.iter().map(AsRef::as_ref)
     }
 
-    /// The path the module is kept at, empty for the root alias's own root.
-    pub fn to(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.to.iter().map(AsRef::as_ref)
+    #[must_use]
+    pub const fn module(&self) -> &identity::Definition {
+        &self.module
     }
 
     pub fn retain(&self, retained: &mut Retained) -> Option<()> {
         retained.node()?;
         retained.string(&self.root_alias)?;
         retain_path(&self.path, retained)?;
-        retain_path(&self.to, retained)
+        self.module.retain(retained)
     }
 }
 

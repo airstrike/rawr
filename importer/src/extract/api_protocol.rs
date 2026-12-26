@@ -2732,6 +2732,42 @@ fn evidence(fragments: &[Value]) -> CanonicalizationEvidence {
     evidence
 }
 
+/// A module a root reaches at two paths is one module, held once by its
+/// identity, and the other path is an alias the ledger's bindings spell
+/// (D1207.2).
+#[test]
+fn a_module_reached_at_two_paths_is_held_once_and_aliased() {
+    let package = "root 0.1.0 (path+root)";
+    let mut root = fragment(package, "root", Some("root"));
+    let top = "e".repeat(32);
+    let core = "c".repeat(32);
+    let widget = "d".repeat(32);
+    let opening = |module: &str, name: &str, opens: &str| {
+        json!({
+            "module": module, "name": name, "namespace": "type", "binding": "nameable",
+            "target": {"kind":"definition", "id":id(package, "root", opens)},
+            "opens": opens, "reexports": [], "span": span_value(), "passage": true,
+        })
+    };
+    root["bindings"] = json!([
+        opening(&top, "core", &core),
+        opening(&top, "widget", &widget),
+        opening(&widget, "core", &core),
+    ]);
+    root["roots"] = json!([{"path":[], "module":top}]);
+    let graph = graph(&[root], Policy::empty());
+    assert_eq!(graph.bindings().len(), 3);
+    assert!(graph
+        .bindings()
+        .all(|binding| binding.module().unit().crate_name() == "root"));
+    let aliases = graph
+        .module_aliases()
+        .into_iter()
+        .map(|alias| (alias.path.join("::"), alias.to.join("::")))
+        .collect::<Vec<_>>();
+    assert_eq!(aliases, [("widget::core".to_owned(), "core".to_owned())]);
+}
+
 #[test]
 fn anonymous_import_nine_targets_share_one_binding_without_name_collision() {
     let root = anonymous_fixture(false);
@@ -2964,12 +3000,16 @@ fn bound(fragment: &Value) -> Value {
     else {
         return fragment;
     };
+    // A fixture that writes its bindings itself keeps them.
+    if fragment.get("bindings").is_some() {
+        return fragment;
+    }
     let module = |path: &[Value]| {
         let names = path
             .iter()
             .map(|name| name.as_str().unwrap_or_default())
             .collect::<Vec<_>>();
-        format!("module:{}", names.join("::"))
+        digest_text(&format!("module:{}", names.join("::")), 32)
     };
     let mut named = BTreeMap::<(String, String, String, String, String), Value>::new();
     let mut passages = BTreeMap::<(String, String), Value>::new();
@@ -3038,7 +3078,7 @@ fn bound(fragment: &Value) -> Value {
     }
     bindings.extend(named.into_values());
     fragment["bindings"] = Value::Array(bindings);
-    fragment["roots"] = json!([{"path":[], "module":"module:"}]);
+    fragment["roots"] = json!([{"path":[], "module":module(&[])}]);
     fragment
 }
 

@@ -52,8 +52,8 @@ pub(crate) enum Ledger {
     /// The implementations whose self type is one of their own parameters
     /// (`Graph::blanket_implementations`).
     Blankets,
-    /// The other paths modules are reached at (`Graph::module_aliases`).
-    Modules,
+    /// The public bindings and the roots (`Graph::bindings`).
+    Bindings,
 }
 
 /// What a recorded piece of work read, by position in the graph it read,
@@ -395,7 +395,12 @@ impl Graph {
             Ledger::Support => encoded(&*self.support),
             Ledger::Index => encoded(&*self.index),
             Ledger::Anonymous => encoded(&*self.anonymous),
-            Ledger::Modules => encoded(&*self.modules),
+            Ledger::Bindings => {
+                let mut digest = Sha256::new();
+                digest.update(encoded(&*self.bindings));
+                digest.update(encoded(&*self.roots));
+                digest.finalize().into()
+            }
             Ledger::ScalarProofs => encoded(&*self.scalar_predicate_proofs),
             Ledger::Blankets => {
                 let mut digest = Sha256::new();

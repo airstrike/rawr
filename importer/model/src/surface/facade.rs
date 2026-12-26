@@ -716,15 +716,16 @@ pub struct ModuleReexport {
 /// The modules `graph`'s crates reach again, each beside the path it is
 /// kept at, sorted by root and path.
 pub fn module_reexports(graph: &crate::api::Graph) -> Result<Vec<ModuleReexport>, super::Error> {
+    let aliases = graph.module_aliases();
     let mut reexports = Vec::new();
     reexports
-        .try_reserve_exact(graph.module_aliases().len())
+        .try_reserve_exact(aliases.len())
         .map_err(|_| super::Error::Allocation)?;
-    for alias in graph.module_aliases() {
+    for alias in aliases {
         reexports.push(ModuleReexport {
-            root: copy(alias.root_alias())?,
-            path: path(alias.path()),
-            to: path(alias.to()),
+            root: alias.root_alias,
+            path: path(alias.path.iter().map(AsRef::as_ref)),
+            to: path(alias.to.iter().map(AsRef::as_ref)),
         });
     }
     reexports.sort_unstable();

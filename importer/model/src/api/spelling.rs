@@ -7,28 +7,28 @@
 use std::collections::{BTreeMap, HashMap};
 
 /// A binding as spelling reads it.
-pub(crate) struct Edge<'a> {
+pub struct Edge<'a> {
     /// The module the binding is in.
-    pub(crate) module: &'a str,
-    pub(crate) name: &'a str,
+    pub module: &'a str,
+    pub name: &'a str,
     /// The module the binding names, if it names one.
-    pub(crate) opens: Option<&'a str>,
+    pub opens: Option<&'a str>,
 }
 
 /// Where a module graph's bindings are spelled.
-pub(crate) struct Spelled {
+pub struct Spelled {
     /// Each binding's path and the bindings its module is reached through,
     /// in order, by the binding's index; `None` for a binding no root
     /// reaches.
-    pub(crate) bindings: Vec<Option<(Vec<String>, Vec<usize>)>>,
+    pub bindings: Vec<Option<(Vec<String>, Vec<usize>)>>,
     /// Each other path a module is reached at, and the path it is spelled
     /// at, in order.
-    pub(crate) aliases: Vec<(Vec<String>, Vec<String>)>,
+    pub aliases: Vec<(Vec<String>, Vec<String>)>,
 }
 
 /// Spell `edges` from `roots`, each a path and the module it opens, in
 /// order.
-pub(crate) fn spell(roots: &[(Vec<String>, &str)], edges: &[Edge<'_>]) -> Spelled {
+pub fn spell(roots: &[(Vec<String>, &str)], edges: &[Edge<'_>]) -> Spelled {
     let mut children = HashMap::<&str, Vec<usize>>::new();
     for (index, edge) in edges.iter().enumerate() {
         children.entry(edge.module).or_default().push(index);
@@ -82,6 +82,61 @@ pub(crate) fn spell(roots: &[(Vec<String>, &str)], edges: &[Edge<'_>]) -> Spelle
     aliases.sort_unstable();
     aliases.dedup();
     Spelled { bindings, aliases }
+}
+
+/// A path under a root alias at which a module is reached that is not the
+/// path it is spelled at: what lies below `path` is what lies below `to`.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Alias {
+    pub root_alias: Box<str>,
+    pub path: Box<[Box<str>]>,
+    pub to: Box<[Box<str>]>,
+}
+
+/// Each module alias `bindings` spell from each root alias's `roots`, in
+/// their order, sorted.
+#[must_use]
+pub fn module_aliases(
+    roots: &[rawr_import_vocabulary::api::ledger::Root],
+    bindings: &[rawr_import_vocabulary::api::ledger::Binding],
+) -> Vec<Alias> {
+    let edges = bindings
+        .iter()
+        .map(|binding| Edge {
+            module: binding.module().def_path_hash(),
+            name: binding.name(),
+            opens: binding.opens().map(|opened| opened.def_path_hash()),
+        })
+        .collect::<Vec<_>>();
+    let mut aliases = Vec::new();
+    let mut start = 0;
+    while start < roots.len() {
+        let alias = roots[start].root_alias();
+        let end = start
+            + roots[start..]
+                .iter()
+                .take_while(|root| root.root_alias() == alias)
+                .count();
+        let walked = roots[start..end]
+            .iter()
+            .map(|root| {
+                (
+                    root.path().map(str::to_owned).collect::<Vec<_>>(),
+                    root.module().def_path_hash(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for (path, to) in spell(&walked, &edges).aliases {
+            aliases.push(Alias {
+                root_alias: alias.into(),
+                path: path.into_iter().map(String::into_boxed_str).collect(),
+                to: to.into_iter().map(String::into_boxed_str).collect(),
+            });
+        }
+        start = end;
+    }
+    aliases.sort_unstable();
+    aliases
 }
 
 #[cfg(test)]

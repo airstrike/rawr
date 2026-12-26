@@ -35,7 +35,8 @@ pub(super) struct Settled {
     pub(super) support: Arc<[ledger::Support]>,
     pub(super) anonymous: Arc<[ledger::AnonymousImport]>,
     pub(super) index: Arc<[ledger::Index]>,
-    pub(super) modules: Arc<[ledger::Module]>,
+    pub(super) bindings: Arc<[ledger::Binding]>,
+    pub(super) roots: Arc<[ledger::Root]>,
 }
 
 impl Settled {
@@ -78,7 +79,8 @@ impl Settled {
             support: Arc::clone(&self.support),
             anonymous: Arc::clone(&self.anonymous),
             index: Arc::clone(&self.index),
-            modules: Arc::clone(&self.modules),
+            bindings: Arc::clone(&self.bindings),
+            roots: Arc::clone(&self.roots),
         };
         let seal_graph = || {
             allocation

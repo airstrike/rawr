@@ -20,6 +20,7 @@ pub(crate) mod recorded;
 pub mod selected;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod semantic;
+pub mod spelling;
 
 pub use account::Account;
 pub use error::{Error, Malformed};
@@ -32,8 +33,11 @@ pub use semantic::{Home, Sections};
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// The canonicalizer's version: what the canonical encoding of a graph
-/// writes. A stored API's schema folds it in (`schema`).
-pub const CANONICALIZER_VERSION: u32 = 27;
+/// writes, and the selected ledgers beside it. A stored API's schema folds
+/// it in (`schema`). 28: the selected ledgers hold each public binding by
+/// its module's identity and the roots, where they held module paths
+/// (D1207.2).
+pub const CANONICALIZER_VERSION: u32 = 28;
 
 /// A SHA-256 identity of canonical semantic API evidence.
 ///
@@ -70,10 +74,11 @@ pub struct Graph {
     anonymous: Arc<[ledger::AnonymousImport]>,
     /// Each demanded dependency's name index, outside the fingerprint.
     index: Arc<[ledger::Index]>,
-    /// Each other path a module is reached at, beside the path it is kept
-    /// at, in order (D1206.2): outside the fingerprint, since the walk
-    /// that names the exports gives them.
-    modules: Arc<[ledger::Module]>,
+    /// Each public binding by its module's identity, and each root a walk
+    /// started from (D1207.2): outside the fingerprint, since the walk that
+    /// names the exports gives them.
+    bindings: Arc<[ledger::Binding]>,
+    roots: Arc<[ledger::Root]>,
     canonical: Arc<[u8]>,
     fingerprint: Fingerprint,
     semantic_fingerprint: Fingerprint,
@@ -235,8 +240,10 @@ pub struct Ledgers {
     pub anonymous: Arc<[ledger::AnonymousImport]>,
     /// Each demanded dependency's name index, outside the fingerprint.
     pub index: Arc<[ledger::Index]>,
-    /// Each other path a module is reached at, beside its kept one.
-    pub modules: Arc<[ledger::Module]>,
+    /// Each public binding by its module's identity (D1207.2).
+    pub bindings: Arc<[ledger::Binding]>,
+    /// Each root a walk started from.
+    pub roots: Arc<[ledger::Root]>,
 }
 
 /// Capability-free graph bytes retained by the content store.
@@ -729,11 +736,24 @@ impl Graph {
         self.index.iter()
     }
 
-    /// Each other path a module is reached at, beside the path it is kept
-    /// at, in order (D1206.2).
-    pub fn module_aliases(&self) -> impl ExactSizeIterator<Item = &ledger::Module> {
-        reads::ledger(reads::Ledger::Modules);
-        self.modules.iter()
+    /// Each public binding, by its module's identity (D1207.2).
+    pub fn bindings(&self) -> impl ExactSizeIterator<Item = &ledger::Binding> {
+        reads::ledger(reads::Ledger::Bindings);
+        self.bindings.iter()
+    }
+
+    /// Each root a walk started from, by root alias and order.
+    pub fn roots(&self) -> impl ExactSizeIterator<Item = &ledger::Root> {
+        reads::ledger(reads::Ledger::Bindings);
+        self.roots.iter()
+    }
+
+    /// Each other path under a root alias that a module is reached at,
+    /// beside the path it is spelled at, as the bindings spell them from
+    /// that alias's roots (`spelling`), sorted.
+    pub fn module_aliases(&self) -> Vec<spelling::Alias> {
+        reads::ledger(reads::Ledger::Bindings);
+        spelling::module_aliases(&self.roots, &self.bindings)
     }
 
     /// Canonical compiler-authenticated imports that intentionally bind no name.
@@ -817,9 +837,13 @@ impl Graph {
             for index in self.index.iter() {
                 index.retain(retained)?;
             }
-            retained.slice(&self.modules)?;
-            for module in self.modules.iter() {
-                module.retain(retained)?;
+            retained.slice(&self.bindings)?;
+            for binding in self.bindings.iter() {
+                binding.retain(retained)?;
+            }
+            retained.slice(&self.roots)?;
+            for root in self.roots.iter() {
+                root.retain(retained)?;
             }
             Some(())
         })?;
@@ -916,7 +940,8 @@ impl Graph {
             support: Arc::clone(&self.support),
             anonymous: Arc::clone(&self.anonymous),
             index: Arc::clone(&self.index),
-            modules: Arc::clone(&self.modules),
+            bindings: Arc::clone(&self.bindings),
+            roots: Arc::clone(&self.roots),
             canonical: Arc::clone(&self.canonical),
             fingerprint: self.fingerprint,
             semantic_fingerprint: self.semantic_fingerprint,
@@ -1089,7 +1114,8 @@ impl Graph {
                 support: support.into(),
                 anonymous: anonymous.into(),
                 index: Arc::default(),
-                modules: Arc::default(),
+                bindings: Arc::default(),
+                roots: Arc::default(),
             },
             canonical,
             Semantic::Captured { semantic, places },
@@ -1167,7 +1193,8 @@ impl Graph {
             support,
             anonymous,
             index,
-            modules,
+            bindings,
+            roots,
         } = ledgers;
         let mut graph = Self {
             invocations: invocations.into(),
@@ -1178,7 +1205,8 @@ impl Graph {
             support,
             anonymous,
             index,
-            modules,
+            bindings,
+            roots,
             canonical: canonical.into(),
             fingerprint,
             semantic_fingerprint,

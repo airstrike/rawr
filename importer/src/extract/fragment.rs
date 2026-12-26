@@ -33,9 +33,10 @@ pub(super) struct Read {
     /// The definitions whose own crate's trait impls that name them the
     /// fragment holds whole (`protocol::Fragment::implemented`).
     pub(super) implemented: Vec<identity::Definition>,
-    /// Each other path a module is reached at, beside its kept one
-    /// (`protocol::Fragment::modules`).
-    pub(super) modules: Vec<ledger::Module>,
+    /// The fragment's public bindings, each by its module's identity, and
+    /// the roots its walk started from (D1207.2).
+    pub(super) bindings: Vec<ledger::Binding>,
+    pub(super) roots: Vec<ledger::Root>,
     /// The fragment's reachable paths, implementations and proofs, each
     /// counted as it is met.
     pub(super) edges: usize,
@@ -58,7 +59,8 @@ pub(super) struct Body {
     implementations: Vec<Implementation>,
     proofs: Vec<model::ScalarPredicateProof>,
     implemented: Vec<identity::Definition>,
-    modules: Vec<ledger::Module>,
+    bindings: Vec<ledger::Binding>,
+    roots: Vec<ledger::Root>,
     edges: usize,
 }
 
@@ -96,7 +98,8 @@ pub(super) fn key(fragment: &protocol::Fragment) -> Option<[u8; 32]> {
     fragment.scalar_predicate_proofs.hash(&mut digest);
     fragment.index.hash(&mut digest);
     fragment.implemented.hash(&mut digest);
-    fragment.modules.hash(&mut digest);
+    fragment.bindings.hash(&mut digest);
+    fragment.roots.hash(&mut digest);
     Some(digest.0.finalize().into())
 }
 
@@ -219,7 +222,8 @@ impl Read {
             implementations: Vec::new(),
             proofs: Vec::new(),
             implemented: Vec::new(),
-            modules: Vec::new(),
+            bindings: Vec::new(),
+            roots: Vec::new(),
             edges: 0,
             failure: None,
         };
@@ -243,7 +247,8 @@ impl Read {
             implementations,
             proofs,
             implemented,
-            modules,
+            bindings,
+            roots,
             edges,
         } = body.clone();
         let (invocation, failure) = match super::invocation(fragment, allocation) {
@@ -264,7 +269,8 @@ impl Read {
             implementations,
             proofs,
             implemented,
-            modules,
+            bindings,
+            roots,
             edges,
             failure,
         }
@@ -282,7 +288,8 @@ impl Read {
             implementations: self.implementations.clone(),
             proofs: self.proofs.clone(),
             implemented: self.implemented.clone(),
-            modules: self.modules.clone(),
+            bindings: self.bindings.clone(),
+            roots: self.roots.clone(),
             edges: self.edges,
         })
     }
@@ -329,7 +336,8 @@ impl Read {
         let implementations = std::mem::take(&mut fragment.implementations);
         let scalar_predicate_proofs = std::mem::take(&mut fragment.scalar_predicate_proofs);
         let implemented = std::mem::take(&mut fragment.implemented);
-        let modules = std::mem::take(&mut fragment.modules);
+        let bindings = std::mem::take(&mut fragment.bindings);
+        let roots = std::mem::take(&mut fragment.roots);
         let handshake = &fragment.handshake;
         reserve(&mut self.definitions, definitions.len(), allocation)?;
         for raw in definitions {
@@ -371,17 +379,41 @@ impl Read {
                 self.implemented.push(catalog.id_bounded(raw, allocation)?);
             }
         }
-        reserve(&mut self.modules, modules.len(), allocation)?;
-        for raw in modules {
-            if !root_aliases.contains(raw.root_alias.as_str()) {
-                return Err(super::extraction("mismatched-root-alias", &raw.root_alias));
+        let modules = super::module_identities(
+            (
+                &fragment.handshake.crate_name,
+                &fragment.handshake.artifact.stable_crate_id,
+            ),
+            &roots,
+            &bindings,
+            catalog,
+            allocation,
+        )?;
+        reserve(
+            &mut self.roots,
+            roots.len().saturating_mul(root_aliases.len()),
+            allocation,
+        )?;
+        for alias in &root_aliases {
+            for (order, root) in roots.iter().enumerate() {
+                let Some(module) = modules.get(&root.module) else {
+                    continue;
+                };
+                allocation.items(1)?;
+                self.roots.push(ledger::Root::new(
+                    (*alias).into(),
+                    u32::try_from(order)
+                        .map_err(|_| super::extraction("root-count", &root.module))?,
+                    root.path.iter().map(|name| name.as_str().into()).collect(),
+                    allocation.clone_identity(module)?,
+                ));
             }
-            allocation.items(1)?;
-            self.modules.push(ledger::Module::new(
-                raw.root_alias.into(),
-                raw.path.into_iter().map(String::into_boxed_str).collect(),
-                raw.to.into_iter().map(String::into_boxed_str).collect(),
-            ));
+        }
+        reserve(&mut self.bindings, bindings.len(), allocation)?;
+        for raw in bindings {
+            if let Some(binding) = super::binding(raw, &modules, catalog, allocation)? {
+                self.bindings.push(binding);
+            }
         }
         Ok(())
     }

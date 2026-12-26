@@ -31,7 +31,7 @@ mod settled;
 #[cfg(feature = "rustc-driver")]
 pub(crate) mod shared;
 pub(crate) mod sidecar;
-pub(crate) mod spelling;
+pub(crate) use rawr_import_model::api::spelling;
 
 pub(crate) use reads::Reading;
 
@@ -1227,9 +1227,10 @@ struct Candidate {
     spellings: BTreeMap<identity::Definition, Box<[Box<str>]>>,
     /// Each demanded dependency's name index, per root alias.
     index: Vec<ledger::Index>,
-    /// Each other path a module is reached at, beside its kept one, in
-    /// order (D1206.2).
-    modules: Vec<ledger::Module>,
+    /// Each public binding, once, by its module's identity, and each root
+    /// a walk started from, sorted (D1207.2).
+    bindings: Vec<ledger::Binding>,
+    roots: Vec<ledger::Root>,
 }
 
 /// A public path as a canonical body holds it, before the policy decides
@@ -3532,6 +3533,16 @@ impl Catalog {
         })
     }
 
+    /// The crate whose segment (`__rawr_crate_*`) is `segment`, as its
+    /// crate name and stable crate id.
+    fn segment(&self, segment: &str) -> Option<(String, String)> {
+        self.units
+            .iter()
+            .chain(&self.sysroots)
+            .find(|(_, unit)| unit.crate_segment() == segment)
+            .map(|(key, _)| (key.crate_name.to_string(), key.stable_crate_id.to_string()))
+    }
+
     fn unavailable_identity(
         &self,
         raw: &protocol::Id,
@@ -3798,7 +3809,8 @@ impl Candidate {
         let mut imports = Vec::new();
         let mut invocations = Vec::new();
         let mut index = Vec::new();
-        let mut modules = Vec::new();
+        let mut bindings = Vec::new();
+        let mut roots = Vec::new();
         let mut edge_count = 0_usize;
         // The definitions a fragment read every own-crate trait impl of, and
         // those an impl the extractor can't model names, whose impls the
@@ -3814,7 +3826,8 @@ impl Candidate {
                 implementations: read_implementations,
                 proofs,
                 implemented: read_implemented,
-                modules: read_modules,
+                bindings: read_bindings,
+                roots: read_roots,
                 edges,
                 failure,
             } = read;
@@ -3823,7 +3836,10 @@ impl Candidate {
                 implemented.insert(id);
             }
             index.extend(read_index);
-            modules.extend(read_modules);
+            // Partial walks of one module join, each binding once
+            // (D1145.1, D1207).
+            bindings.extend(read_bindings);
+            roots.extend(read_roots);
             let Some(fragment::Invocation {
                 invocation,
                 source: fragment_source,
@@ -4035,10 +4051,15 @@ impl Candidate {
             anonymous,
             invocations,
             spellings,
-            modules: {
-                modules.sort_unstable();
-                modules.dedup();
-                modules
+            bindings: {
+                bindings.sort_unstable();
+                bindings.dedup();
+                bindings
+            },
+            roots: {
+                roots.sort_unstable();
+                roots.dedup();
+                roots
             },
             index: {
                 index.sort_unstable();
@@ -4241,7 +4262,8 @@ impl Candidate {
             support: support_values.into(),
             anonymous: anonymous.into(),
             index: self.index.into(),
-            modules: self.modules.into(),
+            bindings: self.bindings.into(),
+            roots: self.roots.into(),
         };
         Ok((settled, self.invocations))
     }
@@ -6215,42 +6237,7 @@ fn export(raw: protocol::Export, catalog: &Catalog, allocation: &mut Allocation)
             span(alias.span, allocation)?,
         ));
     }
-    let mut reexports = Vec::new();
-    allocation.reserve(&mut reexports, raw.reexports.len())?;
-    for reexport in raw.reexports {
-        allocation.items(1)?;
-        let kind = match reexport.kind {
-            protocol::ReexportKind::Single => ledger::ReexportKind::Single,
-            protocol::ReexportKind::Glob => ledger::ReexportKind::Glob,
-            protocol::ReexportKind::ExternCrate => ledger::ReexportKind::ExternCrate,
-            protocol::ReexportKind::MacroUse => ledger::ReexportKind::MacroUse,
-            protocol::ReexportKind::MacroExport => ledger::ReexportKind::MacroExport,
-        };
-        match reexport.evidence {
-            protocol::ReexportEvidence::Identified { item, span: source } => {
-                if matches!(
-                    kind,
-                    ledger::ReexportKind::MacroUse | ledger::ReexportKind::MacroExport
-                ) {
-                    return Err(extraction("identified-macro-re-export", key.root_alias()));
-                }
-                reexports.push(ledger::Reexport::identified(
-                    kind,
-                    catalog.reexport(item, allocation)?,
-                    span(source, allocation)?,
-                ));
-            }
-            protocol::ReexportEvidence::IdentitylessMacro => {
-                if !matches!(
-                    kind,
-                    ledger::ReexportKind::MacroUse | ledger::ReexportKind::MacroExport
-                ) {
-                    return Err(extraction("identityless-item-re-export", key.root_alias()));
-                }
-                reexports.push(ledger::Reexport::identityless_macro(kind));
-            }
-        }
-    }
+    let reexports = reexports(raw.reexports, key.root_alias(), catalog, allocation)?;
     let target = match raw.target {
         protocol::ExportTarget::Definition { id } => {
             match catalog.unavailable_identity(&id, allocation)? {
@@ -6280,6 +6267,168 @@ fn export(raw: protocol::Export, catalog: &Catalog, allocation: &mut Allocation)
         span: span(raw.span, allocation)?,
         variant,
     })
+}
+
+/// `raw`'s re-export hops, `context` naming them in a failure.
+fn reexports(
+    raw: Vec<protocol::Reexport>,
+    context: &str,
+    catalog: &Catalog,
+    allocation: &mut Allocation,
+) -> Result<Vec<ledger::Reexport>> {
+    let mut reexports = Vec::new();
+    allocation.reserve(&mut reexports, raw.len())?;
+    for reexport in raw {
+        allocation.items(1)?;
+        let kind = match reexport.kind {
+            protocol::ReexportKind::Single => ledger::ReexportKind::Single,
+            protocol::ReexportKind::Glob => ledger::ReexportKind::Glob,
+            protocol::ReexportKind::ExternCrate => ledger::ReexportKind::ExternCrate,
+            protocol::ReexportKind::MacroUse => ledger::ReexportKind::MacroUse,
+            protocol::ReexportKind::MacroExport => ledger::ReexportKind::MacroExport,
+        };
+        match reexport.evidence {
+            protocol::ReexportEvidence::Identified { item, span: source } => {
+                if matches!(
+                    kind,
+                    ledger::ReexportKind::MacroUse | ledger::ReexportKind::MacroExport
+                ) {
+                    return Err(extraction("identified-macro-re-export", context));
+                }
+                reexports.push(ledger::Reexport::identified(
+                    kind,
+                    catalog.reexport(item, allocation)?,
+                    span(source, allocation)?,
+                ));
+            }
+            protocol::ReexportEvidence::IdentitylessMacro => {
+                if !matches!(
+                    kind,
+                    ledger::ReexportKind::MacroUse | ledger::ReexportKind::MacroExport
+                ) {
+                    return Err(extraction("identityless-item-re-export", context));
+                }
+                reexports.push(ledger::Reexport::identityless_macro(kind));
+            }
+        }
+    }
+    Ok(reexports)
+}
+
+/// The module identities `roots` and `bindings` name, by definition path
+/// hash: a root's from its crate, the selected one's own (`own`) or the
+/// crate its segment names, and every other module's from the binding
+/// that opens it. A module of a crate with no authority has none.
+fn module_identities(
+    own: (&str, &str),
+    roots: &[protocol::RootModule],
+    bindings: &[protocol::ModuleBinding],
+    catalog: &Catalog,
+    allocation: &mut Allocation,
+) -> Result<BTreeMap<String, identity::Definition>> {
+    let mut modules = BTreeMap::new();
+    let mut resolve = |crate_name: String,
+                       stable_crate_id: String,
+                       module: &str,
+                       allocation: &mut Allocation|
+     -> Result<()> {
+        if modules.contains_key(module) {
+            return Ok(());
+        }
+        let raw = protocol::Id {
+            authority: protocol::Authority::Compiler {
+                crate_name,
+                stable_crate_id,
+            },
+            def_path_hash: module.to_owned(),
+            namespace: protocol::Namespace::Type,
+        };
+        if catalog.unavailable_identity(&raw, allocation)?.is_some() {
+            return Ok(());
+        }
+        allocation.items(1)?;
+        modules.insert(module.to_owned(), catalog.id(raw, allocation)?);
+        Ok(())
+    };
+    for root in roots {
+        let key = match root.path.as_slice() {
+            [] => Some((own.0.to_owned(), own.1.to_owned())),
+            [segment] => catalog.segment(segment),
+            _ => return Err(extraction("root-module-path", &root.path.join("::"))),
+        };
+        if let Some((crate_name, stable_crate_id)) = key {
+            resolve(crate_name, stable_crate_id, &root.module, allocation)?;
+        }
+    }
+    for bound in bindings {
+        let (Some(module), protocol::ExportTarget::Definition { id }) =
+            (&bound.opens, &bound.target)
+        else {
+            continue;
+        };
+        if id.def_path_hash != *module {
+            return Err(extraction("module-binding-target", &bound.name));
+        }
+        let protocol::Authority::Compiler {
+            crate_name,
+            stable_crate_id,
+        } = &id.authority;
+        resolve(
+            crate_name.clone(),
+            stable_crate_id.clone(),
+            module,
+            allocation,
+        )?;
+    }
+    Ok(modules)
+}
+
+/// `raw` as a ledger binding, in its module `modules` names; `None` where
+/// its module or its target is of a crate with no authority.
+fn binding(
+    raw: protocol::ModuleBinding,
+    modules: &BTreeMap<String, identity::Definition>,
+    catalog: &Catalog,
+    allocation: &mut Allocation,
+) -> Result<Option<ledger::Binding>> {
+    let Some(module) = modules.get(&raw.module) else {
+        return Ok(None);
+    };
+    let target = match raw.target {
+        protocol::ExportTarget::Definition { id } => {
+            if catalog.unavailable_identity(&id, allocation)?.is_some() {
+                return Ok(None);
+            }
+            ledger::Bound::Definition(catalog.id(id, allocation)?)
+        }
+        protocol::ExportTarget::Unsupported { compiler_kind } => ledger::Bound::Unsupported {
+            compiler_kind: boxed("unsupported public path kind", &compiler_kind, allocation)?,
+        },
+    };
+    let opens = match &raw.opens {
+        Some(opened) => match modules.get(opened) {
+            Some(opened) => Some(allocation.clone_identity(opened)?),
+            None => return Ok(None),
+        },
+        None => None,
+    };
+    let reexports = reexports(raw.reexports, &raw.name, catalog, allocation)?;
+    let variant = raw
+        .variant
+        .map(|variant| boxed("re-exported variant name", &variant, allocation))
+        .transpose()?;
+    allocation.items(1)?;
+    Ok(Some(ledger::Binding::new(
+        allocation.clone_identity(module)?,
+        boxed("binding name", &raw.name, allocation)?,
+        namespace(raw.namespace),
+        target,
+        opens,
+        reexports.into_boxed_slice(),
+        span(raw.span, allocation)?,
+        variant,
+        raw.binding == protocol::Binding::AnonymousImport,
+    )))
 }
 
 fn anonymous_import(
