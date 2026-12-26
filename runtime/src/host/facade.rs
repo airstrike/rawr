@@ -1135,8 +1135,8 @@ impl Builder {
     /// Declare the module at `path` the one at `target`, both relative,
     /// as `pub use iced_wgpu as wgpu;` makes iced_renderer's `wgpu`: what
     /// lies below `path` is what lies below `target`, which holds it
-    /// (`Registry::canonical`).
-    #[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
+    /// (`Registry::canonical`). An empty `target` is the root itself.
+    #[cfg(feature = "rust-import")]
     pub fn imported_reexport<A: host::ImportAllocation + ?Sized>(
         &mut self,
         path: &str,
@@ -1155,11 +1155,15 @@ impl Builder {
             host::path::Path::parse_imported(path, allocation)?,
             allocation,
         )?;
-        let target = host::path::Path::qualify_imported(
-            &self.root,
-            host::path::Path::parse_imported(target, allocation)?,
-            allocation,
-        )?;
+        let target = if target.is_empty() {
+            self.root.clone()
+        } else {
+            host::path::Path::qualify_imported(
+                &self.root,
+                host::path::Path::parse_imported(target, allocation)?,
+                allocation,
+            )?
+        };
         self.reexports
             .try_reserve(1)
             .map_err(|_| host::Error::Allocation)?;

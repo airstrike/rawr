@@ -20,8 +20,9 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// The bindings plan's version: which classified paths the facade plan
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
-/// contract it keeps, so nothing is classified again (#1766).
-pub const SCHEMA: u32 = 110;
+/// contract it keeps, so nothing is classified again (#1766). 111: a plan
+/// carries each module the walk reached again as a re-export (D1206.2).
+pub const SCHEMA: u32 = 111;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -216,12 +217,12 @@ pub struct Facade {
     /// (`std::time::Duration`), in path order (`std_reexports`).
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     std_reexports: Box<[(Box<str>, Box<str>)]>,
-    /// The modules a runner reaches through another of the root's paths,
-    /// as iced_renderer's `pub use iced_wgpu as wgpu;` reaches iced_wgpu:
-    /// each path, relative to the root, and the path it re-exports, in
-    /// path order. Only a runner's plan has them (`Plan::runner`),
-    /// which holds the types and items below each such path once, below
-    /// the path it re-exports.
+    /// The modules the root reaches through another of its paths, as
+    /// iced_renderer's `pub use iced_wgpu as wgpu;` reaches iced_wgpu: each
+    /// path, relative to the root, and the path it re-exports, in path
+    /// order. The types and items below each such path are held once,
+    /// below the path it re-exports (D1206.2); a runner's plan adds the
+    /// modules it finds held twice (`Plan::runner`).
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     reexports: Box<[(Box<str>, Box<str>)]>,
 }
@@ -696,6 +697,39 @@ pub fn derives(graph: &crate::api::Graph) -> Result<Vec<Derive>, super::Error> {
     derives.sort_unstable();
     derives.dedup();
     Ok(derives)
+}
+
+/// A path at which a crate's module is reached that is not the path the
+/// module is kept at, as `pub use iced_core as core;` reaches iced_core's
+/// root (D1206.2).
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ModuleReexport {
+    /// The crate's root alias (`iced_widget`).
+    pub root: Box<str>,
+    /// The path under that root the module is reached at again (`core`).
+    pub path: Box<str>,
+    /// The path under that root the module is kept at, empty for the root
+    /// itself.
+    pub to: Box<str>,
+}
+
+/// The modules `graph`'s crates reach again, each beside the path it is
+/// kept at, sorted by root and path.
+pub fn module_reexports(graph: &crate::api::Graph) -> Result<Vec<ModuleReexport>, super::Error> {
+    let mut reexports = Vec::new();
+    reexports
+        .try_reserve_exact(graph.module_aliases().len())
+        .map_err(|_| super::Error::Allocation)?;
+    for alias in graph.module_aliases() {
+        reexports.push(ModuleReexport {
+            root: copy(alias.root_alias())?,
+            path: path(alias.path()),
+            to: path(alias.to()),
+        });
+    }
+    reexports.sort_unstable();
+    reexports.dedup();
+    Ok(reexports)
 }
 
 /// A crate's re-export of an item of the standard library, as iced's
@@ -1693,6 +1727,18 @@ impl Plan {
             list.try_reserve(1).map_err(|_| super::Error::Allocation)?;
             list.push((reexport.path, reexport.std));
             facade.std_reexports = list.into_boxed_slice();
+        }
+        // A module reached again is the module at the path it is kept at,
+        // which holds its entries once (D1206.2).
+        for alias in module_reexports(graph)? {
+            let Ok(index) = facades.binary_search_by(|facade| facade.root.cmp(&alias.root)) else {
+                continue;
+            };
+            let facade = &mut facades[index];
+            let mut list = std::mem::take(&mut facade.reexports).into_vec();
+            list.try_reserve(1).map_err(|_| super::Error::Allocation)?;
+            list.push((alias.path, alias.to));
+            facade.reexports = list.into_boxed_slice();
         }
         // An opaque `impl Trait` type a function gives is a type of its
         // own, declared beside the function (`rawr_import_vocabulary::surface::opaque`).

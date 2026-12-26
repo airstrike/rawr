@@ -40,6 +40,8 @@ struct Stored<'bytes> {
     #[serde(borrow)]
     index: &'bytes RawValue,
     #[serde(borrow)]
+    modules: &'bytes RawValue,
+    #[serde(borrow)]
     reexports: &'bytes RawValue,
     #[serde(borrow)]
     units: &'bytes RawValue,
@@ -112,6 +114,7 @@ pub(crate) fn read(
                 support: support.into(),
                 anonymous: decode(stored.anonymous).map_err(schema)?.into(),
                 index: decode(stored.index).map_err(schema)?.into(),
+                modules: decode(stored.modules).map_err(schema)?.into(),
             },
         ))
     })

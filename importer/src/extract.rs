@@ -1226,6 +1226,9 @@ struct Candidate {
     spellings: BTreeMap<identity::Definition, Box<[Box<str>]>>,
     /// Each demanded dependency's name index, per root alias.
     index: Vec<ledger::Index>,
+    /// Each other path a module is reached at, beside its kept one, in
+    /// order (D1206.2).
+    modules: Vec<ledger::Module>,
 }
 
 /// A public path as a canonical body holds it, before the policy decides
@@ -3794,6 +3797,7 @@ impl Candidate {
         let mut imports = Vec::new();
         let mut invocations = Vec::new();
         let mut index = Vec::new();
+        let mut modules = Vec::new();
         let mut edge_count = 0_usize;
         // The definitions a fragment read every own-crate trait impl of, and
         // those an impl the extractor can't model names, whose impls the
@@ -3809,6 +3813,7 @@ impl Candidate {
                 implementations: read_implementations,
                 proofs,
                 implemented: read_implemented,
+                modules: read_modules,
                 edges,
                 failure,
             } = read;
@@ -3817,6 +3822,7 @@ impl Candidate {
                 implemented.insert(id);
             }
             index.extend(read_index);
+            modules.extend(read_modules);
             let Some(fragment::Invocation {
                 invocation,
                 source: fragment_source,
@@ -4028,6 +4034,11 @@ impl Candidate {
             anonymous,
             invocations,
             spellings,
+            modules: {
+                modules.sort_unstable();
+                modules.dedup();
+                modules
+            },
             index: {
                 index.sort_unstable();
                 index
@@ -4229,6 +4240,7 @@ impl Candidate {
             support: support_values.into(),
             anonymous: anonymous.into(),
             index: self.index.into(),
+            modules: self.modules.into(),
         };
         Ok((settled, self.invocations))
     }

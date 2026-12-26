@@ -19,6 +19,29 @@ impl Facade {
     /// re-exports are its `reexports`.
     pub(super) fn runner(&self) -> Result<Self, serde_json::Error> {
         let reexports = reexports(self)?;
+        // The modules the walk reached again are re-exports already
+        // (D1206.2), beside those found here.
+        let mut reexports = reexports
+            .into_iter()
+            .chain(
+                self.reexports
+                    .iter()
+                    .map(|(path, module)| (&**path, &**module)),
+            )
+            .collect::<Vec<_>>();
+        reexports.sort_unstable();
+        reexports.dedup_by(|right, left| right.0 == left.0);
+        let reexports = reexports
+            .iter()
+            .filter(|(path, _)| {
+                !path.match_indices("::").any(|(end, _)| {
+                    reexports
+                        .binary_search_by(|(alias, _)| (*alias).cmp(&path[..end]))
+                        .is_ok()
+                })
+            })
+            .copied()
+            .collect::<Vec<_>>();
         let below = |path: &str| {
             path.match_indices("::").any(|(end, _)| {
                 reexports
@@ -83,12 +106,17 @@ fn through<'path>(reexports: &[(&str, &str)], path: &'path str) -> Cow<'path, st
         let Some((end, target)) = found else {
             return path;
         };
-        path = Cow::Owned(format!("{target}{}", &path[end..]));
+        // A re-export of the root names what lies below it from the root.
+        path = Cow::Owned(if target.is_empty() {
+            path[end + 2..].to_owned()
+        } else {
+            format!("{target}{}", &path[end..])
+        });
     }
 }
 
-/// The modules `facade` reaches at more than one path, each with the path
-/// it is kept at, sorted, none below another.
+/// The modules `facade` holds at more than one path, each with the path it
+/// is kept at, sorted, none below another.
 ///
 /// Two paths are one module when the same entries lie below each, at the
 /// same paths below it: a lookup below either finds what it finds below
@@ -227,20 +255,23 @@ fn order(path: &str) -> (bool, Vec<&str>) {
     (hidden, segments)
 }
 
-/// Whether `path` is `module` or lies below it.
+/// Whether `path` is `module` or lies below it. Every path lies below the
+/// root, which is empty.
 fn within(path: &str, module: &str) -> bool {
-    path.strip_prefix(module)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+    module.is_empty()
+        || path
+            .strip_prefix(module)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
 }
 
 /// Whether `reexports` is as [`Facade::runner`] makes them: in path order, and no
 /// module one names lies below a re-exported path, so a path through them
-/// is rebased in finitely many steps.
+/// is rebased in finitely many steps. A module may be the root, which is
+/// empty (`pub use crate as me;`, a crate's own hidden segment).
 pub(super) fn canonical(reexports: &[(Box<str>, Box<str>)]) -> bool {
     reexports.windows(2).all(|pair| pair[0].0 < pair[1].0)
         && reexports.iter().all(|(path, module)| {
             !path.is_empty()
-                && !module.is_empty()
                 && !reexports
                     .iter()
                     .any(|(above, _)| within(module, above) || within(path, above) && path != above)

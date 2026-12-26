@@ -24,6 +24,7 @@ impl Shape {
             b"scalar_predicate_proofs" => size_of::<model::ScalarPredicateProof>(),
             b"support" => size_of::<ledger::Support>(),
             b"anonymous" => size_of::<ledger::AnonymousImport>(),
+            b"modules" => size_of::<ledger::Module>(),
             b"variants" => size_of::<model::Variant>(),
             b"public" => size_of::<model::Field>(),
             b"binders" => size_of::<model::Binder>(),

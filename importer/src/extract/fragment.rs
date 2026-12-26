@@ -33,6 +33,9 @@ pub(super) struct Read {
     /// The definitions whose own crate's trait impls that name them the
     /// fragment holds whole (`protocol::Fragment::implemented`).
     pub(super) implemented: Vec<identity::Definition>,
+    /// Each other path a module is reached at, beside its kept one
+    /// (`protocol::Fragment::modules`).
+    pub(super) modules: Vec<ledger::Module>,
     /// The fragment's reachable paths, implementations and proofs, each
     /// counted as it is met.
     pub(super) edges: usize,
@@ -55,6 +58,7 @@ pub(super) struct Body {
     implementations: Vec<Implementation>,
     proofs: Vec<model::ScalarPredicateProof>,
     implemented: Vec<identity::Definition>,
+    modules: Vec<ledger::Module>,
     edges: usize,
 }
 
@@ -92,6 +96,7 @@ pub(super) fn key(fragment: &protocol::Fragment) -> Option<[u8; 32]> {
     fragment.scalar_predicate_proofs.hash(&mut digest);
     fragment.index.hash(&mut digest);
     fragment.implemented.hash(&mut digest);
+    fragment.modules.hash(&mut digest);
     Some(digest.0.finalize().into())
 }
 
@@ -214,6 +219,7 @@ impl Read {
             implementations: Vec::new(),
             proofs: Vec::new(),
             implemented: Vec::new(),
+            modules: Vec::new(),
             edges: 0,
             failure: None,
         };
@@ -237,6 +243,7 @@ impl Read {
             implementations,
             proofs,
             implemented,
+            modules,
             edges,
         } = body.clone();
         let (invocation, failure) = match super::invocation(fragment, allocation) {
@@ -257,6 +264,7 @@ impl Read {
             implementations,
             proofs,
             implemented,
+            modules,
             edges,
             failure,
         }
@@ -274,6 +282,7 @@ impl Read {
             implementations: self.implementations.clone(),
             proofs: self.proofs.clone(),
             implemented: self.implemented.clone(),
+            modules: self.modules.clone(),
             edges: self.edges,
         })
     }
@@ -320,6 +329,7 @@ impl Read {
         let implementations = std::mem::take(&mut fragment.implementations);
         let scalar_predicate_proofs = std::mem::take(&mut fragment.scalar_predicate_proofs);
         let implemented = std::mem::take(&mut fragment.implemented);
+        let modules = std::mem::take(&mut fragment.modules);
         let handshake = &fragment.handshake;
         reserve(&mut self.definitions, definitions.len(), allocation)?;
         for raw in definitions {
@@ -360,6 +370,18 @@ impl Read {
             if catalog.unavailable_identity(&raw, allocation)?.is_none() {
                 self.implemented.push(catalog.id_bounded(raw, allocation)?);
             }
+        }
+        reserve(&mut self.modules, modules.len(), allocation)?;
+        for raw in modules {
+            if !root_aliases.contains(raw.root_alias.as_str()) {
+                return Err(super::extraction("mismatched-root-alias", &raw.root_alias));
+            }
+            allocation.items(1)?;
+            self.modules.push(ledger::Module::new(
+                raw.root_alias.into(),
+                raw.path.into_iter().map(String::into_boxed_str).collect(),
+                raw.to.into_iter().map(String::into_boxed_str).collect(),
+            ));
         }
         Ok(())
     }

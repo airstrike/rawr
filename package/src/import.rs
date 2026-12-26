@@ -3797,6 +3797,8 @@ fn install(
     )?;
     let macros = rawr_import_model::surface::facade::macros(contract.raw_graph())?;
     let derives = rawr_import_model::surface::facade::derives(contract.raw_graph())?;
+    let module_reexports =
+        rawr_import_model::surface::facade::module_reexports(contract.raw_graph())?;
     let mut facades = Vec::<Facade<'_>>::new();
     facades
         .try_reserve_exact(facade_count)
@@ -4184,9 +4186,12 @@ fn install(
                 (identity, export)
             })
             .collect();
+        let start = module_reexports.partition_point(|reexport| *reexport.root < *facade.root);
+        let end = module_reexports.partition_point(|reexport| *reexport.root <= *facade.root);
         let (definition, families) = build(
             &surface,
             facade,
+            &module_reexports[start..end],
             &declared[index],
             &resolved,
             foreign,
@@ -4318,6 +4323,7 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
 fn build<'contract>(
     surface: &Surface<'_>,
     mut facade: Facade<'contract>,
+    reexports: &[rawr_import_model::surface::facade::ModuleReexport],
     declared: &std::collections::BTreeSet<rawr_identity::Definition>,
     resolved: &std::collections::BTreeSet<rawr_identity::Definition>,
     foreign: Box<[(host::type_def::import::Identity, host::type_def::Export)]>,
@@ -4446,6 +4452,15 @@ fn build<'contract>(
                 Err(error) => return Err(error.into()),
             }
         }
+    }
+    // A module reached again is the module at the path it is kept at,
+    // which holds its entries once (D1206.2).
+    for reexport in reexports {
+        builder.imported_reexport(
+            &reexport.path,
+            &reexport.to,
+            &mut runner::account::Contract::new(allocation),
+        )?;
     }
 
     // An opaque `impl Trait` type a function gives is a type of its own,

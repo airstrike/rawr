@@ -102,7 +102,15 @@ impl Plan {
             let mut reexports = view
                 .reexports()?
                 .iter()
-                .map(|(path, module)| Ok((qualify(path)?, qualify(module)?)))
+                .map(|(path, module)| {
+                    // An empty module is the root itself (D1206.2).
+                    let module = if module.is_empty() {
+                        root.clone()
+                    } else {
+                        qualify(module)?
+                    };
+                    Ok((qualify(path)?, module))
+                })
                 .collect::<Result<Vec<_>, Error>>()?;
             reexports.sort();
             let type_aliases = view

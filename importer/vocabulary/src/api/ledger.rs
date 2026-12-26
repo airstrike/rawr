@@ -650,6 +650,53 @@ impl Index {
     }
 }
 
+/// A path under a root alias at which a module is reached that is not the
+/// path the module is kept at, as `pub use iced_core as core;` reaches
+/// iced_core's root: what lies below `path` is what lies below `to`, both
+/// below the root alias (D1206.2). A module's entries are held once, at
+/// the path it is kept at.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Module {
+    root_alias: Box<str>,
+    path: Box<[Box<str>]>,
+    to: Box<[Box<str>]>,
+}
+
+impl Module {
+    #[must_use]
+    pub const fn new(root_alias: Box<str>, path: Box<[Box<str>]>, to: Box<[Box<str>]>) -> Self {
+        Self {
+            root_alias,
+            path,
+            to,
+        }
+    }
+
+    /// The root alias both paths are below.
+    #[must_use]
+    pub fn root_alias(&self) -> &str {
+        &self.root_alias
+    }
+
+    /// The path the module is reached at again.
+    pub fn path(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.path.iter().map(AsRef::as_ref)
+    }
+
+    /// The path the module is kept at, empty for the root alias's own root.
+    pub fn to(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.to.iter().map(AsRef::as_ref)
+    }
+
+    pub fn retain(&self, retained: &mut Retained) -> Option<()> {
+        retained.node()?;
+        retained.string(&self.root_alias)?;
+        retain_path(&self.path, retained)?;
+        retain_path(&self.to, retained)
+    }
+}
+
 /// Edit distance (insert, delete, substitute) up to `limit`, else `None`.
 fn distance(left: &str, right: &str, limit: usize) -> Option<usize> {
     let right = right.chars().collect::<Vec<_>>();

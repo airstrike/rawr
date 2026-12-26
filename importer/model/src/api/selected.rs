@@ -54,6 +54,7 @@ struct Written<'graph> {
     support: &'graph [&'graph ledger::Support],
     anonymous: &'graph [ledger::AnonymousImport],
     index: &'graph [ledger::Index],
+    modules: &'graph [ledger::Module],
 }
 
 impl Places {
@@ -118,6 +119,7 @@ impl Places {
             support: &support,
             anonymous: &graph.anonymous,
             index: &graph.index,
+            modules: &graph.modules,
         };
         let (encoded, taken) = self.tables.write(|| super::semantic::encode_once(&written));
         let mut encoded = encoded?;
