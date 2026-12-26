@@ -32,7 +32,8 @@
         {"text":"A check's rounds share the parses its first load read, a load reads its crate modules' parse cells ahead on background threads, and the crates' package graph reads each package's index once while its files hold.","issues":[2885]},
         {"text":"A recorded extraction table writes each distinct object once and names it by index, about 3x smaller on a large workspace (extraction protocol 139).","issues":[2886]},
         {"text":"A classified item notes each read once, where each read appended a copy however often the item made it. A large workspace's classification holds about 10 GB where it held over 30.","issues":[2890],"refs":[2875]},
-        {"text":"A dependency's API table holds each item once, at the first public path that reaches its module. Each other path to a module, through a re-exported crate, a renamed module, a glob or a crate's hidden segment, is one alias that lookups follow, where every path through the re-export graph was listed (iced_core's table listed 1.5 million entries for about 2,100 items). Extraction protocol 140.","issues":[2891],"refs":[2875]}
+        {"text":"A dependency's API table holds each item once, at the first public path that reaches its module. Each other path to a module, through a re-exported crate, a renamed module, a glob or a crate's hidden segment, is one alias that lookups follow, where every path through the re-export graph was listed (iced_core's table listed 1.5 million entries for about 2,100 items). Extraction protocol 140.","issues":[2891],"refs":[2875]},
+        {"text":"A crate struct with a const parameter, as `Dial<3>`, can be made by a native call such as its derived `Default`, where the import refused the call.","issues":[2896]}
       ]
     },
     "releases": [
@@ -6927,7 +6928,10 @@
     {"issue":2890,"title":"A classified item notes each read and memo once","state":"open","category":"Health"},
     {"issue":2891,"title":"An API table holds items once, with module re-exports as aliases","state":"open","category":"Health"},
     {"issue":2892,"title":"Code that reads classified paths follows module aliases","state":"open","category":"Health"},
-    {"issue":2893,"title":"Rename the code's facade to API table","state":"open","category":"Health"}
+    {"issue":2893,"title":"Rename the code's facade to API table","state":"open","category":"Health"},
+    {"issue":2894,"title":"Seven crate_shapes tests fail on main","state":"open","category":"Health"},
+    {"issue":2895,"title":"The plan validation corruption test fails on main","state":"open","category":"Health"},
+    {"issue":2896,"title":"A struct's instance holds a const argument in order with its types","state":"open","category":"No glue (D593)"}
   ],
   "groups": [
     {

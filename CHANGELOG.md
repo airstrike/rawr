@@ -26,6 +26,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A recorded extraction table writes each distinct object once and names it by index, about 3x smaller on a large workspace (extraction protocol 139). (#2886)
 - A classified item notes each read once, where each read appended a copy however often the item made it. A large workspace's classification holds about 10 GB where it held over 30. (#2890; part of #2875)
 - A dependency's API table holds each item once, at the first public path that reaches its module. Each other path to a module, through a re-exported crate, a renamed module, a glob or a crate's hidden segment, is one alias that lookups follow, where every path through the re-export graph was listed (iced_core's table listed 1.5 million entries for about 2,100 items). Extraction protocol 140. (#2891; part of #2875)
+- A crate struct with a const parameter, as `Dial<3>`, can be made by a native call such as its derived `Default`, where the import refused the call. (#2896)
 
 ## 0.5.27 (2026-12-23)
 
