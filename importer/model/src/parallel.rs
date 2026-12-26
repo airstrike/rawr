@@ -27,6 +27,18 @@ pub fn workers() -> usize {
     std::thread::available_parallelism().map_or(1, NonZeroUsize::get)
 }
 
+/// Stops the other workers of a map when the worker that holds it panics,
+/// as a failing item does, so they don't run on to the join.
+struct StopOnPanic<'a>(&'a AtomicBool);
+
+impl Drop for StopOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 /// `work` on each of `items` on at most `workers` threads, as [`map`] does,
 /// where each worker reads its items with a state of its own that `start`
 /// makes once for it. The states come back beside the results, one for each
@@ -51,6 +63,7 @@ pub fn try_map_with_on<T: Sync, S: Send, R: Send, E: Send>(
         let handles = (0..workers)
             .map(|_| {
                 scope.spawn(|| {
+                    let _stop = StopOnPanic(&failed);
                     let mut state = start();
                     let mut done = Vec::new();
                     let mut failure = None;
