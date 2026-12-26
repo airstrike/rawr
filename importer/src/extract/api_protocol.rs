@@ -3202,6 +3202,7 @@ fn trait_definition<const N: usize>(
             "auto_trait":false,
             "supertraits":[],
             "associated":[],
+            "provided":[],
             "generics":empty_generics()
         }),
     )
