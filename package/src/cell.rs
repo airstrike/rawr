@@ -185,6 +185,60 @@ impl Cells {
         }
     }
 
+    /// Read the cell of each of `sources` ahead of the load that decodes
+    /// it, on threads of their own, in order: the load then reads each
+    /// from memory the system holds, not from the disk one file at a time.
+    /// A source these cells remember is skipped. What is read ahead is only
+    /// read, so a load that gets there first reads its cell itself.
+    pub(crate) fn read_ahead(&self, sources: impl IntoIterator<Item = PathBuf>) {
+        let cells = Arc::new(self.ahead(sources));
+        if cells.is_empty() {
+            return;
+        }
+        let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        for _ in 0..threads.min(cells.len()) {
+            let (cells, next) = (Arc::clone(&cells), Arc::clone(&next));
+            drop(
+                std::thread::Builder::new()
+                    .name("rawr-cells-ahead".into())
+                    .spawn(move || {
+                        while let Some(cell) =
+                            cells.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                        {
+                            drop(fs::read(cell));
+                        }
+                    }),
+            );
+        }
+    }
+
+    /// The cell files [`Cells::read_ahead`] reads for `sources`: each one's
+    /// that these cells keep on disk and don't remember, once.
+    fn ahead(&self, sources: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+        if !self.on_disk {
+            return Vec::new();
+        }
+        let remembered = self.memory.as_ref().map(|memory| {
+            memory
+                .borrow()
+                .keys()
+                .map(|place| place.file.clone())
+                .collect::<BTreeSet<_>>()
+        });
+        let mut seen = BTreeSet::new();
+        sources
+            .into_iter()
+            .filter(|source| {
+                remembered
+                    .as_ref()
+                    .is_none_or(|remembered| !remembered.contains(source))
+            })
+            .filter(|source| seen.insert(source.clone()))
+            .map(|source| self.path(&source))
+            .collect()
+    }
+
     /// Write a cell for each source of `graph` that was parsed rather than
     /// read from its cell. Returns how many were written.
     ///
@@ -1123,6 +1177,21 @@ impl Codec for type_ref::Argument {
 #[cfg(test)]
 mod tests {
     use super::Cells;
+
+    /// A load reads ahead the cell of each source once, in its order, but
+    /// none of a source its cells remember, and cells only in memory read
+    /// none.
+    #[test]
+    fn a_load_reads_ahead_each_cell_it_does_not_remember() {
+        let directory = std::env::temp_dir().join("rawr-cells-ahead");
+        let cells = Cells::new(&directory).remember();
+        let (a, b) = (directory.join("a.rs"), directory.join("b.rs"));
+        let unit = rawr_runtime::Engine::new().parse_unit("fn a() {}").unwrap();
+        cells.hold(&super::Place::new(&a, "p", &[]), [0; 32], &unit);
+        let ahead = cells.ahead([b.clone(), a, b.clone()]);
+        assert_eq!(ahead, [cells.path(&b)]);
+        assert!(Cells::in_memory().ahead([b]).is_empty());
+    }
 
     #[test]
     fn lexical_imports_and_inner_attributes_survive_parse_cells() {

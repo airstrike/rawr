@@ -2591,6 +2591,11 @@ impl<'a> Builder<'a> {
         if opened.is_empty() {
             return Ok(Some(listed));
         }
+        // Each opened module's parse cell, read ahead of the loads below,
+        // which read them in this order.
+        if let Some(cells) = self.cells {
+            cells.read_ahead(opened.iter().map(|opening| opening.found.file.clone()));
+        }
         let (name, root) = {
             let package = &self.packages[package.0];
             (package.name.clone(), package.root.clone())
