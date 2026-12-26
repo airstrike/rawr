@@ -323,13 +323,6 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
         .join("prepared")
         .join(&prepared_key);
     let refusals = refusals_of(&file);
-    if let Some(kept) = kept(&file, &refusals) {
-        return kept;
-    }
-    let started = rawr_runtime::Instant::now();
-    let Some(crates) = Crates::new(graph.clone(), &program.modules(), None) else {
-        return Arc::default();
-    };
     let mut cells = super::reach::cell::Cells::new(
         within.clone(),
         directory,
@@ -338,9 +331,25 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
     // Each linked crate's cell of calls, by the same key as its cell of
     // rows (D1132.2): one missing is named to the authoritative build,
     // whose check writes it.
-    // The rows of each one there fix the generic members of the impls
-    // that join at a fixed instance (D1131.2).
     let store = calls_store();
+    let calls = within
+        .iter()
+        .map(|&package| (package, cells.named(&graph, package, &store, "calls")))
+        .collect::<Vec<_>>();
+    let missing = calls
+        .iter()
+        .filter(|(_, file)| !file.is_file())
+        .map(|(package, file)| (graph.package(*package).directory.clone(), file.clone()))
+        .collect::<Vec<_>>();
+    if let Some(kept) = kept(&missing_kept(&file, &missing), &refusals, &missing) {
+        return kept;
+    }
+    let started = rawr_runtime::Instant::now();
+    let Some(crates) = Crates::new(graph.clone(), &program.modules(), None) else {
+        return Arc::default();
+    };
+    // The rows of each cell of calls there fix the generic members of the
+    // impls that join at a fixed instance (D1131.2).
     let mut typed = super::reach::fixed::Typed::new();
     let mut opaques = super::reach::fixed::Opaques::new();
     let mut called = Vec::new();
@@ -350,8 +359,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
     // Each recorded call by its caller, which a trait impl's body makes
     // at its trait's arguments (`reach::fixed::HeldCall`).
     let mut by_caller = Vec::new();
-    for &package in &within {
-        let file = cells.named(&crates, package, &store, "calls");
+    for (package, file) in calls {
         match std::fs::read_to_string(&file) {
             Ok(text) => {
                 super::reach::fixed::typed_calls(&text, package, &mut typed);
@@ -1099,19 +1107,39 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Arc<Prepared> {
             prepared.included.len()
         );
     }
-    // A set computed while a crate's calls are missing is computed again
-    // once its cell is written, so it isn't kept (D1132.1).
-    if !called.is_empty() {
-        prepared.called = called;
-        return Arc::new(without_refused(prepared, refusals));
-    }
+    // A set computed while a crate's calls are missing is kept by which
+    // cells were missing, so a start that writes one computes it again
+    // from its rows (D1132.1), and every other start, in this process or
+    // a later one, reads it.
+    let file = missing_kept(&file, &called);
     let partial = file.with_extension("partial");
     let _ = file
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(&partial, written(&prepared)))
         .and_then(|()| std::fs::rename(&partial, &file));
+    prepared.called = called;
     Arc::new(without_refused(prepared, refusals))
+}
+
+/// The file a set kept in `file` when every cell of calls is there is kept
+/// in when the cells `missing` names are not: `file` itself when none is
+/// missing, else beside it by a digest of the missing cells' files.
+fn missing_kept(file: &Path, missing: &[(PathBuf, PathBuf)]) -> PathBuf {
+    use sha2::Digest as _;
+    if missing.is_empty() {
+        return file.to_path_buf();
+    }
+    let mut digest = sha2::Sha256::new();
+    for (_, cell) in missing {
+        digest.update(cell.as_os_str().as_encoded_bytes());
+        digest.update([0]);
+    }
+    let digest = digest.finalize()[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    file.with_extension(format!("{digest}.missing"))
 }
 
 /// The version of the predicate rawr's check refuses a prepared item by.
@@ -1211,9 +1239,10 @@ impl Sets {
     }
 }
 
-/// The set `file` holds without the items `refusals` holds, read again
-/// only once either changed. `None` when `file` can't be read.
-fn kept(file: &Path, refusals: &Path) -> Option<Arc<Prepared>> {
+/// The set `file` holds without the items `refusals` holds, computed while
+/// the cells of calls `called` names were missing, read again only once
+/// either file changed. `None` when `file` can't be read.
+fn kept(file: &Path, refusals: &Path, called: &[(PathBuf, PathBuf)]) -> Option<Arc<Prepared>> {
     let stamps = (stamp(file), stamp(refusals));
     let held = READ.with_borrow(|read| {
         read.get(file)
@@ -1224,7 +1253,9 @@ fn kept(file: &Path, refusals: &Path) -> Option<Arc<Prepared>> {
         return Some(held);
     }
     let text = std::fs::read_to_string(file).ok()?;
-    let prepared = Arc::new(without_refused(read(&text), refusals.to_path_buf()));
+    let mut prepared = without_refused(read(&text), refusals.to_path_buf());
+    prepared.called = called.to_vec();
+    let prepared = Arc::new(prepared);
     READ.with_borrow_mut(|read| {
         read.insert(
             file.to_path_buf(),
@@ -2624,6 +2655,44 @@ mod tests {
         );
         assert!(prepared.refused(&module, "AllocFamily"));
         assert_eq!(prepared.refusals.as_deref(), Some(refusals.as_path()));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A set computed while cells of calls are missing is kept by which
+    /// were missing and read back naming them, so a later start reads it
+    /// rather than walking again, and one that finds a cell written reads
+    /// another file (D1132.1).
+    #[test]
+    fn a_set_computed_with_missing_calls_is_kept_by_which_were_missing() {
+        let directory =
+            std::env::temp_dir().join(format!("rawr-prepared-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("set");
+        let cell = |name: &str| {
+            (
+                directory.join(name),
+                directory.join(format!("{name}.calls")),
+            )
+        };
+        let both = [cell("a"), cell("b")];
+        let one = [cell("a")];
+        assert_eq!(super::missing_kept(&file, &[]), file);
+        let kept = super::missing_kept(&file, &both);
+        assert_ne!(kept, file);
+        assert_eq!(super::missing_kept(&file, &both), kept);
+        assert_ne!(super::missing_kept(&file, &one), kept);
+        std::fs::write(&kept, "iced_core::shell\tShell\n").unwrap();
+        let refusals = super::refusals_of(&file);
+        let read = super::kept(&kept, &refusals, &both).unwrap();
+        assert_eq!(read.called, both);
+        assert_eq!(
+            read.modules[&["iced_core".into(), "shell".into()][..]]
+                .iter()
+                .collect::<Vec<_>>(),
+            ["Shell"]
+        );
+        assert!(super::kept(&super::missing_kept(&file, &one), &refusals, &one).is_none());
         let _ = std::fs::remove_dir_all(&directory);
     }
 

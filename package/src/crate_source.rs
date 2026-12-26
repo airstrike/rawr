@@ -208,8 +208,9 @@ pub(crate) struct Prepared {
     pub(crate) instances: std::collections::BTreeMap<Box<[ImmutableString]>, bound::Instances>,
     /// Each linked crate whose cell of calls was missing when this set
     /// was computed (D1132.2): its manifest directory and the cell's file.
-    /// A set computed with one missing is never kept, so the start that
-    /// writes the cells computes it again from their rows (D1132.1).
+    /// A set computed with one missing is kept by which were missing, so
+    /// the start that writes the cells computes it again from their rows
+    /// (D1132.1).
     #[cfg_attr(
         not(all(feature = "rust-import", not(target_arch = "wasm32"))),
         allow(

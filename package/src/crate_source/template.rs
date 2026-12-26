@@ -269,14 +269,15 @@ impl Templates {
     /// The file of the package at `package`'s cell.
     pub(crate) fn file(&mut self, crates: &Crates, package: usize) -> PathBuf {
         let store = self.store.clone();
-        self.keys.named(crates, package, &store, "templates")
+        self.keys
+            .named(crates.graph(), package, &store, "templates")
     }
 
     /// The file of the package at `package`'s record of calls (D1132.2),
     /// by the same key.
     pub(crate) fn record_file(&mut self, crates: &Crates, package: usize) -> PathBuf {
         let calls = self.calls.clone();
-        self.keys.named(crates, package, &calls, "calls")
+        self.keys.named(crates.graph(), package, &calls, "calls")
     }
 
     fn key(&mut self, crates: &Crates, package: usize) -> String {

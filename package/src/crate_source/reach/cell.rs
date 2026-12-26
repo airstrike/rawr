@@ -203,7 +203,7 @@ impl Cells {
     }
 
     fn file(&mut self, crates: &Crates, package: usize) -> PathBuf {
-        self.named(crates, package, &self.store.clone(), "edges")
+        self.named(crates.graph(), package, &self.store.clone(), "edges")
     }
 
     /// The file under `store` that keeps what the package at `package`
@@ -211,13 +211,13 @@ impl Cells {
     /// (D1132.2), whose extension is `extension`.
     pub(crate) fn named(
         &mut self,
-        crates: &Crates,
+        graph: &located::Graph,
         package: usize,
         store: &Path,
         extension: &str,
     ) -> PathBuf {
-        let key = self.key(crates.graph(), package, &mut BTreeSet::new());
-        let name = name(crates.graph(), package);
+        let key = self.key(graph, package, &mut BTreeSet::new());
+        let name = name(graph, package);
         store.join(format!("{name}-{key}.{extension}"))
     }
 
