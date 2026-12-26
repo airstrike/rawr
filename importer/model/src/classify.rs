@@ -449,6 +449,10 @@ struct Context<'graph> {
     /// iced_core's `Input<R>`, is the projection, which each instance's
     /// impls type (D1197.3).
     field_projection: Cell<bool>,
+    /// A trait's argument is being spelled as a path names it
+    /// (`trait_argument`): a slice, `str`, a reference, an array or a
+    /// tuple at any depth is spelled as itself.
+    trait_path: Cell<bool>,
     /// The inputs of the function being classified that a region's value
     /// may fill (`regional_inputs`), read before its late-bound lifetimes
     /// are chosen.
@@ -1140,6 +1144,7 @@ impl<'graph> Context<'graph> {
             self_receiver: Cell::new(false),
             type_argument: Cell::new(false),
             field_projection: Cell::new(false),
+            trait_path: Cell::new(false),
             regional: std::cell::RefCell::new(Box::default()),
             static_lent: std::cell::RefCell::new(Box::default()),
             pointers: std::cell::RefCell::new(Box::default()),
@@ -1362,6 +1367,7 @@ impl<'graph> Context<'graph> {
         self.self_receiver.set(false);
         self.type_argument.set(false);
         self.field_projection.set(false);
+        self.trait_path.set(false);
         *self.regional.borrow_mut() = Box::default();
         *self.opaque_output.borrow_mut() = None;
         self.opaque_excluded.borrow_mut().clear();
@@ -9554,8 +9560,25 @@ impl<'graph> Context<'graph> {
     /// value of Rawr's is, as bytes' `impl Borrow<[u8]> for Bytes` names
     /// `[u8]`. A slice is the sequence a slice member's instance is
     /// (`surface::slice::instance`), and `str` the builtin a borrow of it
-    /// lends.
+    /// lends. Those shapes are spelled at any depth (`trait_path`), as
+    /// polars's `NamedFrom<T, [Option<&'a str>]>` names `Option<&str>`,
+    /// and a projection no impl resolves as `<base as Trait>::Name`, as
+    /// image's `ConvertBuffer<ImageBuffer<ToType, Vec<ToType::Subpixel>>>`
+    /// names `<ToType as Pixel>::Subpixel` (`field_projected`).
     fn trait_argument(&self, ty: &model::Type) -> Result<representability::convert::Type, Failure> {
+        let path = self.trait_path.replace(true);
+        let projection = self.field_projection.replace(true);
+        let spelled = self.trait_argument_shape(ty);
+        self.trait_path.set(path);
+        self.field_projection.set(projection);
+        spelled
+    }
+
+    /// `trait_argument` of a `ty` whose outer shape is a path's own.
+    fn trait_argument_shape(
+        &self,
+        ty: &model::Type,
+    ) -> Result<representability::convert::Type, Failure> {
         use representability::convert::{Builtin, Type};
         Ok(match ty {
             model::Type::Slice(element) => Type::Sequence {
@@ -14102,6 +14125,18 @@ impl<'graph> Context<'graph> {
         use representability::convert::{Builtin, Type};
         Ok(match ty {
             model::Type::Tuple(members) if members.is_empty() => Type::Unit,
+            // A path's own shape among a trait's arguments (`trait_path`).
+            model::Type::Slice(_)
+            | model::Type::Reference { .. }
+            | model::Type::Array { .. }
+            | model::Type::Tuple(_)
+                if self.trait_path.get() =>
+            {
+                return self.trait_argument_shape(ty)
+            }
+            model::Type::Primitive(name) if self.trait_path.get() && &**name == "str" => {
+                Type::Builtin(Builtin::Str)
+            }
             // A type only a crate's alias names is the alias's own type.
             model::Type::Definition { .. } if let Some(alias) = self.instance_alias(ty) => {
                 Type::Nominal {
@@ -23050,6 +23085,27 @@ mod tests {
             )))),
             [Type::Sequence {
                 element: Box::new(Type::Builtin(Builtin::U8)),
+                owned: false,
+                length: None,
+            }]
+        );
+        // A reference inside a type a path names, as polars's
+        // `NamedFrom<T, [Option<&'a str>]>`.
+        let option = model::Type::Definition {
+            id: crate::test_fixture::implementation_option(),
+            arguments: Box::from([model::Argument::Type(model::Type::Reference {
+                lifetime: model::Lifetime::Static,
+                mutability: model::Mutability::Shared,
+                ty: Box::new(model::Type::Primitive("str".into())),
+            })]),
+        };
+        assert_eq!(
+            through(model::Type::Slice(Box::new(option))),
+            [Type::Sequence {
+                element: Box::new(Type::Option(Box::new(Type::Borrowed {
+                    mutable: false,
+                    ty: Box::new(Type::Builtin(Builtin::Str)),
+                }))),
                 owned: false,
                 length: None,
             }]

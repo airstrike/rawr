@@ -188,6 +188,12 @@ pub fn classification_implementation_outcomes() -> api::Graph {
 /// `Lend` that `Target` implements at `lent`, as bytes' `impl
 /// Borrow<[u8]> for Bytes`, with a by-value method its impl writes,
 /// `lend`.
+/// std's `Option`, which `implementation_outcomes` declares beside its
+/// trait for an argument to name.
+pub fn implementation_option() -> identity::Definition {
+    sysroot_definition("a6", identity::Namespace::Type, "core")
+}
+
 pub fn implementation_outcomes(lent: Option<model::Type>) -> api::Graph {
     let target = definition("a0", identity::Namespace::Type);
     let implementation = definition("a1", identity::Namespace::Type);
@@ -233,6 +239,18 @@ pub fn implementation_outcomes(lent: Option<model::Type>) -> api::Graph {
         arguments: Box::default(),
     };
     let lent = lent.map(|argument| {
+        definitions.push(model::Definition::new(
+            implementation_option(),
+            path(&["core", "option", "Option"]),
+            model::Owner::Free,
+            model::Visibility::Public,
+            model::Kind::Sysroot {
+                compiler_kind: "enum".into(),
+                visible_path: Box::default(),
+            },
+            span(516, 517),
+            model::Origin::Source,
+        ));
         let lend = definition("a3", identity::Namespace::Type);
         let implementation = definition("a4", identity::Namespace::Type);
         let member = definition("a5", identity::Namespace::Value);
