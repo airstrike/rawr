@@ -11,6 +11,8 @@ mod account;
 pub mod context;
 pub mod decode;
 mod error;
+#[cfg(any(test, feature = "test-fixtures"))]
+mod fixture;
 pub(crate) mod frame;
 pub mod layout;
 pub mod opaque;
@@ -1122,6 +1124,11 @@ impl Graph {
             implementations.len(),
             exports.len(),
         )?);
+        let fixture::Bound {
+            roots,
+            bindings,
+            rejections,
+        } = fixture::bound(&exports);
         Self::seal_canonical(
             invocations,
             Ledgers {
@@ -1132,9 +1139,9 @@ impl Graph {
                 support: support.into(),
                 anonymous: anonymous.into(),
                 index: Arc::default(),
-                bindings: Arc::default(),
-                roots: Arc::default(),
-                rejections: Arc::default(),
+                bindings: bindings.into(),
+                roots: roots.into(),
+                rejections: rejections.into(),
             },
             canonical,
             Semantic::Captured { semantic, places },
