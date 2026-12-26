@@ -31,6 +31,7 @@ mod settled;
 #[cfg(feature = "rustc-driver")]
 pub(crate) mod shared;
 pub(crate) mod sidecar;
+pub(crate) mod spelling;
 
 pub(crate) use reads::Reading;
 

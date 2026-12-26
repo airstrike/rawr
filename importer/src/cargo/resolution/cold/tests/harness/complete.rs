@@ -94,7 +94,7 @@ fn probe(
                     "probe_alias": entry["root"]["aliases"][0]},
                 "sysroot": [], "loaded_crates": [{"crate_name": entry["crate_name"],
                     "stable_crate_id": id, "artifacts": [artifact["path"]]}], "external_crates": []},
-                "reachable": [], "definitions": [], "implementations": [], "scalar_predicate_proofs": []});
+                "bindings": [], "roots": [], "definitions": [], "implementations": [], "scalar_predicate_proofs": []});
                 let bytes = if matches!(outcome, Outcome::CorruptSidecar) && index == 0 {
                     b"{}".to_vec()
                 } else {

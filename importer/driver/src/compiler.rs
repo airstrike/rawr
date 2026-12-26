@@ -49,6 +49,10 @@ mod scope;
 )]
 mod sidecar;
 
+#[cfg(test)]
+#[path = "../../src/extract/spelling.rs"]
+mod spelling;
+
 #[path = "compiler/slice.rs"]
 mod slice;
 
@@ -160,8 +164,10 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // its type, in its shape (D1144.1, D1193.2). Schema 139 writes a unit
 // table's objects once each (table schema 11). Schema 140 walks a module
 // reached at several paths once, at the first in path order, and lists
-// each other path as an alias of it (D1206).
-const PROTOCOL_SCHEMA: u32 = 140;
+// each other path as an alias of it (D1206). Schema 141 writes each public
+// binding once, in the module it binds in, and the roots the walk started
+// from, with no path: a reader spells the paths (D1207.2).
+const PROTOCOL_SCHEMA: u32 = 141;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,

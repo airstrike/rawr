@@ -146,7 +146,7 @@ fn fragment(probe: &Probe) -> Value {
             }],
             "external_crates": [],
         },
-        "reachable": [], "definitions": [], "implementations": [],
+        "bindings": [], "roots": [], "definitions": [], "implementations": [],
         "scalar_predicate_proofs": [],
     })
 }

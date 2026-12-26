@@ -192,7 +192,8 @@ pub(crate) struct Implementation {
 #[derive(Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Body<'body> {
-    pub(crate) reachable: &'body [Export],
+    pub(crate) bindings: &'body [ModuleBinding],
+    pub(crate) roots: &'body [RootModule],
     pub(crate) definitions: Vec<&'body RawValue>,
     pub(crate) implementations: Vec<&'body Implementation>,
     pub(crate) scalar_predicate_proofs: Vec<&'body ScalarPredicateProof>,
@@ -204,21 +205,48 @@ pub(crate) struct Body<'body> {
     /// `implementations` (D1190).
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub(crate) implemented: &'body [Id],
-    /// Each path at which a module is reached again, beside the path the
-    /// module is kept at, in order (D1206.2).
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    pub(crate) modules: &'body [ModuleAlias],
 }
 
-/// A path at which a module is reached that is not the path it is kept
-/// at, as `pub use iced_core as core;` reaches iced_core's root: what lies
-/// below `path` is what lies below `to` (D1206.2).
+/// A public binding of a module, as `pub use iced_core as core;` binds
+/// `core` in iced's root: held once, in the module it binds in, whatever
+/// paths reach that module (D1207.2). A private module has none.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ModuleAlias {
-    pub(crate) root_alias: String,
+pub(crate) struct ModuleBinding {
+    /// The module's definition path hash.
+    pub(crate) module: String,
+    pub(crate) name: String,
+    pub(crate) namespace: Namespace,
+    pub(crate) binding: Binding,
+    pub(crate) target: ExportTarget,
+    /// The module the binding names, by its definition path hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) opens: Option<String>,
+    /// The path the target is defined at, an attribute only (D1207.1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) defining: Vec<String>,
+    /// The binding's own re-export hops.
+    pub(crate) reexports: Vec<Reexport>,
+    pub(crate) span: Span,
+    /// A re-exported enum variant, as `pub use Alignment::Center;`: the
+    /// variant's name, and `target` is its enum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) variant: Option<String>,
+    /// A binding the walk only passes through to the module it opens,
+    /// naming nothing there itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) passage: bool,
+}
+
+/// A root a walk starts from: the selected crate's root at the empty path,
+/// or a crate's root under the segment naming it, as a macro's `$crate`
+/// reads it, in the order the walk reached them (D1207.4).
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RootModule {
     pub(crate) path: Vec<String>,
-    pub(crate) to: Vec<String>,
+    /// The root module's definition path hash.
+    pub(crate) module: String,
 }
 
 /// A completed intrinsic traversal, separate from demand-selected tables.

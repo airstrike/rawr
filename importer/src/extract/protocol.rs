@@ -61,13 +61,13 @@ pub(crate) struct Fragment {
     /// The nominal definitions whose own crate's trait impls naming them
     /// are all among `implementations` (D1190).
     pub(crate) implemented: Vec<Id>,
-    /// Each other path a module is reached at, beside its kept one
-    /// (D1206.2).
+    /// Each other path a module is reached at, beside the one it is
+    /// spelled at (`spelling`).
     pub(crate) modules: Vec<ModuleAlias>,
 }
 
-/// A path at which a module is reached that is not the path it is kept
-/// at: what lies below `path` is what lies below `to` (D1206.2).
+/// A path at which a module is reached that is not the path it is
+/// spelled at: what lies below `path` is what lies below `to`.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ModuleAlias {
@@ -87,7 +87,8 @@ struct Written {
     #[serde(default)]
     inventory: Option<super::engine::model::Inventory>,
     handshake: Handshake,
-    reachable: Vec<Export>,
+    bindings: Vec<ModuleBinding>,
+    roots: Vec<RootModule>,
     definitions: Vec<Definition>,
     implementations: Vec<Implementation>,
     scalar_predicate_proofs: Vec<ScalarPredicateProof>,
@@ -95,24 +96,125 @@ struct Written {
     index: Vec<rawr_import_vocabulary::api::ledger::Name>,
     #[serde(default)]
     implemented: Vec<Id>,
+}
+
+/// A public binding of a module, held once in the module it binds in
+/// (D1207.2), as the engine writes it (`engine::model::ModuleBinding`).
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModuleBinding {
+    pub(crate) module: String,
+    pub(crate) name: String,
+    pub(crate) namespace: Namespace,
+    pub(crate) binding: Binding,
+    pub(crate) target: ExportTarget,
     #[serde(default)]
-    modules: Vec<ModuleAlias>,
+    pub(crate) opens: Option<String>,
+    #[serde(default)]
+    pub(crate) defining: Vec<String>,
+    pub(crate) reexports: Vec<Reexport>,
+    pub(crate) span: Span,
+    #[serde(default)]
+    pub(crate) variant: Option<String>,
+    #[serde(default)]
+    pub(crate) passage: bool,
+}
+
+/// A root a walk started from (`engine::model::RootModule`).
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RootModule {
+    pub(crate) path: Vec<String>,
+    pub(crate) module: String,
+}
+
+/// The exports and module aliases `bindings` spell from `roots`, under
+/// each of `root_aliases` (`spelling`).
+pub(crate) fn spelled(
+    root_aliases: &[String],
+    roots: &[RootModule],
+    bindings: &[ModuleBinding],
+) -> (Vec<Export>, Vec<ModuleAlias>) {
+    let edges = bindings
+        .iter()
+        .map(|bound| super::spelling::Edge {
+            module: &bound.module,
+            name: &bound.name,
+            opens: bound.opens.as_deref(),
+        })
+        .collect::<Vec<_>>();
+    let roots = roots
+        .iter()
+        .map(|root| (root.path.clone(), root.module.as_str()))
+        .collect::<Vec<_>>();
+    let spelled = super::spelling::spell(&roots, &edges);
+    let mut exports = Vec::new();
+    for (bound, at) in bindings.iter().zip(spelled.bindings) {
+        let Some((path, through)) = at else {
+            continue;
+        };
+        if bound.passage {
+            continue;
+        }
+        let mut reexports = through
+            .iter()
+            .flat_map(|&index| bindings[index].reexports.iter().cloned())
+            .collect::<Vec<_>>();
+        reexports.extend(bound.reexports.iter().cloned());
+        let aliases = if bound.defining.is_empty() || bound.defining == path {
+            Vec::new()
+        } else {
+            vec![Alias {
+                from: bound.defining.clone(),
+                to: path.clone(),
+                span: bound.span.clone(),
+            }]
+        };
+        for root_alias in root_aliases {
+            exports.push(Export {
+                binding: bound.binding,
+                root_alias: root_alias.clone(),
+                path: path.clone(),
+                namespace: bound.namespace,
+                target: bound.target.clone(),
+                aliases: aliases.clone(),
+                reexports: reexports.clone(),
+                span: bound.span.clone(),
+                variant: bound.variant.clone(),
+            });
+        }
+    }
+    exports.sort_unstable();
+    let mut modules = Vec::new();
+    for root_alias in root_aliases {
+        for (path, to) in &spelled.aliases {
+            modules.push(ModuleAlias {
+                root_alias: root_alias.clone(),
+                path: path.clone(),
+                to: to.clone(),
+            });
+        }
+    }
+    modules.sort_unstable();
+    (exports, modules)
 }
 
 impl From<Written> for Fragment {
     fn from(written: Written) -> Self {
         written.ids.close();
+        let Root::Selected { aliases } = &written.handshake.root;
+        let (reachable, modules) = spelled(aliases, &written.roots, &written.bindings);
         Self {
             #[cfg(feature = "rustc-driver")]
             inventory: written.inventory,
             handshake: written.handshake,
-            reachable: written.reachable,
+            reachable,
             definitions: written.definitions,
             implementations: written.implementations,
             scalar_predicate_proofs: written.scalar_predicate_proofs,
             index: written.index,
             implemented: written.implemented,
-            modules: written.modules,
+            modules,
         }
     }
 }
@@ -1127,7 +1229,8 @@ pub(crate) fn decode_handshakes(bytes: &[u8]) -> Result<Document> {
         handshake: Handshake,
         #[serde(default)]
         ids: IgnoredAny,
-        reachable: IgnoredAny,
+        bindings: IgnoredAny,
+        roots: IgnoredAny,
         definitions: IgnoredAny,
         implementations: IgnoredAny,
         scalar_predicate_proofs: IgnoredAny,
@@ -1135,8 +1238,6 @@ pub(crate) fn decode_handshakes(bytes: &[u8]) -> Result<Document> {
         index: IgnoredAny,
         #[serde(default)]
         implemented: IgnoredAny,
-        #[serde(default)]
-        modules: IgnoredAny,
     }
     let shell: Shell = super::sidecar::read(bytes).map_err(|error| Error::Extraction {
         code: "sidecar-schema",

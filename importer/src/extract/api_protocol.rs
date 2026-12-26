@@ -1963,7 +1963,7 @@ fn unknown_schema_cfg_doc_and_non_normal_authority_reject() {
     let limits = cargo::Limits::standard();
     let context = api::Context::fixture();
     let expected_root = expected(std::slice::from_ref(&root), &limits);
-    let bytes = serde_json::to_vec(&json!({"schema":99, "fragments":[root.clone()]}))
+    let bytes = serde_json::to_vec(&json!({"schema":99, "fragments":[bound(&root)]}))
         .expect("test protocol serializes");
     assert_code(
         canonicalize(&bytes, expected_root, Policy::empty(), &context, &limits),
@@ -2032,7 +2032,8 @@ fn a_type_nested_past_128_levels_decodes_with_its_ids_written_once() {
     let mut root = fragment(package, "root", Some("root"));
     root["definitions"] = json!([struct_definition(package, "root", hash, ["Deep"], [ty])]);
     let full = document(std::slice::from_ref(&root));
-    let written = sidecar::intern(&serde_json::to_vec(&root).expect("the fragment serializes"));
+    let written =
+        sidecar::intern(&serde_json::to_vec(&bound(&root)).expect("the fragment serializes"));
     let mut interned = format!("{{\"schema\":{},\"fragments\":[", protocol::SCHEMA).into_bytes();
     interned.extend_from_slice(&written);
     interned.extend_from_slice(b"]}");
@@ -2949,8 +2950,89 @@ fn expected(fragments: &[Value], limits: &cargo::Limits) -> Invocations {
 }
 
 fn document(fragments: &[Value]) -> Vec<u8> {
+    let fragments = fragments.iter().map(bound).collect::<Vec<_>>();
     serde_json::to_vec(&json!({"schema":protocol::SCHEMA, "fragments":fragments}))
         .expect("test sidecar document serializes")
+}
+
+/// `fragment` with the paths its `reachable` lists written as the bindings
+/// and the root a walk writes (D1207.2): each module of a path is the
+/// module at that path, and an export's hops are its last binding's.
+fn bound(fragment: &Value) -> Value {
+    let mut fragment = fragment.clone();
+    let Some(Value::Array(exports)) = fragment.as_object_mut().and_then(|f| f.remove("reachable"))
+    else {
+        return fragment;
+    };
+    let module = |path: &[Value]| {
+        let names = path
+            .iter()
+            .map(|name| name.as_str().unwrap_or_default())
+            .collect::<Vec<_>>();
+        format!("module:{}", names.join("::"))
+    };
+    let mut named = BTreeMap::<(String, String, String), Value>::new();
+    let mut passages = BTreeMap::<(String, String), Value>::new();
+    for export in exports {
+        let path = export["path"].as_array().cloned().unwrap_or_default();
+        let Some((last, prefix)) = path.split_last() else {
+            continue;
+        };
+        for end in 0..prefix.len() {
+            let name = prefix[end].as_str().unwrap_or_default().to_owned();
+            passages
+                .entry((module(&prefix[..end]), name))
+                .or_insert_with(|| {
+                    json!({
+                        "module": module(&prefix[..end]),
+                        "name": prefix[end],
+                        "namespace": "type",
+                        "binding": "nameable",
+                        "target": {"kind":"unsupported", "compiler_kind":"module"},
+                        "opens": module(&prefix[..=end]),
+                        "reexports": [],
+                        "span": span_value(),
+                        "passage": true,
+                    })
+                });
+        }
+        let path_value = Value::Array(path.clone());
+        let defining = match export["aliases"].as_array().map(Vec::as_slice) {
+            Some([alias]) if alias["to"] == path_value => alias["from"].clone(),
+            _ => json!([]),
+        };
+        let mut binding = json!({
+            "module": module(prefix),
+            "name": last,
+            "namespace": export["namespace"],
+            "binding": export["binding"],
+            "target": export["target"],
+            "defining": defining,
+            "reexports": export["reexports"],
+            "span": export["span"],
+        });
+        if let Some(variant) = export.get("variant").filter(|variant| !variant.is_null()) {
+            binding["variant"] = variant.clone();
+        }
+        let key = (
+            module(prefix),
+            last.as_str().unwrap_or_default().to_owned(),
+            export["namespace"].as_str().unwrap_or_default().to_owned(),
+        );
+        named.entry(key).or_insert(binding);
+    }
+    let mut bindings = Vec::new();
+    for ((module, name), passage) in passages {
+        let key = (module, name, "type".to_owned());
+        match named.get_mut(&key) {
+            Some(binding) => binding["opens"] = passage["opens"].clone(),
+            None => bindings.push(passage),
+        }
+    }
+    bindings.extend(named.into_values());
+    fragment["bindings"] = Value::Array(bindings);
+    fragment["roots"] = json!([{"path":[], "module":"module:"}]);
+    fragment
 }
 
 fn fragment(package_id: &str, crate_name: &str, alias: Option<&str>) -> Value {

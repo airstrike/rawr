@@ -29,7 +29,7 @@ pub(crate) mod interned;
 pub(crate) mod model;
 
 use model::{
-    Alias, Binding, Export, ExportTarget, Id, Implementation, ModuleAlias, Namespace, Reexport,
+    Binding, ExportTarget, Id, Implementation, ModuleBinding, Namespace, Reexport, RootModule,
     ScalarPredicateProof, Span,
 };
 
@@ -814,23 +814,16 @@ struct Requested {
 
 struct ForeignRoot {
     module: Hash,
-    path: Vec<String>,
-    reexports: Vec<Reexport>,
     depth: usize,
-}
-
-/// The path a module is kept at, the first that reaches it in path order
-/// (D1206.1), with the re-export hops along it.
-struct Kept {
-    path: Vec<String>,
-    reexports: Vec<Reexport>,
 }
 
 /// What one walk produced.
 pub(crate) struct Extracted {
-    pub(crate) reachable: Vec<Export>,
-    /// Each other path a module is reached at, beside its kept one.
-    modules: Vec<ModuleAlias>,
+    /// Each public binding the walk named or passed through, once, in the
+    /// module it binds in (D1207.2).
+    pub(crate) bindings: Vec<ModuleBinding>,
+    /// The roots the walk started from, in order.
+    pub(crate) roots: Vec<RootModule>,
     definitions: Vec<Defined>,
     implementations: Vec<Implementation>,
     scalar_predicate_proofs: Vec<ScalarPredicateProof>,
@@ -848,7 +841,8 @@ impl Extracted {
     /// once (`sidecar::intern`).
     pub(crate) fn body(&self) -> Result<Vec<u8>, String> {
         serde_json::to_vec(&model::Body {
-            reachable: &self.reachable,
+            bindings: &self.bindings,
+            roots: &self.roots,
             definitions: self
                 .definitions
                 .iter()
@@ -859,7 +853,6 @@ impl Extracted {
             index: &self.index,
             inventory: self.inventory.as_ref(),
             implemented: &self.implemented,
-            modules: &self.modules,
         })
         .map(|body| super::sidecar::intern(&body))
         .map_err(|error| format!("failed to encode compiler sidecar: {error}"))
@@ -890,7 +883,8 @@ pub(crate) struct Engine<'o, O: Oracle> {
     scalars: BTreeMap<String, ScalarPredicateProof>,
     crates: BTreeSet<Crate>,
     external: BTreeSet<String>,
-    reachable: Vec<Export>,
+    bindings: Vec<ModuleBinding>,
+    roots: Vec<RootModule>,
     foreign_roots: Vec<ForeignRoot>,
     crate_roots: Vec<(Hash, String, String)>,
     /// The `$crate` paths of each `macro_rules!` the walk extracted, each
@@ -909,21 +903,13 @@ pub(crate) struct Engine<'o, O: Oracle> {
     /// `Selected` it makes at `Headers` (D1127.1); `Selected` otherwise.
     cap: Level,
     only_names: Option<BTreeSet<Key>>,
-    /// The modules the current walk is inside, so a module that re-exports
-    /// one of its ancestors, as `pub use super::*` in a child does, is not
-    /// walked into again.
-    walking: Vec<Hash>,
     /// The segment a `$crate` of a macro defined in the selected crate reads
     /// as, which a whole walk records too (#404).
     own_segment: Option<String>,
-    /// Each module the walk reaches, at the path it is kept at.
-    kept: BTreeMap<Hash, Kept>,
     /// The modules walked with every name the walk holds, and those walked
     /// for only some names (`only_names`) since those names were set.
     walked: BTreeSet<Hash>,
     walked_for_some: BTreeSet<Hash>,
-    /// Each other path a module is reached at, beside its kept one.
-    modules: Vec<ModuleAlias>,
 }
 
 impl<'o, O: Oracle> Engine<'o, O> {
@@ -956,7 +942,8 @@ impl<'o, O: Oracle> Engine<'o, O> {
             scalars: BTreeMap::new(),
             crates: BTreeSet::new(),
             external: BTreeSet::new(),
-            reachable: Vec::new(),
+            bindings: Vec::new(),
+            roots: Vec::new(),
             foreign_roots: Vec::new(),
             crate_roots: Vec::new(),
             macro_paths: Vec::new(),
@@ -967,12 +954,9 @@ impl<'o, O: Oracle> Engine<'o, O> {
             active: Level::Shape,
             cap: Level::Selected,
             only_names: None,
-            walking: Vec::new(),
             own_segment: None,
-            kept: BTreeMap::new(),
             walked: BTreeSet::new(),
             walked_for_some: BTreeSet::new(),
-            modules: Vec::new(),
         }
     }
 
@@ -990,18 +974,12 @@ impl<'o, O: Oracle> Engine<'o, O> {
         // the index on whole-crate walks, not only on already-demanded ones.
         let index = self.oracle.index()?;
         if let Seed::Whole = seed {
-            // Whole-crate seeding: every public path of the selected crate.
-            self.keep(vec![(root, Vec::new())])?;
-            self.walk(root, Vec::new(), &[], 0, false)?;
+            // Whole-crate seeding: every public binding of the selected crate.
+            self.root(root, Vec::new());
+            self.walk(root, 0, false)?;
             self.drain()?;
             for foreign in std::mem::take(&mut self.foreign_roots) {
-                self.walk(
-                    foreign.module,
-                    foreign.path,
-                    &foreign.reexports,
-                    foreign.depth,
-                    true,
-                )?;
+                self.walk(foreign.module, foreign.depth, true)?;
             }
             // A later program may call any macro this crate reaches, whose
             // `$crate` names its own crate: each crate's root under the
@@ -1035,10 +1013,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     .push((segment.root, name.clone(), segment.krate));
                 roots.push((segment.root, vec![name]));
             }
-            self.keep(roots.clone())?;
-            for (module, path) in roots {
-                self.walk(module, path, &[], 1, true)?;
-            }
+            self.walk_roots(roots, None)?;
         } else {
             for demanded in seed.paths() {
                 self.cap = demanded.level;
@@ -1064,18 +1039,15 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 self.resolve_members()?;
                 self.drain()?;
             }
-            self.keep(vec![(root, Vec::new())])?;
-            self.walk(root, Vec::new(), &[], 0, true)?;
+            self.root(root, Vec::new());
+            self.walk(root, 0, true)?;
             let hidden = self.hidden_alias_targets();
             // A macro's `$crate` paths, under the segment naming its crate.
             let roots = std::mem::take(&mut self.crate_roots)
                 .into_iter()
                 .map(|(module, segment, _)| (module, vec![segment]))
                 .collect::<Vec<_>>();
-            self.keep(roots.clone())?;
-            for (module, path) in roots {
-                self.walk(module, path, &[], 1, true)?;
-            }
+            self.walk_roots(roots, None)?;
             // Each type only an alias names, under the segment naming its
             // crate; nothing else of that crate.
             if !hidden.is_empty() {
@@ -1089,13 +1061,8 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     .into_iter()
                     .map(|(module, segment)| (module, vec![segment]))
                     .collect::<Vec<_>>();
-                self.keep(roots.clone())?;
-                self.only_names = Some(hidden.iter().map(|target| target.target).collect());
-                self.walked_for_some.clear();
-                for (module, path) in roots {
-                    self.walk(module, path, &[], 1, true)?;
-                }
-                self.only_names = None;
+                let only = hidden.iter().map(|target| target.target).collect();
+                self.walk_roots(roots, Some(only))?;
             }
             // Each type a reached signature names that no public path of the
             // selected crate reaches, as `Widget::map`'s `Map`: rustc lets a
@@ -1114,13 +1081,8 @@ impl<'o, O: Oracle> Engine<'o, O> {
                         roots.push((segment.root, vec![name]));
                     }
                 }
-                self.keep(roots.clone())?;
-                self.only_names = Some(unnamed.into_iter().map(|(_, key)| key).collect());
-                self.walked_for_some.clear();
-                for (module, path) in roots {
-                    self.walk(module, path, &[], 1, true)?;
-                }
-                self.only_names = None;
+                let only = unnamed.into_iter().map(|(_, key)| key).collect();
+                self.walk_roots(roots, Some(only))?;
             }
         }
         // A definition whose impl tables a unit read, at `Selected` or the
@@ -1149,19 +1111,27 @@ impl<'o, O: Oracle> Engine<'o, O> {
             .into_values()
             .collect::<Vec<_>>();
         scalar_predicate_proofs.sort_unstable();
-        let mut reachable = std::mem::take(&mut self.reachable);
-        reachable.sort_unstable();
-        // Walks for only some names may name a path another walk named.
-        reachable.dedup();
-        let mut modules = std::mem::take(&mut self.modules);
-        modules.sort_unstable();
-        modules.dedup();
+        // Walks for only some names may pass through or name a binding
+        // another walk named: it is named if any walk named it.
+        let mut bindings = std::mem::take(&mut self.bindings);
+        bindings.sort_unstable_by(|left, right| {
+            (&left.module, &left.name, left.namespace, left.passage).cmp(&(
+                &right.module,
+                &right.name,
+                right.namespace,
+                right.passage,
+            ))
+        });
+        bindings.dedup_by(|later, kept| {
+            (&later.module, &later.name, later.namespace)
+                == (&kept.module, &kept.name, kept.namespace)
+        });
         if let Some(inventory) = &mut self.inventory {
             inventory.inherent.sort_unstable();
         }
         Ok(Extracted {
-            reachable,
-            modules,
+            bindings,
+            roots: std::mem::take(&mut self.roots),
             definitions,
             implementations,
             scalar_predicate_proofs,
@@ -1698,45 +1668,49 @@ impl<'o, O: Oracle> Engine<'o, O> {
         Ok(())
     }
 
-    /// Walk one public module, as the driver's `collect_external_exports`
-    /// documents. With `names_only`, the walk extracts nothing: it names only
-    /// definitions the extraction already holds.
-    fn walk(
+    /// Record `module` as a root the walk starts from at `path`.
+    fn root(&mut self, module: Hash, path: Vec<String>) {
+        self.roots.push(RootModule {
+            path,
+            module: hex(&module),
+        });
+    }
+
+    /// Walk each of `roots`, a crate's root under its segment, in segment
+    /// order, naming only `only` where given.
+    fn walk_roots(
         &mut self,
-        module: Hash,
-        prefix: Vec<String>,
-        inherited: &[Reexport],
-        depth: usize,
-        names_only: bool,
+        mut roots: Vec<(Hash, Vec<String>)>,
+        only: Option<BTreeSet<Key>>,
     ) -> Result<(), Fault> {
+        roots.sort_unstable_by(|left, right| left.1.cmp(&right.1));
+        if only.is_some() {
+            self.walked_for_some.clear();
+        }
+        self.only_names = only;
+        for (module, path) in roots {
+            self.root(module, path);
+            let walked = self.walk(module, 1, true);
+            if walked.is_err() {
+                self.only_names = None;
+                return walked;
+            }
+        }
+        self.only_names = None;
+        Ok(())
+    }
+
+    /// Walk one public module once, whatever paths reach it, as the driver's
+    /// `collect_external_exports` documents: each of its bindings is held in
+    /// it (D1207.2). With `names_only`, the walk extracts nothing: it names
+    /// only definitions the extraction already holds.
+    fn walk(&mut self, module: Hash, depth: usize, names_only: bool) -> Result<(), Fault> {
         if depth > MAX_DEPTH {
             return Err(Fault::Error(
                 "external public module traversal depth exceeded".to_owned(),
             ));
         }
-        // A module reached again is an alias of the path it is kept at,
-        // and is walked there, once (D1206.2). One that re-exports its own
-        // ancestor is not walked into again.
-        let (prefix, inherited, depth) = match self.kept.get(&module) {
-            Some(kept) if kept.path != prefix => {
-                if prefix.starts_with(&kept.path) {
-                    return Ok(());
-                }
-                let to = kept.path.clone();
-                let hops = kept.reexports.clone();
-                for root_alias in &self.aliases {
-                    self.modules.push(ModuleAlias {
-                        root_alias: root_alias.clone(),
-                        path: prefix.clone(),
-                        to: to.clone(),
-                    });
-                }
-                let depth = to.len();
-                (to, hops, depth)
-            }
-            _ => (prefix, inherited.to_vec(), depth),
-        };
-        if self.walking.contains(&module) || self.walked.contains(&module) {
+        if self.walked.contains(&module) {
             return Ok(());
         }
         let first = if self.only_names.is_some() {
@@ -1747,66 +1721,11 @@ impl<'o, O: Oracle> Engine<'o, O> {
         if !first {
             return Ok(());
         }
-        self.walking.push(module);
-        let walked = self.walk_children(module, prefix, &inherited, depth, names_only);
-        self.walking.pop();
-        walked
+        self.walk_children(module, depth, names_only)
     }
 
-    /// Keep each module `roots` reach that no earlier pass kept, at the
-    /// first path that reaches it in path order (D1206.1): a path is taken
-    /// in order, and a module's children are reached below the path it is
-    /// kept at, since a path through another of its paths comes later.
-    fn keep(&mut self, roots: Vec<(Hash, Vec<String>)>) -> Result<(), Fault> {
-        let mut frontier = BTreeMap::<Vec<String>, (Hash, Vec<Reexport>)>::new();
-        for (module, path) in roots {
-            frontier.entry(path).or_insert((module, Vec::new()));
-        }
-        while let Some((path, (module, reexports))) = frontier.pop_first() {
-            if self.kept.contains_key(&module) {
-                continue;
-            }
-            if path.len() > MAX_DEPTH {
-                return Err(Fault::Error(
-                    "external public module traversal depth exceeded".to_owned(),
-                ));
-            }
-            let children = self.oracle.module(module)?;
-            for child in children.iter() {
-                let Some(export) = &child.export else {
-                    continue;
-                };
-                let ChildTarget::Definition {
-                    module: Some(nested),
-                    ..
-                } = &export.target
-                else {
-                    continue;
-                };
-                if self.kept.contains_key(&nested.module) {
-                    continue;
-                }
-                let mut below = path.clone();
-                below.push(child.name.clone());
-                frontier.entry(below).or_insert_with(|| {
-                    let mut hops = reexports.clone();
-                    hops.extend(export.reexports.iter().cloned());
-                    (nested.module, hops)
-                });
-            }
-            self.kept.insert(module, Kept { path, reexports });
-        }
-        Ok(())
-    }
-
-    fn walk_children(
-        &mut self,
-        module: Hash,
-        prefix: Vec<String>,
-        inherited: &[Reexport],
-        depth: usize,
-        names_only: bool,
-    ) -> Result<(), Fault> {
+    fn walk_children(&mut self, module: Hash, depth: usize, names_only: bool) -> Result<(), Fault> {
+        let module_hash = hex(&module);
         let children = self.oracle.module(module)?;
         for child in children.iter() {
             let Some(export) = &child.export else {
@@ -1832,9 +1751,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     _ => continue,
                 }
             }
-            let mut path = prefix.clone();
-            path.push(child.name.clone());
-            let (namespace, target, aliases, nested, named) = match &export.target {
+            let (namespace, target, defining, nested, named) = match &export.target {
                 ChildTarget::Definition {
                     key,
                     id,
@@ -1861,19 +1778,10 @@ impl<'o, O: Oracle> Engine<'o, O> {
                             .map_err(|error| Fault::Error(error.clone()))?;
                         self.request(request, alias.as_ref())?;
                     }
-                    let aliases = if *display_path == path {
-                        Vec::new()
-                    } else {
-                        vec![Alias {
-                            from: display_path.clone(),
-                            to: path.clone(),
-                            span: export.span.clone(),
-                        }]
-                    };
                     (
                         key.namespace,
                         ExportTarget::Definition { id: id.clone() },
-                        aliases,
+                        display_path.clone(),
                         *module,
                         named,
                     )
@@ -1907,7 +1815,6 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     "anonymous import target is not a definition".to_owned(),
                 ));
             }
-            let mut reexports = inherited.to_vec();
             // Each hop's crate registers, since the re-export names it. A
             // sysroot crate's authority comes only from registration, so its
             // hop registers on any walk, a derive's too: serde's
@@ -1922,21 +1829,20 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     self.register(hop.clone())?;
                 }
             }
-            reexports.extend(export.reexports.iter().cloned());
-            if named {
-                for root_alias in &self.aliases {
-                    self.reachable.push(Export {
-                        binding: export.binding,
-                        root_alias: root_alias.clone(),
-                        path: path.clone(),
-                        namespace,
-                        target: target.clone(),
-                        aliases: aliases.clone(),
-                        reexports: reexports.clone(),
-                        span: export.span.clone(),
-                        variant: export.variant.clone(),
-                    });
-                }
+            if named || nested.is_some() {
+                self.bindings.push(ModuleBinding {
+                    module: module_hash.clone(),
+                    name: child.name.clone(),
+                    namespace,
+                    binding: export.binding,
+                    target,
+                    opens: nested.map(|nested| hex(&nested.module)),
+                    defining,
+                    reexports: export.reexports.clone(),
+                    span: export.span.clone(),
+                    variant: export.variant.clone(),
+                    passage: !named,
+                });
             }
             let depth = depth.saturating_add(1);
             match nested {
@@ -1946,15 +1852,10 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     module,
                     foreign: true,
                 }) if !names_only => {
-                    self.foreign_roots.push(ForeignRoot {
-                        module,
-                        path,
-                        reexports,
-                        depth,
-                    });
+                    self.foreign_roots.push(ForeignRoot { module, depth });
                 }
                 Some(Nested { module, .. }) => {
-                    self.walk(module, path, &reexports, depth, names_only)?;
+                    self.walk(module, depth, names_only)?;
                 }
                 None => {}
             }
@@ -1962,18 +1863,23 @@ impl<'o, O: Oracle> Engine<'o, O> {
         Ok(())
     }
 
+    /// The definitions the walk's bindings name, by definition path hash.
+    fn exported(&self) -> BTreeSet<&str> {
+        self.bindings
+            .iter()
+            .filter(|bound| !bound.passage)
+            .filter_map(|bound| match &bound.target {
+                ExportTarget::Definition { id } => Some(id.def_path_hash.as_str()),
+                ExportTarget::Unsupported { .. } => None,
+            })
+            .collect()
+    }
+
     /// The types exported aliases pass their parameters on to that no
     /// public path of the root reaches, as the driver's
     /// `hidden_alias_targets` documents.
     fn hidden_alias_targets(&self) -> Vec<AliasTarget> {
-        let exported = self
-            .reachable
-            .iter()
-            .filter_map(|export| match &export.target {
-                ExportTarget::Definition { id } => Some(id.def_path_hash.as_str()),
-                ExportTarget::Unsupported { .. } => None,
-            })
-            .collect::<BTreeSet<_>>();
+        let exported = self.exported();
         let mut targets = Vec::new();
         for (key, definition) in &self.definitions {
             let Some(target) = &definition.alias else {
@@ -2001,14 +1907,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
     /// sysroot, each beside the segment naming its crate's root, in segment
     /// order.
     fn unnamed_types(&self) -> Vec<(String, Key)> {
-        let exported = self
-            .reachable
-            .iter()
-            .filter_map(|export| match &export.target {
-                ExportTarget::Definition { id } => Some(id.def_path_hash.as_str()),
-                ExportTarget::Unsupported { .. } => None,
-            })
-            .collect::<BTreeSet<_>>();
+        let exported = self.exported();
         let mut unnamed = self
             .definitions
             .iter()
@@ -2278,6 +2177,40 @@ mod tests {
         }
     }
 
+    /// Each path the walk's named bindings are spelled at, sorted, and
+    /// each module alias, as a reader spells them (`spelling`).
+    fn spelled(extracted: &super::Extracted) -> (Vec<String>, Vec<(String, String)>) {
+        let edges = extracted
+            .bindings
+            .iter()
+            .map(|bound| super::super::spelling::Edge {
+                module: &bound.module,
+                name: &bound.name,
+                opens: bound.opens.as_deref(),
+            })
+            .collect::<Vec<_>>();
+        let roots = extracted
+            .roots
+            .iter()
+            .map(|root| (root.path.clone(), root.module.as_str()))
+            .collect::<Vec<_>>();
+        let spelled = super::super::spelling::spell(&roots, &edges);
+        let mut paths = extracted
+            .bindings
+            .iter()
+            .zip(spelled.bindings)
+            .filter(|(bound, _)| !bound.passage)
+            .filter_map(|(_, at)| at.map(|(path, _)| path.join("::")))
+            .collect::<Vec<_>>();
+        paths.sort_unstable();
+        let aliases = spelled
+            .aliases
+            .iter()
+            .map(|(path, to)| (path.join("::"), to.join("::")))
+            .collect();
+        (paths, aliases)
+    }
+
     #[test]
     fn a_shape_only_definition_upgraded_to_a_root_expands_once() {
         let mut fixture = Fixture::default();
@@ -2309,7 +2242,7 @@ mod tests {
         .run(Seed::Whole)
         .unwrap();
         assert_eq!(extracted.definitions.len(), 3);
-        assert_eq!(extracted.reachable.len(), 1);
+        assert_eq!(spelled(&extracted).0.len(), 1);
         for unit in [
             Unit::Shape(key(1)),
             Unit::Shape(key(2)),
@@ -2850,11 +2783,7 @@ mod tests {
         )
         .run(Seed::Whole)
         .unwrap();
-        let paths = extracted
-            .reachable
-            .iter()
-            .map(|export| export.path.join("::"))
-            .collect::<Vec<_>>();
+        let (paths, _) = spelled(&extracted);
         assert!(paths.contains(&"inner::outer".to_owned()), "{paths:?}");
         assert!(
             !paths
@@ -2929,18 +2858,12 @@ mod tests {
         )
         .run(Seed::Whole)
         .unwrap();
-        let things = extracted
-            .reachable
+        let (paths, modules) = spelled(&extracted);
+        let things = paths
             .iter()
-            .filter(|export| export.path.last().is_some_and(|name| name == "Thing"))
-            .map(|export| export.path.join("::"))
+            .filter(|path| path.ends_with("::Thing"))
             .collect::<Vec<_>>();
         assert_eq!(things, ["core::deep::Thing"]);
-        let modules = extracted
-            .modules
-            .iter()
-            .map(|alias| (alias.path.join("::"), alias.to.join("::")))
-            .collect::<Vec<_>>();
         assert_eq!(
             modules,
             [
@@ -3015,9 +2938,9 @@ mod tests {
         .run(Seed::of(demand, demand))
         .unwrap();
         let derive = extracted
-            .reachable
+            .bindings
             .iter()
-            .find(|export| export.path == ["Serialize"])
+            .find(|bound| bound.name == "Serialize" && !bound.passage)
             .unwrap_or_else(|| panic!("the derive is a reachable path for {demand:?}"));
         assert_eq!(derive.namespace, Namespace::Macro);
         assert!(matches!(
@@ -3197,11 +3120,7 @@ mod tests {
         )
         .run(Seed::Paths(&demand))
         .unwrap();
-        let paths = extracted
-            .reachable
-            .iter()
-            .map(|export| export.path.join("::"))
-            .collect::<Vec<_>>();
+        let (paths, _) = spelled(&extracted);
         assert!(paths.contains(&format!("{core}::widget::Map")), "{paths:?}");
         assert!(
             paths.contains(&format!("{core}::widget::Element")),

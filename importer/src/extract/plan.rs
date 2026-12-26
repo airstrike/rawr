@@ -3598,7 +3598,7 @@ mod tests {
                     "fresh": true, "crate_hash": "x", "stable_crate_id": "y", "probe_alias": "a"},
                 "sysroot": [], "loaded_crates": [], "external_crates": [],
             },
-            "reachable": [], "definitions": [], "implementations": [],
+            "bindings": [], "roots": [], "definitions": [], "implementations": [],
             "scalar_predicate_proofs": [], "index": [],
         });
         let bytes = serde_json::to_vec(&fragment).unwrap();
@@ -3721,7 +3721,7 @@ mod tests {
             "a semantic handshake field changes the key"
         );
         let reordered = serde_json::to_vec(&serde_json::json!({
-            "handshake": handshake("n1", "h1", "a"), "reachable": [], "definitions": [],
+            "handshake": handshake("n1", "h1", "a"), "bindings": [], "roots": [], "definitions": [],
             "implementations": [], "scalar_predicate_proofs": [], "index": [],
         }))
         .unwrap();
