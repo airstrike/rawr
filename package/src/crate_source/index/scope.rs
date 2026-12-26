@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::package::{Kind, Namespace, Package, Visibility};
 use crate::crate_source::located;
@@ -76,12 +77,12 @@ pub(crate) struct Crates {
     graph: Rc<located::Graph>,
     /// The graph's root package, which the program's own index stands for.
     root: usize,
-    program: Rc<Package>,
+    program: Arc<Package>,
     /// The program's texts, by file.
     program_texts: BTreeMap<PathBuf, std::sync::Arc<str>>,
     /// Where each package's index is kept, under rawr's home.
     store: Option<PathBuf>,
-    packages: RefCell<BTreeMap<usize, Rc<Package>>>,
+    packages: RefCell<BTreeMap<usize, Arc<Package>>>,
     lookups: RefCell<BTreeMap<Lookup, Option<Resolved>>>,
     headers: RefCell<BTreeMap<usize, Rc<Vec<Header>>>>,
 }
@@ -94,8 +95,8 @@ type ModuleFiles = Vec<(Vec<String>, PathBuf)>;
 /// program is the last one's but for the module it edits, so a thread keeps
 /// the index it last read of each list of modules, with their texts: one
 /// whose texts are as they were is that index.
-fn program_package(modules: &[(Vec<String>, PathBuf, &str)]) -> Rc<Package> {
-    type Read = (Vec<Box<str>>, Rc<Package>);
+fn program_package(modules: &[(Vec<String>, PathBuf, &str)]) -> Arc<Package> {
+    type Read = (Vec<Box<str>>, Arc<Package>);
     thread_local! {
         static READ: RefCell<BTreeMap<ModuleFiles, Read>> = const { RefCell::new(BTreeMap::new()) };
     }
@@ -110,11 +111,11 @@ fn program_package(modules: &[(Vec<String>, PathBuf, &str)]) -> Rc<Package> {
                 .map(AsRef::as_ref)
                 .eq(modules.iter().map(|(.., text)| *text))
         {
-            return Rc::clone(package);
+            return Arc::clone(package);
         }
-        let package = Rc::new(Package::of_program(modules));
+        let package = Arc::new(Package::of_program(modules));
         let texts = modules.iter().map(|(.., text)| Box::from(*text)).collect();
-        read.insert(files, (texts, Rc::clone(&package)));
+        read.insert(files, (texts, Arc::clone(&package)));
         package
     })
 }
@@ -430,21 +431,17 @@ impl Crates {
     }
 
     /// The index of the package at `index`.
-    pub(crate) fn package(&self, index: usize) -> Rc<Package> {
+    pub(crate) fn package(&self, index: usize) -> Arc<Package> {
         if index == self.root {
-            return Rc::clone(&self.program);
+            return Arc::clone(&self.program);
         }
         if let Some(package) = self.packages.borrow().get(&index) {
-            return Rc::clone(package);
+            return Arc::clone(package);
         }
-        let package = Rc::new(super::store::indexed(
-            &self.graph,
-            index,
-            self.store.as_deref(),
-        ));
+        let package = self.graph.indexed(index, self.store.as_deref());
         self.packages
             .borrow_mut()
-            .insert(index, Rc::clone(&package));
+            .insert(index, Arc::clone(&package));
         package
     }
 

@@ -159,6 +159,9 @@ pub(crate) struct Graph {
     /// module's words, by that module and the type's name: read once
     /// however many modules import it (`bound::written_derived`).
     written: RefCell<BTreeMap<(Place, String), Written>>,
+    /// Each package's index read so far ([`Graph::indexed`]), by its
+    /// index: a function of its own files' texts alone.
+    indexes: RefCell<BTreeMap<usize, Arc<super::index::package::Package>>>,
     /// The files whose state this graph was read from: Cargo's view of the
     /// graph and the texts both follow them ([`Graph::current`]).
     stamps: Vec<(PathBuf, Option<Stamp>)>,
@@ -605,6 +608,26 @@ impl Graph {
     pub(crate) fn text_of(&self, index: usize, file: &Path) -> Option<Arc<str>> {
         self.text(index, file)
     }
+
+    /// The index of the package at `index`, read once while its files
+    /// hold what they held, whichever crate index asks: a load's linked
+    /// walk and its prepared walk read each package once between them,
+    /// as each round after them does. `store` keeps a registry or git
+    /// package's (`index::store::indexed`).
+    pub(crate) fn indexed(
+        &self,
+        index: usize,
+        store: Option<&Path>,
+    ) -> Arc<super::index::package::Package> {
+        if let Some(package) = self.indexes.borrow().get(&index) {
+            return Arc::clone(package);
+        }
+        let package = Arc::new(super::index::store::indexed(self, index, store));
+        self.indexes
+            .borrow_mut()
+            .insert(index, Arc::clone(&package));
+        package
+    }
 }
 
 /// The types the crate module at `path` (as [`locate`] takes it) brings
@@ -1023,6 +1046,7 @@ impl Graph {
             located: RefCell::new(BTreeMap::new()),
             externs: RefCell::new(BTreeMap::new()),
             written: RefCell::new(BTreeMap::new()),
+            indexes: RefCell::new(BTreeMap::new()),
             stamps,
         })
     }
@@ -1071,6 +1095,9 @@ impl Graph {
         if changed.is_empty() {
             return;
         }
+        self.indexes
+            .borrow_mut()
+            .retain(|package, _| !changed.contains(package));
         let stale = self.dependents(changed);
         let fresh = |package: &usize| !stale.contains(package);
         let forgotten = self
@@ -2332,6 +2359,44 @@ mod tests {
         let imported = super::imported(&manifest, &path);
         assert_eq!(imported.len(), 1);
         assert_eq!(imported[0].excluded(), []);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Each crate index over the graph reads a package's index once, as
+    /// a load's linked walk and its prepared walk both ask for it, and an
+    /// edit to one of the package's files reads it again.
+    #[test]
+    fn a_packages_index_is_read_once_while_its_files_hold() {
+        use super::super::index::scope::Crates;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("rawr-package is a member of rawr's workspace")
+            .join("target/tmp")
+            .join(format!("rawr-located-{}-indexed", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        crate::crate_source::fixture::copy_crossing(&root);
+        let main = root.join("src/main.rs");
+        std::fs::write(&main, "fn main() {}\n").unwrap();
+        let manifest = root.join("Cargo.toml");
+        let index = |graph: &std::rc::Rc<super::Graph>| {
+            let root = graph.root_package().unwrap();
+            graph.dependency_named(root, "events").unwrap()
+        };
+        let read = || {
+            let graph = super::graph(&manifest).expect("cargo metadata");
+            let crates =
+                Crates::new(graph.clone(), &[(Vec::new(), main.clone(), "")], None).unwrap();
+            crates.package(index(&graph))
+        };
+        let first = read();
+        assert!(std::sync::Arc::ptr_eq(&first, &read()));
+        let library = root.join("events/src/lib.rs");
+        let text = std::fs::read_to_string(&library).unwrap();
+        std::fs::write(&library, format!("{text}\npub fn added() {{}}\n")).unwrap();
+        let edited = read();
+        assert!(!std::sync::Arc::ptr_eq(&first, &edited));
+        assert!(std::sync::Arc::ptr_eq(&edited, &read()));
         let _ = std::fs::remove_dir_all(&root);
     }
 }
