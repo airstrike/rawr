@@ -157,8 +157,9 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // (D1190). Schema 127 records beside a crate's calls the concrete types
 // whose `TypeId` its bodies observe at concrete arguments (D1191.2).
 // Schema 128 keeps a struct's private fields, each with its visibility and
-// its type, in its shape (D1144.1, D1193.2).
-const PROTOCOL_SCHEMA: u32 = 138;
+// its type, in its shape (D1144.1, D1193.2). Schema 139 writes a unit
+// table's objects once each (table schema 11).
+const PROTOCOL_SCHEMA: u32 = 139;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,

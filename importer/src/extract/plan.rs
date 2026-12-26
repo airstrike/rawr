@@ -1024,7 +1024,7 @@ impl Plan {
             return None;
         }
         let root = table.root.clone();
-        let memo = engine::Memo::from_table(table);
+        let memo = engine::Memo::from_table(table)?;
         let extracted = engine::Engine::new(
             &mut engine::Replay(&memo),
             root,

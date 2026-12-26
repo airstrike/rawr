@@ -221,6 +221,7 @@ impl Tables {
             && table.root == *root
             && (shared || table.crate_hash == crate_hash))
             .then(|| Memo::from_table(table))
+            .flatten()
     }
 
     /// Keep a crate's table, replacing the one kept before, with what it
@@ -238,13 +239,15 @@ impl Tables {
         // The record goes first, so a table never outlives one that says
         // less than it holds.
         let _ = fs::remove_file(&served_path);
+        let Ok(mut table) = memo.to_table(root.clone()) else {
+            return;
+        };
+        table.crate_hash = crate_hash.to_owned();
         let temporary = self
             .directory
             .join(format!(".{key}.tmp-{}", std::process::id()));
         let written = (|| -> std::io::Result<()> {
             let mut file = std::io::BufWriter::new(fs::File::create(&temporary)?);
-            let mut table = memo.to_table(root.clone());
-            table.crate_hash = crate_hash.to_owned();
             serde_json::to_writer(&mut file, &table)?;
             file.flush()?;
             fs::rename(&temporary, self.directory.join(key))

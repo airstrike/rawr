@@ -23,6 +23,8 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+#[path = "engine/interned.rs"]
+pub(crate) mod interned;
 #[path = "engine/model.rs"]
 pub(crate) mod model;
 
@@ -36,8 +38,10 @@ use model::{
 /// crates outside its key (#1097). A table of 8 records whether the
 /// crate's whole walk failed; no walk is whole unless nothing is demanded
 /// (#1665). A table of 9 names a crate's segment without its package's
-/// version, so two locked versions of one crate were one.
-pub(crate) const TABLE_SCHEMA: u32 = 10;
+/// version, so two locked versions of one crate were one. A table of 10
+/// wrote each object of its answers in full wherever it occurred; one of
+/// 11 writes each distinct object once (`interned`).
+pub(crate) const TABLE_SCHEMA: u32 = 11;
 
 /// The compiler kind of a derive macro's public path, as serde's
 /// `Serialize`: its export is unsupported with this kind, and the facade
@@ -482,7 +486,15 @@ pub(crate) struct Memo {
 #[derive(Clone)]
 pub(crate) struct Answer<T> {
     parsed: std::cell::OnceCell<Rc<[T]>>,
-    text: Option<Box<RawValue>>,
+    text: Option<Recorded>,
+}
+
+/// An answer's text as its table wrote it, with the table's objects its
+/// references name.
+#[derive(Clone)]
+struct Recorded {
+    text: Box<RawValue>,
+    objects: Rc<interned::Objects>,
 }
 
 impl<T> From<Rc<[T]>> for Answer<T> {
@@ -494,6 +506,19 @@ impl<T> From<Rc<[T]>> for Answer<T> {
     }
 }
 
+impl<T> Answer<T> {
+    /// An answer a table wrote as `text`, naming `objects`.
+    fn recorded(text: Box<RawValue>, objects: &Rc<interned::Objects>) -> Self {
+        Self {
+            parsed: std::cell::OnceCell::new(),
+            text: Some(Recorded {
+                text,
+                objects: Rc::clone(objects),
+            }),
+        }
+    }
+}
+
 impl<T: serde::de::DeserializeOwned> Answer<T> {
     /// The answer, read from the table's text once. Text that does not
     /// read is missing, so the compiler answers it again.
@@ -501,32 +526,39 @@ impl<T: serde::de::DeserializeOwned> Answer<T> {
         if let Some(parsed) = self.parsed.get() {
             return Ok(Rc::clone(parsed));
         }
-        let text = self
+        let recorded = self
             .text
             .as_ref()
             .ok_or_else(|| Fault::Missing("an empty recorded answer".to_owned()))?;
-        let parsed = serde_json::from_str::<Vec<T>>(text.get())
+        let text = recorded
+            .objects
+            .expand(recorded.text.get())
+            .ok_or_else(|| {
+                Fault::Missing("a recorded answer names an object its table lacks".to_owned())
+            })?;
+        let parsed = serde_json::from_str::<Vec<T>>(&text)
             .map_err(|error| Fault::Missing(format!("a recorded answer: {error}")))?;
         Ok(Rc::clone(self.parsed.get_or_init(|| Rc::from(parsed))))
     }
 }
 
-impl<T: Serialize> Serialize for Answer<T> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match (self.parsed.get(), &self.text) {
-            (_, Some(text)) => text.serialize(serializer),
-            (Some(parsed), None) => parsed.serialize(serializer),
-            (None, None) => serializer.collect_seq(std::iter::empty::<T>()),
-        }
-    }
-}
-
-impl<'de, T> Deserialize<'de> for Answer<T> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Self {
-            parsed: std::cell::OnceCell::new(),
-            text: Some(Box::<RawValue>::deserialize(deserializer)?),
-        })
+impl<T: Serialize> Answer<T> {
+    /// The answer as `writer`'s table writes it.
+    fn written(
+        &self,
+        writer: &mut interned::Writer,
+    ) -> Result<Box<RawValue>, interned::Unrecordable> {
+        let text = match (&self.text, self.parsed.get()) {
+            (Some(recorded), _) => recorded
+                .objects
+                .expand(recorded.text.get())
+                .ok_or(interned::Unrecordable)?,
+            (None, Some(parsed)) => {
+                serde_json::to_string(&**parsed).map_err(|_| interned::Unrecordable)?
+            }
+            (None, None) => "[]".to_owned(),
+        };
+        writer.intern(&text)
     }
 }
 
@@ -536,7 +568,7 @@ impl<'de, T> Deserialize<'de> for Answer<T> {
 pub(crate) struct Module {
     #[serde(with = "hex16")]
     pub(crate) module: Hash,
-    pub(crate) children: Answer<Child>,
+    pub(crate) children: Box<RawValue>,
 }
 
 /// A memo as it is written to disk.
@@ -549,53 +581,69 @@ pub(crate) struct Table {
     pub(crate) crate_hash: String,
     pub(crate) root: Root,
     pub(crate) whole: bool,
-    pub(crate) units: Vec<(Unit, Answer<Emission>)>,
+    /// Each distinct object of the answers below, once (`interned`).
+    pub(crate) objects: Box<RawValue>,
+    pub(crate) units: Vec<(Unit, Box<RawValue>)>,
     pub(crate) modules: Vec<Module>,
     pub(crate) segments: Vec<(String, Option<Segment>)>,
     pub(crate) index: Option<Vec<Box<RawValue>>>,
 }
 
 impl Memo {
-    pub(crate) fn from_table(table: Table) -> Self {
-        Self {
+    /// The memo `table` records; `None` when its objects do not read.
+    pub(crate) fn from_table(table: Table) -> Option<Self> {
+        let objects = Rc::new(interned::Objects::read(table.objects)?);
+        Some(Self {
             whole: table.whole,
-            units: table.units.into_iter().collect(),
+            units: table
+                .units
+                .into_iter()
+                .map(|(unit, text)| (unit, Answer::recorded(text, &objects)))
+                .collect(),
             modules: table
                 .modules
                 .into_iter()
-                .map(|module| (module.module, module.children))
+                .map(|module| (module.module, Answer::recorded(module.children, &objects)))
                 .collect(),
             segments: table.segments.into_iter().collect(),
             index: table.index.map(Rc::from),
-        }
+        })
     }
 
-    pub(crate) fn to_table(&self, root: Root) -> Table {
-        Table {
+    /// The table that records this memo, each distinct object of its
+    /// answers written once.
+    pub(crate) fn to_table(&self, root: Root) -> Result<Table, interned::Unrecordable> {
+        let mut writer = interned::Writer::default();
+        let units = self
+            .units
+            .iter()
+            .map(|(unit, emissions)| Ok((unit.clone(), emissions.written(&mut writer)?)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let modules = self
+            .modules
+            .iter()
+            .map(|(module, children)| {
+                Ok(Module {
+                    module: *module,
+                    children: children.written(&mut writer)?,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Table {
             schema: TABLE_SCHEMA,
             crate_hash: String::new(),
             root,
             whole: self.whole,
-            units: self
-                .units
-                .iter()
-                .map(|(unit, emissions)| (unit.clone(), emissions.clone()))
-                .collect(),
-            modules: self
-                .modules
-                .iter()
-                .map(|(module, children)| Module {
-                    module: *module,
-                    children: children.clone(),
-                })
-                .collect(),
+            objects: writer.objects()?,
+            units,
+            modules,
             segments: self
                 .segments
                 .iter()
                 .map(|(name, segment)| (name.clone(), segment.clone()))
                 .collect(),
             index: self.index.as_ref().map(|index| index.to_vec()),
-        }
+        })
     }
 
     /// Take every answer `other` holds that this memo lacks.
@@ -2336,8 +2384,8 @@ mod tests {
             .body()
             .unwrap()
         };
-        let table = serde_json::to_vec(&memo.to_table(root())).unwrap();
-        let memo = Memo::from_table(serde_json::from_slice(&table).unwrap());
+        let table = serde_json::to_vec(&memo.to_table(root()).unwrap()).unwrap();
+        let memo = Memo::from_table(serde_json::from_slice(&table).unwrap()).unwrap();
         let replayed = Engine::new(
             &mut Replay(&memo),
             root(),
@@ -2522,8 +2570,10 @@ mod tests {
         .run(Seed::Whole)
         .unwrap();
         let memo = Memo::from_table(
-            serde_json::from_slice(&serde_json::to_vec(&memo.to_table(root())).unwrap()).unwrap(),
-        );
+            serde_json::from_slice(&serde_json::to_vec(&memo.to_table(root()).unwrap()).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
         let demand = vec![selected(&["renamed", "One"])];
         let replayed = Engine::new(
             &mut Replay(&memo),
