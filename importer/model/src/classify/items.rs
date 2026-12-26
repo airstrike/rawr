@@ -439,7 +439,9 @@ pub(super) enum Found<'items, T> {
 /// The items of one classification, gathered as they are found.
 #[derive(Default)]
 pub(super) struct Gathered {
-    indices: BTreeMap<(Key, Option<Digest>), u32>,
+    /// Each key's index in `keys`, by its digest, so a key read again is
+    /// found by reference.
+    indices: BTreeMap<Key, Vec<(Option<Digest>, u32)>>,
     /// Each key with its digest, by its index; none yet for a fresh item's
     /// key, whose digest is read once every item is found.
     keys: Vec<(Key, Option<Digest>)>,
@@ -463,13 +465,20 @@ fn candidate<T>(records: &mut Vec<T>, record: T, same: impl Fn(&T, &T) -> bool) 
 
 impl Gathered {
     fn index(&mut self, key: &Key, digest: Option<Digest>) -> u32 {
-        let entry = (key.clone(), digest);
-        if let Some(index) = self.indices.get(&entry) {
-            return *index;
+        if let Some(index) = self.indices.get(key).and_then(|digests| {
+            digests
+                .iter()
+                .find(|(read, _)| *read == digest)
+                .map(|(_, index)| *index)
+        }) {
+            return index;
         }
         let index = self.keys.len() as u32;
-        self.keys.push(entry.clone());
-        self.indices.insert(entry, index);
+        self.keys.push((key.clone(), digest));
+        self.indices
+            .entry(key.clone())
+            .or_default()
+            .push((digest, index));
         index
     }
 
