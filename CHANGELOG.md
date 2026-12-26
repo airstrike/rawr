@@ -19,6 +19,8 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A trait impl's member is called through a path that spells references, slices and projections inside its arguments, as polars's `NamedFrom<T, [Option<&str>]>` and image's `ConvertBuffer<ImageBuffer<ToType, Vec<<ToType as Pixel>::Subpixel>>>`, where the classifier panicked. (#2874)
 - A check finds a classification key it has seen by reference, where each read copied the key twice to look it up. (#2877)
 - A classified layer writes each relation's and projection's case list once and names it by place, and a classification holds one copy of each in memory. Records that repeated every impl of a trait in each signature naming it, up to 69 MB for one impl and 2.7 GB for one crate, shrink by orders of magnitude, and so do their save and load. (#2878; part of #2875)
+- A large workspace's check holds each trait's impl list once. A facade layer and a facade plan write each relation's and projection's case list once, and the host registry converts it once and shares it with every signature that names it. nom's facade layer was 387 MB for 25 distinct lists. (#2880)
+- The import counts a type's same-named associated items in a map, where each counted every name before it. (#2881)
 
 ## 0.5.27 (2026-12-23)
 

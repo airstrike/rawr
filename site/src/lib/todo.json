@@ -25,7 +25,9 @@
         {"text":"rawr tells a crate's host build from its target build in the pinned Cargo's build-dir layout, so a workspace with a crate built for both gets past reading the type-check output.","issues":[2873]},
         {"text":"A trait impl's member is called through a path that spells references, slices and projections inside its arguments, as polars's `NamedFrom<T, [Option<&str>]>` and image's `ConvertBuffer<ImageBuffer<ToType, Vec<<ToType as Pixel>::Subpixel>>>`, where the classifier panicked.","issues":[2874]},
         {"text":"A check finds a classification key it has seen by reference, where each read copied the key twice to look it up.","issues":[2877]},
-        {"text":"A classified layer writes each relation's and projection's case list once and names it by place, and a classification holds one copy of each in memory. Records that repeated every impl of a trait in each signature naming it, up to 69 MB for one impl and 2.7 GB for one crate, shrink by orders of magnitude, and so do their save and load.","issues":[2878],"refs":[2875]}
+        {"text":"A classified layer writes each relation's and projection's case list once and names it by place, and a classification holds one copy of each in memory. Records that repeated every impl of a trait in each signature naming it, up to 69 MB for one impl and 2.7 GB for one crate, shrink by orders of magnitude, and so do their save and load.","issues":[2878],"refs":[2875]},
+        {"text":"A large workspace's check holds each trait's impl list once. A facade layer and a facade plan write each relation's and projection's case list once, and the host registry converts it once and shares it with every signature that names it. nom's facade layer was 387 MB for 25 distinct lists.","issues":[2880]},
+        {"text":"The import counts a type's same-named associated items in a map, where each counted every name before it.","issues":[2881]}
       ]
     },
     "releases": [
@@ -6907,7 +6909,10 @@
     {"issue":2877,"title":"A classification finds a key it has indexed by reference","state":"open","category":"Health"},
     {"issue":2878,"title":"Write each relation's and projection's case list once per classified layer","state":"open","category":"Health"},
     {"issue":2879,"title":"Share implementation sets across classified entries","state":"open","category":"Health"},
-    {"issue":2880,"title":"Share relation case lists in the facade and the package import","state":"open","category":"Health"}
+    {"issue":2880,"title":"Share relation case lists in the facade and the package import","state":"closed","category":"Health"},
+    {"issue":2881,"title":"Count a type's same-named associated items in a map","state":"open","category":"Health"},
+    {"issue":2882,"title":"A saved install writes each relation's case list once","state":"open","category":"Health"},
+    {"issue":2883,"title":"The runner image writes each relation's case list once","state":"open","category":"Health"}
   ],
   "groups": [
     {
