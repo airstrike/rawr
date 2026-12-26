@@ -2882,6 +2882,12 @@
     {"t":"T2880","issue":2880,"title":"T2880: Share relation case lists in the facade and the package import","state":"closed","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":"43a390af0","release":null},
     {"t":"T2881","issue":2881,"title":"T2881: Count a type's same-named associated items in a map","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
     {"t":"T2882","issue":2882,"title":"T2882: A saved install writes each relation's case list once","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
-    {"t":"T2883","issue":2883,"title":"T2883: The runner image writes each relation's case list once","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null}
+    {"t":"T2883","issue":2883,"title":"T2883: The runner image writes each relation's case list once","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2884","issue":2884,"title":"T2884: Keep a prepared set computed while cells of calls are missing","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2885","issue":2885,"title":"T2885: A check's rounds share parses and read parse cells ahead","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2886","issue":2886,"title":"T2886: An extraction table writes each distinct object once","state":"open","category":"Shared dependency cache (D607)","labels":["shared bindings"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2887","issue":2887,"title":"T2887: Read a project's crate-module parse cells in one pass","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2888","issue":2888,"title":"T2888: An edit to one workspace crate reruns the configured and prepared walks in full","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2889","issue":2889,"title":"T2889: Compress the extraction record stream","state":"open","category":"Shared dependency cache (D607)","labels":["shared bindings"],"gantt":null,"decisions":[],"commit":null,"release":null}
   ]
 }

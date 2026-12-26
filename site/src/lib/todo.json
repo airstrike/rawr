@@ -27,7 +27,10 @@
         {"text":"A check finds a classification key it has seen by reference, where each read copied the key twice to look it up.","issues":[2877]},
         {"text":"A classified layer writes each relation's and projection's case list once and names it by place, and a classification holds one copy of each in memory. Records that repeated every impl of a trait in each signature naming it, up to 69 MB for one impl and 2.7 GB for one crate, shrink by orders of magnitude, and so do their save and load.","issues":[2878],"refs":[2875]},
         {"text":"A large workspace's check holds each trait's impl list once. A facade layer and a facade plan write each relation's and projection's case list once, and the host registry converts it once and shares it with every signature that names it. nom's facade layer was 387 MB for 25 distinct lists.","issues":[2880]},
-        {"text":"The import counts a type's same-named associated items in a map, where each counted every name before it.","issues":[2881]}
+        {"text":"The import counts a type's same-named associated items in a map, where each counted every name before it.","issues":[2881]},
+        {"text":"A check whose crates lack some cells of calls keeps its prepared set in rawr's home, so each round and each later check reads it instead of walking every linked crate again.","issues":[2884]},
+        {"text":"A check's rounds share the parses its first load read, a load reads its crate modules' parse cells ahead on background threads, and the crates' package graph reads each package's index once while its files hold.","issues":[2885]},
+        {"text":"A recorded extraction table writes each distinct object once and names it by index, about 3x smaller on a large workspace (extraction protocol 139).","issues":[2886]}
       ]
     },
     "releases": [
@@ -6912,7 +6915,13 @@
     {"issue":2880,"title":"Share relation case lists in the facade and the package import","state":"closed","category":"Health"},
     {"issue":2881,"title":"Count a type's same-named associated items in a map","state":"open","category":"Health"},
     {"issue":2882,"title":"A saved install writes each relation's case list once","state":"open","category":"Health"},
-    {"issue":2883,"title":"The runner image writes each relation's case list once","state":"open","category":"Health"}
+    {"issue":2883,"title":"The runner image writes each relation's case list once","state":"open","category":"Health"},
+    {"issue":2884,"title":"Keep a prepared set computed while cells of calls are missing","state":"open","category":"Health"},
+    {"issue":2885,"title":"A check's rounds share parses and read parse cells ahead","state":"open","category":"Health"},
+    {"issue":2886,"title":"An extraction table writes each distinct object once","state":"open","category":"Shared dependency cache (D607)"},
+    {"issue":2887,"title":"Read a project's crate-module parse cells in one pass","state":"open","category":"Health"},
+    {"issue":2888,"title":"An edit to one workspace crate reruns the configured and prepared walks in full","state":"open","category":"Health"},
+    {"issue":2889,"title":"Compress the extraction record stream","state":"open","category":"Shared dependency cache (D607)"}
   ],
   "groups": [
     {
