@@ -2364,9 +2364,8 @@ impl Registry {
             || path.clone(),
             |registry, path| reads::digest(&registry.builtin_alias(path)),
         );
-        let found = self.aliases.iter().find_map(|(alias, target)| {
-            (alias == path && is_builtin_alias_target(target))
-                .then(|| target.segments()[0].as_str())
+        let found = named(&self.aliases, path).iter().find_map(|(_, target)| {
+            is_builtin_alias_target(target).then(|| target.segments()[0].as_str())
         });
         #[cfg(feature = "rust-import")]
         let found = found.or_else(|| {
@@ -2389,11 +2388,7 @@ impl Registry {
             |registry, qualified| reads::digest(&registry.std_alias(qualified)),
         );
         let path = path::Path::parse(qualified).ok()?;
-        let found = self
-            .aliases
-            .iter()
-            .filter(|(_, target)| is_std_alias_target(target))
-            .find_map(|(alias, target)| path.rebase(alias, target));
+        let found = through_alias(&self.aliases, &path, is_std_alias_target);
         #[cfg(feature = "rust-import")]
         let found = found.or_else(|| {
             self.held(&path)?
@@ -2450,11 +2445,9 @@ impl Registry {
     fn rebased(&self, path: &path::Path) -> Option<path::Path> {
         let through = self.through_reexports(path);
         let path = through.as_ref().unwrap_or(path);
-        let found = self
-            .aliases
-            .iter()
-            .filter(|(_, target)| !is_builtin_alias_target(target))
-            .find_map(|(alias, target)| path.rebase(alias, target));
+        let found = through_alias(&self.aliases, path, |target| {
+            !is_builtin_alias_target(target)
+        });
         #[cfg(feature = "rust-import")]
         let found = found.or_else(|| {
             self.held(path)?
@@ -2810,6 +2803,37 @@ pub(crate) fn through_reexports(
     }
 }
 
+/// The run of `aliases`, sorted, whose alias is `path`.
+fn named<'a>(
+    aliases: &'a [(path::Path, path::Path)],
+    path: &path::Path,
+) -> &'a [(path::Path, path::Path)] {
+    let start = aliases.partition_point(|(alias, _)| alias < path);
+    let end = aliases.partition_point(|(alias, _)| alias <= path);
+    &aliases[start..end]
+}
+
+/// `path` through the first of `aliases`, sorted, above it whose target
+/// `admits` holds for. A prefix sorts before the paths below it, so the
+/// first in order is at the shortest prefix: each prefix is looked up,
+/// shortest first, and nothing else is read.
+fn through_alias(
+    aliases: &[(path::Path, path::Path)],
+    path: &path::Path,
+    admits: impl Fn(&path::Path) -> bool,
+) -> Option<path::Path> {
+    let segments = path.segments();
+    (1..=segments.len()).find_map(|length| {
+        let prefix = &segments[..length];
+        let start = aliases.partition_point(|(alias, _)| alias.segments() < prefix);
+        aliases[start..]
+            .iter()
+            .take_while(|(alias, _)| alias.segments() == prefix)
+            .filter(|(_, target)| admits(target))
+            .find_map(|(alias, target)| path.rebase(alias, target))
+    })
+}
+
 /// The run of `sorted`, a table sorted by each entry's `path`, whose paths
 /// are below `module`: a path's descendants sort together after it.
 fn below<'a, T>(sorted: &'a [T], path: impl Fn(&T) -> &path::Path, module: &path::Path) -> &'a [T] {
@@ -3127,6 +3151,49 @@ mod tests {
         let mut sorted = paths.clone();
         sorted.sort();
         assert_eq!(paths, sorted);
+    }
+
+    /// A chain of module re-exports, as `pub mod widget { pub use
+    /// crate::core; }` and `pub use widget as zeta;` give, holds its item
+    /// once, at the path its module is kept at, and a deep path through
+    /// either re-export resolves to it segment by segment (D1206).
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn a_deep_path_through_module_reexports_resolves_to_the_item_held_once() {
+        let mut builder = facade::Builder::new("chain", facade::Abi::new(1).unwrap()).unwrap();
+        let mut allocation = super::TestImportAllocation::default();
+        for module in ["core", "core::deep", "widget"] {
+            builder.imported_module(module, &mut allocation).unwrap();
+        }
+        builder
+            .item(
+                super::item::Definition::function(
+                    "core::deep::make",
+                    super::signature::Builder::new().finish(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        builder
+            .imported_reexport("widget::core", "core", &mut allocation)
+            .unwrap()
+            .imported_reexport("zeta", "widget", &mut allocation)
+            .unwrap()
+            .imported_reexport("__rawr_crate_chain_00000000000000ab", "", &mut allocation)
+            .unwrap();
+        let mut registry = Registry::new();
+        registry.install(builder.finish().unwrap()).unwrap();
+        assert_eq!(registry.items.len(), 1);
+        for path in [
+            "chain::core::deep::make",
+            "chain::widget::core::deep::make",
+            "chain::zeta::core::deep::make",
+            "chain::__rawr_crate_chain_00000000000000ab::zeta::core::deep::make",
+        ] {
+            let found = registry.overloads(path).unwrap();
+            assert_eq!(found[0].path(), "chain::core::deep::make", "{path}");
+        }
+        assert!(registry.overloads("chain::zeta::deep::make").is_none());
     }
 
     /// A type a crate defines in a private module and re-exports at its
