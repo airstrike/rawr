@@ -442,7 +442,7 @@ mod tests {
                 convert::Type::Parameter(1),
                 convert::Type::Parameter(2),
             ]),
-            Box::default(),
+            std::sync::Arc::default(),
         )
         .of_trait(WIDGET);
         signature::Signature::new(parameters, Box::new([convert::Type::Parameter(3)]), output)
@@ -538,7 +538,7 @@ mod tests {
                 convert::Type::Parameter(1),
                 convert::Type::Parameter(2),
             ]),
-            Box::default(),
+            std::sync::Arc::default(),
         )
         .of_trait(WIDGET);
         let signature =

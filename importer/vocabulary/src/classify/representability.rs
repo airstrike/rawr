@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod callable;
+pub mod cases;
 pub mod constant;
 pub mod convert;
 pub mod enumeration;

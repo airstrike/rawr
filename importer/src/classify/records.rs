@@ -52,6 +52,7 @@ use rawr_import_model::classify::Items;
 use rawr_import_model::classify::Policy;
 use rawr_import_model::classify::Wanted;
 use rawr_import_model::surface::facade::{Bodies, Contributions, Owner};
+use rawr_import_vocabulary::classify::representability::cases;
 
 /// The format of a records entry's file: bump it when what a record holds
 /// changes. 2: an entry is a stack of layers (#2224). 3: a record keeps
@@ -62,8 +63,10 @@ use rawr_import_model::surface::facade::{Bodies, Contributions, Owner};
 /// outcome once, with no canonical bytes, and its ledgers in a set every
 /// path to its target shares (`sets`, D1145.2). 7: a set is at no path
 /// at any depth, and a record of a path that takes its target's set is
-/// charged none of it (`sets`, D1162).
-const RECORDS_SCHEMA: u32 = 7;
+/// charged none of it (`sets`, D1162). 8: a layer writes each relation's
+/// and projection's case list once, and its signatures name their lists'
+/// places (`representability::cases`).
+const RECORDS_SCHEMA: u32 = 8;
 /// The format of a facade entry's file: bump it when what a contribution
 /// or a header unit holds changes. 2: the entry keeps its plan's header
 /// units (#2222). 3: an entry is a stack of layers (#2224), and a
@@ -129,15 +132,18 @@ enum Kind {
     Facade,
 }
 
-/// An entry's layer: the compiler units its contents name once, the item
-/// and type bodies a facade layer's contributions name once, and the
-/// contents, naming each unit and body by its place. A layer is written
+/// An entry's layer: the compiler units its contents name once, the
+/// relations' and projections' case lists its signatures name once, the
+/// item and type bodies a facade layer's contributions name once, and the
+/// contents, naming each unit, list and body by its place. A layer is written
 /// with its contents' text and read from its file as it is parsed
 /// ([`Reading`]).
 #[derive(Serialize)]
 struct Stored<C> {
     schema: u32,
     units: Box<[Arc<rawr_import_vocabulary::api::identity::Unit>]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cases: Option<Box<serde_json::value::RawValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bodies: Option<Box<serde_json::value::RawValue>>,
     contents: C,
@@ -210,8 +216,8 @@ impl<'de, T: Layer> DeserializeSeed<'de> for Contents<'_, T> {
 }
 
 /// A layer as [`Stored`] writes it, read as it is parsed: its schema, its
-/// units, its bodies, then its contents, each unit and body read as its
-/// place in the units or the bodies. No
+/// units, its case lists, its bodies, then its contents, each unit, list
+/// and body read as its place in the units, the lists or the bodies. No
 /// copy of the file is held, so a read that skips most of a large layer
 /// holds only what it keeps. `None` for a layer of another schema.
 struct Reading<'w, T> {
@@ -236,10 +242,11 @@ impl<'de, T: Layer> de::Visitor<'de> for Reading<'_, T> {
 
     fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Option<T>, A::Error> {
         // The layer's fields are written in this order: a schema, the
-        // units, the bodies the contents name, then the contents that name
-        // them. The bodies name units too.
+        // units, the case lists and the bodies the contents name, then the
+        // contents that name them. The bodies name units too.
         let mut current = false;
         let mut units = None;
+        let mut lists = None;
         let mut bodies = None;
         let mut contents = Some(self.contents);
         let mut read = None;
@@ -251,6 +258,9 @@ impl<'de, T: Layer> de::Visitor<'de> for Reading<'_, T> {
                         map.next_value::<Box<[Arc<rawr_import_vocabulary::api::identity::Unit>]>>(
                         )?,
                     );
+                }
+                "cases" if current => {
+                    lists = Some(map.next_value::<cases::Lists>()?);
                 }
                 "bodies" if current => {
                     let Some(units) = units.clone() else {
@@ -265,8 +275,9 @@ impl<'de, T: Layer> de::Visitor<'de> for Reading<'_, T> {
                         return Err(de::Error::missing_field("units"));
                     };
                     let bodies = bodies.take().unwrap_or_default();
+                    let lists = lists.take().unwrap_or_default();
                     read = Some(rawr_import_vocabulary::api::units::read(units, || {
-                        bodies.read(|| map.next_value_seed(contents))
+                        lists.read(|| bodies.read(|| map.next_value_seed(contents)))
                     })?);
                 }
                 _ => {
@@ -899,20 +910,25 @@ fn decode<T: Layer>(kind: Kind, bytes: &[u8]) -> Option<T> {
 fn encode<T: Serialize>(kind: Kind, contents: &T) -> io::Result<Vec<u8>> {
     // The text serde_json writes is JSON: it is kept as written, never
     // parsed again. The bodies are written inside the units' table, as
-    // their units take places there too.
-    let (encoded, units) = rawr_import_vocabulary::api::units::write(|| {
-        let (contents, bodies) = Bodies::write(|| serde_json::value::to_raw_value(contents));
-        let bodies = if bodies.is_empty() {
-            None
-        } else {
-            Some(serde_json::value::to_raw_value(&bodies)?)
-        };
-        Ok::<_, serde_json::Error>((contents?, bodies))
-    });
+    // their units take places there too. The case lists name no unit.
+    let ((encoded, units), lists) = cases::write(|| {
+        rawr_import_vocabulary::api::units::write(|| {
+            let (contents, bodies) = Bodies::write(|| serde_json::value::to_raw_value(contents));
+            let bodies = if bodies.is_empty() {
+                None
+            } else {
+                Some(serde_json::value::to_raw_value(&bodies)?)
+            };
+            Ok::<_, serde_json::Error>((contents?, bodies))
+        })
+    })?;
     let (contents, bodies) = encoded?;
     Ok(serde_json::to_vec(&Stored {
         schema: kind.schema(),
         units,
+        cases: (!lists.is_empty())
+            .then(|| serde_json::value::to_raw_value(&lists))
+            .transpose()?,
         bodies,
         contents,
     })?)
@@ -1432,6 +1448,7 @@ mod tests {
         let stale = serde_json::to_vec(&super::Stored {
             schema: Kind::Records.schema() + 1,
             units: Box::default(),
+            cases: None,
             bodies: None,
             contents: named(&[("a", "stale"), ("b", "stale")]),
         })

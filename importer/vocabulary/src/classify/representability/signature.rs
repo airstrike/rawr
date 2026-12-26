@@ -1,5 +1,7 @@
 //! Admitted declared generic and callable signature vocabulary.
 
+use std::sync::Arc;
+
 use rawr_identity::signature::Scope;
 use serde::{Deserialize, Serialize};
 
@@ -676,7 +678,13 @@ pub const IMPL_PARAMETER: u32 = 0x4000_0000;
 pub struct Relation {
     parameter: u32,
     arguments: Box<[super::convert::Type]>,
-    cases: Box<[Case]>,
+    /// Shared by every relation of the trait at the same arguments, and
+    /// written once in a classified layer (`cases`).
+    #[serde(
+        serialize_with = "super::cases::serialize_relation",
+        deserialize_with = "super::cases::deserialize_relation"
+    )]
+    cases: Arc<[Case]>,
     /// The bound's trait, by its definition identity, when its impls'
     /// headers may fix what no case does (D604): `W: Widget<M, T, R>`
     /// where `W` is `Column<Element<M, Theme, R>>` and the impl for
@@ -756,7 +764,13 @@ pub struct Case {
 pub struct Projection {
     ty: super::convert::Type,
     value: super::convert::Type,
-    cases: Box<[(super::convert::Type, super::convert::Type)]>,
+    /// Shared by every projection of the associated type, and written once
+    /// in a classified layer (`cases`).
+    #[serde(
+        serialize_with = "super::cases::serialize_projection",
+        deserialize_with = "super::cases::deserialize_projection"
+    )]
+    cases: Arc<[(super::convert::Type, super::convert::Type)]>,
     /// The associated type the bound names, where an opaque type that is
     /// `ty` gives it from its own bound, as an impl that forwards it to
     /// its parameter's, `type Out = S::Out`, reads it (`projection_
@@ -769,7 +783,7 @@ impl Projection {
     pub const fn new(
         ty: super::convert::Type,
         value: super::convert::Type,
-        cases: Box<[(super::convert::Type, super::convert::Type)]>,
+        cases: Arc<[(super::convert::Type, super::convert::Type)]>,
     ) -> Self {
         Self {
             ty,
@@ -806,7 +820,7 @@ impl Projection {
 
     /// Each type `ty` may be, with its associated type there.
     #[must_use]
-    pub const fn cases(&self) -> &[(super::convert::Type, super::convert::Type)] {
+    pub fn cases(&self) -> &[(super::convert::Type, super::convert::Type)] {
         &self.cases
     }
 }
@@ -815,7 +829,7 @@ impl Relation {
     pub const fn new(
         parameter: u32,
         arguments: Box<[super::convert::Type]>,
-        cases: Box<[Case]>,
+        cases: Arc<[Case]>,
     ) -> Self {
         Self {
             parameter,
@@ -893,7 +907,7 @@ impl Relation {
 
     /// The trait's implementations.
     #[must_use]
-    pub const fn cases(&self) -> &[Case] {
+    pub fn cases(&self) -> &[Case] {
         &self.cases
     }
 }

@@ -633,6 +633,36 @@ struct Shared<'graph> {
     bound: std::sync::OnceLock<
         BTreeMap<rawr_import_vocabulary::api::identity::Definition, OpaqueBound>,
     >,
+    /// Each distinct list of a relation's cases, held once for every
+    /// relation that names an equal list (`held_relation_cases`).
+    relation_cases: std::sync::Mutex<BTreeSet<std::sync::Arc<[representability::signature::Case]>>>,
+    /// Each distinct list of a projection's cases, held once for every
+    /// projection that names an equal list (`held_projection_cases`).
+    projection_lists: std::sync::Mutex<BTreeSet<std::sync::Arc<[ProjectionPair]>>>,
+}
+
+/// One case of a projection's list: a type the projected type may be, with
+/// the associated type there.
+type ProjectionPair = (
+    representability::convert::Type,
+    representability::convert::Type,
+);
+
+/// The list in `set` equal to `list`, held there first when none is: every
+/// equal list shares one allocation.
+fn held<T: Ord>(
+    set: &std::sync::Mutex<BTreeSet<std::sync::Arc<[T]>>>,
+    list: Vec<T>,
+) -> std::sync::Arc<[T]> {
+    let mut set = set
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(held) = set.get(list.as_slice()) {
+        return std::sync::Arc::clone(held);
+    }
+    let list = std::sync::Arc::<[T]>::from(list);
+    set.insert(std::sync::Arc::clone(&list));
+    list
 }
 
 /// The associated types an opaque type binds that are arguments of it, each
@@ -3140,7 +3170,7 @@ impl<'graph> Context<'graph> {
                 Some(Relation::new(
                     *index,
                     Box::new([Type::Parameter(*output)]),
-                    Box::new([Case::new(this, Box::new([returned]))]),
+                    std::sync::Arc::new([Case::new(this, Box::new([returned]))]),
                 ))
             })
             .collect()
@@ -3382,12 +3412,14 @@ impl<'graph> Context<'graph> {
                     *self.graph.surface_definition(&first.trait_id).as_bytes(),
                     first.name.as_str().into(),
                 );
-                let known = cases
-                    .iter()
-                    .filter_map(|case: &Case| {
-                        Some((case.this().clone(), case.arguments().first()?.clone()))
-                    })
-                    .collect::<Box<[_]>>();
+                let known = self.held_projection_cases(
+                    cases
+                        .iter()
+                        .filter_map(|case: &Case| {
+                            Some((case.this().clone(), case.arguments().first()?.clone()))
+                        })
+                        .collect(),
+                );
                 for (this, index) in forwarding {
                     let value = representability::convert::Type::Parameter(
                         representability::signature::IMPL_PARAMETER | FORWARDED,
@@ -3397,7 +3429,7 @@ impl<'graph> Context<'graph> {
                             representability::signature::IMPL_PARAMETER | index,
                         ),
                         value.clone(),
-                        known.clone(),
+                        std::sync::Arc::clone(&known),
                     )
                     .of_associated(associated.clone());
                     cases.push(
@@ -3415,7 +3447,7 @@ impl<'graph> Context<'graph> {
                 Box::new([representability::convert::Type::Parameter(
                     projection.synthetic,
                 )]),
-                cases.into_boxed_slice(),
+                self.held_relation_cases(cases),
             );
             relations.push(if rest.is_empty() && !projection.borrowed {
                 self.retain_str(&first.name)?;
@@ -3776,7 +3808,8 @@ impl<'graph> Context<'graph> {
                 // With no case, the bound still names its trait, whose one
                 // stand-in a program's value fills it with (#2698).
                 self.retain_array::<Case>(cases.len())?;
-                let relation = Relation::new(*index, Box::default(), cases.into());
+                let relation =
+                    Relation::new(*index, Box::default(), self.held_relation_cases(cases));
                 relations.push(if relation.cases().is_empty() {
                     relation.of_trait(*self.graph.surface_definition(trait_id).as_bytes())
                 } else {
@@ -3823,8 +3856,9 @@ impl<'graph> Context<'graph> {
                 let (cases, exhaustive) = self.conversion_cases(target, written)?;
                 if !cases.is_empty() {
                     self.retain_array::<Case>(cases.len())?;
-                    let relation = Relation::new(*index, converted, cases)
-                        .of_std(Some("core::convert::Into".into()));
+                    let relation =
+                        Relation::new(*index, converted, self.held_relation_cases(cases.into()))
+                            .of_std(Some("core::convert::Into".into()));
                     relations.push(if exhaustive {
                         relation.exhaustive()
                     } else {
@@ -3845,7 +3879,7 @@ impl<'graph> Context<'graph> {
                 relations.push(Relation::new(
                     *index,
                     converted,
-                    Box::new([Case::new(reflexive.clone(), Box::new([reflexive]))]),
+                    std::sync::Arc::new([Case::new(reflexive.clone(), Box::new([reflexive]))]),
                 ));
                 continue;
             }
@@ -3865,7 +3899,7 @@ impl<'graph> Context<'graph> {
                 });
                 if object && trait_id.unit().authority().sysroot().is_none() {
                     relations.push(
-                        Relation::new(*index, converted, Box::default())
+                        Relation::new(*index, converted, std::sync::Arc::default())
                             .of_trait(*self.graph.surface_definition(trait_id).as_bytes()),
                     );
                 }
@@ -3968,7 +4002,7 @@ impl<'graph> Context<'graph> {
             // bound's arguments (D604).
             self.retain_array::<Case>(cases.len())?;
             relations.push(
-                Relation::new(*index, converted, cases.into_boxed_slice())
+                Relation::new(*index, converted, self.held_relation_cases(cases))
                     .of_trait(*self.graph.surface_definition(trait_id).as_bytes())
                     .of_std(self.std_trait_path(trait_id)),
             );
@@ -4030,7 +4064,7 @@ impl<'graph> Context<'graph> {
                 Some(representability::signature::Projection::new(
                     marked(self.convert(this).ok()?),
                     marked(self.convert(value).ok()?),
-                    cases.into_boxed_slice(),
+                    self.held_projection_cases(cases),
                 ))
             })
             .collect()
@@ -4169,6 +4203,22 @@ impl<'graph> Context<'graph> {
         } else {
             std::borrow::Cow::Owned(read().cases.into_vec())
         })
+    }
+
+    /// `cases` as the one allocation every relation's equal list shares.
+    fn held_relation_cases(
+        &self,
+        cases: Vec<representability::signature::Case>,
+    ) -> std::sync::Arc<[representability::signature::Case]> {
+        held(&self.shared.relation_cases, cases)
+    }
+
+    /// `cases` as the one allocation every projection's equal list shares.
+    fn held_projection_cases(
+        &self,
+        cases: Vec<ProjectionPair>,
+    ) -> std::sync::Arc<[ProjectionPair]> {
+        held(&self.shared.projection_lists, cases)
     }
 
     /// The semantic identity of the definition at `index`, digested once.
