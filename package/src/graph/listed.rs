@@ -302,25 +302,35 @@ impl Builder<'_> {
                 // path at by a dependency of its own, by the program's
                 // hidden name: a dependency it never names, as a platform's
                 // crate on another platform, is none of the program's.
-                let written = |dependency: &&manifest::rust::Dependency| {
+                // The text is searched only for a crate the program has no
+                // dependency on yet.
+                let written = |dependency: &manifest::rust::Dependency| {
                     found.externs.iter().any(|(name, alias)| {
                         *alias == dependency.alias && super::starts_path(&selected, name)
                     })
                 };
-                for dependency in found
+                for (dependency, own) in found
                     .dependency
                     .iter()
-                    .chain(found.extern_dependencies.iter().filter(written))
+                    .map(|dependency| (dependency, true))
+                    .chain(
+                        found
+                            .extern_dependencies
+                            .iter()
+                            .map(|dependency| (dependency, false)),
+                    )
                 {
-                    if !config
+                    if config
                         .dependencies
                         .iter()
                         .any(|known| known.alias == dependency.alias)
+                        || !own && !written(dependency)
                     {
-                        let mut dependencies = std::mem::take(&mut config.dependencies).into_vec();
-                        dependencies.push(dependency.clone());
-                        config.dependencies = dependencies.into_boxed_slice();
+                        continue;
                     }
+                    let mut dependencies = std::mem::take(&mut config.dependencies).into_vec();
+                    dependencies.push(dependency.clone());
+                    config.dependencies = dependencies.into_boxed_slice();
                 }
             }
             let from_source = index < kept || !reached.is_empty();
