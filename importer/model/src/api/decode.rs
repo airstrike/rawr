@@ -26,6 +26,7 @@ impl Shape {
             b"anonymous" => size_of::<ledger::AnonymousImport>(),
             b"bindings" => size_of::<ledger::Binding>(),
             b"roots" => size_of::<ledger::Root>(),
+            b"rejections" => size_of::<ledger::Rejection>(),
             b"variants" => size_of::<model::Variant>(),
             b"public" => size_of::<model::Field>(),
             b"binders" => size_of::<model::Binder>(),

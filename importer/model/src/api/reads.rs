@@ -399,6 +399,7 @@ impl Graph {
                 let mut digest = Sha256::new();
                 digest.update(encoded(&*self.bindings));
                 digest.update(encoded(&*self.roots));
+                digest.update(encoded(&*self.rejections));
                 digest.finalize().into()
             }
             Ledger::ScalarProofs => encoded(&*self.scalar_predicate_proofs),

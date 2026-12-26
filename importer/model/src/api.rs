@@ -36,8 +36,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// writes, and the selected ledgers beside it. A stored API's schema folds
 /// it in (`schema`). 28: the selected ledgers hold each public binding by
 /// its module's identity and the roots, where they held module paths
-/// (D1207.2).
-pub const CANONICALIZER_VERSION: u32 = 28;
+/// (D1207.2). 29: the body holds the bindings and the roots, so both
+/// fingerprints do; a binding keeps a walk's passages and the definitions
+/// of crates with no authority; and the selected ledgers hold each binding
+/// target the import can't complete, by its definition.
+pub const CANONICALIZER_VERSION: u32 = 29;
 
 /// A SHA-256 identity of canonical semantic API evidence.
 ///
@@ -79,6 +82,8 @@ pub struct Graph {
     /// names the exports gives them.
     bindings: Arc<[ledger::Binding]>,
     roots: Arc<[ledger::Root]>,
+    /// Each binding target the import can't complete, by its definition.
+    rejections: Arc<[ledger::Rejection]>,
     canonical: Arc<[u8]>,
     fingerprint: Fingerprint,
     semantic_fingerprint: Fingerprint,
@@ -244,6 +249,8 @@ pub struct Ledgers {
     pub bindings: Arc<[ledger::Binding]>,
     /// Each root a walk started from.
     pub roots: Arc<[ledger::Root]>,
+    /// Each binding target the import can't complete, by its definition.
+    pub rejections: Arc<[ledger::Rejection]>,
 }
 
 /// Capability-free graph bytes retained by the content store.
@@ -748,6 +755,12 @@ impl Graph {
         self.roots.iter()
     }
 
+    /// Each binding target the import can't complete, by its definition.
+    pub fn rejections(&self) -> impl ExactSizeIterator<Item = &ledger::Rejection> {
+        reads::ledger(reads::Ledger::Bindings);
+        self.rejections.iter()
+    }
+
     /// Each other path under a root alias that a module is reached at,
     /// beside the path it is spelled at, as the bindings spell them from
     /// that alias's roots (`spelling`), sorted.
@@ -844,6 +857,10 @@ impl Graph {
             retained.slice(&self.roots)?;
             for root in self.roots.iter() {
                 root.retain(retained)?;
+            }
+            retained.slice(&self.rejections)?;
+            for rejection in self.rejections.iter() {
+                rejection.retain(retained)?;
             }
             Some(())
         })?;
@@ -942,6 +959,7 @@ impl Graph {
             index: Arc::clone(&self.index),
             bindings: Arc::clone(&self.bindings),
             roots: Arc::clone(&self.roots),
+            rejections: Arc::clone(&self.rejections),
             canonical: Arc::clone(&self.canonical),
             fingerprint: self.fingerprint,
             semantic_fingerprint: self.semantic_fingerprint,
@@ -1116,6 +1134,7 @@ impl Graph {
                 index: Arc::default(),
                 bindings: Arc::default(),
                 roots: Arc::default(),
+                rejections: Arc::default(),
             },
             canonical,
             Semantic::Captured { semantic, places },
@@ -1195,6 +1214,7 @@ impl Graph {
             index,
             bindings,
             roots,
+            rejections,
         } = ledgers;
         let mut graph = Self {
             invocations: invocations.into(),
@@ -1207,6 +1227,7 @@ impl Graph {
             index,
             bindings,
             roots,
+            rejections,
             canonical: canonical.into(),
             fingerprint,
             semantic_fingerprint,

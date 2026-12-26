@@ -37,6 +37,7 @@ pub(super) struct Settled {
     pub(super) index: Arc<[ledger::Index]>,
     pub(super) bindings: Arc<[ledger::Binding]>,
     pub(super) roots: Arc<[ledger::Root]>,
+    pub(super) rejections: Arc<[ledger::Rejection]>,
 }
 
 impl Settled {
@@ -81,6 +82,7 @@ impl Settled {
             index: Arc::clone(&self.index),
             bindings: Arc::clone(&self.bindings),
             roots: Arc::clone(&self.roots),
+            rejections: Arc::clone(&self.rejections),
         };
         let seal_graph = || {
             allocation

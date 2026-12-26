@@ -803,6 +803,12 @@ fn equal_distance_rejection_uses_lowest_forward_edge_and_exact_referring_span() 
     };
     assert_eq!(id.def_path_hash(), left_missing);
     assert_eq!(span.file(), "left.rs");
+    // The binding's target holds the same rejection, once, by identity.
+    let rejections = graph.rejections().collect::<Vec<_>>();
+    assert_eq!(rejections.len(), 1);
+    assert_eq!(rejections[0].target().def_path_hash(), root_id);
+    assert_eq!(rejections[0].reason(), reason);
+    assert_eq!(rejections[0].span(), span);
 }
 
 #[test]
@@ -2759,7 +2765,7 @@ fn a_module_reached_at_two_paths_is_held_once_and_aliased() {
     assert_eq!(graph.bindings().len(), 3);
     assert!(graph
         .bindings()
-        .all(|binding| binding.module().unit().crate_name() == "root"));
+        .all(|binding| binding.module().unit().crate_name() == "root" && binding.passage()));
     let aliases = graph
         .module_aliases()
         .into_iter()

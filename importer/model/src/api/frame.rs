@@ -232,6 +232,7 @@ impl Graph {
             index: std::sync::Arc::clone(&self.index),
             bindings: std::sync::Arc::clone(&self.bindings),
             roots: std::sync::Arc::clone(&self.roots),
+            rejections: std::sync::Arc::clone(&self.rejections),
             fingerprint: Fingerprint(Sha256::digest(&canonical).into()),
             canonical: canonical.into(),
             semantic_fingerprint: self.semantic_fingerprint,

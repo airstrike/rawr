@@ -674,6 +674,10 @@ pub struct Binding {
     /// An anonymous import, as `pub use Trait as _;`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     anonymous: bool,
+    /// A binding a walk of only some names passed through to the module it
+    /// opens, naming nothing there itself: an edge, never an export.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    passage: bool,
 }
 
 /// What a binding names.
@@ -686,25 +690,48 @@ pub enum Bound {
         /// The exact compiler kind.
         compiler_kind: Box<str>,
     },
+    /// A definition of a crate Cargo can't join, which no import reaches.
+    Unavailable {
+        /// The compiler-reported crate spelling.
+        crate_name: Box<str>,
+        /// The compiler-reported stable crate identity.
+        stable_crate_id: Box<str>,
+    },
+}
+
+/// The edge facts of a binding beside the module it binds in, its name and
+/// namespace and what it names.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Edge {
+    /// The module the binding names, whose own bindings follow it.
+    pub opens: Option<identity::Definition>,
+    /// The binding's own re-export hops.
+    pub reexports: Box<[Reexport]>,
+    /// A re-exported enum variant's name.
+    pub variant: Option<Box<str>>,
+    /// An anonymous import, as `pub use Trait as _;`.
+    pub anonymous: bool,
+    /// A binding a walk only passed through.
+    pub passage: bool,
 }
 
 impl Binding {
     #[must_use]
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "a binding is each of its compiler facts"
-    )]
-    pub const fn new(
+    pub fn new(
         module: identity::Definition,
         name: Box<str>,
         namespace: identity::Namespace,
         target: Bound,
-        opens: Option<identity::Definition>,
-        reexports: Box<[Reexport]>,
+        edge: Edge,
         span: model::Span,
-        variant: Option<Box<str>>,
-        anonymous: bool,
     ) -> Self {
+        let Edge {
+            opens,
+            reexports,
+            variant,
+            anonymous,
+            passage,
+        } = edge;
         Self {
             module,
             name,
@@ -715,7 +742,15 @@ impl Binding {
             span,
             variant,
             anonymous,
+            passage,
         }
+    }
+
+    /// Whether a walk only passed through the binding to the module it
+    /// opens: an edge, never an export.
+    #[must_use]
+    pub const fn passage(&self) -> bool {
+        self.passage
     }
 
     /// The module the binding is in.
@@ -772,6 +807,13 @@ impl Binding {
         match &self.target {
             Bound::Definition(id) => id.retain(retained)?,
             Bound::Unsupported { compiler_kind } => retained.string(compiler_kind)?,
+            Bound::Unavailable {
+                crate_name,
+                stable_crate_id,
+            } => {
+                retained.string(crate_name)?;
+                retained.string(stable_crate_id)?;
+            }
         }
         if let Some(opens) = &self.opens {
             opens.retain(retained)?;
@@ -857,4 +899,48 @@ fn distance(left: &str, right: &str, limit: usize) -> Option<usize> {
     }
     let distance = previous[right.len()];
     (distance <= limit).then_some(distance)
+}
+
+/// A binding target the import can't complete, by its definition: held once
+/// for every binding that names it (D1207.1).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rejection {
+    target: identity::Definition,
+    reason: Reason,
+    span: model::Span,
+}
+
+impl Rejection {
+    #[must_use]
+    pub const fn new(target: identity::Definition, reason: Reason, span: model::Span) -> Self {
+        Self {
+            target,
+            reason,
+            span,
+        }
+    }
+
+    #[must_use]
+    pub const fn target(&self) -> &identity::Definition {
+        &self.target
+    }
+
+    #[must_use]
+    pub const fn reason(&self) -> &Reason {
+        &self.reason
+    }
+
+    /// The Rust position responsible for the rejection.
+    #[must_use]
+    pub const fn span(&self) -> &model::Span {
+        &self.span
+    }
+
+    pub fn retain(&self, retained: &mut Retained) -> Option<()> {
+        retained.node()?;
+        self.target.retain(retained)?;
+        self.reason.retain(retained)?;
+        self.span.retain(retained)
+    }
 }

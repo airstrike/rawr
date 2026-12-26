@@ -56,6 +56,7 @@ struct Written<'graph> {
     index: &'graph [ledger::Index],
     bindings: &'graph [ledger::Binding],
     roots: &'graph [ledger::Root],
+    rejections: &'graph [ledger::Rejection],
 }
 
 impl Places {
@@ -122,6 +123,7 @@ impl Places {
             index: &graph.index,
             bindings: &graph.bindings,
             roots: &graph.roots,
+            rejections: &graph.rejections,
         };
         let (encoded, taken) = self.tables.write(|| super::semantic::encode_once(&written));
         let mut encoded = encoded?;

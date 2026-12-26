@@ -1351,6 +1351,10 @@ struct RawBody<'a> {
     anonymous: &'a [&'a ledger::AnonymousImport],
     implementations: &'a [&'a model::Implementation],
     scalar_predicate_proofs: &'a [model::ScalarPredicateProof],
+    /// The public bindings and the roots, in the fingerprint: what
+    /// classification reads in place of paths (D1207.2).
+    bindings: &'a [ledger::Binding],
+    roots: &'a [ledger::Root],
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -4252,6 +4256,7 @@ impl Candidate {
         let mut anonymous = Vec::new();
         allocation.reserve(&mut anonymous, self.anonymous.len())?;
         anonymous.extend(self.anonymous);
+        let rejections = binding_rejections(&self.bindings, &outcomes, allocation)?;
         let settled = settled::Settled {
             body: body.bytes.into(),
             places: std::sync::Arc::new(places),
@@ -4264,6 +4269,7 @@ impl Candidate {
             index: self.index.into(),
             bindings: self.bindings.into(),
             roots: self.roots.into(),
+            rejections: rejections.into(),
         };
         Ok((settled, self.invocations))
     }
@@ -5123,6 +5129,8 @@ fn raw_body(candidate: &Candidate, allocation: &mut Allocation) -> Result<Body> 
         anonymous: &anonymous,
         implementations: &implementations,
         scalar_predicate_proofs: &candidate.scalar_predicate_proofs,
+        bindings: &candidate.bindings,
+        roots: &candidate.roots,
     };
     let (bytes, tables) = rawr_import_vocabulary::api::keyed::Tables::default()
         .write(|| api::semantic::encode_once(&body));
@@ -6383,8 +6391,41 @@ fn module_identities(
     Ok(modules)
 }
 
+/// Each definition a binding of `bindings` names whose fixed closure
+/// `outcomes` rejects, once, in order.
+fn binding_rejections(
+    bindings: &[ledger::Binding],
+    outcomes: &BTreeMap<identity::Definition, ClosureOutcome>,
+    allocation: &mut Allocation,
+) -> Result<Vec<ledger::Rejection>> {
+    let mut rejected = BTreeMap::new();
+    for binding in bindings {
+        let ledger::Bound::Definition(target) = binding.target() else {
+            continue;
+        };
+        if rejected.contains_key(target) {
+            continue;
+        }
+        if let Some(ClosureOutcome::Rejected(rejection)) = outcomes.get(target) {
+            rejected.insert(target, allocation.clone_rejected(rejection)?);
+        }
+    }
+    let mut rejections = Vec::new();
+    allocation.reserve(&mut rejections, rejected.len())?;
+    for (target, Rejected { reason, span }) in rejected {
+        allocation.items(1)?;
+        rejections.push(ledger::Rejection::new(
+            allocation.clone_identity(target)?,
+            reason,
+            span,
+        ));
+    }
+    Ok(rejections)
+}
+
 /// `raw` as a ledger binding, in its module `modules` names; `None` where
-/// its module or its target is of a crate with no authority.
+/// its module, or the module it opens, is of a crate with no authority. A
+/// binding of a definition of such a crate is kept, naming it unavailable.
 fn binding(
     raw: protocol::ModuleBinding,
     modules: &BTreeMap<String, identity::Definition>,
@@ -6396,10 +6437,13 @@ fn binding(
     };
     let target = match raw.target {
         protocol::ExportTarget::Definition { id } => {
-            if catalog.unavailable_identity(&id, allocation)?.is_some() {
-                return Ok(None);
+            match catalog.unavailable_identity(&id, allocation)? {
+                Some(key) => ledger::Bound::Unavailable {
+                    crate_name: key.crate_name,
+                    stable_crate_id: key.stable_crate_id,
+                },
+                None => ledger::Bound::Definition(catalog.id(id, allocation)?),
             }
-            ledger::Bound::Definition(catalog.id(id, allocation)?)
         }
         protocol::ExportTarget::Unsupported { compiler_kind } => ledger::Bound::Unsupported {
             compiler_kind: boxed("unsupported public path kind", &compiler_kind, allocation)?,
@@ -6408,6 +6452,8 @@ fn binding(
     let opens = match &raw.opens {
         Some(opened) => match modules.get(opened) {
             Some(opened) => Some(allocation.clone_identity(opened)?),
+            // An unavailable crate's module opens nothing a walk reads.
+            None if matches!(target, ledger::Bound::Unavailable { .. }) => None,
             None => return Ok(None),
         },
         None => None,
@@ -6423,11 +6469,14 @@ fn binding(
         boxed("binding name", &raw.name, allocation)?,
         namespace(raw.namespace),
         target,
-        opens,
-        reexports.into_boxed_slice(),
+        ledger::Edge {
+            opens,
+            reexports: reexports.into_boxed_slice(),
+            variant,
+            anonymous: raw.binding == protocol::Binding::AnonymousImport,
+            passage: raw.passage,
+        },
         span(raw.span, allocation)?,
-        variant,
-        raw.binding == protocol::Binding::AnonymousImport,
     )))
 }
 
@@ -7307,6 +7356,8 @@ mod allocation {
             anonymous: &[],
             implementations: &implementations,
             scalar_predicate_proofs: &proofs,
+            bindings: &[],
+            roots: &[],
         };
         let encoded = api::semantic::encode_once(&body).unwrap();
         let encodings = api::Raw::encode(
