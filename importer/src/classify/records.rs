@@ -51,6 +51,7 @@ use rawr_import_model::api;
 use rawr_import_model::classify::Items;
 use rawr_import_model::classify::Policy;
 use rawr_import_model::classify::Wanted;
+use rawr_import_model::surface::facade;
 use rawr_import_model::surface::facade::{Bodies, Contributions, Owner};
 use rawr_import_vocabulary::classify::representability::cases;
 
@@ -73,8 +74,10 @@ const RECORDS_SCHEMA: u32 = 8;
 /// contribution of a path naming no definition keeps the path (#2233).
 /// 4: a contribution is kept by the digest of its outcome's canonical bytes
 /// and its plans' (#2221). 5: a layer writes each item and type body once,
-/// and its paths name their bodies' places (`facade::bodies`).
-const FACADE_SCHEMA: u32 = 5;
+/// and its paths name their bodies' places (`facade::bodies`). 6: a layer
+/// writes each facade relation's and projection's case list once, and its
+/// bodies name their lists' places (`facade::cases`).
+const FACADE_SCHEMA: u32 = 6;
 /// The project's own entry, under its classified directory.
 const PROJECT: &str = "project";
 
@@ -133,9 +136,10 @@ enum Kind {
 }
 
 /// An entry's layer: the compiler units its contents name once, the
-/// relations' and projections' case lists its signatures name once, the
-/// item and type bodies a facade layer's contributions name once, and the
-/// contents, naming each unit, list and body by its place. A layer is written
+/// relations' and projections' case lists its signatures name once, those
+/// a facade layer's bodies name once, the item and type bodies a facade
+/// layer's contributions name once, and the contents, naming each unit,
+/// list and body by its place. A layer is written
 /// with its contents' text and read from its file as it is parsed
 /// ([`Reading`]).
 #[derive(Serialize)]
@@ -144,6 +148,8 @@ struct Stored<C> {
     units: Box<[Arc<rawr_import_vocabulary::api::identity::Unit>]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cases: Option<Box<serde_json::value::RawValue>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    facade_cases: Option<Box<serde_json::value::RawValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bodies: Option<Box<serde_json::value::RawValue>>,
     contents: C,
@@ -243,10 +249,12 @@ impl<'de, T: Layer> de::Visitor<'de> for Reading<'_, T> {
     fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Option<T>, A::Error> {
         // The layer's fields are written in this order: a schema, the
         // units, the case lists and the bodies the contents name, then the
-        // contents that name them. The bodies name units too.
+        // contents that name them. The bodies name units too, and the
+        // bodies and the contents name the facade's case lists.
         let mut current = false;
         let mut units = None;
         let mut lists = None;
+        let mut facade_lists = None;
         let mut bodies = None;
         let mut contents = Some(self.contents);
         let mut read = None;
@@ -262,12 +270,16 @@ impl<'de, T: Layer> de::Visitor<'de> for Reading<'_, T> {
                 "cases" if current => {
                     lists = Some(map.next_value::<cases::Lists>()?);
                 }
+                "facade_cases" if current => {
+                    facade_lists = Some(map.next_value::<facade::cases::Lists>()?);
+                }
                 "bodies" if current => {
                     let Some(units) = units.clone() else {
                         return Err(de::Error::missing_field("units"));
                     };
+                    let facade_lists = facade_lists.clone().unwrap_or_default();
                     bodies = Some(rawr_import_vocabulary::api::units::read(units, || {
-                        map.next_value::<Bodies>()
+                        facade_lists.read(|| map.next_value::<Bodies>())
                     })?);
                 }
                 "contents" if current => {
@@ -276,8 +288,11 @@ impl<'de, T: Layer> de::Visitor<'de> for Reading<'_, T> {
                     };
                     let bodies = bodies.take().unwrap_or_default();
                     let lists = lists.take().unwrap_or_default();
+                    let facade_lists = facade_lists.take().unwrap_or_default();
                     read = Some(rawr_import_vocabulary::api::units::read(units, || {
-                        lists.read(|| bodies.read(|| map.next_value_seed(contents)))
+                        lists.read(|| {
+                            facade_lists.read(|| bodies.read(|| map.next_value_seed(contents)))
+                        })
                     })?);
                 }
                 _ => {
@@ -910,25 +925,34 @@ fn decode<T: Layer>(kind: Kind, bytes: &[u8]) -> Option<T> {
 fn encode<T: Serialize>(kind: Kind, contents: &T) -> io::Result<Vec<u8>> {
     // The text serde_json writes is JSON: it is kept as written, never
     // parsed again. The bodies are written inside the units' table, as
-    // their units take places there too. The case lists name no unit.
+    // their units take places there too. The case lists name no unit,
+    // and a facade layer's bodies name its facade case lists.
     let ((encoded, units), lists) = cases::write(|| {
         rawr_import_vocabulary::api::units::write(|| {
-            let (contents, bodies) = Bodies::write(|| serde_json::value::to_raw_value(contents));
+            let ((contents, bodies), facade_lists) = facade::cases::write(|| {
+                Bodies::write(|| serde_json::value::to_raw_value(contents))
+            });
             let bodies = if bodies.is_empty() {
                 None
             } else {
                 Some(serde_json::value::to_raw_value(&bodies)?)
             };
-            Ok::<_, serde_json::Error>((contents?, bodies))
+            let facade_lists = if facade_lists.is_empty() {
+                None
+            } else {
+                Some(serde_json::value::to_raw_value(&facade_lists)?)
+            };
+            Ok::<_, serde_json::Error>((contents?, facade_lists, bodies))
         })
     })?;
-    let (contents, bodies) = encoded?;
+    let (contents, facade_lists, bodies) = encoded?;
     Ok(serde_json::to_vec(&Stored {
         schema: kind.schema(),
         units,
         cases: (!lists.is_empty())
             .then(|| serde_json::value::to_raw_value(&lists))
             .transpose()?,
+        facade_cases: facade_lists,
         bodies,
         contents,
     })?)
@@ -1449,6 +1473,7 @@ mod tests {
             schema: Kind::Records.schema() + 1,
             units: Box::default(),
             cases: None,
+            facade_cases: None,
             bodies: None,
             contents: named(&[("a", "stale"), ("b", "stale")]),
         })

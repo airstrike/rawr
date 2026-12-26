@@ -320,6 +320,47 @@ impl Type {
         })
     }
 
+    /// Push each parameter index the type names onto `found`: each
+    /// `Parameter`'s and each const array's length's, at any depth.
+    pub fn named_parameters(&self, found: &mut Vec<u32>) {
+        match self {
+            Self::Parameter(index) => found.push(*index),
+            Self::ConstArray { element, parameter } => {
+                found.push(*parameter);
+                element.named_parameters(found);
+            }
+            Self::Nominal { arguments, .. }
+            | Self::Tuple(arguments)
+            | Self::Script { arguments, .. } => {
+                for argument in arguments {
+                    argument.named_parameters(found);
+                }
+            }
+            Self::Option(element)
+            | Self::Sequence { element, .. }
+            | Self::Range(element)
+            | Self::Borrowed { ty: element, .. }
+            | Self::ProfileMessage {
+                payload: element, ..
+            }
+            | Self::Projection { base: element, .. } => element.named_parameters(found),
+            Self::Result(first, second)
+            | Self::FunctionItem {
+                input: first,
+                output: second,
+            } => {
+                first.named_parameters(found);
+                second.named_parameters(found);
+            }
+            Self::Object(object) => {
+                for ty in object.types() {
+                    ty.named_parameters(found);
+                }
+            }
+            Self::Unit | Self::Never | Self::Builtin(_) | Self::Inferred | Self::Constant(_) => {}
+        }
+    }
+
     /// Whether the type is the crates' alone: it names no parameter, no
     /// type rustc infers where the runner calls the item, and no program
     /// type, so a use at it is the same in every instance of a generic

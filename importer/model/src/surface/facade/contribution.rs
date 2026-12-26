@@ -414,15 +414,22 @@ enum Op {
 }
 
 impl Contribution {
-    /// What `outcome` adds to its root's facade.
-    pub(crate) fn of(outcome: crate::classify::Outcome<'_>) -> Result<Self, crate::surface::Error> {
+    /// What `outcome` adds to its root's facade, its case lists
+    /// converted once in `converted`.
+    pub(crate) fn of(
+        outcome: crate::classify::Outcome<'_>,
+        converted: &mut super::converted::Converted,
+    ) -> Result<Self, crate::surface::Error> {
         Ok(Self {
-            ops: ops(outcome)?.into_boxed_slice(),
+            ops: ops(outcome, converted)?.into_boxed_slice(),
         })
     }
 }
 
-fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface::Error> {
+fn ops(
+    outcome: crate::classify::Outcome<'_>,
+    converted: &mut super::converted::Converted,
+) -> Result<Vec<Op>, crate::surface::Error> {
     let mut ops = Vec::new();
     let named_trait = matches!(
         outcome.representability(),
@@ -466,7 +473,7 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
             })
         {
             let path = rawr_import_vocabulary::surface::text::path(&relative, associated.name());
-            let Some(mut item) = item(&path, associated)? else {
+            let Some(mut item) = item(&path, associated, converted)? else {
                 continue;
             };
             // A method that borrows the `&str` itself takes the string
@@ -506,7 +513,7 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
             })
         {
             let path = rawr_import_vocabulary::surface::object::path(&relative, associated.name());
-            let Some(mut item) = item(&path, associated)? else {
+            let Some(mut item) = item(&path, associated, converted)? else {
                 continue;
             };
             item.made_mut().kind = ItemKind::Function;
@@ -526,7 +533,7 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
             };
             let path =
                 rawr_import_vocabulary::surface::scalar::path(&relative, scalar, associated.name());
-            let Some(mut item) = item(&path, associated)? else {
+            let Some(mut item) = item(&path, associated, converted)? else {
                 continue;
             };
             item.made_mut().kind = ItemKind::Function;
@@ -543,7 +550,7 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
             })
         {
             let path = rawr_import_vocabulary::surface::slice::path(&relative, associated.name());
-            let Some(mut item) = item(&path, associated)? else {
+            let Some(mut item) = item(&path, associated, converted)? else {
                 continue;
             };
             item.made_mut().kind = ItemKind::Function;
@@ -575,11 +582,11 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
                     .flat_map(crate::classify::ImplementationOutcome::associated)
                 {
                     let member_path = format!("{owner}::{}", member.name());
-                    if let Some(item) = item(&member_path, member)? {
+                    if let Some(item) = item(&member_path, member, converted)? {
                         ops.push(Op::Item(item));
                     }
                 }
-                let Some(mut item) = item(&path, associated)? else {
+                let Some(mut item) = item(&path, associated, converted)? else {
                     continue;
                 };
                 item.made_mut().kind = ItemKind::Function;
@@ -623,7 +630,7 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
             .flat_map(crate::classify::ImplementationOutcome::associated)
         {
             let associated_path = format!("{relative}::{}", associated.name());
-            if let Some(item) = item(&associated_path, associated)?.filter(|item| {
+            if let Some(item) = item(&associated_path, associated, converted)?.filter(|item| {
                 matches!(
                     item.body.kind,
                     ItemKind::AssociatedFunction | ItemKind::AssociatedConstant
@@ -649,7 +656,7 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
     if let Some(ty) = type_definition(&relative, outcome)? {
         ops.push(Op::Type(ty));
     }
-    if let Some(item) = item(&relative, outcome)? {
+    if let Some(item) = item(&relative, outcome, converted)? {
         ops.push(Op::Item(item));
     }
     // The names of the type's associated items so far, by which an
@@ -689,7 +696,7 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
             relative.to_string()
         };
         let associated_path = format!("{owner}::{}", associated.name());
-        if let Some(item) = item(&associated_path, associated)? {
+        if let Some(item) = item(&associated_path, associated, converted)? {
             ops.push(Op::Item(item));
         }
         // The members of the opaque type an inherent method gives,
@@ -708,7 +715,7 @@ fn ops(outcome: crate::classify::Outcome<'_>) -> Result<Vec<Op>, crate::surface:
             .flat_map(crate::classify::ImplementationOutcome::associated)
         {
             let member_path = format!("{opaque}::{}", member.name());
-            if let Some(item) = item(&member_path, member)? {
+            if let Some(item) = item(&member_path, member, converted)? {
                 ops.push(Op::Item(item));
             }
         }

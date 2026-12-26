@@ -823,6 +823,12 @@ impl Projection {
     pub fn cases(&self) -> &[(super::convert::Type, super::convert::Type)] {
         &self.cases
     }
+
+    /// [`Self::cases`] as the allocation every equal list shares.
+    #[must_use]
+    pub const fn shared_cases(&self) -> &Arc<[(super::convert::Type, super::convert::Type)]> {
+        &self.cases
+    }
 }
 
 impl Relation {
@@ -908,6 +914,12 @@ impl Relation {
     /// The trait's implementations.
     #[must_use]
     pub fn cases(&self) -> &[Case] {
+        &self.cases
+    }
+
+    /// [`Self::cases`] as the allocation every equal list shares.
+    #[must_use]
+    pub const fn shared_cases(&self) -> &Arc<[Case]> {
         &self.cases
     }
 }

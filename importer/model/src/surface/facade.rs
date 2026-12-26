@@ -6,7 +6,9 @@ use sha2::{Digest as _, Sha256};
 use rawr_import_vocabulary::classify::representability::{self, Representability};
 
 mod bodies;
+pub mod cases;
 pub mod contribution;
+mod converted;
 mod headers;
 pub mod image;
 mod reexport;
@@ -19,7 +21,7 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-pub const SCHEMA: u32 = 109;
+pub const SCHEMA: u32 = 110;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -415,7 +417,13 @@ pub struct ImplHeader {
 pub struct ImplProjection {
     ty: Type,
     value: Type,
-    cases: Box<[(Type, Type)]>,
+    /// Shared by every projection of an equal list, and written once in a
+    /// facade encoding (`cases`).
+    #[serde(
+        serialize_with = "cases::serialize_projection",
+        deserialize_with = "cases::deserialize_projection"
+    )]
+    cases: std::sync::Arc<[(Type, Type)]>,
     /// The associated type the bound names, which an opaque type that is
     /// `ty` gives from its own bound (`signature::Projection`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1135,7 +1143,13 @@ type Shown = Box<[(Box<str>, Box<str>)]>;
 pub struct Relation {
     parameter: Box<str>,
     arguments: Box<[Type]>,
-    cases: Box<[Case]>,
+    /// Shared by every relation of an equal list, and written once in a
+    /// facade encoding (`cases`).
+    #[serde(
+        serialize_with = "cases::serialize_relation",
+        deserialize_with = "cases::deserialize_relation"
+    )]
+    cases: std::sync::Arc<[Case]>,
     /// The bound's trait, by its definition identity, whose impl headers
     /// may fix what no case does (D604).
     #[serde(
@@ -1181,7 +1195,7 @@ impl Relation {
         &self.arguments
     }
     /// The trait's implementations.
-    pub const fn cases(&self) -> &[Case] {
+    pub fn cases(&self) -> &[Case] {
         &self.cases
     }
     /// The bound's trait, by its definition identity, when known.
@@ -1521,6 +1535,9 @@ impl Plan {
         // whose header is written once every type is in (D604).
         let mut named_traits = Vec::<contribution::NamedTrait>::new();
         let mut building = Vec::<contribution::Building>::new();
+        // Each case list the signatures name, converted once for all of
+        // them.
+        let mut converted = converted::Converted::default();
         for (position, outcome) in outcomes.enumerate() {
             // A crate whose every item is left out still has its facade,
             // with nothing in it: the program's path into the crate finds
@@ -1542,7 +1559,10 @@ impl Plan {
                     let kept = earlier.iter().find_map(|earlier| earlier.get(digest));
                     let contribution = match kept {
                         Some(kept) => std::sync::Arc::clone(kept),
-                        None => std::sync::Arc::new(contribution::Contribution::of(outcome)?),
+                        None => std::sync::Arc::new(contribution::Contribution::of(
+                            outcome,
+                            &mut converted,
+                        )?),
                     };
                     generated.keep(
                         digest,
@@ -1553,7 +1573,7 @@ impl Plan {
                     )?;
                     contribution
                 }
-                _ => std::sync::Arc::new(contribution::Contribution::of(outcome)?),
+                _ => std::sync::Arc::new(contribution::Contribution::of(outcome, &mut converted)?),
             };
             building[index].apply(&contribution, &mut variants, &mut named_traits)?;
         }
@@ -3929,17 +3949,52 @@ mod table {
         }
     }
 
+    /// The case lists the bodies name, each once (`cases`), then the
+    /// bodies, then the paths.
     #[derive(Serialize)]
     struct Written<'a> {
+        #[serde(skip_serializing_if = "super::cases::Written::is_empty")]
+        cases: super::cases::Written,
         bodies: Vec<Box<RawValue>>,
         paths: Vec<(&'a str, u32)>,
     }
 
-    #[derive(Deserialize)]
-    #[serde(bound = "B: Deserialize<'de>")]
-    struct Read<B> {
-        bodies: Vec<B>,
-        paths: Vec<(Box<str>, u32)>,
+    /// Reads [`Written`]: the bodies with each case list read as its place
+    /// in the lists before them.
+    struct Read<B>(std::marker::PhantomData<B>);
+
+    impl<'de, B: Deserialize<'de>> serde::de::Visitor<'de> for Read<B> {
+        type Value = (Vec<B>, Vec<(Box<str>, u32)>);
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a facade's entries")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut lists = None;
+            let mut bodies = None;
+            let mut paths = None;
+            while let Some(field) = map.next_key::<Box<str>>()? {
+                match &*field {
+                    "cases" => lists = Some(map.next_value::<super::cases::Lists>()?),
+                    "bodies" => {
+                        let lists = lists.take().unwrap_or_default();
+                        bodies = Some(lists.read(|| map.next_value::<Vec<B>>())?);
+                    }
+                    "paths" => paths = Some(map.next_value()?),
+                    _ => {
+                        map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok((
+                bodies.ok_or_else(|| A::Error::missing_field("bodies"))?,
+                paths.ok_or_else(|| A::Error::missing_field("paths"))?,
+            ))
+        }
     }
 
     // Serde's `with` hands the field as it is declared.
@@ -3958,30 +4013,44 @@ mod table {
         // Bodies are the same when they are written the same, though the
         // generator made them apart. Each is found by its digest, so its
         // text is held once, in the plan (#2698).
-        let mut index = HashMap::<[u8; 32], u32>::new();
-        let mut bodies = Vec::new();
-        let mut paths = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let body = serde_json::to_string(entry.body()).map_err(S::Error::custom)?;
-            let digest = Sha256::digest(body.as_bytes()).into();
-            let next = u32::try_from(bodies.len()).map_err(S::Error::custom)?;
-            let position = match index.get(&digest) {
-                Some(&position) => position,
-                None => {
-                    bodies.push(RawValue::from_string(body).map_err(S::Error::custom)?);
-                    index.insert(digest, next);
-                    next
-                }
-            };
-            paths.push((entry.path(), position));
+        // Each case list the bodies name is written once beside them.
+        let (written, cases) = super::cases::write(|| {
+            let mut index = HashMap::<[u8; 32], u32>::new();
+            let mut bodies = Vec::new();
+            let mut paths = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let body = serde_json::to_string(entry.body()).map_err(S::Error::custom)?;
+                let digest = Sha256::digest(body.as_bytes()).into();
+                let next = u32::try_from(bodies.len()).map_err(S::Error::custom)?;
+                let position = match index.get(&digest) {
+                    Some(&position) => position,
+                    None => {
+                        bodies.push(RawValue::from_string(body).map_err(S::Error::custom)?);
+                        index.insert(digest, next);
+                        next
+                    }
+                };
+                paths.push((entry.path(), position));
+            }
+            Ok((bodies, paths))
+        });
+        let (bodies, paths) = written?;
+        Written {
+            cases,
+            bodies,
+            paths,
         }
-        Written { bodies, paths }.serialize(serializer)
+        .serialize(serializer)
     }
 
     pub(super) fn deserialize<'de, E: Entry, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Box<[E]>, D::Error> {
-        let Read { bodies, paths } = Read::<E::Body>::deserialize(deserializer)?;
+        let (bodies, paths) = deserializer.deserialize_struct(
+            "Written",
+            &["cases", "bodies", "paths"],
+            Read::<E::Body>(std::marker::PhantomData),
+        )?;
         let bodies = bodies.into_iter().map(Arc::new).collect::<Vec<_>>();
         paths
             .into_iter()
@@ -4295,14 +4364,20 @@ fn written_type_definition(
     )))
 }
 
-/// The facade item `outcome` declares at `path`, if any.
-fn item(path: &str, outcome: crate::classify::Outcome<'_>) -> Result<Option<Item>, super::Error> {
-    declared(written_item(path, outcome)).map(Option::flatten)
+/// The facade item `outcome` declares at `path`, if any, its case lists
+/// converted once in `converted`.
+fn item(
+    path: &str,
+    outcome: crate::classify::Outcome<'_>,
+    converted: &mut converted::Converted,
+) -> Result<Option<Item>, super::Error> {
+    declared(written_item(path, outcome, converted)).map(Option::flatten)
 }
 
 fn written_item(
     path: &str,
     outcome: crate::classify::Outcome<'_>,
+    converted: &mut converted::Converted,
 ) -> Result<Option<Item>, Unwritten> {
     use rawr_identity::Selector;
     // Whether the callable form is written: one Rawr can't write leaves
@@ -4317,7 +4392,7 @@ fn written_item(
                 Selector::AssociatedFunction { .. } => ItemKind::AssociatedFunction,
                 _ => return Ok(None),
             },
-            signature(plan.signature())?,
+            signature(plan.signature(), converted)?,
         ),
         Representability::Method(plan) => (
             match plan.receiver() {
@@ -4325,7 +4400,7 @@ fn written_item(
                 rawr_identity::ownership::Receiver::Shared => ItemKind::SharedMethod,
                 rawr_identity::ownership::Receiver::Mutable => ItemKind::MutableMethod,
             },
-            signature(plan.signature())?,
+            signature(plan.signature(), converted)?,
         ),
         Representability::Constant(plan) => (
             match outcome.identity().selector() {
@@ -4391,7 +4466,7 @@ fn written_item(
                 _ => return Ok(None),
             },
             // A script function fills each callable as a slot (D594).
-            item_signature(plan)?,
+            item_signature(plan, converted)?,
         ),
         // A callable parameter whose closure Rawr can't make, and that no
         // script function fills by a slot (D594), leaves the item
@@ -4422,11 +4497,11 @@ fn written_item(
             // is the closure's type, as a function item's is, and a script
             // function fills it as a slot (D594), as iced's
             // `Application::subscription` takes one.
-            match (item_signature(plan.item()), plan.item().values()) {
+            match (item_signature(plan.item(), converted), plan.item().values()) {
                 (Ok(signature), _) if !unfilled_callable(plan.item()) => signature,
                 (Ok(_) | Err(Unwritten::Type), Some(values)) => {
                     callable_written = false;
-                    item_signature(values)?
+                    item_signature(values, converted)?
                 }
                 (Ok(_), None) => return Ok(None),
                 (Err(error), _) => return Err(error),
@@ -4438,7 +4513,9 @@ fn written_item(
         Representability::Invocation(plan) => plan.item().values(),
         _ => None,
     };
-    let mut values = values.map(item_signature).transpose()?;
+    let mut values = values
+        .map(|values| item_signature(values, converted))
+        .transpose()?;
     // A callable no closure or slot fills leaves only the form a value
     // fills, as iced's `selector::find(S)` takes a widget `Id` through
     // `Selector`, which iced also implements for `FnMut` closures.
@@ -4488,15 +4565,18 @@ fn unfilled_callable(plan: &representability::callable::Item) -> bool {
 
 /// The signature of a generic item: a closure it takes is the closure's
 /// type, and a script function fills each callable as a slot (D594).
-fn item_signature(plan: &representability::callable::Item) -> Result<Signature, Unwritten> {
+fn item_signature(
+    plan: &representability::callable::Item,
+    converted: &mut converted::Converted,
+) -> Result<Signature, Unwritten> {
     if plan.crossings().is_empty() {
         match plan.call() {
-            Some(call) => callable_signature(plan.signature(), &[call]),
-            None => signature(plan.signature()),
+            Some(call) => callable_signature(plan.signature(), &[call], converted),
+            None => signature(plan.signature(), converted),
         }
     } else {
         let calls = plan.crossings().iter().collect::<Vec<_>>();
-        let mut signature = callable_signature(plan.signature(), &calls)?;
+        let mut signature = callable_signature(plan.signature(), &calls, converted)?;
         signature.crossing = true;
         signature.slotted = plan
             .signature()
@@ -4515,7 +4595,10 @@ fn item_signature(plan: &representability::callable::Item) -> Result<Signature, 
     }
 }
 
-fn signature(source: &representability::signature::Signature) -> Result<Signature, Unwritten> {
+fn signature(
+    source: &representability::signature::Signature,
+    converted: &mut converted::Converted,
+) -> Result<Signature, Unwritten> {
     // A future parameter is no type parameter of Rawr's signature: its
     // input is the core future of its synthetic output (D527).
     let kept = source
@@ -4538,7 +4621,7 @@ fn signature(source: &representability::signature::Signature) -> Result<Signatur
         bounds,
         inputs: inputs.into_boxed_slice(),
         output: ty(source.output(), source.parameters())?,
-        relations: relations(source)?,
+        relations: relations(source, converted)?,
         guard: source.guard(),
         scope: source.scope(),
         lends: source.lends().into(),
@@ -4556,6 +4639,7 @@ fn signature(source: &representability::signature::Signature) -> Result<Signatur
 /// relation on a parameter the signature does not keep is dropped.
 fn relations(
     source: &representability::signature::Signature,
+    converted: &mut converted::Converted,
 ) -> Result<Box<[Relation]>, Unwritten> {
     use representability::signature::IMPL_PARAMETER;
     fn pattern(
@@ -4625,49 +4709,68 @@ fn relations(
         else {
             continue;
         };
-        let mut cases = Vec::new();
-        cases
-            .try_reserve_exact(relation.cases().len())
-            .map_err(|_| super::Error::Allocation)?;
-        for case in relation.cases() {
-            let Ok(this) = pattern(case.this(), parameters) else {
-                continue;
-            };
-            let Ok(implemented) = case
-                .arguments()
-                .iter()
-                .map(|argument| pattern(argument, parameters))
-                .collect::<Result<Box<[_]>, _>>()
-            else {
-                continue;
-            };
-            let projections = case
-                .projections()
-                .iter()
-                .filter_map(|projection| {
-                    Some(ImplProjection {
-                        ty: pattern(projection.ty(), parameters).ok()?,
-                        value: pattern(projection.value(), parameters).ok()?,
-                        cases: projection
-                            .cases()
-                            .iter()
-                            .map(|(this, at)| {
-                                Some((
-                                    pattern(this, parameters).ok()?,
-                                    pattern(at, parameters).ok()?,
-                                ))
-                            })
-                            .collect::<Option<_>>()?,
+        let converted::Converted {
+            relations,
+            projections,
+        } = &mut *converted;
+        let cases = relations.convert(relation.shared_cases(), parameters, || {
+            let mut cases = Vec::new();
+            cases
+                .try_reserve_exact(relation.cases().len())
+                .map_err(|_| super::Error::Allocation)?;
+            for case in relation.cases() {
+                let Ok(this) = pattern(case.this(), parameters) else {
+                    continue;
+                };
+                let Ok(implemented) = case
+                    .arguments()
+                    .iter()
+                    .map(|argument| pattern(argument, parameters))
+                    .collect::<Result<Box<[_]>, _>>()
+                else {
+                    continue;
+                };
+                let mut written = Vec::new();
+                for projection in case.projections() {
+                    let (Ok(ty), Ok(value)) = (
+                        pattern(projection.ty(), parameters),
+                        pattern(projection.value(), parameters),
+                    ) else {
+                        continue;
+                    };
+                    let cases =
+                        projections.convert(projection.shared_cases(), parameters, || {
+                            Ok::<_, super::Error>(
+                                projection
+                                    .cases()
+                                    .iter()
+                                    .map(|(this, at)| {
+                                        Some((
+                                            pattern(this, parameters).ok()?,
+                                            pattern(at, parameters).ok()?,
+                                        ))
+                                    })
+                                    .collect::<Option<_>>(),
+                            )
+                        })?;
+                    let Some(cases) = cases else {
+                        continue;
+                    };
+                    written.push(ImplProjection {
+                        ty,
+                        value,
+                        cases,
                         associated: projection.associated().cloned(),
-                    })
-                })
-                .collect();
-            cases.push(Case {
-                this,
-                arguments: implemented,
-                projections,
-            });
-        }
+                    });
+                }
+                cases.push(Case {
+                    this,
+                    arguments: implemented,
+                    projections: written.into_boxed_slice(),
+                });
+            }
+            Ok::<_, super::Error>(std::sync::Arc::from(cases))
+        })?;
         if cases.is_empty()
             && relation.trait_identity().is_none()
             && relation.associated().is_none()
@@ -4679,7 +4782,7 @@ fn relations(
         output.push(Relation {
             parameter: copy(parameter.name())?,
             arguments,
-            cases: cases.into_boxed_slice(),
+            cases,
             trait_identity: relation.trait_identity(),
             associated: relation.associated().cloned(),
             std_trait: relation.std_trait().map(copy).transpose()?,
@@ -4695,6 +4798,7 @@ fn relations(
 fn callable_signature(
     source: &representability::signature::Signature,
     calls: &[&representability::callable::Call],
+    converted: &mut converted::Converted,
 ) -> Result<Signature, Unwritten> {
     let kept = source
         .parameters()
@@ -4761,7 +4865,7 @@ fn callable_signature(
         output: ty(source.output(), all)?,
         // A literal's argument settles by its other parameters' bounds, as
         // `on_resize(10, ..)`'s `impl Into<Pixels>` does.
-        relations: relations(source)?,
+        relations: relations(source, converted)?,
         guard: source.guard(),
         scope: source.scope(),
         lends: source.lends().into(),
