@@ -85,6 +85,8 @@ impl Facade {
                 .iter()
                 .map(|&(path, module)| (path.into(), module.into()))
                 .collect(),
+            // An impl's segment is at the root, below no re-export.
+            extensions: self.extensions.clone(),
         })
     }
 }

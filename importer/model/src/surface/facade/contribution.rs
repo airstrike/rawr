@@ -411,7 +411,26 @@ enum Op {
         identity: [u8; 32],
         variant: Box<str>,
     },
+    /// An item of a trait impl another crate writes for the type, held in
+    /// that crate's table under the impl's segment, which extends the type
+    /// (D1209.2): the writer's stable crate id, the segment, the type's
+    /// identity and the item, at its path below the segment.
+    Moved {
+        writer: Box<str>,
+        segment: Box<str>,
+        extends: [u8; 32],
+        #[serde(
+            serialize_with = "super::bodies::serialize_item",
+            deserialize_with = "super::bodies::deserialize_item"
+        )]
+        item: Item,
+    },
 }
+
+/// An item a trait impl another crate writes adds to that crate's table:
+/// the writer's stable crate id, the impl's segment, the type it extends,
+/// and the item (`Op::Moved`).
+pub(super) type Moved = (Box<str>, Box<str>, [u8; 32], Item);
 
 impl Contribution {
     /// What `outcome` adds to its root's facade, its case lists
@@ -624,9 +643,12 @@ fn ops(
         };
         ops.push(Op::TypeAlias(alias));
         // An alias that passes its parameters on to a type has that
-        // type's members (`classify`), as `widget::Text::new`.
+        // type's members (`classify`), as `widget::Text::new`: those its
+        // type's own crate writes, as another crate's impl lives in that
+        // crate's table (D1209.1).
         for associated in outcome
             .implementations()
+            .filter(|implementation| implementation.writer().is_none())
             .flat_map(crate::classify::ImplementationOutcome::associated)
         {
             let associated_path = format!("{relative}::{}", associated.name());
@@ -662,65 +684,142 @@ fn ops(
     // The names of the type's associated items so far, by which an
     // opaque type a method gives is apart from its namesakes'.
     let mut seen = Vec::new();
-    for associated in outcome
-        .implementations()
-        .flat_map(crate::classify::ImplementationOutcome::associated)
-    {
-        let sibling = seen
-            .iter()
-            .filter(|name| **name == associated.name())
-            .count();
-        seen.try_reserve(1)
-            .map_err(|_| crate::surface::Error::Allocation)?;
-        seen.push(associated.name());
-        // An impl that fixes some of its type's arguments is
-        // relevant to each type it names: iced's `impl TextEditor<
-        // 'a, PlainText, ..>` is `TextEditor`'s, not `PlainText`'s.
-        if let Representability::Invocation(plan) = associated.representability()
-            && let Some(representability::convert::Type::Nominal { definition, .. }) =
-                plan.signature().instance()
-            && outcome.identity().definition() != Some(*definition)
-        {
+    for implementation in outcome.implementations() {
+        // A trait impl another crate writes lives in that crate's table,
+        // under its own segment, never at the type's path (D1209.1-2).
+        if let Some(writer) = implementation.writer() {
+            moved(outcome, implementation, writer, converted, &mut ops)?;
             continue;
         }
-        // A function's members are those of the opaque type it
-        // gives (`rawr_import_vocabulary::surface::opaque`).
-        let owner = if matches!(
-            outcome.representability(),
-            Representability::Function(_)
-                | Representability::FunctionItem(_)
-                | Representability::Invocation(_)
-        ) {
-            rawr_import_vocabulary::surface::opaque::path(&relative, 0)
-        } else {
-            relative.to_string()
-        };
-        let associated_path = format!("{owner}::{}", associated.name());
-        if let Some(item) = item(&associated_path, associated, converted)? {
-            ops.push(Op::Item(item));
-        }
-        // The members of the opaque type an inherent method gives,
-        // in its owner's module, as Rawr declares them, each impl's
-        // apart (`opaque::inherent_owner`).
-        let opaque = rawr_import_vocabulary::surface::opaque::path(
-            &rawr_import_vocabulary::surface::opaque::inherent_owner(
-                &owner,
-                associated.name(),
-                sibling,
-            ),
-            0,
-        );
-        for member in associated
-            .implementations()
-            .flat_map(crate::classify::ImplementationOutcome::associated)
-        {
-            let member_path = format!("{opaque}::{}", member.name());
-            if let Some(item) = item(&member_path, member, converted)? {
-                ops.push(Op::Item(item));
-            }
+        for associated in implementation.associated() {
+            own_member(
+                outcome, associated, &relative, &mut seen, converted, &mut ops,
+            )?;
         }
     }
     Ok(ops)
+}
+
+/// The items of `implementation`, a trait impl `writer` writes for
+/// `outcome`'s type, at the impl's own segment of that crate's table,
+/// which extends the type (D1209.2).
+fn moved(
+    outcome: crate::classify::Outcome<'_>,
+    implementation: crate::classify::ImplementationOutcome<'_>,
+    writer: &str,
+    converted: &mut super::converted::Converted,
+    ops: &mut Vec<Op>,
+) -> Result<(), crate::surface::Error> {
+    let Some(extends) = outcome.identity().definition() else {
+        return Ok(());
+    };
+    let extends = *extends.as_bytes();
+    let segment = segment(implementation.identity().as_bytes(), &extends);
+    for associated in implementation.associated() {
+        // An impl that fixes some of its type's arguments is relevant to
+        // each type it names: only the type it is for extends.
+        if let Representability::Invocation(plan) = associated.representability()
+            && let Some(representability::convert::Type::Nominal { definition, .. }) =
+                plan.signature().instance()
+            && definition.as_bytes() != &extends
+        {
+            continue;
+        }
+        let path = format!("{segment}::{}", associated.name());
+        if let Some(item) = item(&path, associated, converted)? {
+            ops.try_reserve(1)
+                .map_err(|_| crate::surface::Error::Allocation)?;
+            ops.push(Op::Moved {
+                writer: copy(writer)?,
+                segment: copy(&segment)?,
+                extends,
+                item,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The segment a table holds an impl's items under, by the impl's
+/// identity and the type it extends (D1209.2).
+#[must_use]
+pub fn segment(implementation: &[u8; 32], extends: &[u8; 32]) -> String {
+    use std::fmt::Write as _;
+    let mut segment = String::from(SEGMENT);
+    for byte in implementation[..12].iter().chain(&extends[..4]) {
+        let _ = write!(segment, "{byte:02x}");
+    }
+    segment
+}
+
+/// The start of an impl's segment in its writing crate's table.
+pub const SEGMENT: &str = "__rawr_impl_";
+
+/// One member of the type's own impls, at `relative`, and the members of
+/// the opaque type it gives: `seen` holds the names of the type's
+/// associated items so far.
+fn own_member<'c>(
+    outcome: crate::classify::Outcome<'c>,
+    associated: crate::classify::Outcome<'c>,
+    relative: &str,
+    seen: &mut Vec<&'c str>,
+    converted: &mut super::converted::Converted,
+    ops: &mut Vec<Op>,
+) -> Result<(), crate::surface::Error> {
+    let sibling = seen
+        .iter()
+        .filter(|name| **name == associated.name())
+        .count();
+    seen.try_reserve(1)
+        .map_err(|_| crate::surface::Error::Allocation)?;
+    seen.push(associated.name());
+    // An impl that fixes some of its type's arguments is
+    // relevant to each type it names: iced's `impl TextEditor<
+    // 'a, PlainText, ..>` is `TextEditor`'s, not `PlainText`'s.
+    if let Representability::Invocation(plan) = associated.representability()
+        && let Some(representability::convert::Type::Nominal { definition, .. }) =
+            plan.signature().instance()
+        && outcome.identity().definition() != Some(*definition)
+    {
+        return Ok(());
+    }
+    // A function's members are those of the opaque type it
+    // gives (`rawr_import_vocabulary::surface::opaque`).
+    let owner = if matches!(
+        outcome.representability(),
+        Representability::Function(_)
+            | Representability::FunctionItem(_)
+            | Representability::Invocation(_)
+    ) {
+        rawr_import_vocabulary::surface::opaque::path(relative, 0)
+    } else {
+        relative.to_string()
+    };
+    let associated_path = format!("{owner}::{}", associated.name());
+    if let Some(item) = item(&associated_path, associated, converted)? {
+        ops.push(Op::Item(item));
+    }
+    // The members of the opaque type an inherent method gives,
+    // in its owner's module, as Rawr declares them, each impl's
+    // apart (`opaque::inherent_owner`).
+    let opaque = rawr_import_vocabulary::surface::opaque::path(
+        &rawr_import_vocabulary::surface::opaque::inherent_owner(
+            &owner,
+            associated.name(),
+            sibling,
+        ),
+        0,
+    );
+    for member in associated
+        .implementations()
+        .flat_map(crate::classify::ImplementationOutcome::associated)
+    {
+        let member_path = format!("{opaque}::{}", member.name());
+        if let Some(item) = item(&member_path, member, converted)? {
+            ops.push(Op::Item(item));
+        }
+    }
+    Ok(())
 }
 
 /// One root's facade while each outcome's contribution is applied: lists
@@ -732,6 +831,9 @@ pub(super) struct Building {
     traits: Vec<Box<str>>,
     builtins: Vec<(Box<str>, Box<str>)>,
     type_aliases: Vec<TypeAlias>,
+    extensions: Vec<(Box<str>, [u8; 32])>,
+    /// The paths of the items held under the extensions' segments.
+    extended: std::collections::HashSet<Box<str>>,
 }
 
 /// A re-exported variant: its root, its path, its enum and its name.
@@ -755,7 +857,36 @@ impl Building {
             traits: Vec::new(),
             builtins: Vec::new(),
             type_aliases: Vec::new(),
+            extensions: Vec::new(),
+            extended: std::collections::HashSet::new(),
         }
+    }
+
+    /// Hold `item`, of a trait impl this root's crate writes, under the
+    /// impl's `segment`, which extends the type `extends` (D1209.2): once,
+    /// whatever paths read the type.
+    pub(super) fn extend(
+        &mut self,
+        segment: Box<str>,
+        extends: [u8; 32],
+        item: Item,
+    ) -> Result<(), crate::surface::Error> {
+        let allocation = |_| crate::surface::Error::Allocation;
+        if self.extended.contains(&item.path) {
+            return Ok(());
+        }
+        self.extended.try_reserve(1).map_err(allocation)?;
+        self.extended.insert(item.path.clone());
+        if let Err(position) = self
+            .extensions
+            .binary_search_by(|(held, _)| held.cmp(&segment))
+        {
+            self.extensions.try_reserve(1).map_err(allocation)?;
+            self.extensions.insert(position, (segment, extends));
+        }
+        self.items.try_reserve(1).map_err(allocation)?;
+        self.items.push(item);
+        Ok(())
     }
 
     /// Apply `contribution`, an outcome's of this root: a trait, builtin or
@@ -765,6 +896,7 @@ impl Building {
         contribution: &Contribution,
         variants: &mut Vec<Variant>,
         named_traits: &mut Vec<NamedTrait>,
+        moved: &mut Vec<Moved>,
     ) -> Result<(), crate::surface::Error> {
         let allocation = |_| crate::surface::Error::Allocation;
         for op in &contribution.ops {
@@ -823,6 +955,15 @@ impl Building {
                     variants.try_reserve(1).map_err(allocation)?;
                     variants.push((copy(&self.root)?, path.clone(), *identity, variant.clone()));
                 }
+                Op::Moved {
+                    writer,
+                    segment,
+                    extends,
+                    item,
+                } => {
+                    moved.try_reserve(1).map_err(allocation)?;
+                    moved.push((writer.clone(), segment.clone(), *extends, item.clone()));
+                }
             }
         }
         Ok(())
@@ -844,6 +985,7 @@ impl Building {
             impls: Box::default(),
             std_reexports: Box::default(),
             reexports: Box::default(),
+            extensions: self.extensions.into_boxed_slice(),
         }
     }
 }

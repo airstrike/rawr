@@ -42,9 +42,10 @@ enum Field {
     Macros,
     Reexports,
     TypeAliases,
+    Extensions,
 }
 
-const FIELDS: usize = 18;
+const FIELDS: usize = 19;
 
 /// The words of one record of each facade table.
 mod stride {

@@ -432,11 +432,17 @@ impl<'bytes> Facade<'bytes> {
         })
     }
 
-    /// The bytes of the facade's macros, its re-exported modules and its
-    /// type aliases, as the image holds them.
+    /// The bytes of the facade's macros, its re-exported modules, its
+    /// type aliases and its extensions, as the image holds them.
     #[must_use]
-    pub fn tables_bytes(&self) -> [&'bytes [u8]; 3] {
-        [Field::Macros, Field::Reexports, Field::TypeAliases].map(|field| {
+    pub fn tables_bytes(&self) -> [&'bytes [u8]; 4] {
+        [
+            Field::Macros,
+            Field::Reexports,
+            Field::TypeAliases,
+            Field::Extensions,
+        ]
+        .map(|field| {
             let (offset, length) = self.field(field);
             self.image.blob(offset, length)
         })
@@ -463,6 +469,13 @@ impl<'bytes> Facade<'bytes> {
     /// order.
     pub fn type_aliases(&self) -> Result<Vec<TypeAlias>, crate::surface::Error> {
         self.json(Field::TypeAliases)
+    }
+
+    /// The impls of another crate's types the facade's crate writes: each
+    /// segment, relative to the root, and the identity of the type its
+    /// items extend, in segment order (D1209.2-3).
+    pub fn extensions(&self) -> Result<Vec<(Box<str>, [u8; 32])>, crate::surface::Error> {
+        self.json(Field::Extensions)
     }
 
     /// The values of `field`'s keyed table whose key starts as `key` does,

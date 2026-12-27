@@ -26,8 +26,11 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// segment reaches its own crate, is a re-export of it (D1207.2). 114: a
 /// crate is held once whatever root aliases reach it, at its own alias
 /// first, and another alias's path to it is a re-export of it there, as is
-/// a variant of an enum another alias holds (D1207.2, D1207.4).
-pub const SCHEMA: u32 = 114;
+/// a variant of an enum another alias holds (D1207.2, D1207.4). 115: a
+/// trait impl another crate than its type's writes is held in that
+/// crate's table under its own segment, which extends the type, and
+/// tables that resolve through each other are an error (D1209.2-4).
+pub const SCHEMA: u32 = 115;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -230,6 +233,12 @@ pub struct Facade {
     /// modules it finds held twice (`Plan::runner`).
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     reexports: Box<[(Box<str>, Box<str>)]>,
+    /// The impls of another crate's types this crate writes, each held
+    /// once under its own segment (`contribution::segment`): the segment,
+    /// relative to the root, and the identity of the type its items extend,
+    /// in segment order (D1209.2-3).
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    extensions: Box<[(Box<str>, [u8; 32])]>,
 }
 
 /// A trait Rawr code names (D604): its path, relative to the root, its
@@ -1539,6 +1548,24 @@ impl Type {
     }
 }
 
+/// The root alias whose table holds each crate, by its stable crate id:
+/// the first that reaches its root in the order its roots are spelled, a
+/// root alias's own crate first (`api::spelling::spelled`).
+fn homes(graph: &crate::api::Graph) -> std::collections::HashMap<&str, &str> {
+    let roots = graph.roots().collect::<Vec<_>>();
+    let mut homes = std::collections::HashMap::new();
+    for root in roots
+        .iter()
+        .filter(|root| root.path().len() == 0)
+        .chain(roots.iter().filter(|root| root.path().len() != 0))
+    {
+        homes
+            .entry(root.module().unit().stable_crate_id())
+            .or_insert(root.root_alias());
+    }
+    homes
+}
+
 impl Plan {
     /// Encode one classified contract into the runner's bounded facade plan.
     pub fn encode(
@@ -1587,6 +1614,9 @@ impl Plan {
         // whose header is written once every type is in (D604).
         let mut named_traits = Vec::<contribution::NamedTrait>::new();
         let mut building = Vec::<contribution::Building>::new();
+        // Each item of a trait impl another crate writes, which that
+        // crate's table holds (D1209.2).
+        let mut moved = Vec::<contribution::Moved>::new();
         // Each case list the signatures name, converted once for all of
         // them.
         let mut converted = converted::Converted::default();
@@ -1627,7 +1657,26 @@ impl Plan {
                 }
                 _ => std::sync::Arc::new(contribution::Contribution::of(outcome, &mut converted)?),
             };
-            building[index].apply(&contribution, &mut variants, &mut named_traits)?;
+            building[index].apply(&contribution, &mut variants, &mut named_traits, &mut moved)?;
+        }
+        // Each moved item in the table of the root alias that holds its
+        // writer, once whatever paths read its type (D1209.2, D1209.5).
+        let homes = homes(graph);
+        for (writer, segment, extends, item) in moved {
+            let Some(root) = homes.get(&*writer) else {
+                continue;
+            };
+            let index = match building.binary_search_by(|facade| facade.root.as_ref().cmp(root)) {
+                Ok(index) => index,
+                Err(index) => {
+                    building
+                        .try_reserve(1)
+                        .map_err(|_| super::Error::Allocation)?;
+                    building.insert(index, contribution::Building::new(copy(root)?));
+                    index
+                }
+            };
+            building[index].extend(segment, extends, item)?;
         }
         #[cfg(not(target_arch = "wasm32"))]
         crate::progress::hook::generated(
@@ -1663,6 +1712,7 @@ impl Plan {
                             impls: Box::default(),
                             std_reexports: Box::default(),
                             reexports: Box::default(),
+                            extensions: Box::default(),
                         },
                     );
                     index
@@ -1699,6 +1749,7 @@ impl Plan {
                             impls: Box::default(),
                             std_reexports: Box::default(),
                             reexports: Box::default(),
+                            extensions: Box::default(),
                         },
                     );
                     index
@@ -1735,6 +1786,7 @@ impl Plan {
                             impls: Box::default(),
                             std_reexports: Box::default(),
                             reexports: Box::default(),
+                            extensions: Box::default(),
                         },
                     );
                     index
@@ -1913,7 +1965,7 @@ impl Plan {
                 .map(|facade| facade.types.iter().map(|ty| ty.body.identity).collect())
                 .collect::<Vec<_>>();
             let named = facades.iter().map(Facade::named).collect::<Vec<_>>();
-            Resolution::new(&declared, &named)
+            Resolution::new(&declared, &named).map_err(|_| super::Error::TableCycle)?
         };
         for (index, facade) in facades.iter_mut().enumerate() {
             let declared = facade
@@ -2350,6 +2402,7 @@ pub(crate) fn iced_semantic_fixture() -> Box<[u8]> {
             impls: Box::default(),
             std_reexports: Box::default(),
             reexports: Box::default(),
+            extensions: Box::default(),
         }]),
     })
     .expect("the static iced semantic fixture encodes")
@@ -2506,6 +2559,7 @@ pub(crate) fn iced_projection_fixture() -> Box<[u8]> {
                 impls: Box::default(),
                 std_reexports: Box::default(),
                 reexports: Box::default(),
+                extensions: Box::default(),
             },
             iced,
         ]),
@@ -2656,6 +2710,7 @@ fn runner_fixture(foreign: bool) -> Box<[u8]> {
         impls: Box::default(),
         std_reexports: Box::default(),
         reexports: Box::default(),
+        extensions: Box::default(),
     };
     let source = [11; 32];
     let produce = Item {
@@ -2833,9 +2888,9 @@ fn fixture_operation() -> OperationSite {
 /// Where each of a program's facades resolves a crate type its items name
 /// and another facade declares, as rustc resolves a path into a dependency
 /// through that crate: through the first facade, by root, that declares
-/// it. A facade is built after the facades it resolves through. Of facades
-/// that would resolve through each other, the first by root is built first
-/// and resolves only through those already built.
+/// it. A facade is built after the facades it resolves through. Tables
+/// follow Cargo's acyclic crate graph (D1209.4), so facades that would
+/// resolve through each other are an internal error ([`Cycle`]).
 pub struct Resolution {
     order: Box<[usize]>,
     through: Box<[Through]>,
@@ -2845,15 +2900,23 @@ pub struct Resolution {
 /// index of the facade that declares it.
 type Through = Box<[([u8; 32], usize)]>;
 
+/// Facades that resolve types through each other, by index, which no
+/// crate graph gives (D1209.4).
+#[derive(Debug, Eq, PartialEq)]
+pub struct Cycle(pub Box<[usize]>);
+
 impl Resolution {
     /// The resolution of facades that declare `declared` and whose items
     /// name `named`, each by its facade's index.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// [`Cycle`] when facades resolve types through each other.
     pub fn new(
         declared: &[std::collections::BTreeSet<[u8; 32]>],
         named: &[std::collections::BTreeSet<[u8; 32]>],
-    ) -> Self {
-        let wanted = named
+    ) -> Result<Self, Cycle> {
+        let mut wanted = named
             .iter()
             .enumerate()
             .map(|(index, named)| {
@@ -2873,24 +2936,21 @@ impl Resolution {
         let mut order = Vec::with_capacity(declared.len());
         let mut through = vec![Box::default(); declared.len()];
         while order.len() < declared.len() {
-            let next = (0..declared.len())
-                .find(|index| {
-                    !built[*index] && wanted[*index].iter().all(|(_, provider)| built[*provider])
-                })
-                .or_else(|| (0..declared.len()).find(|index| !built[*index]))
-                .expect("some crate's bindings are left to build");
-            through[next] = wanted[next]
-                .iter()
-                .filter(|(_, provider)| built[*provider])
-                .copied()
-                .collect();
+            let Some(next) = (0..declared.len()).find(|index| {
+                !built[*index] && wanted[*index].iter().all(|(_, provider)| built[*provider])
+            }) else {
+                return Err(Cycle(
+                    (0..declared.len()).filter(|index| !built[*index]).collect(),
+                ));
+            };
+            through[next] = std::mem::take(&mut wanted[next]).into_boxed_slice();
             built[next] = true;
             order.push(next);
         }
-        Self {
+        Ok(Self {
             order: order.into_boxed_slice(),
             through: through.into_boxed_slice(),
-        }
+        })
     }
 
     /// The facades' indices in the order they are built.
@@ -2924,6 +2984,7 @@ impl Facade {
             impls: Box::default(),
             std_reexports: Box::default(),
             reexports: Box::default(),
+            extensions: Box::default(),
         }
     }
 
@@ -3041,6 +3102,15 @@ impl Facade {
         self.reexports
             .iter()
             .map(|(path, target)| (path.as_ref(), target.as_ref()))
+    }
+
+    /// The impls of another crate's types the root's crate writes: each
+    /// segment, relative to the root, and the identity of the type its
+    /// items extend, in segment order (D1209.2-3).
+    pub fn extensions(&self) -> impl ExactSizeIterator<Item = (&str, &[u8; 32])> {
+        self.extensions
+            .iter()
+            .map(|(segment, extends)| (segment.as_ref(), extends))
     }
 }
 
@@ -5499,21 +5569,20 @@ mod resolution_tests {
     /// dependency's, and resolves the type through it.
     #[test]
     fn a_facade_resolves_another_facades_type_after_it_is_built() {
-        let resolution = Resolution::new(&[set(&[1]), set(&[2])], &[set(&[1, 2]), set(&[2])]);
+        let resolution =
+            Resolution::new(&[set(&[1]), set(&[2])], &[set(&[1, 2]), set(&[2])]).unwrap();
         assert_eq!(resolution.order(), [1, 0]);
         assert_eq!(resolution.through(0), [([2; 32], 1)]);
         assert!(resolution.through(1).is_empty());
     }
 
-    /// Of facades that name each other's types, the first by root is built
-    /// first and resolves only through those already built; a type no
-    /// facade declares resolves through none.
+    /// Facades that name each other's types form a cycle no crate graph
+    /// gives, which is an error, never a facade that drops the items
+    /// naming the other's types (D1209.4).
     #[test]
-    fn facades_naming_each_others_types_resolve_in_root_order() {
-        let resolution = Resolution::new(&[set(&[1]), set(&[2])], &[set(&[2, 3]), set(&[1])]);
-        assert_eq!(resolution.order(), [0, 1]);
-        assert!(resolution.through(0).is_empty());
-        assert_eq!(resolution.through(1), [([1; 32], 0)]);
+    fn facades_naming_each_others_types_are_a_cycle() {
+        let cycle = Resolution::new(&[set(&[1]), set(&[2])], &[set(&[2, 3]), set(&[1])]);
+        assert_eq!(cycle.err(), Some(super::Cycle(Box::new([0, 1]))));
     }
 
     /// A facade whose only item is a type alias, as `pub type Updates =
@@ -5545,9 +5614,11 @@ mod resolution_tests {
             impls: Box::default(),
             std_reexports: Box::default(),
             reexports: Box::default(),
+            extensions: Box::default(),
         };
         assert_eq!(facade.named(), set(&[2]));
-        let resolution = Resolution::new(&[set(&[]), set(&[2])], &[facade.named(), set(&[])]);
+        let resolution =
+            Resolution::new(&[set(&[]), set(&[2])], &[facade.named(), set(&[])]).unwrap();
         assert_eq!(resolution.order(), [1, 0]);
         assert_eq!(resolution.through(0), [([2; 32], 1)]);
         assert!(facade.type_aliases[0].declared(&set(&[2])));

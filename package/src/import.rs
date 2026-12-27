@@ -4124,7 +4124,8 @@ fn install(
             })
             .collect::<Vec<_>>(),
         &facades.iter().map(facade_named).collect::<Vec<_>>(),
-    );
+    )
+    .map_err(|_| rawr_import_model::surface::Error::TableCycle)?;
     // What each facade's dependents resolve through it, whose exports are
     // read before the facade moves into the registry: a copy of each
     // facade kept for them copied every facade's whole body (#1755).

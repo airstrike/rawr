@@ -56,7 +56,8 @@ pub(super) fn image(plan: &Plan) -> Result<Vec<u8>, crate::surface::Error> {
             .iter()
             .map(|facade| facade.named())
             .collect::<Vec<_>>(),
-    );
+    )
+    .map_err(|_| crate::surface::Error::TableCycle)?;
     let mut records = Vec::with_capacity(facades.len());
     for (index, facade) in facades.iter().enumerate() {
         records.push(writer.facade(facade, resolution.through(index))?);
@@ -370,6 +371,7 @@ impl Writer {
         fields[Field::Macros as usize] = self.json(&facade.macros)?;
         fields[Field::Reexports as usize] = self.json(&facade.reexports)?;
         fields[Field::TypeAliases as usize] = self.json(&facade.type_aliases)?;
+        fields[Field::Extensions as usize] = self.json(&facade.extensions)?;
         Ok(fields
             .iter()
             .flat_map(|&(offset, count)| [offset, count])
