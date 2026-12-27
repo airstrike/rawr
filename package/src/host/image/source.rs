@@ -39,6 +39,12 @@ impl host::Source for Held {
         Held::foreign(self)
     }
 
+    fn type_parameters(&self, identity: &host::type_def::import::Identity) -> Option<usize> {
+        self.view()
+            .identity(identity.as_bytes())
+            .map(|types| types.parameters())
+    }
+
     fn type_at(&self, index: usize) -> &host::type_def::Definition {
         Held::type_at(self, index)
     }

@@ -194,8 +194,8 @@ fn install_image(
 ) -> Result<Box<[host::facade::Definition]>, Error> {
     let plan = crate::host::image::Plan::read(image, path_crates)?;
     let mut definitions = Vec::new();
-    // In build order: a runtime registry installs each facade after those
-    // whose types it names, as cargo builds a dependency before its user.
+    // In root order, which expresses no dependency: the tables link by
+    // identity once all are in (D1212.2).
     for held in crate::host::image::Plan::held(&plan) {
         let root = held.root().to_string();
         let type_aliases = held
@@ -213,7 +213,6 @@ fn install_image(
             .map_err(|source| entry_error(&root, "", source.into()))?;
         definitions.push(definition);
     }
-    // The tables link by identity once all are in (D1212.2).
     engine
         .host_registry_mut()
         .link_imported(plan.homes(), Vec::new())?;
@@ -249,8 +248,8 @@ fn install_decoded(
     definitions
         .try_reserve_exact(plan.facades().len())
         .map_err(|_| Error::Allocation)?;
-    // A facade resolves a type another facade declares through that
-    // facade, which is built first (`facade::Resolution`).
+    // A facade resolves a type another facade declares through the table
+    // that holds it (`facade::Resolution`).
     let facades = plan.facades().collect::<Vec<_>>();
     let resolution = facade::Resolution::new(
         &facades
@@ -259,10 +258,10 @@ fn install_decoded(
             .collect::<Vec<_>>(),
     )
     .map_err(|unresolved| rawr_import_model::surface::Error::Tables(Box::new(unresolved)))?;
-    let mut built = vec![None; facades.len()];
+    // In root order, which expresses no dependency: tables link by
+    // identity once all are in (D1212.2).
     let mut families = Vec::new();
-    for &index in resolution.order() {
-        let facade = facades[index];
+    for (index, facade) in facades.iter().enumerate() {
         // A type another table holds is named by its identity, with the
         // parameters its home declares (D1212.2).
         let foreign = resolution
@@ -283,7 +282,7 @@ fn install_decoded(
             .register_host_facade(definition.clone())
             .map_err(|source| entry_error(facade.root(), "", source.into()))?;
         families.extend(pending);
-        built[index] = Some(definition);
+        definitions.push(definition);
     }
     engine.host_registry_mut().link_imported(
         resolution.homes().map(|(identity, home)| {
@@ -294,14 +293,6 @@ fn install_decoded(
         }),
         families,
     )?;
-    // In build order: a runtime registry installs each facade after those
-    // whose types it names, as cargo builds a dependency before its user.
-    definitions.extend(
-        resolution
-            .order()
-            .iter()
-            .filter_map(|&index| built[index].take()),
-    );
     Ok(definitions.into_boxed_slice())
 }
 

@@ -4196,8 +4196,8 @@ fn install(
         .map_err(|_| Error::Allocation)?;
     let surface = Surface::new(contract, workers);
     // A facade resolves a type it names and another facade declares through
-    // that facade, which is built first, as in the facade plan the runner
-    // builds (`facade::Resolution`). An item whose signature names a type
+    // the table that holds it, as in the facade plan the runner builds
+    // (`facade::Resolution`). An item whose signature names a type
     // no facade declares (one the importer could not model) is unavailable
     // by itself.
     // Each declared type's parameter count, whichever table declares it:
@@ -4300,13 +4300,11 @@ fn install(
         .iter()
         .map(|facade| rawr_runtime::ImmutableString::from(facade.root))
         .collect::<Vec<_>>();
-    let mut facades = facades.into_iter().map(Some).collect::<Vec<_>>();
     let mut families = Vec::new();
     let reports = Reports::default();
-    for &index in resolution.order() {
-        let facade = facades[index]
-            .take()
-            .expect("each crate's bindings are built once");
+    // In root order, which expresses no dependency: the tables link by
+    // identity once all are in (D1212.2).
+    for (index, facade) in facades.into_iter().enumerate() {
         let through = resolution.through(index);
         let resolved = declared[index]
             .iter()

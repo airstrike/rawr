@@ -1976,23 +1976,24 @@ impl Registry {
             }
         }
         for identity in &linked {
-            self.home_type(identity)?;
+            self.home_parameters(identity)?;
         }
         let unlinked = std::mem::take(&mut self.unlinked);
         for table in &unlinked {
             for (identity, parameters) in &table.foreign {
-                let Some(ty) = self.home_type(identity)? else {
+                let Some(declared) = self.home_parameters(identity)? else {
                     return Err(Error::UnownedImportedType {
                         facade: table.root.clone(),
                         identity: hex(identity.as_bytes()),
                     });
                 };
-                if ty.parameters().len() != *parameters {
+                if declared != *parameters {
                     return Err(Error::StaleImportedType {
                         facade: table.root.clone(),
-                        ty: ty.path().into(),
+                        identity: hex(identity.as_bytes()),
+                        home: self.homes[identity].clone(),
                         expected: *parameters,
-                        actual: ty.parameters().len(),
+                        actual: declared,
                     });
                 }
             }
@@ -2023,23 +2024,43 @@ impl Registry {
         self.homes.iter()
     }
 
-    /// The type of `identity` the table that holds it has, at its first
-    /// path; `None` when no table holds it.
+    /// How many type parameters the table that holds the crate type
+    /// `identity` declares it with, read without building a runner image's
+    /// entry (#1518); `None` when no table holds it.
     ///
     /// # Errors
     ///
     /// [`Error::MisplacedImportedType`] when its home holds no such type.
     #[cfg(feature = "rust-import")]
-    fn home_type(
+    fn home_parameters(
         &self,
         identity: &type_def::import::Identity,
-    ) -> Result<Option<&type_def::Definition>, Error> {
+    ) -> Result<Option<usize>, Error> {
         let Some(root) = self.homes.get(identity) else {
             return Ok(None);
         };
-        self.home(identity)
-            .and_then(|home| self.imported_type(identity, home, None))
-            .map(|imported| Some(imported.definition))
+        let declared = self.home(identity).and_then(|home| {
+            if let Some(held) = self.held_named(path::segments(home.root()).next()?) {
+                return held.type_parameters(identity);
+            }
+            let facade = self
+                .facades
+                .binary_search_by(|facade| facade.root().cmp(home.root()))
+                .ok()?;
+            let index = self
+                .imported
+                .binary_search_by(|candidate| {
+                    candidate
+                        .identity
+                        .cmp(identity)
+                        .then_with(|| candidate.facade.cmp(&facade))
+                })
+                .ok()?;
+            let first = self.imported_aliases[self.imported[index].aliases.start];
+            Some(self.types[first].parameters().len())
+        });
+        declared
+            .map(Some)
             .ok_or_else(|| Error::MisplacedImportedType {
                 identity: hex(identity.as_bytes()),
                 home: root.clone(),

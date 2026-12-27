@@ -23,12 +23,18 @@ impl<'bytes> Image<'bytes> {
         Facade { image: *self, at }
     }
 
-    /// The facades' indices in the order a runner builds them: a facade
-    /// whose items name another's types after that one.
-    pub fn order(&self) -> impl ExactSizeIterator<Item = usize> + 'bytes {
+    /// Each crate type a facade declares, with the index of the one
+    /// facade that holds it, in identity order: a runner links each
+    /// facade's items to it by identity (D1212.2).
+    pub fn homes(&self) -> impl ExactSizeIterator<Item = ([u8; 32], usize)> + 'bytes {
         let image = *self;
         let start = self.header(8) as usize;
-        (0..self.len()).map(move |index| image.word(start + 4 * index) as usize)
+        (0..self.header(9) as usize).map(move |index| {
+            let at = start + 4 * index * stride::THROUGH;
+            let mut identity = [0; 32];
+            identity.copy_from_slice(&image.bytes[at..at + 32]);
+            (identity, image.word(at + 32) as usize)
+        })
     }
 
     /// How many type bodies the image holds, for every facade.
@@ -423,7 +429,7 @@ impl<'bytes> Facade<'bytes> {
     }
 
     /// Each crate type identity the facade's items name that another
-    /// facade declares, with that facade's index, in identity order.
+    /// facade holds, with that facade's index, in identity order.
     pub fn through(&self) -> impl ExactSizeIterator<Item = ([u8; 32], usize)> + 'bytes {
         let facade = *self;
         (0..self.count(Field::Through)).map(move |index| {

@@ -204,8 +204,10 @@ pub enum Error {
     StaleImportedType {
         /// The root of the table that names the type.
         facade: ImmutableString,
-        /// The type's path in the table that holds it.
-        ty: ImmutableString,
+        /// The type's identity, in hex.
+        identity: ImmutableString,
+        /// The root of the table that holds it.
+        home: ImmutableString,
         /// The parameter count the naming table gives it.
         expected: usize,
         /// The parameter count its home declares.
@@ -398,14 +400,15 @@ impl fmt::Display for Error {
             ),
             Self::StaleImportedType {
                 facade,
-                ty,
+                identity,
+                home,
                 expected,
                 actual,
             } => write!(
                 formatter,
-                "API table `{}` names `{}` with {expected} parameters, where the table that holds it declares {actual}",
+                "API table `{}` names crate type {identity} with {expected} parameters, where `{}`, which holds it, declares {actual}",
                 crate::host::path::public(facade),
-                crate::host::path::public(ty),
+                crate::host::path::public(home),
             ),
             Self::ImportedTypeOwners {
                 identity,

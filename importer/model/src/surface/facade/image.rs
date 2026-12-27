@@ -18,7 +18,7 @@ pub use view::{Alias, Facade, Group, Identities, Kind};
 const MAGIC: &[u8; 8] = b"RAWRIMG1";
 
 /// The header's words after the magic: the schema, the facade count, then
-/// the tables of type bodies, item bodies, facades and the build order.
+/// the tables of type bodies, item bodies, facades and each type's home.
 const HEADER_WORDS: usize = 11;
 
 /// Each field of a facade's record, as two words.
@@ -62,7 +62,7 @@ mod stride {
     /// A crate type identity, its first type's parameters, and the list of
     /// its types.
     pub(super) const IDENTITY: usize = 11;
-    /// A crate type identity and the facade that declares it.
+    /// A crate type identity and the facade that holds it.
     pub(super) const THROUGH: usize = 9;
 }
 
@@ -88,14 +88,13 @@ impl<'bytes> Image<'bytes> {
             (image.header(2), image.header(3), stride::BLOB),
             (image.header(4), image.header(5), stride::BLOB),
             (image.header(6), image.header(7), FIELDS * 2),
-            (image.header(8), image.header(9), 1),
+            (image.header(8), image.header(9), stride::THROUGH),
         ];
         let facades = image.header(1) as usize;
         if tables
             .iter()
             .any(|&(offset, count, stride)| !image.holds(offset, count, stride))
             || image.header(7) as usize != facades
-            || image.header(9) as usize != facades
         {
             return Err(super::super::Error::Canonical);
         }
@@ -104,6 +103,9 @@ impl<'bytes> Image<'bytes> {
             if !facade.holds_tables() {
                 return Err(super::super::Error::Canonical);
             }
+        }
+        if image.homes().any(|(_, home)| home >= facades) {
+            return Err(super::super::Error::Canonical);
         }
         Ok(image)
     }
@@ -151,4 +153,29 @@ impl<'bytes> Image<'bytes> {
 /// each re-exported module held once (`Plan::runner`).
 pub(super) fn write(plan: &super::Plan) -> Result<Vec<u8>, super::super::Error> {
     write::image(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    /// An image holds the table that holds each crate type, by its
+    /// identity, in place of a build order: a table may name a type of a
+    /// table after it in root order, as `native`'s `produce` names
+    /// `target`'s `Source`, and a runner links it there (D1212.2).
+    #[test]
+    fn an_image_holds_the_table_that_holds_each_type() {
+        let bytes = crate::test_fixture::runner_foreign_facade_plan();
+        let image = super::Image::read(&bytes).expect("the fixture's image reads");
+        let root = |index: usize| image.facade(index).root();
+        let native = (0..image.len())
+            .find(|&index| root(index) == "native")
+            .expect("the fixture has a `native` table");
+        let (identity, home) = image
+            .facade(native)
+            .through()
+            .next()
+            .expect("`native` names a type another table holds");
+        assert_eq!(root(home), "target");
+        assert!(home > native, "the home comes after `native` in root order");
+        assert!(image.homes().any(|held| held == (identity, home)));
+    }
 }

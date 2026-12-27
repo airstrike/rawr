@@ -99,6 +99,10 @@ pub trait Source: fmt::Debug + SendSync {
     /// through no crate's hidden segment first, each part in path order.
     fn identity_types(&self, identity: &host::type_def::import::Identity) -> Vec<usize>;
 
+    /// How many type parameters the facade's types of `identity` declare,
+    /// read without building one; `None` when it holds none.
+    fn type_parameters(&self, identity: &host::type_def::import::Identity) -> Option<usize>;
+
     /// The path of the type at `index`.
     fn type_path(&self, index: usize) -> host::path::Path;
 

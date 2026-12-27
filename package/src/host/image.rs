@@ -45,15 +45,14 @@ struct Facade {
     trait_headers: Box<[OnceCell<Option<host::facade::TraitHeader>>]>,
     impls: Box<[OnceCell<Option<host::facade::ImplHeader>>]>,
     /// Each crate type the facade's items name that another table holds,
-    /// in identity order: the identity, that table's index, and the type's
-    /// parameter count there (D1212.2).
+    /// in identity order: the identity and the type's parameter count
+    /// there (D1212.2).
     foreign: Box<[Foreign]>,
     macros: OnceCell<Box<[rawr_import_model::surface::facade::Macro]>>,
 }
 
 struct Foreign {
     identity: host::type_def::import::Identity,
-    home: usize,
     parameters: usize,
 }
 
@@ -154,7 +153,6 @@ impl Plan {
                             .parameters();
                         Ok(Foreign {
                             identity: host::type_def::import::Identity::new(identity),
-                            home,
                             parameters,
                         })
                     })
@@ -169,31 +167,32 @@ impl Plan {
         }))
     }
 
-    /// The plan's facades, each held, in the order a runner builds them:
-    /// a facade whose items name another's types after that one.
+    /// The plan's facades, each held, in root order, which expresses no
+    /// dependency: a registry links them by identity once all are in
+    /// (D1212.2).
     pub(crate) fn held(plan: &Shared<Self>) -> impl Iterator<Item = Held> + '_ {
-        plan.image.order().map(|index| Held {
+        (0..plan.facades.len()).map(|index| Held {
             plan: Shared::clone(plan),
             index,
         })
     }
-    /// The root of the table that holds each crate type a table's items
-    /// name in another, by its identity, which a registry links them by
-    /// (D1212.2).
+
+    /// The root of the table that holds each crate type, by its identity,
+    /// which a registry links the tables' items by (D1212.2).
     pub(crate) fn homes(
         &self,
-    ) -> std::collections::BTreeMap<host::type_def::import::Identity, rawr_runtime::ImmutableString>
-    {
-        self.facades
-            .iter()
-            .flat_map(|facade| facade.foreign.iter())
-            .map(|foreign| {
-                (
-                    foreign.identity,
-                    self.facades[foreign.home].root.to_string().into(),
-                )
-            })
-            .collect()
+    ) -> impl Iterator<
+        Item = (
+            host::type_def::import::Identity,
+            rawr_runtime::ImmutableString,
+        ),
+    > + '_ {
+        self.image.homes().map(|(identity, home)| {
+            (
+                host::type_def::import::Identity::new(identity),
+                self.facades[home].root.to_string().into(),
+            )
+        })
     }
 }
 

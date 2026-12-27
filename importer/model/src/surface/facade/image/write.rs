@@ -75,13 +75,14 @@ pub(super) fn image(plan: &Plan) -> Result<Vec<u8>, crate::surface::Error> {
             .collect::<Vec<_>>(),
     );
     let facade_table = writer.table(&records.concat());
-    let order = writer.table(
-        &resolution
-            .order()
-            .iter()
-            .map(|&index| word(index))
-            .collect::<Result<Vec<_>, _>>()?,
-    );
+    // The table that holds each type, by its identity, which a runner
+    // links each table's items by (D1212.2).
+    let mut words = Vec::new();
+    for (identity, home) in resolution.homes() {
+        words.extend(key_words(&identity));
+        words.push(word(home)?);
+    }
+    let homes = writer.table(&words);
     let header = [
         super::super::SCHEMA,
         word(facades.len())?,
@@ -91,8 +92,8 @@ pub(super) fn image(plan: &Plan) -> Result<Vec<u8>, crate::surface::Error> {
         word(writer.item_bodies.blobs.len())?,
         facade_table,
         word(facades.len())?,
-        order,
-        word(facades.len())?,
+        homes,
+        word(resolution.homes().len())?,
         0,
     ];
     for (index, value) in header.iter().enumerate() {
