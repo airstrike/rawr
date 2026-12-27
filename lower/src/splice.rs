@@ -50,7 +50,7 @@ impl Parsed {
         if *self.text != *text
             || self.level != level
             || self.at.position() != at.position()
-            || from + self.lines >= usize::from(u16::MAX)
+            || from + self.lines >= u32::MAX as usize
         {
             return None;
         }
@@ -60,8 +60,8 @@ impl Parsed {
             // Each position is on the piece's lines, from `from` on.
             let mut locate = |position: Position| match position.line() {
                 Some(line) => Position::new(
-                    u16::try_from((line + to).saturating_sub(from).max(1)).unwrap_or(u16::MAX),
-                    u16::try_from(position.position().unwrap_or(0)).unwrap_or(u16::MAX),
+                    u32::try_from((line + to).saturating_sub(from).max(1)).unwrap_or(u32::MAX),
+                    u32::try_from(position.position().unwrap_or(0)).unwrap_or(u32::MAX),
                 ),
                 None => position,
             };
@@ -135,8 +135,8 @@ impl Pieces {
                 continue;
             }
             let at = Position::new(
-                u16::try_from(line).unwrap_or(u16::MAX),
-                u16::try_from(text[line_start..start].chars().count()).unwrap_or(u16::MAX),
+                u32::try_from(line).unwrap_or(u32::MAX),
+                u32::try_from(text[line_start..start].chars().count()).unwrap_or(u32::MAX),
             );
             let lines = piece.bytes().filter(|byte| *byte == b'\n').count();
             let kept = part.and_then(|(source, part)| session.parsed(source, part));

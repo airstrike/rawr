@@ -1684,8 +1684,8 @@ fn into_name(call: Span) -> Span {
                     .position()
                     .is_some_and(|start| start + 4 <= column) =>
         {
-            let line = u16::try_from(line).unwrap_or(u16::MAX);
-            let start = u16::try_from(column - 4).unwrap_or(u16::MAX);
+            let line = u32::try_from(line).unwrap_or(u32::MAX);
+            let start = u32::try_from(column - 4).unwrap_or(u32::MAX);
             Span::new(Position::new(line, start), end)
         }
         _ => call,

@@ -162,9 +162,9 @@ impl<'text> Segments<'text> {
             if name.is_empty() {
                 return None;
             }
-            let column = u16::try_from(written[..name_start].chars().count() + 1).ok()?;
-            let width = u16::try_from(name.chars().count()).ok()?;
-            let line = u16::try_from(line).ok()?;
+            let column = u32::try_from(written[..name_start].chars().count() + 1).ok()?;
+            let width = u32::try_from(name.chars().count()).ok()?;
+            let line = u32::try_from(line).ok()?;
             names.push((
                 name,
                 Span::new(
@@ -210,10 +210,10 @@ mod tests {
 
     fn rendered(import: &Import, text: &str, leaf: &str) -> String {
         let source = diagnostic::Source::new("src/main.rs", text).unwrap();
-        let at = text.find(leaf).unwrap() as u16 + 1;
+        let at = text.find(leaf).unwrap() as u32 + 1;
         let span = Span::new(
             Position::new(1, at),
-            Position::new(1, at + leaf.len() as u16),
+            Position::new(1, at + leaf.len() as u32),
         );
         diagnostic::render(&import.report(&source, span).unwrap())
     }

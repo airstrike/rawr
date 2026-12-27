@@ -15,7 +15,7 @@ fn check_struct_sizes() {
         size_of::<Option<Dynamic>>(),
         if IS_32_BIT { 12 } else { 16 }
     );
-    assert_eq!(size_of::<Position>(), 4);
+    assert_eq!(size_of::<Position>(), 8);
     assert_eq!(
         size_of::<tokenizer::Token>(),
         if IS_32_BIT {
@@ -23,13 +23,6 @@ fn check_struct_sizes() {
         } else {
             2 * WORD_SIZE
         }
-    );
-    assert_eq!(size_of::<ast::Expr>(), 16);
-    assert_eq!(size_of::<Option<ast::Expr>>(), 16);
-    assert_eq!(size_of::<ast::Stmt>(), if IS_32_BIT { 12 } else { 16 });
-    assert_eq!(
-        size_of::<Option<ast::Stmt>>(),
-        if IS_32_BIT { 12 } else { 16 }
     );
 
     #[cfg(feature = "internals")]
@@ -41,6 +34,13 @@ fn check_struct_sizes() {
         return;
     }
 
+    // A position's line and column are 32 bits each, as Rust sets no limit
+    // on either, so an expression or a statement that holds one is 24
+    // bytes.
+    assert_eq!(size_of::<ast::Expr>(), 24);
+    assert_eq!(size_of::<Option<ast::Expr>>(), 24);
+    assert_eq!(size_of::<ast::Stmt>(), 24);
+    assert_eq!(size_of::<Option<ast::Stmt>>(), 24);
     // Its values are a `Vec`, which a debugger can find each of without
     // borrowing the others (#540).
     assert_eq!(size_of::<Scope>(), 40);
@@ -49,6 +49,6 @@ fn check_struct_sizes() {
     // The type and the position.
     assert_eq!(size_of::<ParseError>(), 16);
     // Results box it, so this is the size of an error's allocation.
-    assert_eq!(size_of::<EvalAltResult>(), 96);
+    assert_eq!(size_of::<EvalAltResult>(), 104);
     assert_eq!(size_of::<NativeCallContext>(), 56);
 }

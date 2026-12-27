@@ -290,7 +290,7 @@ impl<'a> Body<'a> {
     /// body's last; `None` for a script's, which is its source's whole
     /// text.
     #[cfg(feature = "rust-import")]
-    pub(super) fn lines(&self) -> Option<(u16, u16)> {
+    pub(super) fn lines(&self) -> Option<(u32, u32)> {
         let (name, body) = match self {
             Self::Function(_, definition) | Self::Instance(_, definition, ..) => {
                 (definition.name.span, definition.body.span)
@@ -300,8 +300,8 @@ impl<'a> Body<'a> {
             }
             Self::Script(_) => return None,
         };
-        let first = u16::try_from(name.start().line()?).ok()?;
-        let last = u16::try_from(body.end().line()?).ok()?;
+        let first = u32::try_from(name.start().line()?).ok()?;
+        let last = u32::try_from(body.end().line()?).ok()?;
         (first <= last).then_some((first, last))
     }
 
@@ -309,14 +309,14 @@ impl<'a> Body<'a> {
     /// the line its name is on (`lines`): a body a save moves by whole
     /// lines writes the same (D1167.2).
     #[cfg(feature = "rust-import")]
-    pub(super) fn write_moved_key(&self, written: &mut super::interface::Written, first: u16) {
+    pub(super) fn write_moved_key(&self, written: &mut super::interface::Written, first: u32) {
         use std::fmt::Write as _;
         let moved = |span: Span| {
             let at = |position: Position| {
                 (
                     position
                         .line()
-                        .map(|line| line.saturating_sub(usize::from(first))),
+                        .map(|line| line.saturating_sub(first as usize)),
                     position.position(),
                 )
             };
@@ -943,8 +943,8 @@ pub(super) fn outline_of(source: &str, mut spans: Vec<Span>) -> [u8; 32] {
     spans.sort_by_key(|span| span.start());
     let mut digest = sha2::Sha256::new();
     digest.update(b"rawr.lowering.outline/v1");
-    let mut line = 1_u16;
-    let mut column = 0_u16;
+    let mut line = 1_u32;
+    let mut column = 0_u32;
     let mut spans = spans.into_iter().peekable();
     let mut kept = String::with_capacity(source.len());
     for character in source.chars() {
@@ -2466,8 +2466,8 @@ pub(super) fn body_source(source: &str, body: &item::Body) -> String {
         return selected;
     };
     let mut output = String::with_capacity(selected.len());
-    let mut line = 1_u16;
-    let mut column = 0_u16;
+    let mut line = 1_u32;
+    let mut column = 0_u32;
     for character in selected.chars() {
         if character == '\n' {
             output.push(character);

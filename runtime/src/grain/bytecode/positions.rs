@@ -160,7 +160,7 @@ impl core::fmt::Display for TableError {
 /// A [`Site`] is plain numbers, on purpose — turning it into rawr's own type is
 /// this side's job.
 fn site_to_position(site: Site) -> Position {
-    let (Ok(line), Ok(column)) = (u16::try_from(site.line), u16::try_from(site.column)) else {
+    let (Ok(line), Ok(column)) = (u32::try_from(site.line), u32::try_from(site.column)) else {
         return Position::NONE;
     };
     if line == 0 {

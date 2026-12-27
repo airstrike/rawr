@@ -229,11 +229,11 @@ fn named(span: Span, name: &str) -> Span {
     match (
         start.line(),
         start.position(),
-        u16::try_from(name.chars().count()),
+        u32::try_from(name.chars().count()),
     ) {
         (Some(line), Some(column), Ok(length)) if span.end() == start && length > 0 => {
-            let line = u16::try_from(line).unwrap_or(u16::MAX);
-            let column = u16::try_from(column).unwrap_or(u16::MAX);
+            let line = u32::try_from(line).unwrap_or(u32::MAX);
+            let column = u32::try_from(column).unwrap_or(u32::MAX);
             Span::new(
                 start,
                 rawr_runtime::Position::new(line, column.saturating_add(length)),
@@ -1346,7 +1346,7 @@ fn above(
         .nth(line.saturating_sub(1))
         .map(|line| line.chars().take(column.saturating_sub(1)).collect())
         .unwrap_or_default();
-    let start = rawr_runtime::Position::new(u16::try_from(line).unwrap_or(u16::MAX), 1);
+    let start = rawr_runtime::Position::new(u32::try_from(line).unwrap_or(u32::MAX), 1);
     let edit = Edit::new(
         source.clone(),
         Span::new(start, start),

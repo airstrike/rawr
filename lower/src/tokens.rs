@@ -49,8 +49,8 @@ impl<'a> Parser<'a> {
             .count()
             + 1;
         Position::new(
-            u16::try_from(line).unwrap_or(u16::MAX),
-            u16::try_from(column).unwrap_or(u16::MAX),
+            u32::try_from(line).unwrap_or(u32::MAX),
+            u32::try_from(column).unwrap_or(u32::MAX),
         )
     }
 
@@ -72,7 +72,7 @@ impl<'a> Parser<'a> {
         if at.start().is_none() || at.end().is_none() {
             return at;
         }
-        let rest = Span::new(at.end(), Position::new(u16::MAX, u16::MAX)).text(self.text);
+        let rest = Span::new(at.end(), Position::new(u32::MAX, u32::MAX)).text(self.text);
         let token = &rest[..token_length(rest)];
         // A span that ends where its text does already (`&mut x`'s): no
         // token starts with a blank, a `;` or a `,` and ends a value.
@@ -221,8 +221,8 @@ impl<'a> Parser<'a> {
                     && second.bytes().all(|byte| byte.is_ascii_digit()) =>
             {
                 let second_position = Position::new(
-                    position.line().unwrap_or(0) as u16,
-                    (position.position().unwrap_or(0) + first.len() + 1) as u16,
+                    position.line().unwrap_or(0) as u32,
+                    (position.position().unwrap_or(0) + first.len() + 1) as u32,
                 );
                 self.pending_member = Some((second.into(), point_span(second_position)));
                 Ok((first.into(), point_span(position)))
@@ -332,19 +332,19 @@ pub(super) fn source_span(source: &str, selected: Span) -> String {
     let first = selected.start().line().unwrap_or(0);
     let last = selected.end().line().unwrap_or(0);
     // The lines before the span's are blank: one newline each.
-    let before = first.saturating_sub(1).min(usize::from(u16::MAX - 1));
+    let before = first.saturating_sub(1).min(u32::MAX as usize - 1);
     let Some(start) = rawr_runtime::types::position::line_start(source, before + 1) else {
         return "\n".repeat(source.bytes().filter(|&byte| byte == b'\n').count());
     };
     let mut output = "\n".repeat(before);
-    let mut line = u16::try_from(before + 1).unwrap_or(u16::MAX);
+    let mut line = u32::try_from(before + 1).unwrap_or(u32::MAX);
     let rest = &source[start..];
-    let mut column = 0_u16;
+    let mut column = 0_u32;
 
     for character in rest.chars() {
         if character == '\n' {
             // What follows the span's last line is blank.
-            if usize::from(line) >= last && line < u16::MAX {
+            if line as usize >= last && line < u32::MAX {
                 break;
             }
             output.push(character);
@@ -367,8 +367,8 @@ pub(super) fn source_span(source: &str, selected: Span) -> String {
 }
 
 pub(super) fn source_full_span(source: &str) -> Span {
-    let mut line = 1_u16;
-    let mut column = 0_u16;
+    let mut line = 1_u32;
+    let mut column = 0_u32;
     for character in source.chars() {
         if character == '\n' {
             line = line.saturating_add(1);

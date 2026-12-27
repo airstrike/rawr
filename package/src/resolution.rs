@@ -7257,13 +7257,11 @@ fn value_use(text: &str, path: Span) -> bool {
 /// `make_sausage` of `sausage_factory::make_sausage`.
 fn last_segment(reference: Span, name: &str) -> Span {
     let (start, end) = (reference.start(), reference.end());
-    let length = u16::try_from(name.chars().count()).unwrap_or(u16::MAX);
+    let length = u32::try_from(name.chars().count()).unwrap_or(u32::MAX);
     match (start.line(), end.line(), end.position()) {
-        (Some(first), Some(last), Some(column))
-            if first == last && column > usize::from(length) =>
-        {
-            let line = u16::try_from(last).unwrap_or(u16::MAX);
-            let column = u16::try_from(column).unwrap_or(u16::MAX);
+        (Some(first), Some(last), Some(column)) if first == last && column > length as usize => {
+            let line = u32::try_from(last).unwrap_or(u32::MAX);
+            let column = u32::try_from(column).unwrap_or(u32::MAX);
             Span::new(rawr_runtime::Position::new(line, column - length), end)
         }
         _ => reference,

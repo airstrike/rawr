@@ -286,7 +286,7 @@ impl Replay {
     pub(super) fn moved(
         &self,
         (was, outside): &(Found, Outside),
-        (source, lines): (source::Id, Option<(u16, u16)>),
+        (source, lines): (source::Id, Option<(u32, u32)>),
         (registry, carrier): (&host::Registry, Option<[u8; 32]>),
     ) -> Option<Found> {
         let (first, last) = lines?;
@@ -620,8 +620,8 @@ impl Text {
             if declares(&written, first, last) || declares(&was, first, last_was) {
                 return Err("a declaration in an edited body");
             }
-            let line = u16::try_from(index + 1).map_err(|_| OUTSIDE)?;
-            let column = |column: usize| u16::try_from(column + 1).map_err(|_| OUTSIDE);
+            let line = u32::try_from(index + 1).map_err(|_| OUTSIDE)?;
+            let column = |column: usize| u32::try_from(column + 1).map_err(|_| OUTSIDE);
             let (start, end) = (
                 Position::new(line, column(first)?),
                 Position::new(line, column(last)?),
@@ -634,7 +634,7 @@ impl Text {
             if written.len() != was.len() {
                 // A body that ends on the line would end elsewhere, and
                 // so would what follows it there.
-                if body.end().line() <= Some(usize::from(line)) {
+                if body.end().line() <= Some(line as usize) {
                     return Err(OUTSIDE);
                 }
                 let by = i32::try_from(written.len()).map_err(|_| OUTSIDE)?

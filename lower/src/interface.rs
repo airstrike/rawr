@@ -6798,8 +6798,8 @@ fn within(lines: &Lines<'_>, item: Span, elided: Vec<Span>) -> [u8; 32] {
     // Lines counted from 1 and columns from the line's first character,
     // as `entry::outline_of` counts them: the item's alone.
     for (line, text) in lines.between(first, last) {
-        let mut column = 0_u16;
-        let line = u16::try_from(line).unwrap_or(u16::MAX);
+        let mut column = 0_u32;
+        let line = u32::try_from(line).unwrap_or(u32::MAX);
         for character in text.chars() {
             let position = if character == '\n' {
                 Position::new(line.saturating_add(1), 0)

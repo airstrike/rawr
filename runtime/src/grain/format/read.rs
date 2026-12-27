@@ -255,8 +255,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Program<'_>, ReadError> {
 
 /// A chain step's own position. Line zero means none.
 fn get_position(cursor: &mut Cursor) -> Result<rawr_runtime::Position, ReadError> {
-    let line = cursor.small()?;
-    let column = cursor.small()?;
+    let line = cursor.index()?;
+    let column = cursor.index()?;
     Ok(if line == 0 {
         rawr_runtime::Position::NONE
     } else {

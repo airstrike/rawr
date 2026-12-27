@@ -1985,9 +1985,9 @@ fn copied(
         )
         .ok()?;
         let (line, column) = generated.place();
-        let line = u16::try_from(line).ok()?;
-        let start = u16::try_from(column).ok()?;
-        let end = u16::try_from(column + generated.width()).ok()?;
+        let line = u32::try_from(line).ok()?;
+        let start = u32::try_from(column).ok()?;
+        let end = u32::try_from(column + generated.width()).ok()?;
         let span = rawr_runtime::Span::new(
             rawr_runtime::Position::new(line, start),
             rawr_runtime::Position::new(line, end),

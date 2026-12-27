@@ -43,8 +43,8 @@ impl Map {
     fn masked(&self, spans: impl IntoIterator<Item = Span>, inside: bool) -> String {
         let spans: Vec<_> = spans.into_iter().collect();
         let mut masked = String::with_capacity(self.text.len());
-        let mut line = 1_u16;
-        let mut column = 0_u16;
+        let mut line = 1_u32;
+        let mut column = 0_u32;
 
         for character in self.text.chars() {
             if character == '\n' {

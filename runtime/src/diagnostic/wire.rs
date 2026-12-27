@@ -396,10 +396,10 @@ fn category(name: &str) -> Result<Category, Error> {
 fn span(value: &Value) -> Option<Span> {
     let position = |value: &Value| {
         let [line, position] = pair(value)?;
-        let line = u16::try_from(line.as_u64()?)
+        let line = u32::try_from(line.as_u64()?)
             .ok()
             .filter(|line| *line != 0)?;
-        let position = u16::try_from(position.as_u64()?).ok()?;
+        let position = u32::try_from(position.as_u64()?).ok()?;
         Some(Position::new(line, position))
     };
     let [start, end] = pair(value)?;

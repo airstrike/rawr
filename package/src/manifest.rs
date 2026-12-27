@@ -32,8 +32,8 @@ pub(super) fn byte_span(text: &str, range: Range<usize>) -> Span {
 }
 
 fn byte_position(text: &str, byte: usize) -> Position {
-    let mut line = 1_u16;
-    let mut column = 0_u16;
+    let mut line = 1_u32;
+    let mut column = 0_u32;
     for character in text[..byte.min(text.len())].chars() {
         if character == '\n' {
             line = line.saturating_add(1);

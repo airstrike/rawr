@@ -925,7 +925,7 @@ fn a_refutable_pattern_in_a_let_or_a_for_is_e0005() {
         let label = report.labels().first().expect("a label on the pattern");
         assert_eq!(
             label.span().start(),
-            rawr_runtime::Position::new(3, 5 + u16::try_from(pattern).expect("a short body")),
+            rawr_runtime::Position::new(3, 5 + u32::try_from(pattern).expect("a short body")),
             "{source}"
         );
         let label = label.message().unwrap_or_default().to_string();

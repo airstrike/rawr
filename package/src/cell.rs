@@ -559,8 +559,8 @@ impl Codec for Position {
         writer.number(self.position().unwrap_or(0) as u64);
     }
     fn get(reader: &mut Reader) -> Option<Self> {
-        let line = u16::try_from(reader.number()?).ok()?;
-        let column = u16::try_from(reader.number()?).ok()?;
+        let line = u32::try_from(reader.number()?).ok()?;
+        let column = u32::try_from(reader.number()?).ok()?;
         Some(if line == 0 {
             Self::NONE
         } else {

@@ -249,8 +249,8 @@ mod tests {
     fn span(source: &str, fragment: &str) -> Span {
         let start = source.find(fragment).unwrap();
         Span::new(
-            Position::new(1, start as u16 + 1),
-            Position::new(1, (start + fragment.len()) as u16 + 1),
+            Position::new(1, start as u32 + 1),
+            Position::new(1, (start + fragment.len()) as u32 + 1),
         )
     }
 
@@ -272,12 +272,12 @@ mod tests {
         let nested = source.find("fn nested()").unwrap();
         assert_eq!(
             imports[3].scope.unwrap().start(),
-            Position::new(1, (nested + "fn nested() ".len()) as u16 + 1)
+            Position::new(1, (nested + "fn nested() ".len()) as u32 + 1)
         );
         let right = source.find("fn right()").unwrap();
         assert_eq!(
             imports[4].scope.unwrap().start(),
-            Position::new(1, (right + "fn right() ".len()) as u16 + 1)
+            Position::new(1, (right + "fn right() ".len()) as u32 + 1)
         );
         assert!(imports
             .windows(2)

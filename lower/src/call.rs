@@ -2761,8 +2761,8 @@ fn self_word(receiver: Span) -> Span {
     let end = receiver.end();
     let start = match (end.line(), end.position()) {
         (Some(line), Some(column)) if column > 4 => Position::new(
-            u16::try_from(line).unwrap_or(u16::MAX),
-            u16::try_from(column - 4).unwrap_or(u16::MAX),
+            u32::try_from(line).unwrap_or(u32::MAX),
+            u32::try_from(column - 4).unwrap_or(u32::MAX),
         ),
         _ => receiver.start(),
     };

@@ -15,8 +15,8 @@ pub(super) fn error(source: &source::Map, disabled: Vec<Span>) -> Option<ParseEr
     let error = syn::parse_file(&source.only(disabled)).err()?;
     let at = |location: proc_macro2::LineColumn| {
         Position::new(
-            u16::try_from(location.line).unwrap_or(u16::MAX),
-            u16::try_from(location.column + 1).unwrap_or(u16::MAX),
+            u32::try_from(location.line).unwrap_or(u32::MAX),
+            u32::try_from(location.column + 1).unwrap_or(u32::MAX),
         )
     };
     let (start, end) = (at(error.span().start()), at(error.span().end()));

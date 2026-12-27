@@ -120,8 +120,8 @@ fn position_of(text: &str, at: usize) -> Position {
         .map_or(0, |line| line.chars().count())
         + 1;
     Position::new(
-        u16::try_from(line).unwrap_or(u16::MAX),
-        u16::try_from(column).unwrap_or(u16::MAX),
+        u32::try_from(line).unwrap_or(u32::MAX),
+        u32::try_from(column).unwrap_or(u32::MAX),
     )
 }
 

@@ -914,7 +914,7 @@ fn position_of(source: &str, marker: &str) -> Position {
     let line = prefix.chars().filter(|character| *character == '\n').count() + 1;
     let column = prefix.rsplit_once('\n').map_or(prefix, |(_, line)| line).chars().count() + 1;
 
-    Position::new(u16::try_from(line).expect("test source line must fit"), u16::try_from(column).expect("test source column must fit"))
+    Position::new(u32::try_from(line).expect("test source line must fit"), u32::try_from(column).expect("test source column must fit"))
 }
 
 struct Left;

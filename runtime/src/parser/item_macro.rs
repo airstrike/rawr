@@ -323,10 +323,10 @@ fn render(tokens: &[(Token, Position)], source: &str) -> String {
 /// reads it, and the items there are the parse's.
 pub(crate) fn laid_out(expansions: &[Expansion]) -> Option<Span> {
     let first = expansions.iter().map(|expansion| expansion.lines.0).min()?;
-    let line = u16::try_from(first).unwrap_or(u16::MAX);
+    let line = u32::try_from(first).unwrap_or(u32::MAX);
     Some(Span::new(
         Position::new(line, 1),
-        Position::new(u16::MAX, u16::MAX),
+        Position::new(u32::MAX, u32::MAX),
     ))
 }
 

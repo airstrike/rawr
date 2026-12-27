@@ -1220,7 +1220,7 @@ fn parameter_paths(ty: &Type, at: RegionPath, name: &str, out: &mut Vec<RegionPa
 /// Reads std's written types as the borrow checker's.
 struct Reader {
     lifetimes: Lifetimes,
-    next: u16,
+    next: u32,
     /// A `SliceIndex<[T]>` projection is `[T]` (else `T`).
     slice_output: bool,
     /// An iterator's impl parameters, as its path's arguments give them,

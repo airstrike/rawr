@@ -418,8 +418,8 @@ fn manifest_report(source: &str, message: &str, span: std::ops::Range<usize>) ->
             .count()
             + 1;
         rawr_runtime::Position::new(
-            u16::try_from(line).unwrap_or(u16::MAX),
-            u16::try_from(column).unwrap_or(u16::MAX),
+            u32::try_from(line).unwrap_or(u32::MAX),
+            u32::try_from(column).unwrap_or(u32::MAX),
         )
     };
     let span = rawr_runtime::Span::new(position(span.start), position(span.end));

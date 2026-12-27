@@ -7724,8 +7724,8 @@ mod tests {
         let text = "fn main() { modal(base, content, hide); }";
         let start = text.find("modal").unwrap();
         let span = rawr_runtime::Span::new(
-            rawr_runtime::Position::new(1, start as u16 + 1),
-            rawr_runtime::Position::new(1, start as u16 + 6),
+            rawr_runtime::Position::new(1, start as u32 + 1),
+            rawr_runtime::Position::new(1, start as u32 + 6),
         );
         for (error, expected) in [
             (
@@ -7914,8 +7914,8 @@ mod tests {
             let line = written[..at].matches('\n').count() + 1;
             let column = at - written[..at].rfind('\n').map_or(0, |end| end + 1) + 1;
             let position = rawr_runtime::Position::new(
-                u16::try_from(line).expect("a short text"),
-                u16::try_from(column).expect("a short text"),
+                u32::try_from(line).expect("a short text"),
+                u32::try_from(column).expect("a short text"),
             );
             rawr_resolve::Error::UnknownMember {
                 owner: "Pair".into(),
@@ -7987,7 +7987,7 @@ mod tests {
             "{text}{}",
             crate::crate_source::bound::functions(text, &[], &|_| true, &Default::default(),)
         );
-        let error = |line: u16, column: u16| rawr_resolve::Error::UnknownImport {
+        let error = |line: u32, column: u32| rawr_resolve::Error::UnknownImport {
             path: "shape::Shape".into(),
             reference: rawr_runtime::Span::new(
                 rawr_runtime::Position::new(line, column),
@@ -8257,7 +8257,7 @@ mod tests {
     #[test]
     fn a_units_unresolved_imports_are_demanded_in_one_round() {
         let text = "pub use parts::tally::{LocalPinned, Pinned};\n";
-        let import = |name: &str, column: u16| rawr_resolve::Error::UnknownImport {
+        let import = |name: &str, column: u32| rawr_resolve::Error::UnknownImport {
             path: format!("parts::tally::{name}").into(),
             reference: rawr_runtime::Span::new(
                 rawr_runtime::Position::new(1, column),
@@ -8365,8 +8365,8 @@ mod tests {
         let line = written[..at].matches('\n').count() + 1;
         let column = at - written[..at].rfind('\n').map_or(0, |end| end + 1) + 1;
         let position = rawr_runtime::Position::new(
-            u16::try_from(line).expect("a short text"),
-            u16::try_from(column).expect("a short text"),
+            u32::try_from(line).expect("a short text"),
+            u32::try_from(column).expect("a short text"),
         );
         let error = rawr_resolve::Error::UnknownMember {
             owner: "demo::Pair".into(),
@@ -8431,8 +8431,8 @@ mod tests {
             let line = written[..at].matches('\n').count() + 1;
             let column = at - written[..at].rfind('\n').map_or(0, |end| end + 1) + 1;
             let position = rawr_runtime::Position::new(
-                u16::try_from(line).expect("a short text"),
-                u16::try_from(column).expect("a short text"),
+                u32::try_from(line).expect("a short text"),
+                u32::try_from(column).expect("a short text"),
             );
             rawr_runtime::Span::new(position, position)
         };
@@ -8496,8 +8496,8 @@ mod tests {
             let line = written[..at].matches('\n').count() + 1;
             let column = at - written[..at].rfind('\n').map_or(0, |end| end + 1) + 1;
             let position = rawr_runtime::Position::new(
-                u16::try_from(line).expect("a short text"),
-                u16::try_from(column).expect("a short text"),
+                u32::try_from(line).expect("a short text"),
+                u32::try_from(column).expect("a short text"),
             );
             rawr_resolve::Error::UnknownMember {
                 owner: "demo::Pair".into(),

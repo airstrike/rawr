@@ -366,7 +366,7 @@ impl Position {
     #[deprecated(since = "1.6.0", note = "use `new` instead")]
     #[inline(always)]
     #[must_use]
-    pub const fn new_const(line: u16, position: u16) -> Option<Self> {
+    pub const fn new_const(line: u32, position: u32) -> Option<Self> {
         if line == 0 {
             None
         } else {

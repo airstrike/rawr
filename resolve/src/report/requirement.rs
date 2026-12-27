@@ -233,7 +233,7 @@ fn trimmed_header(source: &Source, header: Span) -> Span {
         if character == '\n' {
             let line = end
                 .line()
-                .map_or(u16::MAX, |line| u16::try_from(line + 1).unwrap_or(u16::MAX));
+                .map_or(u32::MAX, |line| u32::try_from(line + 1).unwrap_or(u32::MAX));
             end = Position::new(line, 1);
         } else {
             end.advance();
@@ -264,8 +264,8 @@ fn written_path(source: &Source, name: Span) -> Span {
         start -= 2 + segment;
     }
     let start = Position::new(
-        u16::try_from(line).unwrap_or(u16::MAX),
-        u16::try_from(start + 1).unwrap_or(u16::MAX),
+        u32::try_from(line).unwrap_or(u32::MAX),
+        u32::try_from(start + 1).unwrap_or(u32::MAX),
     );
     Span::new(start, name.end())
 }

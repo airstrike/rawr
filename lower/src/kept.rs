@@ -495,7 +495,7 @@ pub(super) struct Kept {
     /// last (`Body::lines`): a body a save moves by whole lines is read
     /// where it now is (`Kept::moved`). `None` for a part's.
     #[serde(default)]
-    lines: Option<(u16, u16)>,
+    lines: Option<(u32, u32)>,
     /// What the compile parsed of the part's text (#1877). A runner's
     /// file holds none: its first compile parses the text again.
     #[serde(skip)]
@@ -512,7 +512,7 @@ impl Kept {
     fn moved(
         &self,
         (registry, carrier): (&host::Registry, Option<[u8; 32]>),
-        lines: (u16, u16),
+        lines: (u32, u32),
     ) -> Result<Self, &'static str> {
         let Some(was) = self.lines else {
             return Err("where it is");
@@ -528,7 +528,7 @@ impl Kept {
         if self.origins.writes_places() {
             return Err("an opaque output's place its code writes");
         }
-        let by = i32::from(lines.0) - i32::from(was.0);
+        let by = i32::try_from(i64::from(lines.0) - i64::from(was.0)).map_err(|_| "where it is")?;
         // Its lookups hold no place: they stay shared, never written out
         // and read back.
         let mut shell = self.copied();
@@ -549,9 +549,10 @@ impl Kept {
         moved.reached = self.reached.clone();
         for lowered in &mut moved.lowered {
             for declared in &mut lowered.declared {
-                let line = u16::try_from(declared.line).unwrap_or(0);
+                let line = u32::try_from(declared.line).unwrap_or(0);
                 if (was.0..=was.1).contains(&line) {
-                    declared.line = usize::try_from(i32::from(line) + by).unwrap_or(declared.line);
+                    declared.line =
+                        usize::try_from(i64::from(line) + i64::from(by)).unwrap_or(declared.line);
                 } else if declared.line != 0 {
                     return Err("a place outside it its code holds");
                 }
@@ -760,7 +761,7 @@ struct Scanned {
     /// last (`Body::lines`): a body a save moves by whole lines is read
     /// where it now is (`Scanned::moved`). `None` for a demand read's.
     #[serde(default)]
-    lines: Option<(u16, u16)>,
+    lines: Option<(u32, u32)>,
     /// Whether this reveal read or reused it.
     #[serde(skip)]
     used: bool,
@@ -800,7 +801,7 @@ impl Scanned {
     fn moved(
         &self,
         (registry, carrier): (&host::Registry, Option<[u8; 32]>),
-        lines: Option<(u16, u16)>,
+        lines: Option<(u32, u32)>,
     ) -> Result<Self, &'static str> {
         let (Some(was), Some(lines)) = (self.lines, lines) else {
             return Err("where it is");
@@ -816,7 +817,7 @@ impl Scanned {
         if self.origins.writes_places() {
             return Err("an opaque output's place its code writes");
         }
-        let by = i32::from(lines.0) - i32::from(was.0);
+        let by = i32::try_from(i64::from(lines.0) - i64::from(was.0)).map_err(|_| "where it is")?;
         let (moved, outside) = Disk::in_memory(registry, carrier, || {
             let bytes = rmp_serde::to_vec(self).ok()?;
             Some(rawr_runtime::types::position::shifted(
@@ -1440,7 +1441,7 @@ struct Under {
     stamp: [u8; 32],
     stamped: Parts,
     reached: Lookups,
-    lines: Option<(u16, u16)>,
+    lines: Option<(u32, u32)>,
 }
 
 /// What one body's reading, or its lowering, did and gave, apart from the
@@ -2291,7 +2292,7 @@ impl Pass {
         body: Reading<'_>,
         own: Option<&Own>,
         sourced: &BodySourced,
-    ) -> ([u8; 32], Parts, Option<(u16, u16)>) {
+    ) -> ([u8; 32], Parts, Option<(u32, u32)>) {
         let Reading {
             program,
             source,
@@ -2435,11 +2436,11 @@ impl Pass {
 /// each lowers to, each where it starts with its line counted from
 /// `first`, its body's first, so a body a save moves by whole lines
 /// writes the same (D1167.2).
-fn write_sourced(digest: &mut Sha256, sourced: &BodySourced, first: Option<u16>) {
+fn write_sourced(digest: &mut Sha256, sourced: &BodySourced, first: Option<u32>) {
     for (at, declarations) in sourced {
         let line = at
             .line()
-            .map(|line| line.saturating_sub(first.map_or(0, usize::from)));
+            .map(|line| line.saturating_sub(first.map_or(0, |first| first as usize)));
         for declaration in declarations {
             framed(
                 digest,
@@ -2652,7 +2653,7 @@ pub(super) struct BodyKey {
     digest: [u8; 32],
     /// The body's lines, from its name's to its body's last
     /// (`Body::lines`), which its key leaves out.
-    lines: Option<(u16, u16)>,
+    lines: Option<(u32, u32)>,
     /// Where the body reads its names from, its source or its function of a
     /// crate-source module, whose names' lookups it reads (`Lookup`).
     site: Site,
@@ -4812,7 +4813,7 @@ mod tests {
                 })
                 .unwrap();
             let line = definition.body.span.start().line().unwrap();
-            let line = u16::try_from(line).unwrap();
+            let line = u32::try_from(line).unwrap();
             let mut readings = super::Readings::open(&engine, &mut lowerings);
             readings.begin(&program, &models);
             let reading = super::Reading {

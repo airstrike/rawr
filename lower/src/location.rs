@@ -317,8 +317,8 @@ pub(super) fn position_at(source: &str, lines: &[usize], byte: usize) -> Positio
         .saturating_sub(1);
     let column = source[lines[line]..byte].chars().count();
     Position::new(
-        u16::try_from(line.saturating_add(1)).unwrap_or(u16::MAX),
-        u16::try_from(column.saturating_add(1)).unwrap_or(u16::MAX),
+        u32::try_from(line.saturating_add(1)).unwrap_or(u32::MAX),
+        u32::try_from(column.saturating_add(1)).unwrap_or(u32::MAX),
     )
 }
 
@@ -465,7 +465,7 @@ mod tests {
         );
     }
 
-    fn span(start_line: u16, start_column: u16, end_line: u16, end_column: u16) -> Span {
+    fn span(start_line: u32, start_column: u32, end_line: u32, end_column: u32) -> Span {
         Span::new(
             Position::new(start_line, start_column),
             Position::new(end_line, end_column),

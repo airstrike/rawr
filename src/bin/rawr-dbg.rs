@@ -327,7 +327,7 @@ fn debug_callback(
                     if num == 0 || num > lines.len() {
                         eprintln!("\x1b[31mInvalid line: {num}\x1b[39m");
                     } else {
-                        let pos = Position::new(num as u16, 0);
+                        let pos = Position::new(num as u32, 0);
                         print_current_source(&mut context, source, pos, lines, (3, 6));
                     }
                 }
@@ -505,13 +505,13 @@ fn debug_callback(
                     let range = if source.is_none() {
                         1..=lines.len()
                     } else {
-                        1..=(u16::MAX as usize)
+                        1..=(u32::MAX as usize)
                     };
 
                     if range.contains(&n) {
                         let bp = rawr_runtime::debugger::BreakPoint::AtPosition {
                             source: source.map(|s| s.into()),
-                            pos: Position::new(n as u16, 0),
+                            pos: Position::new(n as u32, 0),
                             enabled: true,
                         };
                         println!("Break-point added {bp}");

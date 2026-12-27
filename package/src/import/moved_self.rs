@@ -18,11 +18,11 @@ pub(super) fn note(
     let start = usize::try_from(declaration.byte_range().start).ok()?;
     let at = start + receiver(text.get(start..)?)?;
     let before = &text[..at];
-    let line = u16::try_from(before.matches('\n').count() + 1).ok()?;
+    let line = u32::try_from(before.matches('\n').count() + 1).ok()?;
     let column = before[before.rfind('\n').map_or(0, |newline| newline + 1)..]
         .chars()
         .count();
-    let column = u16::try_from(column + 1).ok()?;
+    let column = u32::try_from(column + 1).ok()?;
     let span = Span::new(Position::new(line, column), Position::new(line, column + 4));
     let source = diagnostic::Source::new(declaration.file(), text).ok()?;
     let mut segments = method.rsplit("::");

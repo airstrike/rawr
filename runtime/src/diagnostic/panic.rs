@@ -326,7 +326,7 @@ mod tests {
         crate::diagnostic::thread_id::current()
     }
 
-    fn at(text: &str, line: u16, start: u16, end: u16) -> String {
+    fn at(text: &str, line: u32, start: u32, end: u32) -> String {
         let source = Source::new("src/main.rs", text).unwrap();
         let span = Span::new(Position::new(line, start), Position::new(line, end));
         let report = Report::error(code::RUNTIME_THROW, "runtime error: boom")

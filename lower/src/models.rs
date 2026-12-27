@@ -3590,10 +3590,10 @@ fn laid_out_reading(
     for index in 0..program.source().texts().count() {
         let source = rawr_runtime::program::source::Id::from_index(index);
         for expansion in program.macros().expansions(source) {
-            let lines = |line: usize| u16::try_from(line).unwrap_or(u16::MAX);
+            let lines = |line: usize| u32::try_from(line).unwrap_or(u32::MAX);
             let span = Span::new(
                 Position::new(lines(expansion.lines().0), 1),
-                Position::new(lines(expansion.lines().1), u16::MAX),
+                Position::new(lines(expansion.lines().1), u32::MAX),
             );
             let text = source_span(program.source().text_at(source), span);
             let inner = pass.read(&text, |text| {

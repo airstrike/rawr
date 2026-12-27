@@ -635,7 +635,7 @@ mod tests {
         assert_eq!(at(outer), Some(0..text.len()));
     }
 
-    const fn span(start_line: u16, start_column: u16, end_line: u16, end_column: u16) -> Span {
+    const fn span(start_line: u32, start_column: u32, end_line: u32, end_column: u32) -> Span {
         Span::new(
             Position::new(start_line, start_column),
             Position::new(end_line, end_column),

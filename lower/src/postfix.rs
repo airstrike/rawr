@@ -5265,8 +5265,8 @@ pub(super) fn try_operator(
     let at = match (end.line(), end.position()) {
         (Some(line), Some(column)) if column > 1 => Span::new(
             Position::new(
-                u16::try_from(line).unwrap_or(u16::MAX),
-                u16::try_from(column - 1).unwrap_or(u16::MAX),
+                u32::try_from(line).unwrap_or(u32::MAX),
+                u32::try_from(column - 1).unwrap_or(u32::MAX),
             ),
             end,
         ),

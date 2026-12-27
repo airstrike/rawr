@@ -347,7 +347,7 @@ fn if_block_tail_mismatch_points_to_the_endpoint() {
     // As rustc, the `else` branch is held to the `if` branch's type.
     let error = resolution_error(&Engine::new(), source, Category::TypeMismatch, "expected `{integer}`, found `bool`");
     let false_column = source.find("false").unwrap() + 1;
-    assert_eq!(error.primary_span().start(), Position::new(1, false_column as u16));
+    assert_eq!(error.primary_span().start(), Position::new(1, false_column as u32));
 }
 
 #[test]

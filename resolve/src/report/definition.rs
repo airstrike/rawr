@@ -29,8 +29,8 @@ pub(super) fn span(source: &Source, name: Span) -> Span {
         return name;
     };
     let start = Position::new(
-        u16::try_from(line).unwrap_or(u16::MAX),
-        u16::try_from(start + 1).unwrap_or(u16::MAX),
+        u32::try_from(line).unwrap_or(u32::MAX),
+        u32::try_from(start + 1).unwrap_or(u32::MAX),
     );
     match signature_end(text, name.end()) {
         Some(end) => Span::new(start, end),
@@ -202,7 +202,7 @@ fn signature_end(text: &str, after: Position) -> Option<Position> {
 /// The position of a one-based line and character column.
 fn position((line, column): (usize, usize)) -> Option<Position> {
     Some(Position::new(
-        u16::try_from(line).ok()?,
-        u16::try_from(column).ok()?,
+        u32::try_from(line).ok()?,
+        u32::try_from(column).ok()?,
     ))
 }

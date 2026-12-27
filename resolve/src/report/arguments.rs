@@ -207,7 +207,7 @@ fn character_index(text: &str, position: Position) -> usize {
 
 /// The position of the character at `index` among `characters`.
 fn position_at(characters: &[char], index: usize) -> Position {
-    let (mut line, mut column) = (1_u16, 1_u16);
+    let (mut line, mut column) = (1_u32, 1_u32);
     for character in characters.iter().take(index) {
         if *character == '\n' {
             line = line.saturating_add(1);

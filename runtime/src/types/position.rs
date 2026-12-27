@@ -7,19 +7,16 @@ use std::{
 
 /// A location (line number + character position) in the input script.
 ///
-/// # Limitations
-///
-/// In order to keep footprint small, both line number and character position have 16-bit resolution,
-/// meaning they go up to a maximum of 65,535 lines and 65,535 characters per line.
-///
-/// Advancing beyond the maximum line length or maximum number of lines is not an error but has no effect.
+/// Lines and character positions have 32-bit resolution, as Rust sets no
+/// limit on either: a generated file runs past 65,535 lines, as
+/// chrono-tz's `timezones.rs` does.
 #[derive(Eq, PartialEq, Ord, PartialOrd, Clone, Copy)]
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub struct Position {
     /// Line number: 0 = none
-    line: u16,
+    line: u32,
     /// Character position: 0 = BOL
-    pos: u16,
+    pos: u32,
 }
 
 /// A position as it is written, which [`Position`] reads through
@@ -28,15 +25,15 @@ pub struct Position {
 #[derive(serde::Deserialize)]
 #[serde(rename = "Position")]
 struct Written {
-    line: u16,
-    pos: u16,
+    line: u32,
+    pos: u32,
 }
 
 /// The lines a [`shifted`] read moves, by how many, and whether it read a
 /// position outside them.
 #[cfg(feature = "rust-import")]
 struct Shift {
-    lines: std::ops::RangeInclusive<u16>,
+    lines: std::ops::RangeInclusive<u32>,
     by: i32,
     /// Each line an edit wrote within, with what it wrote ([`Edited`]).
     edits: Box<[Edited]>,
@@ -50,10 +47,10 @@ struct Shift {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Edited {
     /// The line it wrote within.
-    pub line: u16,
+    pub line: u32,
     /// The columns the edit wrote over, as the line was, from the first
     /// it changed up to the first after it, each counted from 1.
-    pub columns: std::ops::Range<u16>,
+    pub columns: std::ops::Range<u32>,
     /// How many characters longer the line is for it.
     pub by: i32,
 }
@@ -151,7 +148,7 @@ impl<'t> Lines<'t> {
 /// so the caller keeps nothing of the read.
 #[cfg(feature = "rust-import")]
 pub fn shifted<T>(
-    lines: std::ops::RangeInclusive<u16>,
+    lines: std::ops::RangeInclusive<u32>,
     by: i32,
     read: impl FnOnce() -> T,
 ) -> (T, bool) {
@@ -185,7 +182,7 @@ pub fn shifted<T>(
 /// where the edit put, so the caller keeps nothing of the read.
 #[cfg(feature = "rust-import")]
 pub fn edited<T>(
-    lines: std::ops::RangeInclusive<u16>,
+    lines: std::ops::RangeInclusive<u32>,
     edits: &[Edited],
     read: impl FnOnce() -> T,
 ) -> (T, bool) {
@@ -218,7 +215,7 @@ impl<'de> serde::Deserialize<'de> for Position {
             Some(shift) if line != 0 && shift.lines.contains(&line) => {
                 let pos = match shift.edits.iter().find(|edit| edit.line == line) {
                     Some(edit) if pos >= edit.columns.end => {
-                        u16::try_from(i32::from(pos) + edit.by).unwrap_or(pos)
+                        u32::try_from(i64::from(pos) + i64::from(edit.by)).unwrap_or(pos)
                     }
                     Some(edit) if pos >= edit.columns.start => {
                         shift.outside = true;
@@ -227,7 +224,7 @@ impl<'de> serde::Deserialize<'de> for Position {
                     _ => pos,
                 };
                 (
-                    u16::try_from(i32::from(line) + shift.by).unwrap_or(line),
+                    u32::try_from(i64::from(line) + i64::from(shift.by)).unwrap_or(line),
                     pos,
                 )
             }
@@ -258,7 +255,7 @@ impl Position {
     /// Panics if `line` is zero.
     #[inline]
     #[must_use]
-    pub const fn new(line: u16, position: u16) -> Self {
+    pub const fn new(line: u32, position: u32) -> Self {
         assert!(line != 0, "line cannot be zero");
 
         let _pos = position;
@@ -639,12 +636,24 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let lines = Lines::new(&text);
-        for line in [1_u16, 2, 64, 65, 150, 299, 300, 301] {
+        for line in [1_u32, 2, 64, 65, 150, 299, 300, 301] {
             for (from, to) in [(1, 1), (1, 6), (5, 9), (12, 80), (0, 3)] {
                 let span = Span::new(Position::new(line, from), Position::new(line + 1, to));
                 assert_eq!(lines.text(span), span.text(&text), "{span:?}");
             }
         }
         assert_eq!(lines.text(Span::NONE), Span::NONE.text(&text));
+    }
+
+    #[test]
+    fn a_span_past_line_seventy_thousand_reads_its_own_text_and_line() {
+        let text = (1..=76_518)
+            .map(|line| format!("const LINE_{line}: u32 = {line};"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let span = Span::new(Position::new(70_001, 7), Position::new(70_001, 17));
+        assert_eq!(span.start().line(), Some(70_001));
+        assert_eq!(span.text(&text), "LINE_70001");
+        assert_eq!(Lines::new(&text).text(span), "LINE_70001");
     }
 }
