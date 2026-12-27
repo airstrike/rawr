@@ -34,6 +34,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A check of a workspace whose dependencies include a crate family, such as iced, iced_core and iced_widget, no longer fails with "API tables resolve types through each other": a type one crate re-exports from another resolves through the table of the crate that defines it. If such a loop does occur, the error names each table in it and the type it resolves through the next. (#2903)
 - A module of a crate that has its own root alias goes in that crate's API table, even when another crate's glob reaches it first, so `iced_core::window::settings::PlatformSpecific` is declared by iced_core's table, not iced's, and the loop between iced_core and iced is gone. (#2905; part of #2904)
 - A crate that no root alias names, such as iced_widget behind iced or wgpu_types behind wgpu, now gets its own API table, and every other path to it is an alias of that table. Workspaces whose dependencies share such a crate no longer fail every check with `API tables resolve types through each other`. (#2904)
+- A type a crate's signature names without re-exporting it, as harfrust's `coords() -> &[F2Dot14]`, is held only by the table of the crate that defines it, and an opaque output type resolves through the first table that declares it. A workspace with harfrust no longer fails with `API tables … both hold type`. (#2904)
 
 ## 0.5.27 (2026-12-23)
 
