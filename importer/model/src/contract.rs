@@ -104,8 +104,11 @@ struct Reach {
     /// first, and the module's path below this root: a crate's hidden
     /// segment or a whole re-export of it, which a table spells as a
     /// module re-export of the crate's own root alias (D1207.2).
-    aliases: Box<[(Box<[Box<str>]>, Box<[Box<str>]>)]>,
+    aliases: Box<[(Segments, Segments)]>,
 }
+
+/// A path's segments.
+type Segments = Box<[Box<str>]>;
 
 /// What a contract holds, in items and bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
