@@ -2897,6 +2897,9 @@
     {"t":"T2895","issue":2895,"title":"T2895: The plan validation corruption test fails on main","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
     {"t":"T2896","issue":2896,"title":"T2896: A struct's instance holds a const argument in order with its types","state":"open","category":"No glue (D593)","labels":["no glue"],"gantt":null,"decisions":[],"commit":null,"release":null},
     {"t":"T2897","issue":2897,"title":"T2897: API tables hold each crate and each foreign impl once","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
-    {"t":"T2898","issue":2898,"title":"T2898: Hold an impl item once when a type names it as a trait argument","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":["D1210"],"commit":null,"release":null}
+    {"t":"T2898","issue":2898,"title":"T2898: Hold an impl item once when a type names it as a trait argument","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":["D1210"],"commit":null,"release":null},
+    {"t":"T2899","issue":2899,"title":"T2899: An edited workspace member extracts only what it changes","state":"open","category":"Shared dependency cache (D607)","labels":["shared bindings"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2900","issue":2900,"title":"T2900: A source edited during a build restarts the run instead of failing","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2901","issue":2901,"title":"T2901: Eight node store tests fail on main","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null}
   ]
 }
