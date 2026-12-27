@@ -77,9 +77,11 @@ pub struct Body {
 }
 
 /// The segment of a trait impl a facade's crate writes for another
-/// crate's type, and the identity of the type its items extend
-/// (D1209.2-3).
-pub type Extension = (host::path::Path, [u8; 32]);
+/// crate's type, the identity of the type its items extend, and the
+/// type's role in the impl, its self type or an argument (D1209.2-3,
+/// D1210.2).
+#[cfg(feature = "rust-import")]
+pub type Extension = (host::path::Path, [u8; 32], rawr_identity::Role);
 
 /// A crate's type alias, as `pub type Result = std::result::Result<(),
 /// Error>;` or `pub type Element<'a, Message, Theme = Plain> =
@@ -817,11 +819,12 @@ fn extension_proofs(
     use std::fmt::Write as _;
     extensions.sort();
     extensions.dedup();
-    for (segment, extends) in &extensions {
+    for (segment, extends, role) in &extensions {
         let mut written = format!("{segment}|");
         for byte in extends {
             write!(written, "{byte:02x}").map_err(|_| host::Error::Allocation)?;
         }
+        write!(written, "|{role:?}").map_err(|_| host::Error::Allocation)?;
         modules
             .try_reserve(1)
             .map_err(|_| host::Error::Allocation)?;
@@ -1413,18 +1416,20 @@ impl Builder {
 
     /// Record the segment `segment`, relative, under which this crate's
     /// trait impl for another crate's type `extends` holds its items, as
-    /// natives' `From<Pill> for parts::Slot` holds `from` (D1209.2-3).
+    /// natives' `From<Pill> for parts::Slot` holds `from`, with the type's
+    /// role in the impl (D1209.2-3, D1210.2).
     #[cfg(feature = "rust-import")]
     pub fn extension(
         &mut self,
         segment: &str,
         extends: [u8; 32],
+        role: rawr_identity::Role,
     ) -> Result<&mut Self, host::Error> {
         let segment = host::path::Path::qualify(&self.root, &host::path::Path::parse(segment)?);
         self.extensions
             .try_reserve(1)
             .map_err(|_| host::Error::Allocation)?;
-        self.extensions.push((segment, extends));
+        self.extensions.push((segment, extends, role));
         Ok(self)
     }
 

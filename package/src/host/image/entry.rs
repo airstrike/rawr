@@ -257,7 +257,7 @@ impl host::declared::Declared for Held {
 
     fn extension(&self, path: &host::path::Path) -> bool {
         host::Source::extensions(self)
-            .binary_search_by(|(segment, _)| segment.cmp(path))
+            .binary_search_by(|(segment, ..)| segment.cmp(path))
             .is_ok()
     }
 

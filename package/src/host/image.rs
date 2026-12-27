@@ -124,7 +124,7 @@ impl Plan {
             let mut extensions = view
                 .extensions()?
                 .iter()
-                .map(|(segment, extends)| Ok((qualify(segment)?, *extends)))
+                .map(|(segment, extends, role)| Ok((qualify(segment)?, *extends, *role)))
                 .collect::<Result<Vec<_>, Error>>()?;
             extensions.sort();
             let type_aliases = view

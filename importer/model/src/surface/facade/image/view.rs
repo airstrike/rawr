@@ -95,9 +95,8 @@ impl<'bytes> Image<'bytes> {
 pub type Reexports = Vec<(Box<str>, Box<str>)>;
 
 /// The segment of a trait impl a facade's crate writes for another
-/// crate's type, relative to its root, and the identity of the type it
-/// extends (D1209.2-3).
-pub type Extension = (Box<str>, [u8; 32]);
+/// crate's type, as the plan holds it (`facade::Extension`).
+pub type Extension = super::super::Extension;
 
 /// One facade of an image: its root, its digest, and each table its
 /// registry searches, sorted as the registry sorts paths (segment by

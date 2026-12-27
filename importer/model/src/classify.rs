@@ -36,7 +36,7 @@ const CONTRACT_SCHEMA: u32 = 9;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 393;
+const CLASSIFIER_VERSION: u32 = 394;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -251,6 +251,10 @@ pub(crate) struct ImplementationRecord {
     /// trait impl another crate than the export's writes: it lives in that
     /// crate's table, never on the export's entry (D1209.1).
     writer: Option<Box<str>>,
+    /// Whether the export's type is a type the impl names other than its
+    /// self type, as a trait argument, so the impl gives the type no
+    /// member (D1210.2).
+    argument: bool,
 }
 
 /// One Contract-borrowed implementation ledger nested under an exact export.
@@ -360,6 +364,8 @@ struct StoredImplementation {
     associated: Box<[StoredOutcome]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     writer: Option<Box<str>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    argument: bool,
 }
 
 pub struct ClassifiedParts {
@@ -5164,6 +5170,18 @@ impl<'contract> ImplementationOutcome<'contract> {
         self.record.writer.as_deref()
     }
 
+    /// The role the export's type has in the impl: its self type, or a
+    /// type the impl names otherwise, as a trait argument, which the impl
+    /// gives no member (D1210.2).
+    #[must_use]
+    pub const fn role(&self) -> rawr_import_vocabulary::surface::Role {
+        if self.record.argument {
+            rawr_import_vocabulary::surface::Role::Argument
+        } else {
+            rawr_import_vocabulary::surface::Role::SelfType
+        }
+    }
+
     /// Iterate every associated item outcome retained by this
     /// implementation, each read where the implementation is.
     pub fn associated(self) -> impl ExactSizeIterator<Item = Outcome<'contract>> + 'contract {
@@ -5212,7 +5230,8 @@ impl Serialize for Laid<'_, ImplementationRecord> {
     where
         S: Serializer,
     {
-        let fields = 3 + usize::from(self.records.writer.is_some());
+        let fields =
+            3 + usize::from(self.records.writer.is_some()) + usize::from(self.records.argument);
         let mut state = serializer.serialize_struct("ImplementationOutcome", fields)?;
         state.serialize_field("identity", &self.records.identity)?;
         state.serialize_field("span", &self.records.span)?;
@@ -5225,6 +5244,9 @@ impl Serialize for Laid<'_, ImplementationRecord> {
         )?;
         if let Some(writer) = &self.records.writer {
             state.serialize_field("writer", writer)?;
+        }
+        if self.records.argument {
+            state.serialize_field("argument", &true)?;
         }
         state.end()
     }
@@ -5982,6 +6004,7 @@ impl StoredImplementation {
             span: self.span,
             associated: associated.into_boxed_slice(),
             writer: self.writer,
+            argument: self.argument,
         })
     }
 }
@@ -7575,11 +7598,27 @@ impl<'graph> Context<'graph> {
                 }
                 _ => None,
             };
+            // The export's type is the impl's self type through any
+            // references, or else a type the impl names inside its self
+            // type or its trait's arguments (D1210.2).
+            let argument = !matches!(
+                referent(implementation.self_type()),
+                model::Type::Definition { id, .. } if id == target
+            ) && (mentions(implementation.self_type(), target)
+                || matches!(
+                    implementation.trait_ref(),
+                    model::Trait::Trait { arguments, .. }
+                        if arguments.iter().any(|argument| matches!(
+                            argument,
+                            model::Argument::Type(ty) if mentions(ty, target)
+                        ))
+                ));
             outcomes.push(ImplementationRecord {
                 identity,
                 span: implementation.span().clone(),
                 associated: associated.into_boxed_slice(),
                 writer,
+                argument,
             });
         }
         Ok(outcomes.into_boxed_slice())
@@ -7932,6 +7971,7 @@ impl<'graph> Context<'graph> {
                     span: definition.span().clone(),
                     associated: outcomes.into_boxed_slice(),
                     writer: None,
+                    argument: false,
                 });
             }
         }
@@ -8135,6 +8175,7 @@ impl<'graph> Context<'graph> {
             span: definition.span().clone(),
             associated: outcomes.into_boxed_slice(),
             writer: None,
+            argument: false,
         }])
     }
 
@@ -8316,6 +8357,7 @@ impl<'graph> Context<'graph> {
             span: definition.span().clone(),
             associated: outcomes.into_boxed_slice(),
             writer: None,
+            argument: false,
         }])
     }
 
@@ -16688,6 +16730,26 @@ impl<'graph> Context<'graph> {
                     && trait_definition.display_path().last() == Some(name);
                 core_trait && any_arguments(implementation.self_type(), definition.id())
             })
+    }
+}
+
+/// Whether `ty` names the definition `id`, itself or in an argument, an
+/// element or a referent.
+fn mentions(ty: &model::Type, id: &rawr_import_vocabulary::api::identity::Definition) -> bool {
+    match ty {
+        model::Type::Definition {
+            id: actual,
+            arguments,
+        } => {
+            actual == id
+                || arguments.iter().any(
+                    |argument| matches!(argument, model::Argument::Type(ty) if mentions(ty, id)),
+                )
+        }
+        model::Type::Tuple(members) => members.iter().any(|member| mentions(member, id)),
+        model::Type::Slice(element) | model::Type::Array { element, .. } => mentions(element, id),
+        model::Type::Reference { ty, .. } | model::Type::RawPointer { ty, .. } => mentions(ty, id),
+        _ => false,
     }
 }
 

@@ -414,11 +414,13 @@ enum Op {
     /// An item of a trait impl another crate writes for the type, held in
     /// that crate's table under the impl's segment, which extends the type
     /// (D1209.2): the writer's stable crate id, the segment, the type's
-    /// identity and the item, at its path below the segment.
+    /// identity, the type's role in the impl (D1210.2) and the item, at
+    /// its path below the segment.
     Moved {
         writer: Box<str>,
         segment: Box<str>,
         extends: [u8; 32],
+        role: rawr_import_vocabulary::surface::Role,
         #[serde(
             serialize_with = "super::bodies::serialize_item",
             deserialize_with = "super::bodies::deserialize_item"
@@ -428,9 +430,9 @@ enum Op {
 }
 
 /// An item a trait impl another crate writes adds to that crate's table:
-/// the writer's stable crate id, the impl's segment, the type it extends,
-/// and the item (`Op::Moved`).
-pub(super) type Moved = (Box<str>, Box<str>, [u8; 32], Item);
+/// the writer's stable crate id, the impl's segment, the type it extends
+/// with its role, and the item (`Op::Moved`).
+pub(super) type Moved = (Box<str>, super::Extension, Item);
 
 impl Contribution {
     /// What `outcome` adds to its root's facade, its case lists
@@ -727,6 +729,7 @@ fn moved(
                 writer: copy(writer)?,
                 segment: copy(&segment)?,
                 extends,
+                role: implementation.role(),
                 item,
             });
         }
@@ -841,7 +844,7 @@ pub(super) struct Building {
     traits: Vec<Box<str>>,
     builtins: Vec<(Box<str>, Box<str>)>,
     type_aliases: Vec<TypeAlias>,
-    extensions: Vec<(Box<str>, [u8; 32])>,
+    extensions: Vec<super::Extension>,
     /// The paths of the items held under the extensions' segments.
     extended: std::collections::HashSet<Box<str>>,
 }
@@ -873,12 +876,11 @@ impl Building {
     }
 
     /// Hold `item`, of a trait impl this root's crate writes, under the
-    /// impl's `segment`, which extends the type `extends` (D1209.2): once,
-    /// whatever paths read the type.
+    /// impl's segment, which extends a type in a role (`extension`,
+    /// D1209.2, D1210.2): once, whatever paths read the type.
     pub(super) fn extend(
         &mut self,
-        segment: Box<str>,
-        extends: [u8; 32],
+        extension: super::Extension,
         item: Item,
     ) -> Result<(), crate::surface::Error> {
         let allocation = |_| crate::surface::Error::Allocation;
@@ -889,10 +891,10 @@ impl Building {
         self.extended.insert(item.path.clone());
         if let Err(position) = self
             .extensions
-            .binary_search_by(|(held, _)| held.cmp(&segment))
+            .binary_search_by(|(held, ..)| held.cmp(&extension.0))
         {
             self.extensions.try_reserve(1).map_err(allocation)?;
-            self.extensions.insert(position, (segment, extends));
+            self.extensions.insert(position, extension);
         }
         self.items.try_reserve(1).map_err(allocation)?;
         self.items.push(item);
@@ -969,10 +971,15 @@ impl Building {
                     writer,
                     segment,
                     extends,
+                    role,
                     item,
                 } => {
                     moved.try_reserve(1).map_err(allocation)?;
-                    moved.push((writer.clone(), segment.clone(), *extends, item.clone()));
+                    moved.push((
+                        writer.clone(),
+                        (segment.clone(), *extends, *role),
+                        item.clone(),
+                    ));
                 }
             }
         }

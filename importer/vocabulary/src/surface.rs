@@ -11,3 +11,5 @@ pub mod opaque;
 pub mod scalar;
 pub mod slice;
 pub mod text;
+
+pub use rawr_identity::Role;

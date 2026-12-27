@@ -14,6 +14,7 @@ mod hex;
 pub mod object;
 pub mod opaque;
 pub mod ownership;
+mod role;
 mod selector;
 pub mod signature;
 
@@ -21,4 +22,5 @@ pub use allocation::Allocation;
 pub use definition::Definition;
 pub use form::{Field, Form};
 pub use framed::Framed;
+pub use role::Role;
 pub use selector::Selector;

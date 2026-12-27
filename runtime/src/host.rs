@@ -143,6 +143,22 @@ impl ImportAllocation for TestImportAllocation {
     }
 }
 
+/// A segment of the trait impls another crate writes that names a type,
+/// as the registry indexes it by the type's identity: the segment, the
+/// root of the table that holds it, and the type's role in the impl
+/// (D1209.3, D1210.2).
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Debug)]
+struct Extending {
+    segment: path::Path,
+    #[allow(
+        dead_code,
+        reason = "the table each segment is removed with on reload (D1209.3)"
+    )]
+    root: ImmutableString,
+    role: rawr_identity::Role,
+}
+
 /// Static compiler metadata registered by the embedding host.
 ///
 /// Runtime functions and script modules remain outside this registry.
@@ -190,10 +206,11 @@ pub struct Registry {
     impl_index: std::collections::BTreeMap<[u8; 32], Vec<usize>>,
     /// The segments of the trait impls other crates than a type's write
     /// for it, by the type's identity, each with the root of the table
-    /// that holds it, in the order installed: a type's members, items and
-    /// overloads chain them after its own (D1209.3).
+    /// that holds it and the type's role in the impl, in the order
+    /// installed: a type's members, items and overloads chain those it is
+    /// the self type of after its own (D1209.3, D1210.2).
     #[cfg(feature = "rust-import")]
-    extensions: std::collections::BTreeMap<[u8; 32], Vec<(path::Path, ImmutableString)>>,
+    extensions: std::collections::BTreeMap<[u8; 32], Vec<Extending>>,
     /// The paths whose items a family merged with other tables' members of
     /// the type holds, as a lookup reads them (`Self::merge_extensions`).
     #[cfg(feature = "rust-import")]
@@ -971,8 +988,13 @@ impl Registry {
         extensions: Vec<facade::Extension>,
         root: &ImmutableString,
     ) -> Result<(), Error> {
-        for (segment, extends) in extensions {
-            let owners = self.type_paths_with_identity(&extends);
+        for (segment, extends, role) in extensions {
+            // An impl that names the type as an argument gives it no
+            // member (D1210.2).
+            let owners = match role {
+                rawr_identity::Role::SelfType => self.type_paths_with_identity(&extends),
+                rawr_identity::Role::Argument => Vec::new(),
+            };
             let members = self
                 .members_at(&segment)
                 .into_iter()
@@ -1009,10 +1031,11 @@ impl Registry {
                 }
             }
             self.segments.insert(segment.clone(), extends);
-            self.extensions
-                .entry(extends)
-                .or_default()
-                .push((segment, root.clone()));
+            self.extensions.entry(extends).or_default().push(Extending {
+                segment,
+                root: root.clone(),
+                role,
+            });
         }
         Ok(())
     }
@@ -1081,13 +1104,20 @@ impl Registry {
     }
 
     /// The segments of the trait impls other crates write for the type at
-    /// `owner`, by its identity (D1209.3).
+    /// `owner`, by its identity, in which it has the role `role`
+    /// (D1209.3, D1210.2).
     #[cfg(feature = "rust-import")]
-    fn extending(&self, owner: &path::Path) -> &[(path::Path, ImmutableString)] {
+    fn extending(
+        &self,
+        owner: &path::Path,
+        role: rawr_identity::Role,
+    ) -> impl Iterator<Item = &Extending> {
         self.type_by_path(owner)
             .and_then(|ty| ty.identity().imported())
             .and_then(|identity| self.extensions.get(identity.as_bytes()))
-            .map_or(&[], Vec::as_slice)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter(move |extending| extending.role == role)
     }
 
     /// The items at `path` that an extension of its owner type holds,
@@ -1098,9 +1128,8 @@ impl Registry {
         let owner = path.parent()?;
         let name = path.name_owned();
         let mut found = self
-            .extending(&owner)
-            .iter()
-            .filter_map(|(segment, _)| self.item_slice(&segment.child(&name)));
+            .extending(&owner, rawr_identity::Role::SelfType)
+            .filter_map(|extending| self.item_slice(&extending.segment.child(&name)));
         let items = found.next()?;
         found.next().is_none().then_some(items)
     }
@@ -1757,8 +1786,8 @@ impl Registry {
         // Then those of the trait impls other crates write for the owner
         // type, in their tables (D1209.3).
         #[cfg(feature = "rust-import")]
-        for (segment, _) in self.extending(&owner) {
-            members.extend(self.members_at(segment));
+        for extending in self.extending(&owner, rawr_identity::Role::SelfType) {
+            members.extend(self.members_at(&extending.segment));
         }
         members.into_iter()
     }
@@ -1832,9 +1861,8 @@ impl Registry {
                     return family;
                 };
                 let extended = self
-                    .extending(&owner)
-                    .iter()
-                    .flat_map(|(segment, _)| self.members_at(segment))
+                    .extending(&owner, rawr_identity::Role::SelfType)
+                    .flat_map(|extending| self.members_at(&extending.segment))
                     .filter(|member| member.path_ref().name() == name)
                     .cloned()
                     .collect::<Vec<_>>();
@@ -3632,7 +3660,8 @@ mod tests {
     /// A trait impl another crate writes for a type is held in that
     /// crate's table under its own segment: the type's path finds its
     /// members, its items and its family beside the type's own, each
-    /// member keeping the path of its table (D1209.3).
+    /// member keeping the path of its table (D1209.3). An impl that names
+    /// the type only as an argument gives it no member (D1210.2).
     #[test]
     fn another_tables_impl_of_a_type_is_found_at_the_types_paths() {
         let slot = [0x81; 32];
@@ -3679,7 +3708,18 @@ mod tests {
         let mut natives =
             facade::Builder::new_imported("natives", facade::Abi::new(1).unwrap(), &mut allocation)
                 .unwrap();
-        natives.extension("__rawr_impl_ab", slot).unwrap();
+        natives
+            .extension("__rawr_impl_ab", slot, rawr_identity::Role::SelfType)
+            .unwrap();
+        natives
+            .extension("__rawr_impl_cd", slot, rawr_identity::Role::Argument)
+            .unwrap();
+        natives
+            .imported_item(from("__rawr_impl_cd::eq", 7))
+            .unwrap();
+        natives
+            .imported_item(from("__rawr_impl_cd::label", 8))
+            .unwrap();
         natives
             .imported_item(from("__rawr_impl_ab::from", 3))
             .unwrap();
@@ -3712,6 +3752,7 @@ mod tests {
         assert!(registry.pending_family("parts::Slot::make").is_none());
         assert_eq!(registry.overloads("parts::Slot::make").unwrap().len(), 2);
         assert_eq!(registry.members("parts::Slot").count(), 4);
+        assert!(registry.item("parts::Slot::eq").is_none());
     }
 
     #[derive(Clone)]

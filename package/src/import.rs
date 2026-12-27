@@ -4942,7 +4942,7 @@ fn build<'contract>(
             // A segment the impl's items of another type alone fill
             // extends nothing.
             if !extended {
-                builder.extension(segment, *extends)?;
+                builder.extension(segment, *extends, implementation.role())?;
                 extended = true;
             }
             take(

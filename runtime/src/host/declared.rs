@@ -52,7 +52,7 @@ pub(crate) struct Slices<'facade> {
     aliases: &'facade [host::path::Path],
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     imported: &'facade host::type_ref::ImportedTypes,
-    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+    #[cfg(feature = "rust-import")]
     extensions: &'facade [host::facade::Extension],
 }
 
@@ -68,6 +68,7 @@ impl<'facade> Slices<'facade> {
             types,
             aliases,
             imported,
+            #[cfg(feature = "rust-import")]
             extensions: &[],
         }
     }
@@ -104,7 +105,7 @@ impl Declared for Slices<'_> {
     #[cfg(feature = "rust-import")]
     fn extension(&self, path: &host::path::Path) -> bool {
         self.extensions
-            .binary_search_by(|(segment, _)| segment.cmp(path))
+            .binary_search_by(|(segment, ..)| segment.cmp(path))
             .is_ok()
     }
 

@@ -29,8 +29,10 @@ pub use contribution::{segment, unnamed, Contributions, Owner, SEGMENT};
 /// a variant of an enum another alias holds (D1207.2, D1207.4). 115: a
 /// trait impl another crate than its type's writes is held in that
 /// crate's table under its own segment, which extends the type, and
-/// tables that resolve through each other are an error (D1209.2-4).
-pub const SCHEMA: u32 = 115;
+/// tables that resolve through each other are an error (D1209.2-4). 116:
+/// each extension holds the extended type's role in the impl, its self
+/// type or an argument (D1210.2).
+pub const SCHEMA: u32 = 116;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -234,12 +236,17 @@ pub struct Facade {
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     reexports: Box<[(Box<str>, Box<str>)]>,
     /// The impls of another crate's types this crate writes, each held
-    /// once under its own segment (`contribution::segment`): the segment,
-    /// relative to the root, and the identity of the type its items extend,
-    /// in segment order (D1209.2-3).
+    /// once under its own segment (`contribution::segment`), in segment
+    /// order (D1209.2-3).
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
-    extensions: Box<[(Box<str>, [u8; 32])]>,
+    extensions: Box<[Extension]>,
 }
+
+/// A segment of a facade's impls for another crate's type: the segment,
+/// relative to the root, the identity of the type its items extend, and
+/// the type's role in the impl, its self type or an argument (D1209.2,
+/// D1210.2).
+pub type Extension = (Box<str>, [u8; 32], rawr_import_vocabulary::surface::Role);
 
 /// A trait Rawr code names (D604): its path, relative to the root, its
 /// identity, and its type parameters other than `Self` with their
@@ -1662,7 +1669,7 @@ impl Plan {
         // Each moved item in the table of the root alias that holds its
         // writer, once whatever paths read its type (D1209.2, D1209.5).
         let homes = homes(graph);
-        for (writer, segment, extends, item) in moved {
+        for (writer, extension, item) in moved {
             let Some(root) = homes.get(&*writer) else {
                 continue;
             };
@@ -1676,7 +1683,7 @@ impl Plan {
                     index
                 }
             };
-            building[index].extend(segment, extends, item)?;
+            building[index].extend(extension, item)?;
         }
         #[cfg(not(target_arch = "wasm32"))]
         crate::progress::hook::generated(
@@ -2998,7 +3005,7 @@ impl Facade {
         let mut named = self
             .extensions
             .iter()
-            .map(|(_, extends)| *extends)
+            .map(|(_, extends, _)| *extends)
             .collect::<std::collections::BTreeSet<_>>();
         // An item's paths share its body, which names its types once.
         let mut seen = std::collections::HashSet::new();
@@ -3110,13 +3117,10 @@ impl Facade {
             .map(|(path, target)| (path.as_ref(), target.as_ref()))
     }
 
-    /// The impls of another crate's types the root's crate writes: each
-    /// segment, relative to the root, and the identity of the type its
-    /// items extend, in segment order (D1209.2-3).
-    pub fn extensions(&self) -> impl ExactSizeIterator<Item = (&str, &[u8; 32])> {
-        self.extensions
-            .iter()
-            .map(|(segment, extends)| (segment.as_ref(), extends))
+    /// The impls of another crate's types the root's crate writes, in
+    /// segment order (D1209.2-3, D1210.2).
+    pub fn extensions(&self) -> &[Extension] {
+        &self.extensions
     }
 }
 
