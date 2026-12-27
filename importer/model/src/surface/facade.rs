@@ -32,8 +32,11 @@ pub use contribution::{segment, unnamed, Contributions, Owner, SEGMENT};
 /// tables that resolve through each other are an error (D1209.2-4). 116:
 /// each extension holds the extended type's role in the impl, its self
 /// type or an argument (D1210.2). 117: an impl's segment for its self
-/// type is keyed by the impl alone (D1210.2).
-pub const SCHEMA: u32 = 117;
+/// type is keyed by the impl alone (D1210.2). 118: a table lists the types
+/// it declares at a path into a crate another table holds, and a table
+/// naming one resolves it through the table that holds its crate
+/// (D1207.1, D1209.4).
+pub const SCHEMA: u32 = 118;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -241,6 +244,13 @@ pub struct Facade {
     /// order (D1209.2-3).
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     extensions: Box<[Extension]>,
+    /// The types the table declares at a path into a crate another table
+    /// holds and declares too, as a crate's `pub use other::Thing;`
+    /// declares `Thing`, in identity order. A table that names one
+    /// resolves it through the table that holds its crate (`Resolution`,
+    /// D1207.1).
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    foreign: Box<[[u8; 32]]>,
 }
 
 /// A segment of a facade's impls for another crate's type: the segment,
@@ -1628,6 +1638,8 @@ impl Plan {
         // Each case list the signatures name, converted once for all of
         // them.
         let mut converted = converted::Converted::default();
+        // The root alias whose table holds each crate (D1207.1, D1209.5).
+        let homes = homes(graph);
         for (position, outcome) in outcomes.enumerate() {
             // A crate whose every item is left out still has its facade,
             // with nothing in it: the program's path into the crate finds
@@ -1666,10 +1678,15 @@ impl Plan {
                 _ => std::sync::Arc::new(contribution::Contribution::of(outcome, &mut converted)?),
             };
             building[index].apply(&contribution, &mut variants, &mut named_traits, &mut moved)?;
+            // A type at a path into a crate another table holds, as a
+            // crate's `pub use other::Thing;` reaches it, is that table's:
+            // another table naming it resolves it there (`Resolution`).
+            if homes.get(outcome.krate()).is_none_or(|home| *home != root) {
+                building[index].foreign(&contribution);
+            }
         }
         // Each moved item in the table of the root alias that holds its
         // writer, once whatever paths read its type (D1209.2, D1209.5).
-        let homes = homes(graph);
         for (writer, extension, item) in moved {
             let Some(root) = homes.get(&*writer) else {
                 continue;
@@ -1721,6 +1738,7 @@ impl Plan {
                             std_reexports: Box::default(),
                             reexports: Box::default(),
                             extensions: Box::default(),
+                            foreign: Box::default(),
                         },
                     );
                     index
@@ -1758,6 +1776,7 @@ impl Plan {
                             std_reexports: Box::default(),
                             reexports: Box::default(),
                             extensions: Box::default(),
+                            foreign: Box::default(),
                         },
                     );
                     index
@@ -1795,6 +1814,7 @@ impl Plan {
                             std_reexports: Box::default(),
                             reexports: Box::default(),
                             extensions: Box::default(),
+                            foreign: Box::default(),
                         },
                     );
                     index
@@ -1967,14 +1987,25 @@ impl Plan {
         // &semver::Version)` names semver's (`Resolution`). An item whose
         // signature names a type no facade declares (one the importer could
         // not model) is unavailable by itself; the rest of its facade stays.
-        let resolution = {
-            let declared = facades
-                .iter()
-                .map(|facade| facade.types.iter().map(|ty| ty.body.identity).collect())
-                .collect::<Vec<_>>();
-            let named = facades.iter().map(Facade::named).collect::<Vec<_>>();
-            Resolution::new(&declared, &named).map_err(|_| super::Error::TableCycle)?
-        };
+        // A table lists a type it declares as foreign only while another
+        // table holds and declares it (`Facade::foreign`).
+        let held = facades
+            .iter()
+            .flat_map(|facade| {
+                facade
+                    .types
+                    .iter()
+                    .map(|ty| ty.body.identity)
+                    .filter(|identity| facade.foreign.binary_search(identity).is_err())
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        for facade in &mut facades {
+            let mut foreign = std::mem::take(&mut facade.foreign).into_vec();
+            foreign.retain(|identity| held.contains(identity));
+            facade.foreign = foreign.into_boxed_slice();
+        }
+        let resolution = Resolution::new(&facades.iter().map(Facade::table).collect::<Vec<_>>())
+            .map_err(super::Error::TableCycle)?;
         for (index, facade) in facades.iter_mut().enumerate() {
             let declared = facade
                 .types
@@ -2411,6 +2442,7 @@ pub(crate) fn iced_semantic_fixture() -> Box<[u8]> {
             std_reexports: Box::default(),
             reexports: Box::default(),
             extensions: Box::default(),
+            foreign: Box::default(),
         }]),
     })
     .expect("the static iced semantic fixture encodes")
@@ -2568,6 +2600,7 @@ pub(crate) fn iced_projection_fixture() -> Box<[u8]> {
                 std_reexports: Box::default(),
                 reexports: Box::default(),
                 extensions: Box::default(),
+                foreign: Box::default(),
             },
             iced,
         ]),
@@ -2719,6 +2752,7 @@ fn runner_fixture(foreign: bool) -> Box<[u8]> {
         std_reexports: Box::default(),
         reexports: Box::default(),
         extensions: Box::default(),
+        foreign: Box::default(),
     };
     let source = [11; 32];
     let produce = Item {
@@ -2893,63 +2927,122 @@ fn fixture_operation() -> OperationSite {
     site
 }
 
-/// Where each of a program's facades resolves a crate type its items name
-/// and another facade declares, as rustc resolves a path into a dependency
-/// through that crate: through the first facade, by root, that declares
-/// it. A facade is built after the facades it resolves through. Tables
-/// follow Cargo's acyclic crate graph (D1209.4), so facades that would
-/// resolve through each other are an internal error ([`Cycle`]).
+/// Where each of a program's API tables resolves a crate type its items
+/// name and another table declares, as rustc resolves a path into a
+/// dependency through that crate: through the table that holds the
+/// type's crate (D1207.1), or, when no table holds it, the first table, by
+/// root, that declares it. A table is built after the tables it resolves
+/// through. Tables follow Cargo's acyclic crate graph (D1209.4), so tables
+/// that would resolve through each other are an internal error
+/// ([`Cycle`]).
 pub struct Resolution {
     order: Box<[usize]>,
     through: Box<[Through]>,
 }
 
-/// The types one facade resolves through others: each identity, with the
-/// index of the facade that declares it.
+/// The types one table resolves through others: each identity, with the
+/// index of the table it resolves through.
 type Through = Box<[([u8; 32], usize)]>;
 
-/// Facades that resolve types through each other, by index, which no
-/// crate graph gives (D1209.4).
+/// One API table as [`Resolution`] reads it.
+pub struct Table<'a> {
+    /// The table's root alias.
+    pub root: &'a str,
+    /// The types the table declares.
+    pub declared: std::collections::BTreeSet<[u8; 32]>,
+    /// The types among `declared` the table declares at a path into a
+    /// crate another table holds, as a crate's `pub use other::Thing;`
+    /// declares `Thing` (`Facade::foreign`).
+    pub foreign: std::collections::BTreeSet<[u8; 32]>,
+    /// The types the table's items, types and aliases name.
+    pub named: std::collections::BTreeSet<[u8; 32]>,
+}
+
+/// API tables that resolve types through each other, which no crate graph
+/// gives (D1209.4): each table of the loop, with a type it names and the
+/// table it resolves that type through, the next of the loop.
 #[derive(Debug, Eq, PartialEq)]
-pub struct Cycle(pub Box<[usize]>);
+pub struct Cycle(Box<[Link]>);
+
+/// One table of a [`Cycle`] and the type that makes it resolve through
+/// the next.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Link {
+    pub root: Box<str>,
+    pub identity: [u8; 32],
+    pub through: Box<str>,
+}
+
+impl Cycle {
+    /// The tables of the loop, in its order.
+    #[must_use]
+    pub fn links(&self) -> &[Link] {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for Cycle {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (position, link) in self.0.iter().enumerate() {
+            if position > 0 {
+                formatter.write_str(", ")?;
+            }
+            write!(formatter, "`{}` names type ", link.root)?;
+            for byte in link.identity {
+                write!(formatter, "{byte:02x}")?;
+            }
+            write!(formatter, " through `{}`", link.through)?;
+        }
+        Ok(())
+    }
+}
 
 impl Resolution {
-    /// The resolution of facades that declare `declared` and whose items
-    /// name `named`, each by its facade's index.
+    /// The resolution of `tables`, each by its index.
     ///
     /// # Errors
     ///
-    /// [`Cycle`] when facades resolve types through each other.
-    pub fn new(
-        declared: &[std::collections::BTreeSet<[u8; 32]>],
-        named: &[std::collections::BTreeSet<[u8; 32]>],
-    ) -> Result<Self, Cycle> {
-        let mut wanted = named
+    /// [`Cycle`] when tables resolve types through each other.
+    pub fn new(tables: &[Table<'_>]) -> Result<Self, Cycle> {
+        // Each declared type's provider: the first table that holds its
+        // crate, or else the first that declares it at all.
+        let mut providers = std::collections::BTreeMap::<[u8; 32], (usize, bool)>::new();
+        for (index, table) in tables.iter().enumerate() {
+            for identity in &table.declared {
+                let holds = !table.foreign.contains(identity);
+                providers
+                    .entry(*identity)
+                    .and_modify(|provider| {
+                        if holds && !provider.1 {
+                            *provider = (index, true);
+                        }
+                    })
+                    .or_insert((index, holds));
+            }
+        }
+        let mut wanted = tables
             .iter()
-            .enumerate()
-            .map(|(index, named)| {
-                named
+            .map(|table| {
+                table
+                    .named
                     .iter()
-                    .filter(|identity| !declared[index].contains(*identity))
+                    .filter(|identity| !table.declared.contains(*identity))
                     .filter_map(|identity| {
-                        declared
-                            .iter()
-                            .position(|types| types.contains(identity))
-                            .map(|provider| (*identity, provider))
+                        providers
+                            .get(identity)
+                            .map(|(provider, _)| (*identity, *provider))
                     })
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
-        let mut built = vec![false; declared.len()];
-        let mut order = Vec::with_capacity(declared.len());
-        let mut through = vec![Box::default(); declared.len()];
-        while order.len() < declared.len() {
-            let Some(next) = (0..declared.len()).find(|index| {
+        let mut built = vec![false; tables.len()];
+        let mut order = Vec::with_capacity(tables.len());
+        let mut through = vec![Box::default(); tables.len()];
+        while order.len() < tables.len() {
+            let Some(next) = (0..tables.len()).find(|index| {
                 !built[*index] && wanted[*index].iter().all(|(_, provider)| built[*provider])
             }) else {
-                return Err(Cycle(
-                    (0..declared.len()).filter(|index| !built[*index]).collect(),
-                ));
+                return Err(Cycle::of(tables, &wanted, &built));
             };
             through[next] = std::mem::take(&mut wanted[next]).into_boxed_slice();
             built[next] = true;
@@ -2975,6 +3068,38 @@ impl Resolution {
     }
 }
 
+impl Cycle {
+    /// The loop among the tables `built` leaves unbuilt, each of which
+    /// resolves some type through another unbuilt one (`wanted`): followed
+    /// from the first, the path returns to a table it passed.
+    fn of(tables: &[Table<'_>], wanted: &[Vec<([u8; 32], usize)>], built: &[bool]) -> Self {
+        let mut path = Vec::<(usize, [u8; 32], usize)>::new();
+        let mut at = built.iter().position(|built| !built);
+        while let Some(table) = at {
+            if let Some(start) = path.iter().position(|(passed, ..)| *passed == table) {
+                path.drain(..start);
+                break;
+            }
+            let Some((identity, provider)) =
+                wanted[table].iter().find(|(_, provider)| !built[*provider])
+            else {
+                break;
+            };
+            path.push((table, *identity, *provider));
+            at = Some(*provider);
+        }
+        Self(
+            path.into_iter()
+                .map(|(table, identity, provider)| Link {
+                    root: tables[table].root.into(),
+                    identity,
+                    through: tables[provider].root.into(),
+                })
+                .collect(),
+        )
+    }
+}
+
 impl Facade {
     /// A facade of `root` that holds nothing yet.
     fn empty(root: Box<str>) -> Self {
@@ -2993,6 +3118,7 @@ impl Facade {
             std_reexports: Box::default(),
             reexports: Box::default(),
             extensions: Box::default(),
+            foreign: Box::default(),
         }
     }
 
@@ -3038,6 +3164,17 @@ impl Facade {
             alias.named(&mut named);
         }
         named
+    }
+
+    /// The table as [`Resolution`] reads it.
+    #[must_use]
+    pub fn table(&self) -> Table<'_> {
+        Table {
+            root: &self.root,
+            declared: self.types.iter().map(|ty| ty.body.identity).collect(),
+            foreign: self.foreign.iter().copied().collect(),
+            named: self.named(),
+        }
     }
 
     /// Return the Rawr-visible facade root.
@@ -5570,30 +5707,74 @@ fn copy(source: &str) -> Result<Box<str>, super::Error> {
 
 #[cfg(test)]
 mod resolution_tests {
-    use super::Resolution;
+    use super::{Link, Resolution, Table};
 
     fn set(identities: &[u8]) -> std::collections::BTreeSet<[u8; 32]> {
         identities.iter().map(|identity| [*identity; 32]).collect()
+    }
+
+    /// A table of `root` that declares `declared`, of which `foreign` at a
+    /// path into a crate another table holds, and names `named`.
+    fn table<'a>(root: &'a str, declared: &[u8], foreign: &[u8], named: &[u8]) -> Table<'a> {
+        Table {
+            root,
+            declared: set(declared),
+            foreign: set(foreign),
+            named: set(named),
+        }
     }
 
     /// A program's facade that names a dependency's type is built after the
     /// dependency's, and resolves the type through it.
     #[test]
     fn a_facade_resolves_another_facades_type_after_it_is_built() {
-        let resolution =
-            Resolution::new(&[set(&[1]), set(&[2])], &[set(&[1, 2]), set(&[2])]).unwrap();
+        let resolution = Resolution::new(&[
+            table("app", &[1], &[], &[1, 2]),
+            table("dep", &[2], &[], &[2]),
+        ])
+        .unwrap();
         assert_eq!(resolution.order(), [1, 0]);
         assert_eq!(resolution.through(0), [([2; 32], 1)]);
         assert!(resolution.through(1).is_empty());
     }
 
     /// Facades that name each other's types form a cycle no crate graph
-    /// gives, which is an error, never a facade that drops the items
-    /// naming the other's types (D1209.4).
+    /// gives, which is an error that names each table of the loop and the
+    /// type it resolves through the next, never a facade that drops the
+    /// items naming the other's types (D1209.4).
     #[test]
     fn facades_naming_each_others_types_are_a_cycle() {
-        let cycle = Resolution::new(&[set(&[1]), set(&[2])], &[set(&[2, 3]), set(&[1])]);
-        assert_eq!(cycle.err(), Some(super::Cycle(Box::new([0, 1]))));
+        let cycle = Resolution::new(&[table("a", &[1], &[], &[2, 3]), table("b", &[2], &[], &[1])]);
+        let link = |root: &str, identity: u8, through: &str| Link {
+            root: root.into(),
+            identity: [identity; 32],
+            through: through.into(),
+        };
+        let cycle = cycle
+            .err()
+            .expect("each table names a type the other declares");
+        assert_eq!(cycle.links(), [link("a", 2, "b"), link("b", 1, "a")]);
+        assert!(cycle.to_string().starts_with("`a` names type 0202"));
+    }
+
+    /// A type a downstream crate re-exports, as `iced` re-exports
+    /// `iced_core::Color`, is declared by its table and its own crate's.
+    /// A sibling that names it, as `iced_widget` does, resolves it through
+    /// the table that holds its crate, though the re-exporting table's
+    /// root comes first, so the downstream table that names the sibling's
+    /// types is built after both, as Cargo's crate graph orders the crates
+    /// (D1207.1, D1209.4).
+    #[test]
+    fn a_reexported_type_resolves_through_the_table_that_holds_its_crate() {
+        let resolution = Resolution::new(&[
+            table("iced", &[1, 3], &[1], &[1, 2, 3]),
+            table("iced_core", &[1], &[], &[1]),
+            table("iced_widget", &[2], &[], &[1, 2]),
+        ])
+        .unwrap();
+        assert_eq!(resolution.order(), [1, 2, 0]);
+        assert_eq!(resolution.through(2), [([1; 32], 1)]);
+        assert_eq!(resolution.through(0), [([2; 32], 2)]);
     }
 
     /// A facade whose only item is a type alias, as `pub type Updates =
@@ -5626,10 +5807,11 @@ mod resolution_tests {
             std_reexports: Box::default(),
             reexports: Box::default(),
             extensions: Box::default(),
+            foreign: Box::default(),
         };
         assert_eq!(facade.named(), set(&[2]));
         let resolution =
-            Resolution::new(&[set(&[]), set(&[2])], &[facade.named(), set(&[])]).unwrap();
+            Resolution::new(&[facade.table(), table("check", &[2], &[], &[])]).unwrap();
         assert_eq!(resolution.order(), [1, 0]);
         assert_eq!(resolution.through(0), [([2; 32], 1)]);
         assert!(facade.type_aliases[0].declared(&set(&[2])));

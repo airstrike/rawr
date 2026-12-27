@@ -863,6 +863,9 @@ pub(super) struct Building {
     extensions: Vec<super::Extension>,
     /// The paths of the items held under the extensions' segments.
     extended: std::collections::HashSet<Box<str>>,
+    /// The types declared at a path into a crate another table holds
+    /// (`Facade::foreign`).
+    foreign: std::collections::BTreeSet<[u8; 32]>,
 }
 
 /// A re-exported variant: its root, its path, its enum and its name.
@@ -888,6 +891,18 @@ impl Building {
             type_aliases: Vec::new(),
             extensions: Vec::new(),
             extended: std::collections::HashSet::new(),
+            foreign: std::collections::BTreeSet::new(),
+        }
+    }
+
+    /// Mark the types `contribution` declares as declared at a path into a
+    /// crate another table holds, as a crate's `pub use other::Thing;`
+    /// declares `Thing` (`Facade::foreign`).
+    pub(super) fn foreign(&mut self, contribution: &Contribution) {
+        for op in &contribution.ops {
+            if let Op::Type(ty) = op {
+                self.foreign.insert(ty.body.identity);
+            }
         }
     }
 
@@ -1019,6 +1034,7 @@ impl Building {
             std_reexports: Box::default(),
             reexports: Box::default(),
             extensions: self.extensions.into_boxed_slice(),
+            foreign: self.foreign.into_iter().collect(),
         }
     }
 }

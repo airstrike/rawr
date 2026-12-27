@@ -251,14 +251,10 @@ fn install_decoded(
     let resolution = facade::Resolution::new(
         &facades
             .iter()
-            .map(|facade| facade.types().map(|ty| *ty.identity()).collect())
-            .collect::<Vec<_>>(),
-        &facades
-            .iter()
-            .map(|facade| facade.named())
+            .map(|facade| facade.table())
             .collect::<Vec<_>>(),
     )
-    .map_err(|_| rawr_import_model::surface::Error::TableCycle)?;
+    .map_err(rawr_import_model::surface::Error::TableCycle)?;
     let mut built = vec![None; facades.len()];
     for &index in resolution.order() {
         let facade = facades[index];

@@ -4321,6 +4321,15 @@ impl<'contract> Outcome<'contract> {
         rawr_import_vocabulary::surface::identity::Placed::own(&self.record.identity)
     }
 
+    /// The stable crate id of the crate whose table holds the item the
+    /// path reads, its outermost item's for an associated outcome: the
+    /// crate that defines it, or for a binding that names no definition,
+    /// the crate of the module it binds in (`ItemKey::owner`, D1207.1).
+    #[must_use]
+    pub fn krate(&self) -> &'contract str {
+        self.at.owner.unit.stable_crate_id()
+    }
+
     /// Return the unchanged Rust declaration name, or for an item with no
     /// declaration, the name the path that reads it gives.
     #[must_use]

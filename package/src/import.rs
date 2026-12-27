@@ -4210,19 +4210,36 @@ fn install(
                 .collect::<std::collections::BTreeSet<_>>()
         })
         .collect::<Vec<_>>();
-    let resolution = rawr_import_model::surface::facade::Resolution::new(
-        &declared
-            .iter()
-            .map(|declared| {
-                declared
+    // A type at a path into a crate another facade holds, as a crate's
+    // `pub use other::Thing;` reaches it, resolves through that facade
+    // (`facade::Table::foreign`, D1207.1).
+    let tables = facades
+        .iter()
+        .zip(&declared)
+        .map(
+            |(facade, declared)| rawr_import_model::surface::facade::Table {
+                root: facade.root,
+                declared: declared
                     .iter()
                     .map(|definition| *definition.as_bytes())
-                    .collect()
-            })
-            .collect::<Vec<_>>(),
-        &facades.iter().map(facade_named).collect::<Vec<_>>(),
-    )
-    .map_err(|_| rawr_import_model::surface::Error::TableCycle)?;
+                    .collect(),
+                foreign: facade
+                    .entries
+                    .iter()
+                    .filter(|entry| declared.contains(&entry.definition))
+                    .filter(|entry| {
+                        homes
+                            .get(entry.outcome.krate())
+                            .is_none_or(|home| *home != facade.root)
+                    })
+                    .map(|entry| *entry.definition.as_bytes())
+                    .collect(),
+                named: facade_named(facade),
+            },
+        )
+        .collect::<Vec<_>>();
+    let resolution = rawr_import_model::surface::facade::Resolution::new(&tables)
+        .map_err(rawr_import_model::surface::Error::TableCycle)?;
     // What each facade's dependents resolve through it, whose exports are
     // read before the facade moves into the registry: a copy of each
     // facade kept for them copied every facade's whole body (#1755).

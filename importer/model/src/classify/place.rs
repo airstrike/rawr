@@ -173,13 +173,15 @@ pub(crate) fn spell(graph: &api::Graph) -> Spelled {
 }
 
 /// A path the bindings spell, where the outcome of the item it reaches is
-/// read: the path, its binding's position, the item, and the items of it
-/// the path rejects as unnameable.
+/// read: the path, its binding's position, the item, the unit of the crate
+/// whose table holds the item (`ItemKey::owner`), and the items of it the
+/// path rejects as unnameable.
 #[derive(Debug)]
 pub(crate) struct Place {
     pub(super) export: identity::Export,
     pub(super) source: model::Span,
     pub(super) item: u32,
+    pub(super) unit: Arc<identity::Unit>,
     pub(super) rejected: Arc<sets::Rejections>,
 }
 
@@ -209,6 +211,10 @@ impl Places {
         for (position, (export, binding, item)) in spelled.paths.iter().enumerate() {
             let record = items.get(*item as usize).ok_or(Error::Cardinality)?;
             let binding = bindings.get(*binding as usize).ok_or(Error::Cardinality)?;
+            let (key, _) = spelled
+                .items
+                .get(*item as usize)
+                .ok_or(Error::Cardinality)?;
             let slot = &mut first[*item as usize];
             if *slot == u32::MAX {
                 *slot = u32::try_from(position).map_err(|_| Error::IndexOverflow)?;
@@ -229,6 +235,7 @@ impl Places {
                 export: export.clone(),
                 source: binding.span().clone(),
                 item: *item,
+                unit: Arc::clone(key.owner().shared_unit()),
                 rejected,
             });
         }
