@@ -1622,18 +1622,39 @@ impl Type {
 /// The API table that holds each crate, by its stable crate id
 /// (`api::Graph::homes`, D1211.1-2).
 #[derive(Clone, Copy)]
-pub struct Homes<'g>(&'g std::collections::HashMap<Box<str>, Option<Box<str>>>);
+pub struct Homes<'g> {
+    tables: &'g std::collections::HashMap<Box<str>, Option<Box<str>>>,
+    defining: &'g std::collections::HashMap<[u8; 32], Box<str>>,
+}
 
 impl<'g> Homes<'g> {
     #[must_use]
     pub fn new(graph: &'g crate::api::Graph) -> Self {
-        Self(graph.homes())
+        Self {
+            tables: graph.homes(),
+            defining: graph.defining_crates(),
+        }
     }
 
     /// The table that holds the crate `krate`, by its stable crate id.
     #[must_use]
     pub fn get(self, krate: &str) -> Option<&'g str> {
-        self.0.get(krate)?.as_deref()
+        self.tables.get(krate)?.as_deref()
+    }
+
+    /// The stable crate id of the crate whose table holds what an outcome
+    /// reads: the crate that defines its identity's definition, whatever
+    /// key or path gave the outcome, as a crate's signature names a type
+    /// of a crate it never re-exports (D1207.1, D1211.2); else `krate`,
+    /// the outcome's own (`Outcome::krate`).
+    #[must_use]
+    pub fn defining<'k>(self, identity: Option<&[u8; 32]>, krate: &'k str) -> &'k str
+    where
+        'g: 'k,
+    {
+        identity
+            .and_then(|identity| self.defining.get(identity))
+            .map_or(krate, AsRef::as_ref)
     }
 
     /// The table that holds the crate `krate`, by its stable crate id, or
@@ -1644,7 +1665,7 @@ impl<'g> Homes<'g> {
     /// [`super::Error::TableHome`] when `krate` is no crate of the graph,
     /// which no table can hold.
     pub fn of(self, krate: &str) -> Result<Option<&'g str>, super::Error> {
-        self.0
+        self.tables
             .get(krate)
             .map(Option::as_deref)
             .ok_or_else(|| super::Error::TableHome(krate.into()))
@@ -1750,7 +1771,15 @@ impl Plan {
             // another table naming it resolves it there (`Resolution`).
             // A type of a crate no table holds, the sysroot's, is any
             // declaring table's.
-            match homes.get(outcome.krate()) {
+            let krate = homes.defining(
+                outcome
+                    .identity()
+                    .definition()
+                    .as_ref()
+                    .map(|definition| definition.as_bytes()),
+                outcome.krate(),
+            );
+            match homes.get(krate) {
                 None => building[index].shared(&contribution),
                 Some(home) if home != root => building[index].foreign(&contribution),
                 Some(_) => {}
@@ -6013,6 +6042,37 @@ mod resolution_tests {
             Resolution::new(&[unmarked, table(segment, &[1, 5], &[], &[1, 5])]).err(),
             Some(super::Unresolved::Owners { .. })
         ));
+    }
+
+    /// A type a crate's public signature names from a crate it never
+    /// re-exports, as harfrust's `fn coords(&self) -> &[F2Dot14]` names
+    /// font_types' `F2Dot14`, is held by the table of the crate that
+    /// defines it, though the outcome that declares it came by a key of
+    /// the naming crate: ownership follows the identity's defining unit,
+    /// never the key or the route (D1207.1, D1211.2).
+    #[test]
+    fn a_type_a_signature_names_is_held_by_its_defining_crates_table() {
+        let segment = "__rawr_crate_font_types__0_12_7_2fb161679cee6f75";
+        let tables = std::collections::HashMap::from([
+            (
+                Box::from("00000000000000a1"),
+                Some(Box::from("__rawr_source_harfrust")),
+            ),
+            (Box::from("2fb161679cee6f75"), Some(Box::from(segment))),
+        ]);
+        let defining = std::collections::HashMap::from([([7; 32], Box::from("2fb161679cee6f75"))]);
+        let homes = super::Homes {
+            tables: &tables,
+            defining: &defining,
+        };
+        // harfrust's key gave the outcome; the type is font_types'.
+        let krate = homes.defining(Some(&[7; 32]), "00000000000000a1");
+        assert_eq!(homes.get(krate), Some(segment));
+        assert_eq!(homes.defining(None, "00000000000000a1"), "00000000000000a1");
+        assert_eq!(
+            homes.defining(Some(&[8; 32]), "00000000000000a1"),
+            "00000000000000a1"
+        );
     }
 
     /// A crate's segment names its table in a message as the crate's own

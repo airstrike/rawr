@@ -124,6 +124,9 @@ struct Memo {
     /// The table that holds each crate, by its stable crate id
     /// (`Graph::homes`).
     homes: std::sync::OnceLock<std::collections::HashMap<Box<str>, Option<Box<str>>>>,
+    /// The stable crate id of the crate that defines each definition, by
+    /// its semantic identity (`Graph::defining_crates`).
+    defining: std::sync::OnceLock<std::collections::HashMap<[u8; 32], Box<str>>>,
 }
 
 /// Indexes of a graph's definitions and implementations keyed by rustc's
@@ -849,6 +852,25 @@ impl Graph {
                     });
             }
             homes
+        })
+    }
+
+    /// The stable crate id of the crate that defines each of the graph's
+    /// definitions, by its semantic identity: the crate whose table holds
+    /// a type, whatever key or path gave the outcome that declares it
+    /// (D1207.1, D1211.2).
+    pub fn defining_crates(&self) -> &std::collections::HashMap<[u8; 32], Box<str>> {
+        self.lookup.defining.get_or_init(|| {
+            self.definitions
+                .iter()
+                .zip(self.surface_identities())
+                .map(|(definition, identity)| {
+                    (
+                        *identity.as_bytes(),
+                        definition.id().unit().stable_crate_id().into(),
+                    )
+                })
+                .collect()
         })
     }
 

@@ -4224,49 +4224,60 @@ fn install(
     // A type at a path into a crate another facade holds, as a crate's
     // `pub use other::Thing;` reaches it, resolves through that facade
     // (`facade::Table::foreign`, D1207.1).
-    let tables = facades
-        .iter()
-        .zip(&declared)
-        .map(
-            |(facade, declared)| rawr_import_model::surface::facade::Table {
-                root: facade.root,
-                declared: declared
-                    .iter()
-                    .map(|definition| *definition.as_bytes())
-                    .collect(),
-                foreign: facade
-                    .entries
-                    .iter()
-                    .filter(|entry| declared.contains(&entry.definition))
-                    .filter(|entry| {
-                        homes
-                            .get(entry.outcome.krate())
-                            .is_some_and(|home| home != facade.root)
-                    })
-                    .map(|entry| *entry.definition.as_bytes())
-                    .collect(),
-                // An opaque type each facade that gives it spells from its
-                // own root, as a re-exported type's method gives one at
-                // each path the type is (`opaque_types`), and a type of a
-                // crate no table holds, the sysroot's, are any declaring
-                // facade's (D1211.6).
-                shared: facade
-                    .entries
-                    .iter()
-                    .filter(|entry| declared.contains(&entry.definition))
-                    .filter(|entry| homes.get(entry.outcome.krate()).is_none())
-                    .map(|entry| *entry.definition.as_bytes())
-                    .chain(
-                        declared
-                            .iter()
-                            .map(|definition| *definition.as_bytes())
-                            .filter(|identity| surface.opaque.contains(identity)),
-                    )
-                    .collect(),
-                named: facade_named(facade),
-            },
-        )
-        .collect::<Vec<_>>();
+    let tables =
+        facades
+            .iter()
+            .zip(&declared)
+            .map(
+                |(facade, declared)| rawr_import_model::surface::facade::Table {
+                    root: facade.root,
+                    declared: declared
+                        .iter()
+                        .map(|definition| *definition.as_bytes())
+                        .collect(),
+                    foreign: facade
+                        .entries
+                        .iter()
+                        .filter(|entry| declared.contains(&entry.definition))
+                        .filter(|entry| {
+                            homes
+                                .get(homes.defining(
+                                    Some(entry.definition.as_bytes()),
+                                    entry.outcome.krate(),
+                                ))
+                                .is_some_and(|home| home != facade.root)
+                        })
+                        .map(|entry| *entry.definition.as_bytes())
+                        .collect(),
+                    // An opaque type each facade that gives it spells from its
+                    // own root, as a re-exported type's method gives one at
+                    // each path the type is (`opaque_types`), and a type of a
+                    // crate no table holds, the sysroot's, are any declaring
+                    // facade's (D1211.6).
+                    shared: facade
+                        .entries
+                        .iter()
+                        .filter(|entry| declared.contains(&entry.definition))
+                        .filter(|entry| {
+                            homes
+                                .get(homes.defining(
+                                    Some(entry.definition.as_bytes()),
+                                    entry.outcome.krate(),
+                                ))
+                                .is_none()
+                        })
+                        .map(|entry| *entry.definition.as_bytes())
+                        .chain(
+                            declared
+                                .iter()
+                                .map(|definition| *definition.as_bytes())
+                                .filter(|identity| surface.opaque.contains(identity)),
+                        )
+                        .collect(),
+                    named: facade_named(facade),
+                },
+            )
+            .collect::<Vec<_>>();
     let resolution = rawr_import_model::surface::facade::Resolution::new(&tables)
         .map_err(|unresolved| rawr_import_model::surface::Error::Tables(Box::new(unresolved)))?;
     // What each facade's dependents resolve through it, whose exports are
