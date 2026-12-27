@@ -6949,7 +6949,8 @@
     {"issue":2903,"title":"A re-exported type resolves through its defining crate's API table","state":"open","category":"Health"},
     {"issue":2904,"title":"Give every crate its own API table, not the first alias table that reaches it","state":"closed","category":"Health"},
     {"issue":2905,"title":"A crate's modules are held in its own API table","state":"open","category":"Health"},
-    {"issue":2906,"title":"Re-exporting API tables hold alias edges, not foreign declarations","state":"open","category":"Health"}
+    {"issue":2906,"title":"Re-exporting API tables hold alias edges, not foreign declarations","state":"open","category":"Health"},
+    {"issue":2907,"title":"Split relation and projection case lists by impl writer","state":"open","category":"Health"}
   ],
   "groups": [
     {
