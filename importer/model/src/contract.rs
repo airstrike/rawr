@@ -100,6 +100,11 @@ struct Reach {
     /// Each other root's prefix, root alias first, below which it names
     /// what this root names at the same path.
     prefixes: Box<[Box<[Box<str>]>]>,
+    /// Each other root's alias of one of this root's modules, root alias
+    /// first, and the module's path below this root: a crate's hidden
+    /// segment or a whole re-export of it, which a table spells as a
+    /// module re-export of the crate's own root alias (D1207.2).
+    aliases: Box<[(Box<[Box<str>]>, Box<[Box<str>]>)]>,
 }
 
 /// What a contract holds, in items and bytes.
@@ -252,6 +257,27 @@ impl Contract<Classified> {
                     .join("::"),
             );
         }
+        // Another root whose table holds no copy of `alias`'s crate reaches
+        // it by a module alias, as ratzilla's hidden segment of ratatui is
+        // ratatui's own root (D1207.2): the type is below the alias there.
+        for (alias, module) in &reach.aliases {
+            let within = module.len() <= rest.len()
+                && module
+                    .iter()
+                    .zip(&rest)
+                    .all(|(segment, own)| **segment == **own);
+            if !within {
+                continue;
+            }
+            hidden.push(
+                alias
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .chain(rest[module.len()..].iter().copied())
+                    .collect::<Vec<_>>()
+                    .join("::"),
+            );
+        }
         let rest_key = rest
             .iter()
             .map(|segment| Box::from(*segment))
@@ -339,9 +365,24 @@ impl Contract<Classified> {
                 );
             }
         }
+        let aliases = self
+            .graph
+            .module_aliases()
+            .into_iter()
+            .filter(|alias| *alias.to_root == *root && *alias.root_alias != *root)
+            .map(|alias| {
+                (
+                    std::iter::once(alias.root_alias)
+                        .chain(alias.path)
+                        .collect(),
+                    alias.to,
+                )
+            })
+            .collect();
         let reach = std::sync::Arc::new(Reach {
             own,
             prefixes: prefixes.into_boxed_slice(),
+            aliases,
         });
         reaches.insert(root.into(), std::sync::Arc::clone(&reach));
         reach
