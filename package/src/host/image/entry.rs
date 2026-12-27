@@ -234,20 +234,6 @@ impl Held {
         resolved.sort_by(|left, right| left.path().cmp(right.path()));
         Ok(resolved)
     }
-
-    /// The export of the facade's first type of `identity`, in path order,
-    /// as another facade's items name it.
-    pub(crate) fn export(
-        &self,
-        identity: &host::type_def::import::Identity,
-    ) -> Option<host::type_def::Export> {
-        let first = self.identity_types(identity).into_iter().min()?;
-        Some(host::type_def::Export::new(
-            self.root().clone(),
-            self.fingerprint().clone(),
-            self.type_at(first).contract(),
-        ))
-    }
 }
 
 impl host::declared::Declared for Held {
@@ -273,25 +259,7 @@ impl host::declared::Declared for Held {
         self.view()
             .identity(identity.as_bytes())
             .map(|types| types.parameters())
-    }
-
-    fn foreign(
-        &self,
-        identity: &host::type_def::import::Identity,
-    ) -> Option<&host::type_def::Export> {
-        let foreign = self.facade().foreign.as_ref();
-        let index = foreign
-            .binary_search_by(|candidate| candidate.identity.cmp(identity))
-            .ok()?;
-        let entry = &foreign[index];
-        Some(entry.export.get_or_init(|| {
-            Held {
-                plan: rawr_runtime::Shared::clone(&self.plan),
-                index: entry.provider,
-            }
-            .export(identity)
-            .expect("a facade's image names the facade that declares each type it resolves through")
-        }))
+            .or_else(|| self.foreign_parameters(identity))
     }
 
     fn type_path(&self, identity: &host::type_def::import::Identity) -> Option<String> {

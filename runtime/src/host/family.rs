@@ -209,7 +209,7 @@ mod tests {
         assert_ne!(selectors[0], selectors[1]);
         let mut registry = host::Registry::new();
         registry.install(ordinary).unwrap();
-        registry.defer_imported(families).unwrap();
+        registry.link_imported([], families).unwrap();
         assert!(registry.overloads("fixture::Marker::choose").is_none());
         let mut allocation = host::TestImportAllocation::default();
         let cloned = registry.clone_for_import(&mut allocation).unwrap();

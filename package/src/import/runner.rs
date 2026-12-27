@@ -213,6 +213,10 @@ fn install_image(
             .map_err(|source| entry_error(&root, "", source.into()))?;
         definitions.push(definition);
     }
+    // The tables link by identity once all are in (D1212.2).
+    engine
+        .host_registry_mut()
+        .link_imported(plan.homes(), Vec::new())?;
     Ok(definitions.into_boxed_slice())
 }
 
@@ -256,33 +260,40 @@ fn install_decoded(
     )
     .map_err(|unresolved| rawr_import_model::surface::Error::Tables(Box::new(unresolved)))?;
     let mut built = vec![None; facades.len()];
+    let mut families = Vec::new();
     for &index in resolution.order() {
         let facade = facades[index];
+        // A type another table holds is named by its identity, with the
+        // parameters its home declares (D1212.2).
         let foreign = resolution
             .through(index)
             .iter()
-            .map(|(identity, provider)| {
-                let identity = host::type_def::import::Identity::new(*identity);
-                let export = built[*provider]
-                    .as_ref()
-                    .and_then(|provider: &host::facade::Definition| {
-                        provider.export_imported(&identity)
-                    })
-                    .expect("bindings are built after those they resolve through");
-                (identity, export)
+            .map(|(identity, home)| {
+                let parameters = facades[*home]
+                    .types()
+                    .find(|ty| ty.identity() == identity)
+                    .map(|ty| ty.parameters().len())
+                    .expect("a table's home declares each type it holds");
+                (host::type_def::import::Identity::new(*identity), parameters)
             })
             .collect();
-        let (definition, families) = build(facade, foreign, &mut shapes, allocation)?;
+        let (definition, pending) = build(facade, foreign, &mut shapes, allocation)?;
         retain_registry_definition(&definition, allocation)?;
         engine
             .register_host_facade(definition.clone())
             .map_err(|source| entry_error(facade.root(), "", source.into()))?;
-        engine
-            .host_registry_mut()
-            .defer_imported(families)
-            .map_err(|source| entry_error(facade.root(), "", source.into()))?;
+        families.extend(pending);
         built[index] = Some(definition);
     }
+    engine.host_registry_mut().link_imported(
+        resolution.homes().map(|(identity, home)| {
+            (
+                host::type_def::import::Identity::new(identity),
+                facades[home].root().into(),
+            )
+        }),
+        families,
+    )?;
     // In build order: a runtime registry installs each facade after those
     // whose types it names, as cargo builds a dependency before its user.
     definitions.extend(
@@ -749,7 +760,7 @@ fn structural_path<'facade>(
 #[cfg(test)]
 fn build(
     facade: &facade::Facade,
-    foreign: Box<[(host::type_def::import::Identity, host::type_def::Export)]>,
+    foreign: Box<[host::facade::Foreign]>,
     shapes: &mut Vec<([u8; 32], rawr_runtime::Shared<host::type_def::Shape>)>,
     allocation: &mut account::Attempt,
 ) -> Result<(host::facade::Definition, Vec<host::family::Pending>), Error> {

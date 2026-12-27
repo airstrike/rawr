@@ -5,7 +5,6 @@ use rawr_import_model::surface::facade::image::Facade;
 use rawr_runtime::host;
 use rawr_runtime::host::source::{Group, Inside, Kind};
 use rawr_runtime::Shared;
-use std::collections::BTreeSet;
 
 impl host::Source for Held {
     fn root(&self) -> &host::path::Path {
@@ -36,8 +35,8 @@ impl host::Source for Held {
         Held::group_count(self)
     }
 
-    fn dependencies(&self) -> BTreeSet<host::facade::Dependency> {
-        Held::dependencies(self)
+    fn foreign(&self) -> Vec<host::facade::Foreign> {
+        Held::foreign(self)
     }
 
     fn type_at(&self, index: usize) -> &host::type_def::Definition {
@@ -130,13 +129,6 @@ impl host::Source for Held {
 
     fn structural(&self, fingerprint: &[u8; 32]) -> Vec<&host::type_def::Definition> {
         Held::structural(self, fingerprint)
-    }
-
-    fn export(
-        &self,
-        identity: &host::type_def::import::Identity,
-    ) -> Option<host::type_def::Export> {
-        Held::export(self, identity)
     }
 
     fn image(&self) -> Shared<dyn host::source::Image> {

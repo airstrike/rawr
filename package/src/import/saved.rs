@@ -7,10 +7,11 @@
 //! registry it is installed over and the build of rawr that installs it,
 //! and its file is named for their digest (`Key`). The file holds each
 //! facade as it was installed, in order, with the digest its proof seals
-//! (`host::facade::Stored`), what installing them charged the check, and
-//! what the install reported. A load builds each facade again from what
-//! the file holds and installs it as the install did, so the registry is
-//! the one the install made. A file that is missing, of another format or
+//! (`host::facade::Stored`), the table that holds each crate type, what
+//! installing them charged the check, and what the install reported. A
+//! load builds each facade again from what the file holds, installs it as
+//! the install did and links them by the same homes (D1212.2), so the
+//! registry is the one the install made. A file that is missing, of another format or
 //! key, cut short or whose facade seals another digest is a miss, and the
 //! check installs afresh.
 //!
@@ -32,7 +33,7 @@ use super::{runner, Error};
 const MAGIC: &[u8; 4] = b"RINS";
 
 /// Bumped when what a file holds changes in a way the build doesn't show.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 const EXTENSION: &str = "install";
 
@@ -87,12 +88,14 @@ pub(super) struct Installed {
 }
 
 /// One install as its file holds it: what it charged, what it reported,
-/// and each facade, encoded apart, in the order it was installed.
+/// each facade, encoded apart, in the order it was installed, and the
+/// root of the table that holds each crate type, by its identity.
 #[derive(Debug, PartialEq)]
 struct File {
     charged: (u64, u64),
     reports: Box<[Box<str>]>,
     facades: Box<[Box<[u8]>]>,
+    homes: Box<[([u8; 32], Box<str>)]>,
 }
 
 impl Saved {
@@ -167,6 +170,10 @@ impl Saved {
                 charged: ((after.0 - before.0) as u64, (after.1 - before.1) as u64),
                 reports: reports.clone(),
                 facades: facades.into_boxed_slice(),
+                homes: registry
+                    .homes()
+                    .map(|(identity, root)| (*identity.as_bytes(), Box::from(&**root)))
+                    .collect(),
             };
             file.write(&self.directory, key);
             self.retire();
@@ -219,6 +226,12 @@ impl File {
             bytes.extend_from_slice(&(facade.len() as u64).to_le_bytes());
             bytes.extend_from_slice(facade);
         }
+        bytes.extend_from_slice(&(self.homes.len() as u64).to_le_bytes());
+        for (identity, root) in &self.homes {
+            bytes.extend_from_slice(identity);
+            bytes.extend_from_slice(&(root.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(root.as_bytes());
+        }
         bytes
     }
 
@@ -240,10 +253,18 @@ impl File {
         let facades = (0..count(&mut reader)?)
             .map(|_| Some(Box::from(reader.part()?)))
             .collect::<Option<_>>()?;
+        let homes = (0..count(&mut reader)?)
+            .map(|_| {
+                let identity = reader.take(32)?.try_into().ok()?;
+                let root = Box::from(std::str::from_utf8(reader.part()?).ok()?);
+                Some((identity, root))
+            })
+            .collect::<Option<_>>()?;
         reader.0.is_empty().then_some(Self {
             charged,
             reports,
             facades,
+            homes,
         })
     }
 
@@ -271,9 +292,9 @@ impl File {
         }
     }
 
-    /// The registry the install made over `host`: each facade built again
-    /// and installed in the order it was, charged to `allocation` as the
-    /// install was. `None` when a facade doesn't decode or seals another
+    /// The registry the install made over `host`: each facade built again,
+    /// installed in the order it was and linked by its homes, charged to
+    /// `allocation` as the install was. `None` when a facade doesn't decode or seals another
     /// digest, or the registry refuses it.
     fn registry(
         &self,
@@ -299,10 +320,22 @@ impl File {
         let mut registry = host
             .clone_for_import(&mut runner::account::Contract::new(allocation))
             .ok()?;
-        for (definition, families) in facades {
+        let mut families = Vec::new();
+        for (definition, pending) in facades {
             registry.install(definition).ok()?;
-            registry.defer_imported(families).ok()?;
+            families.extend(pending);
         }
+        registry
+            .link_imported(
+                self.homes.iter().map(|(identity, root)| {
+                    (
+                        host::type_def::import::Identity::new(*identity),
+                        rawr_runtime::ImmutableString::from(&**root),
+                    )
+                }),
+                families,
+            )
+            .ok()?;
         let items = usize::try_from(self.charged.0).ok()?;
         let bytes = usize::try_from(self.charged.1).ok()?;
         allocation.retain(items, bytes).ok()?;

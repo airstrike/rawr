@@ -25,17 +25,9 @@ pub trait Declared {
     fn extension(&self, path: &host::path::Path) -> bool;
 
     /// How many type parameters the crate type `identity` declares, when
-    /// this facade or one it resolves through declares it.
+    /// this facade declares it or its items name it in another table.
     #[cfg(feature = "rust-import")]
     fn parameters(&self, identity: &host::type_def::import::Identity) -> Option<usize>;
-
-    /// The export of the facade that declares the crate type `identity`,
-    /// which this one names and doesn't declare.
-    #[cfg(feature = "rust-import")]
-    fn foreign(
-        &self,
-        identity: &host::type_def::import::Identity,
-    ) -> Option<&host::type_def::Export>;
 
     /// The path of this facade's first type of `identity`, which a message
     /// names it by.
@@ -112,14 +104,6 @@ impl Declared for Slices<'_> {
     #[cfg(feature = "rust-import")]
     fn parameters(&self, identity: &host::type_def::import::Identity) -> Option<usize> {
         self.imported.parameters(identity)
-    }
-
-    #[cfg(feature = "rust-import")]
-    fn foreign(
-        &self,
-        identity: &host::type_def::import::Identity,
-    ) -> Option<&host::type_def::Export> {
-        self.imported.foreign(identity)
     }
 
     #[cfg(feature = "rust-import")]

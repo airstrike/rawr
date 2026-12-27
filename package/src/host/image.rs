@@ -44,17 +44,17 @@ struct Facade {
     aliases: Box<[OnceCell<(host::path::Path, host::path::Path)>]>,
     trait_headers: Box<[OnceCell<Option<host::facade::TraitHeader>>]>,
     impls: Box<[OnceCell<Option<host::facade::ImplHeader>>]>,
-    /// Each crate type the facade's items name that another facade
-    /// declares, in identity order: the identity, that facade's index, and
-    /// that facade's export of it.
+    /// Each crate type the facade's items name that another table holds,
+    /// in identity order: the identity, that table's index, and the type's
+    /// parameter count there (D1212.2).
     foreign: Box<[Foreign]>,
     macros: OnceCell<Box<[rawr_import_model::surface::facade::Macro]>>,
 }
 
 struct Foreign {
     identity: host::type_def::import::Identity,
-    provider: usize,
-    export: OnceCell<host::type_def::Export>,
+    home: usize,
+    parameters: usize,
 }
 
 /// One facade of a runner's image, which the compiler's registry, its
@@ -146,12 +146,19 @@ impl Plan {
                 impls: slots(view.impls()),
                 foreign: view
                     .through()
-                    .map(|(identity, provider)| Foreign {
-                        identity: host::type_def::import::Identity::new(identity),
-                        provider,
-                        export: OnceCell::new(),
+                    .map(|(identity, home)| {
+                        let parameters = (home < image.len())
+                            .then(|| image.facade(home).identity(&identity))
+                            .flatten()
+                            .ok_or(Error::Canonical)?
+                            .parameters();
+                        Ok(Foreign {
+                            identity: host::type_def::import::Identity::new(identity),
+                            home,
+                            parameters,
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<_, Error>>()?,
                 macros: OnceCell::new(),
             });
         }
@@ -169,6 +176,24 @@ impl Plan {
             plan: Shared::clone(plan),
             index,
         })
+    }
+    /// The root of the table that holds each crate type a table's items
+    /// name in another, by its identity, which a registry links them by
+    /// (D1212.2).
+    pub(crate) fn homes(
+        &self,
+    ) -> std::collections::BTreeMap<host::type_def::import::Identity, rawr_runtime::ImmutableString>
+    {
+        self.facades
+            .iter()
+            .flat_map(|facade| facade.foreign.iter())
+            .map(|foreign| {
+                (
+                    foreign.identity,
+                    self.facades[foreign.home].root.to_string().into(),
+                )
+            })
+            .collect()
     }
 }
 
@@ -232,17 +257,27 @@ impl Held {
         self.facade().groups.len()
     }
 
-    /// The facades whose types this one's items name, as a runtime checks
-    /// they are bound.
-    pub(crate) fn dependencies(&self) -> std::collections::BTreeSet<host::facade::Dependency> {
+    /// The crate types the facade's items name that another table holds,
+    /// each with its parameter count, in identity order (D1212.2).
+    pub(crate) fn foreign(&self) -> Vec<host::facade::Foreign> {
         self.facade()
             .foreign
             .iter()
-            .map(|foreign| {
-                let provider = &self.plan.facades[foreign.provider];
-                host::facade::Dependency::new(&provider.root, provider.fingerprint.clone())
-            })
+            .map(|foreign| (foreign.identity, foreign.parameters))
             .collect()
+    }
+
+    /// The parameter count of the crate type `identity` the facade's items
+    /// name in another table.
+    pub(crate) fn foreign_parameters(
+        &self,
+        identity: &host::type_def::import::Identity,
+    ) -> Option<usize> {
+        let foreign = &self.facade().foreign;
+        foreign
+            .binary_search_by(|candidate| candidate.identity.cmp(identity))
+            .ok()
+            .map(|index| foreign[index].parameters)
     }
 }
 

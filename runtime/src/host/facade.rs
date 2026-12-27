@@ -68,6 +68,11 @@ pub struct Body {
     /// (D1209.2-3).
     #[cfg(feature = "rust-import")]
     extensions: Box<[host::facade::Extension]>,
+    /// The crate types its items name that another table holds, each with
+    /// the parameter count its items give it, in identity order: the
+    /// registry checks them against the configuration's homes (D1212.2).
+    #[cfg(feature = "rust-import")]
+    foreign: Box<[host::facade::Foreign]>,
     fingerprint: Fingerprint,
     /// The facade as its runner's image holds it, which builds each entry
     /// a lookup reaches (`host::image`): the slices above stay empty but
@@ -82,6 +87,12 @@ pub struct Body {
 /// D1210.2).
 #[cfg(feature = "rust-import")]
 pub type Extension = (host::path::Path, [u8; 32], rawr_identity::Role);
+
+/// A crate type a table's items name that another table holds, by its
+/// identity, and the parameter count its items give it: the items bind it
+/// to its one home when the configuration's tables are linked (D1212.2).
+#[cfg(feature = "rust-import")]
+pub type Foreign = (host::type_def::import::Identity, usize);
 
 /// A crate's type alias, as `pub type Result = std::result::Result<(),
 /// Error>;` or `pub type Element<'a, Message, Theme = Plain> =
@@ -857,6 +868,8 @@ pub(crate) struct RegistryParts {
     pub(crate) derives: Box<[host::path::Path]>,
     #[cfg(feature = "rust-import")]
     pub(crate) extensions: Box<[host::facade::Extension]>,
+    #[cfg(feature = "rust-import")]
+    pub(crate) foreign: Box<[host::facade::Foreign]>,
     pub(crate) fingerprint: Fingerprint,
 }
 
@@ -881,6 +894,7 @@ pub struct Stored {
     families: Box<[host::family::Pending]>,
     #[serde(default)]
     extensions: Box<[host::facade::Extension]>,
+    foreign: Box<[host::facade::Foreign]>,
     /// The proof's modules, which hold its re-exports, aliases and headers
     /// besides the facade's modules, in the order the proof took them.
     proofs: Box<[ImmutableString]>,
@@ -906,6 +920,7 @@ pub struct Storing<'a> {
     derives: &'a [host::path::Path],
     families: &'a [host::family::Pending],
     extensions: &'a [host::facade::Extension],
+    foreign: &'a [host::facade::Foreign],
     proofs: &'a [ImmutableString],
     content: &'a [u8; 32],
 }
@@ -939,6 +954,7 @@ impl Stored {
                 derives: self.derives,
                 families: self.families,
                 extensions: self.extensions,
+                foreign: self.foreign,
                 fingerprint,
                 held: None,
             })),
@@ -2078,6 +2094,8 @@ impl Builder {
             families: Box::default(),
             #[cfg(feature = "rust-import")]
             extensions,
+            #[cfg(feature = "rust-import")]
+            foreign: Box::default(),
             fingerprint,
             #[cfg(feature = "rust-import")]
             held: None,
@@ -2087,7 +2105,7 @@ impl Builder {
     #[cfg(feature = "rust-import")]
     pub fn finish_imported<A: host::ImportAllocation + ?Sized>(
         mut self,
-        foreign: Box<[(host::type_def::import::Identity, host::type_def::Export)]>,
+        foreign: Box<[host::facade::Foreign]>,
         allocation: &mut A,
     ) -> Result<(Definition, Vec<host::family::Pending>), host::Error> {
         validate_module_parents(&self.root, &self.modules)?;
@@ -2288,6 +2306,7 @@ impl Builder {
                 },
                 families: families.clone().into_boxed_slice(),
                 extensions,
+                foreign: imported.foreign().into(),
                 fingerprint,
                 #[cfg(feature = "rust-import")]
                 held: None,
@@ -2635,6 +2654,7 @@ impl Definition {
             derives: Box::default(),
             families: Box::default(),
             extensions: held.extensions().into(),
+            foreign: held.foreign().into(),
             fingerprint: held.fingerprint().clone(),
             held: Some(held),
         }))
@@ -2663,6 +2683,7 @@ impl Definition {
             derives: &self.derives,
             families: &self.families,
             extensions: &self.extensions,
+            foreign: &self.foreign,
             proofs: &self.fingerprint.modules,
             content: &self.fingerprint.content,
         })
@@ -2808,27 +2829,6 @@ impl Definition {
         ))
     }
 
-    /// Export the crate type of `identity` this finished facade declares,
-    /// at its first path, as another facade's items name it.
-    #[cfg(feature = "rust-import")]
-    pub fn export_imported(
-        &self,
-        identity: &host::type_def::import::Identity,
-    ) -> Option<host::type_def::Export> {
-        if let Some(held) = &self.held {
-            return held.export(identity);
-        }
-        let definition = self
-            .types
-            .iter()
-            .find(|definition| definition.identity().imported() == Some(identity))?;
-        Some(host::type_def::Export::new(
-            self.root.clone(),
-            self.fingerprint.clone(),
-            definition.contract(),
-        ))
-    }
-
     pub fn root_path(&self) -> &host::path::Path {
         &self.root
     }
@@ -2869,6 +2869,8 @@ impl Definition {
             derives: body.derives,
             #[cfg(feature = "rust-import")]
             extensions: body.extensions,
+            #[cfg(feature = "rust-import")]
+            foreign: body.foreign,
             fingerprint: body.fingerprint,
         }
     }
@@ -2954,10 +2956,6 @@ impl Definition {
     }
 
     pub(crate) fn dependencies(&self) -> BTreeSet<Dependency> {
-        #[cfg(feature = "rust-import")]
-        if let Some(held) = &self.held {
-            return held.dependencies();
-        }
         let mut dependencies = BTreeSet::new();
         for definition in &self.types {
             dependencies.extend(

@@ -4,7 +4,6 @@
 //! trait object; the registry, the facade definition and the runtime
 //! registry hold it.
 
-use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::func::SendSync;
@@ -42,9 +41,10 @@ pub trait Source: fmt::Debug + SendSync {
     /// How many paths the facade holds items at.
     fn group_count(&self) -> usize;
 
-    /// The facades whose types this one's items name, as a runtime checks
-    /// they are bound.
-    fn dependencies(&self) -> BTreeSet<host::facade::Dependency>;
+    /// The crate types the facade's items name that another table holds,
+    /// each with the parameter count its items give it, in identity order
+    /// (D1212.2).
+    fn foreign(&self) -> Vec<host::facade::Foreign>;
 
     /// The type at `index`, built the first time it is asked for.
     fn type_at(&self, index: usize) -> &host::type_def::Definition;
@@ -125,11 +125,6 @@ pub trait Source: fmt::Debug + SendSync {
     /// The facade's types whose constructor, field or variant has the
     /// selector `fingerprint`, in path order.
     fn structural(&self, fingerprint: &[u8; 32]) -> Vec<&host::type_def::Definition>;
-
-    /// The facade's export of the crate type `identity`, when it declares
-    /// it.
-    fn export(&self, identity: &host::type_def::import::Identity)
-        -> Option<host::type_def::Export>;
 
     /// The runner image that holds the facade.
     fn image(&self) -> crate::Shared<dyn Image>;

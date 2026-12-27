@@ -182,6 +182,45 @@ pub enum Error {
         /// Required target type.
         target: ImmutableString,
     },
+    /// A crate type an API table names that none of the configuration's
+    /// tables holds (D1212.2).
+    UnownedImportedType {
+        /// The root of the table that names the type.
+        facade: ImmutableString,
+        /// The type's identity, in hex.
+        identity: ImmutableString,
+    },
+    /// A crate type the configuration gives a home table that holds no
+    /// type of its identity (D1212.2).
+    MisplacedImportedType {
+        /// The type's identity, in hex.
+        identity: ImmutableString,
+        /// The root of the table the configuration gives it.
+        home: ImmutableString,
+    },
+    /// A crate type an API table names with another parameter count than
+    /// the table that holds it declares: the tables were built against
+    /// another contract of it (D1212.2).
+    StaleImportedType {
+        /// The root of the table that names the type.
+        facade: ImmutableString,
+        /// The type's path in the table that holds it.
+        ty: ImmutableString,
+        /// The parameter count the naming table gives it.
+        expected: usize,
+        /// The parameter count its home declares.
+        actual: usize,
+    },
+    /// Two links of one registry give a crate type two home tables
+    /// (D1212.2).
+    ImportedTypeOwners {
+        /// The type's identity, in hex.
+        identity: ImmutableString,
+        /// The root of the table the first link gave it.
+        first: ImmutableString,
+        /// The root of the table the second gives it.
+        second: ImmutableString,
+    },
     /// A facade is of another runner image than the facades the registry
     /// holds, which all come from one.
     ForeignImage {
@@ -346,6 +385,37 @@ impl fmt::Display for Error {
             Self::FacadeDependencyMismatch { source, target } => write!(
                 formatter,
                 "`{source}` requires the exact exported contract for `{target}`"
+            ),
+            Self::UnownedImportedType { facade, identity } => write!(
+                formatter,
+                "API table `{}` names crate type {identity}, which no table holds",
+                crate::host::path::public(facade),
+            ),
+            Self::MisplacedImportedType { identity, home } => write!(
+                formatter,
+                "crate type {identity} is held by API table `{}`, which holds no type of it",
+                crate::host::path::public(home),
+            ),
+            Self::StaleImportedType {
+                facade,
+                ty,
+                expected,
+                actual,
+            } => write!(
+                formatter,
+                "API table `{}` names `{}` with {expected} parameters, where the table that holds it declares {actual}",
+                crate::host::path::public(facade),
+                crate::host::path::public(ty),
+            ),
+            Self::ImportedTypeOwners {
+                identity,
+                first,
+                second,
+            } => write!(
+                formatter,
+                "API tables `{}` and `{}` both hold crate type {identity}",
+                crate::host::path::public(first),
+                crate::host::path::public(second),
             ),
             Self::ForeignImage { root } => write!(
                 formatter,

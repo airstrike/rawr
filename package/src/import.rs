@@ -4200,25 +4200,31 @@ fn install(
     // builds (`facade::Resolution`). An item whose signature names a type
     // no facade declares (one the importer could not model) is unavailable
     // by itself.
+    // Each declared type's parameter count, whichever table declares it:
+    // another table's items name it by its identity with these (D1212.2).
+    let mut parameters = std::collections::BTreeMap::new();
     let declared = facades
         .iter()
         .map(|facade| {
-            facade
+            let mut declared = std::collections::BTreeSet::new();
+            for entry in facade
                 .entries
                 .iter()
-                .filter(|entry| {
-                    matches!(
-                        entry.outcome.representability(),
-                        Representability::Struct(_) | Representability::Enum(_)
-                    ) && undeclared(entry.outcome).is_none()
-                })
-                .map(|entry| entry.definition)
-                .chain(
-                    opaque_types(&surface.opaque, facade)
-                        .into_iter()
-                        .map(|(_, definition, ..)| definition),
-                )
-                .collect::<std::collections::BTreeSet<_>>()
+                .filter(|entry| undeclared(entry.outcome).is_none())
+            {
+                let count = match entry.outcome.representability() {
+                    Representability::Struct(plan) => plan.parameters().len(),
+                    Representability::Enum(plan) => plan.parameters().len(),
+                    _ => continue,
+                };
+                declared.insert(entry.definition);
+                parameters.entry(entry.definition).or_insert(count);
+            }
+            for (_, definition, opaque, _) in opaque_types(&surface.opaque, facade) {
+                declared.insert(definition);
+                parameters.entry(definition).or_insert(opaque.len());
+            }
+            declared
         })
         .collect::<Vec<_>>();
     // A type at a path into a crate another facade holds, as a crate's
@@ -4290,17 +4296,12 @@ fn install(
     }
     let resolution = rawr_import_model::surface::facade::Resolution::new(&tables)
         .map_err(|unresolved| rawr_import_model::surface::Error::Tables(Box::new(unresolved)))?;
-    // What each facade's dependents resolve through it, whose exports are
-    // read before the facade moves into the registry: a copy of each
-    // facade kept for them copied every facade's whole body (#1755).
-    let mut wanted = vec![std::collections::BTreeSet::new(); facades.len()];
-    for &index in resolution.order() {
-        for (identity, provider) in resolution.through(index) {
-            wanted[*provider].insert(host::type_def::import::Identity::new(*identity));
-        }
-    }
+    let roots = facades
+        .iter()
+        .map(|facade| rawr_runtime::ImmutableString::from(facade.root))
+        .collect::<Vec<_>>();
     let mut facades = facades.into_iter().map(Some).collect::<Vec<_>>();
-    let mut exports = vec![std::collections::BTreeMap::new(); facades.len()];
+    let mut families = Vec::new();
     let reports = Reports::default();
     for &index in resolution.order() {
         let facade = facades[index]
@@ -4318,25 +4319,25 @@ fn install(
             .collect::<std::collections::BTreeSet<_>>();
         allocation.retain_checked(
             Some(through.len()),
-            through.len().checked_mul(std::mem::size_of::<(
-                host::type_def::import::Identity,
-                host::type_def::Export,
-            )>()),
+            through
+                .len()
+                .checked_mul(std::mem::size_of::<host::facade::Foreign>()),
         )?;
+        // A type another table holds is named by its identity alone, with
+        // the parameters it declares there (D1212.2).
         let foreign = through
             .iter()
-            .map(|(identity, provider)| {
-                let identity = host::type_def::import::Identity::new(*identity);
-                let export = exports[*provider]
-                    .get(&identity)
-                    .cloned()
-                    .expect("bindings are built after those they resolve through");
-                (identity, export)
+            .map(|(identity, _)| {
+                let parameters = parameters
+                    .get(&rawr_identity::Definition::authenticated(*identity))
+                    .copied()
+                    .expect("the table that holds a type declares it");
+                (host::type_def::import::Identity::new(*identity), parameters)
             })
             .collect();
         let start = module_reexports.partition_point(|reexport| *reexport.root < *facade.root);
         let end = module_reexports.partition_point(|reexport| *reexport.root <= *facade.root);
-        let (definition, families) = build(
+        let (definition, pending) = build(
             &surface,
             facade,
             &module_reexports[start..end],
@@ -4349,17 +4350,21 @@ fn install(
         )?;
         let (items, bytes) = definition.registry_usage();
         allocation.retain_checked(items, bytes)?;
-        exports[index] = std::mem::take(&mut wanted[index])
-            .into_iter()
-            .filter_map(|identity| {
-                let export = definition.export_imported(&identity)?;
-                Some((identity, export))
-            })
-            .collect();
         keep(&definition);
         registry.install(definition)?;
-        registry.defer_imported(families)?;
+        families.extend(pending);
     }
+    // The tables link by identity once all are in, each crate type bound
+    // to the one table that holds it (D1212.2).
+    registry.link_imported(
+        resolution.homes().map(|(identity, home)| {
+            (
+                host::type_def::import::Identity::new(identity),
+                roots[home].clone(),
+            )
+        }),
+        families,
+    )?;
     Ok(reports.into_lines())
 }
 
@@ -4522,7 +4527,7 @@ fn build<'contract>(
     reexports: &[rawr_import_model::surface::facade::ModuleReexport],
     declared: &std::collections::BTreeSet<rawr_identity::Definition>,
     resolved: &std::collections::BTreeSet<rawr_identity::Definition>,
-    foreign: Box<[(host::type_def::import::Identity, host::type_def::Export)]>,
+    foreign: Box<[host::facade::Foreign]>,
     shapes: &mut Vec<(
         rawr_identity::Definition,
         rawr_runtime::Shared<host::type_def::Shape>,

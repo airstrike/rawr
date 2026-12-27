@@ -313,13 +313,13 @@ impl Projection {
     }
 }
 
-/// The crate types a facade's items name: each it declares, with its
-/// parameter count, and each another facade declares, with that facade's
-/// export, in identity order.
+/// The crate types a facade's items name, each with its parameter count:
+/// those it declares, and those another table holds, which its items name
+/// by identity alone (D1212.2), in identity order.
 #[cfg(feature = "rust-import")]
 pub(crate) struct ImportedTypes {
     declared: Box<[(host::type_def::import::Identity, usize)]>,
-    foreign: Box<[(host::type_def::import::Identity, host::type_def::Export)]>,
+    foreign: Box<[host::facade::Foreign]>,
 }
 
 #[cfg(not(feature = "rust-import"))]
@@ -1025,25 +1025,10 @@ impl Type {
                 for argument in arguments.iter_mut() {
                     argument.resolve_imported(root, declared, parameters, item, allocation)?;
                 }
-                // A type another facade declares is that facade's, as a
-                // path into a dependency is that crate's.
-                if let Some(export) = declared.foreign(identity) {
-                    assert_eq!(
-                        export.parameters().len(),
-                        arguments.len(),
-                        "a crate type's use in `{item}` gives `{}` its declared parameters",
-                        export.path()
-                    );
-                    allocation
-                        .retain_checked(Some(1), export.retained_bytes())
-                        .map_err(|_| host::Error::Allocation)?;
-                    let export = Box::new(export.try_clone().map_err(|_| host::Error::Allocation)?);
-                    let arguments = std::mem::take(arguments);
-                    self.0 = Shape::External { export, arguments };
-                    return Ok(());
-                }
-                // The importer declares each crate type its bindings' items
-                // name, here or in another facade.
+                // A type another table holds stays its identity, which the
+                // registry binds to that table (D1212.2). The importer
+                // declares each crate type its bindings' items name, here
+                // or in another table.
                 let expected = declared.parameters(identity).unwrap_or_else(|| {
                     panic!("the bindings declare each crate type `{item}`'s signature names")
                 });
@@ -1488,11 +1473,11 @@ impl ImportedTypes {
     }
 
     /// The types a facade's items name: those of `types`, and those of
-    /// `foreign`, which other facades declare.
+    /// `foreign`, which other tables hold, each with its parameter count.
     #[cfg(feature = "rust-import")]
     pub(crate) fn from_imported_facade<A: host::ImportAllocation + ?Sized>(
         types: &[host::type_def::Definition],
-        mut foreign: Box<[(host::type_def::import::Identity, host::type_def::Export)]>,
+        mut foreign: Box<[host::facade::Foreign]>,
         allocation: &mut A,
     ) -> Result<Self, host::Error> {
         let count = types
@@ -1529,25 +1514,25 @@ impl ImportedTypes {
         Ok(Self)
     }
 
+    /// How many parameters the crate type `identity` declares, whether
+    /// the facade declares it or another table holds it.
     #[cfg(feature = "rust-import")]
     pub(crate) fn parameters(&self, identity: &host::type_def::import::Identity) -> Option<usize> {
-        self.declared
-            .binary_search_by(|(candidate, _)| candidate.cmp(identity))
-            .ok()
-            .map(|index| self.declared[index].1)
+        [&self.declared, &self.foreign]
+            .into_iter()
+            .find_map(|types| {
+                types
+                    .binary_search_by(|(candidate, _)| candidate.cmp(identity))
+                    .ok()
+                    .map(|index| types[index].1)
+            })
     }
 
-    /// The export of the facade that declares a type this one names and
-    /// doesn't declare.
+    /// The crate types the facade's items name that another table holds,
+    /// each with its parameter count, in identity order.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn foreign(
-        &self,
-        identity: &host::type_def::import::Identity,
-    ) -> Option<&host::type_def::Export> {
-        self.foreign
-            .binary_search_by(|(candidate, _)| candidate.cmp(identity))
-            .ok()
-            .map(|index| &self.foreign[index].1)
+    pub(crate) fn foreign(&self) -> &[host::facade::Foreign] {
+        &self.foreign
     }
 }
 

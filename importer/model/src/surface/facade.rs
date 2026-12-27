@@ -3098,6 +3098,8 @@ fn fixture_operation() -> OperationSite {
 pub struct Resolution {
     order: Box<[usize]>,
     through: Box<[Through]>,
+    /// The index of the table that holds each type, by its identity.
+    homes: Box<[([u8; 32], usize)]>,
 }
 
 /// The types one table resolves through others: each identity, with the
@@ -3345,6 +3347,7 @@ impl Resolution {
         Ok(Self {
             order: order.into_boxed_slice(),
             through: through.into_boxed_slice(),
+            homes: providers.into_iter().collect(),
         })
     }
 
@@ -3359,6 +3362,14 @@ impl Resolution {
     #[must_use]
     pub fn through(&self, index: usize) -> &[([u8; 32], usize)] {
         &self.through[index]
+    }
+
+    /// Each type a table declares, with the index of the one table that
+    /// holds it, in identity order: the home a configuration binds the
+    /// type to wherever a table names it (D1212.2). A type any declaring
+    /// table holds is the first's.
+    pub fn homes(&self) -> impl ExactSizeIterator<Item = ([u8; 32], usize)> + '_ {
+        self.homes.iter().copied()
     }
 }
 

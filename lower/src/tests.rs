@@ -1311,7 +1311,10 @@ fn a_qualified_trait_call_takes_the_written_traits_member() {
     engine
         .register_host_facade(facade)
         .expect("the facade installs");
-    engine.host_registry_mut().defer_imported(families).unwrap();
+    engine
+        .host_registry_mut()
+        .link_imported([], families)
+        .unwrap();
     let program = imported_program(
         &engine,
         "use gallery::container::Catalog; use gallery::Theme; \
@@ -1398,7 +1401,10 @@ fn a_crate_traits_method_through_a_module_path_is_called_on_its_receiver() {
     engine
         .register_host_facade(facade)
         .expect("the facade installs");
-    engine.host_registry_mut().defer_imported(families).unwrap();
+    engine
+        .host_registry_mut()
+        .link_imported([], families)
+        .unwrap();
     let program = imported_program(
         &engine,
         "use widgets::core; use widgets::Renderer; \
@@ -1510,7 +1516,10 @@ fn a_trait_member_is_taken_only_where_its_impls_where_clause_holds() {
     engine
         .register_host_facade(facade)
         .expect("the facade installs");
-    engine.host_registry_mut().defer_imported(families).unwrap();
+    engine
+        .host_registry_mut()
+        .link_imported([], families)
+        .unwrap();
     let call = |backend: &str| {
         format!(
             "use shell::svg; use shell::{{Renderer, {backend}}}; \

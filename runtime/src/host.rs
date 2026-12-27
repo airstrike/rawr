@@ -223,6 +223,15 @@ pub struct Registry {
     /// The type each impl segment extends, by the segment (D1209.2).
     #[cfg(feature = "rust-import")]
     segments: std::collections::BTreeMap<path::Path, [u8; 32]>,
+    /// The root of the one table that holds each crate type, by its
+    /// identity, which a lookup that binds an imported identity reads:
+    /// set as the configuration's tables are linked (D1212.2).
+    #[cfg(feature = "rust-import")]
+    homes: std::collections::BTreeMap<type_def::import::Identity, ImmutableString>,
+    /// The imported tables installed since the last link, which the next
+    /// link checks and merges together (`Self::link_imported`).
+    #[cfg(feature = "rust-import")]
+    unlinked: Vec<Unlinked>,
     /// Where each facade's impl headers end in `impl_headers`, and its
     /// root, in the order they were registered: a header names its types
     /// as its own facade has them.
@@ -278,6 +287,17 @@ pub(crate) struct Applied {
     key: [u8; 32],
     item: item::Definition,
     owner: facade::Dependency,
+}
+
+/// An imported table installed and not yet linked: its root, the impls
+/// it writes for other tables' types, and the crate types its items name
+/// that another table holds (D1212.2).
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Debug)]
+struct Unlinked {
+    root: ImmutableString,
+    extensions: Vec<facade::Extension>,
+    foreign: Box<[facade::Foreign]>,
 }
 
 #[cfg(feature = "rust-import")]
@@ -382,6 +402,16 @@ fn framed(digest: &mut Sha256, bytes: &[u8]) {
     digest.update(bytes);
 }
 
+/// `bytes` in hex, as a message names a crate type's identity.
+#[cfg(feature = "rust-import")]
+fn hex(bytes: &[u8]) -> ImmutableString {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>()
+        .into()
+}
+
 /// A digest a value is written into by its `Hash`.
 struct Hashing<'d>(&'d mut Sha256);
 
@@ -440,6 +470,10 @@ impl Registry {
             merged: std::collections::BTreeMap::new(),
             #[cfg(feature = "rust-import")]
             segments: std::collections::BTreeMap::new(),
+            #[cfg(feature = "rust-import")]
+            homes: std::collections::BTreeMap::new(),
+            #[cfg(feature = "rust-import")]
+            unlinked: Vec::new(),
             impl_roots: Vec::new(),
             derives: Vec::new(),
             exported: Vec::new(),
@@ -748,6 +782,10 @@ impl Registry {
         clone.merged.clone_from(&self.merged);
         #[cfg(feature = "rust-import")]
         clone.segments.clone_from(&self.segments);
+        #[cfg(feature = "rust-import")]
+        clone.homes.clone_from(&self.homes);
+        #[cfg(feature = "rust-import")]
+        clone.unlinked.clone_from(&self.unlinked);
         clone.impl_roots.clone_from(&self.impl_roots);
         clone
             .derives
@@ -971,8 +1009,19 @@ impl Registry {
         }
         #[cfg(feature = "rust-import")]
         self.index_installed(&types, facade_index);
+        // Its impls of other tables' types merge, and the types its items
+        // name are checked, once every table is in (`Self::link_imported`).
         #[cfg(feature = "rust-import")]
-        self.merge_extensions(extensions, &dependency_root)?;
+        if !extensions.is_empty() || !parts.foreign.is_empty() {
+            self.unlinked
+                .try_reserve(1)
+                .map_err(|_| Error::Allocation)?;
+            self.unlinked.push(Unlinked {
+                root: dependency_root,
+                extensions,
+                foreign: parts.foreign,
+            });
+        }
         Ok(self)
     }
 
@@ -980,8 +1029,8 @@ impl Registry {
     /// `root` writes for other crates' types, by each type's identity, and
     /// merge each of their methods into the family at each path that holds
     /// the type, beside its own of that name, recording each member's
-    /// table by its path (D1209.3). A facade is installed after those
-    /// whose types it names, so each type is in.
+    /// table by its path (D1209.3). A link merges them once every table
+    /// is in, so each type is (`Self::link_imported`).
     #[cfg(feature = "rust-import")]
     fn merge_extensions(
         &mut self,
@@ -1584,11 +1633,13 @@ impl Registry {
     }
 
     /// The crate type `identity` names, through `owner`'s facade where it
-    /// holds the type, else through the first facade that holds it: one
-    /// type whichever facade names it, as a crate type a path re-exports
-    /// through another crate is `owner`'s by that path alone, as iced's
-    /// `__rawr_source_iced_core::widget::Tree` is `iced_renderer`'s, whose
-    /// facade holds no `tree::State` its field names.
+    /// holds the type, else through the one table that holds it (D1212.2):
+    /// one type whichever facade names it, as a crate type a path
+    /// re-exports through another crate is `owner`'s by that path alone,
+    /// as iced's `__rawr_source_iced_core::widget::Tree` is
+    /// `iced_renderer`'s, whose facade holds no `tree::State` its field
+    /// names. A type no link gave a home, as a table built apart from a
+    /// configuration's, is the first facade's that holds it.
     #[cfg(feature = "rust-import")]
     pub fn imported_type_held(
         &self,
@@ -1596,13 +1647,22 @@ impl Registry {
         owner: Option<&facade::Dependency>,
         originating: Option<&type_def::Definition>,
     ) -> Option<ImportedType<'_>> {
-        owner
-            .and_then(|owner| self.imported_type(identity, owner, originating))
-            .or_else(|| {
-                self.facades
-                    .iter()
-                    .find_map(|facade| self.imported_type(identity, facade, originating))
-            })
+        self.ask(
+            || *identity,
+            |registry, identity| reads::digest(&registry.homes.get(identity)),
+        );
+        if let Some(held) = owner.and_then(|owner| self.imported_type(identity, owner, originating))
+        {
+            return Some(held);
+        }
+        if self.homes.contains_key(identity) {
+            return self
+                .home(identity)
+                .and_then(|home| self.imported_type(identity, home, originating));
+        }
+        self.facades
+            .iter()
+            .find_map(|facade| self.imported_type(identity, facade, originating))
     }
 
     #[cfg(feature = "rust-import")]
@@ -1873,9 +1933,134 @@ impl Registry {
             .then_some(items)
     }
 
+    /// Link the imported tables installed since the last link as one
+    /// configuration (D1212.2): bind each crate type of `homes` to the one
+    /// table that holds it, by its root, and check each type a table's
+    /// items name against its home. Then merge the impls each table writes
+    /// for other tables' types beside those types' own members, and admit
+    /// `families`, the tables' overload families, merged with those
+    /// impls' members of their names (D1209.3). Tables install in an order
+    /// that expresses no dependency, so their merges wait for all of them.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnownedImportedType`] when no table holds a type a table
+    /// names, [`Error::MisplacedImportedType`] when a type's home holds no
+    /// type of it, [`Error::StaleImportedType`] when a table names a type
+    /// with other parameters than its home declares, and
+    /// [`Error::ImportedTypeOwners`] when an earlier link gave a type
+    /// another home.
     #[cfg(feature = "rust-import")]
-    pub fn defer_imported(&mut self, families: Vec<family::Pending>) -> Result<(), Error> {
+    pub fn link_imported(
+        &mut self,
+        homes: impl IntoIterator<Item = (type_def::import::Identity, ImmutableString)>,
+        families: Vec<family::Pending>,
+    ) -> Result<(), Error> {
         self.changed();
+        let mut linked = Vec::new();
+        for (identity, root) in homes {
+            match self.homes.entry(identity) {
+                std::collections::btree_map::Entry::Occupied(home) if *home.get() != root => {
+                    return Err(Error::ImportedTypeOwners {
+                        identity: hex(identity.as_bytes()),
+                        first: home.get().clone(),
+                        second: root,
+                    });
+                }
+                std::collections::btree_map::Entry::Occupied(_) => {}
+                std::collections::btree_map::Entry::Vacant(home) => {
+                    linked.try_reserve(1).map_err(|_| Error::Allocation)?;
+                    linked.push(identity);
+                    home.insert(root);
+                }
+            }
+        }
+        for identity in &linked {
+            self.home_type(identity)?;
+        }
+        let unlinked = std::mem::take(&mut self.unlinked);
+        for table in &unlinked {
+            for (identity, parameters) in &table.foreign {
+                let Some(ty) = self.home_type(identity)? else {
+                    return Err(Error::UnownedImportedType {
+                        facade: table.root.clone(),
+                        identity: hex(identity.as_bytes()),
+                    });
+                };
+                if ty.parameters().len() != *parameters {
+                    return Err(Error::StaleImportedType {
+                        facade: table.root.clone(),
+                        ty: ty.path().into(),
+                        expected: *parameters,
+                        actual: ty.parameters().len(),
+                    });
+                }
+            }
+        }
+        let linked = linked
+            .into_iter()
+            .map(|identity| (identity, self.homes[&identity].clone()))
+            .collect::<Vec<_>>();
+        self.declare(|digest| {
+            for (identity, root) in &linked {
+                digest.update(b"home");
+                digest.update(identity.as_bytes());
+                framed(digest, root.as_bytes());
+            }
+        });
+        for table in unlinked {
+            self.merge_extensions(table.extensions, &table.root)?;
+        }
+        self.defer_imported(families)
+    }
+
+    /// The root of the table that holds each crate type a link bound, by
+    /// its identity, in identity order (D1212.2).
+    #[cfg(feature = "rust-import")]
+    pub fn homes(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&type_def::import::Identity, &ImmutableString)> {
+        self.homes.iter()
+    }
+
+    /// The type of `identity` the table that holds it has, at its first
+    /// path; `None` when no table holds it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::MisplacedImportedType`] when its home holds no such type.
+    #[cfg(feature = "rust-import")]
+    fn home_type(
+        &self,
+        identity: &type_def::import::Identity,
+    ) -> Result<Option<&type_def::Definition>, Error> {
+        let Some(root) = self.homes.get(identity) else {
+            return Ok(None);
+        };
+        self.home(identity)
+            .and_then(|home| self.imported_type(identity, home, None))
+            .map(|imported| Some(imported.definition))
+            .ok_or_else(|| Error::MisplacedImportedType {
+                identity: hex(identity.as_bytes()),
+                home: root.clone(),
+            })
+    }
+
+    /// The installed table that holds the crate type `identity`, as the
+    /// configuration's link gave it (D1212.2).
+    #[cfg(feature = "rust-import")]
+    fn home(&self, identity: &type_def::import::Identity) -> Option<&facade::Dependency> {
+        let root = self.homes.get(identity)?;
+        self.facades
+            .binary_search_by(|facade| facade.root().cmp(root))
+            .ok()
+            .map(|index| &self.facades[index])
+    }
+
+    /// Admit `families`, each merged with the members of its name of the
+    /// impls other tables write for its owner type (D1209.3).
+    #[cfg(feature = "rust-import")]
+    fn defer_imported(&mut self, families: Vec<family::Pending>) -> Result<(), Error> {
         // A family at a member of a type other crates' impls extend holds
         // theirs of its name too (D1209.3).
         let families = families
@@ -2980,12 +3165,19 @@ impl Registry {
             .map(|index| self.facades[index].fingerprint())
     }
 
-    /// The first registered type, in path order, with `identity`. An
-    /// imported identity is looked up in the imported index; scanning every
-    /// type for each incoming one was quadratic in a facade's types.
+    /// The registered type with `identity`: an imported one's in the table
+    /// that holds it (D1212.2), else the first in path order. An imported
+    /// identity is looked up in the imported index; scanning every type
+    /// for each incoming one was quadratic in a facade's types.
     fn type_with_identity(&self, identity: &type_def::Identity) -> Option<&type_def::Definition> {
         #[cfg(feature = "rust-import")]
         if let Some(imported) = identity.imported() {
+            if let Some(home) = self
+                .home(imported)
+                .and_then(|home| self.imported_type(imported, home, None))
+            {
+                return Some(home.definition);
+            }
             let first = self
                 .imported
                 .partition_point(|entry| entry.identity < *imported);
@@ -3728,7 +3920,7 @@ mod tests {
             .unwrap();
         let mut registry = Registry::new();
         registry.install(parts).unwrap();
-        registry.defer_imported(families).unwrap();
+        registry.link_imported([], families).unwrap();
 
         let mut natives =
             facade::Builder::new_imported("natives", facade::Abi::new(1).unwrap(), &mut allocation)
@@ -3762,7 +3954,7 @@ mod tests {
             .finish_imported(Box::default(), &mut allocation)
             .unwrap();
         registry.install(natives).unwrap();
-        registry.defer_imported(families).unwrap();
+        registry.link_imported([], families).unwrap();
 
         let family = registry.pending_family("parts::Slot::from").unwrap();
         assert_eq!(family.len(), 3);
@@ -3784,6 +3976,176 @@ mod tests {
             Some("natives::__rawr_impl_cd::eq")
         );
         assert!(registry.argument_path("parts::Slot::from").is_none());
+    }
+
+    /// A table that writes an impl of another table's type merges it
+    /// beside the type's own members whichever table installs first: a
+    /// link merges them once both are in (D1212.2).
+    #[test]
+    fn tables_link_their_impls_in_any_install_order() {
+        let slot = [0x82; 32];
+        let from = |path: &str, item: u8| {
+            let mut signature = super::signature::Builder::new();
+            signature.parameter(super::type_ref::Type::unit());
+            super::item::Definition::associated_function(path, signature.finish())
+                .unwrap()
+                .imported(rawr_identity::Selector::AssociatedFunction {
+                    item: rawr_identity::Definition::authenticated([item; 32]),
+                })
+        };
+        let mut allocation = super::TestImportAllocation::default();
+        let mut natives =
+            facade::Builder::new_imported("natives", facade::Abi::new(1).unwrap(), &mut allocation)
+                .unwrap();
+        natives
+            .extension("__rawr_impl_ab", slot, rawr_identity::Role::SelfType)
+            .unwrap();
+        natives
+            .imported_item(from("__rawr_impl_ab::from", 3))
+            .unwrap();
+        natives
+            .imported_item(from("__rawr_impl_ab::label", 4))
+            .unwrap();
+        let (natives, mut families) = natives
+            .finish_imported(Box::default(), &mut allocation)
+            .unwrap();
+        let mut parts =
+            facade::Builder::new_imported("parts", facade::Abi::new(1).unwrap(), &mut allocation)
+                .unwrap();
+        parts
+            .imported_type(
+                "Slot",
+                type_def::import::Identity::new(slot),
+                &[],
+                Box::default(),
+                Box::default(),
+                type_def::Shape::Opaque.into(),
+                &mut allocation,
+            )
+            .unwrap();
+        parts.imported_item(from("Slot::from", 1)).unwrap();
+        parts.imported_item(from("Slot::from", 2)).unwrap();
+        parts.imported_item(from("Slot::label", 5)).unwrap();
+        let (parts, pending) = parts
+            .finish_imported(Box::default(), &mut allocation)
+            .unwrap();
+        families.extend(pending);
+        let mut registry = Registry::new();
+        registry.install(natives).unwrap();
+        registry.install(parts).unwrap();
+        registry
+            .link_imported(
+                [(type_def::import::Identity::new(slot), "parts".into())],
+                families,
+            )
+            .unwrap();
+
+        let family = registry.pending_family("parts::Slot::from").unwrap();
+        assert_eq!(family.len(), 3);
+        let family = registry.pending_family("parts::Slot::label").unwrap();
+        assert_eq!(family.len(), 2);
+    }
+
+    /// A table's items name a type another table holds by its identity,
+    /// which binds to the one table that holds it, never to a table that
+    /// holds a copy of it at a path into that crate (D1212.2). A link
+    /// refuses a type no table holds, a home that holds no type of it,
+    /// and a use with other parameters than its home declares.
+    #[test]
+    fn an_imported_identity_binds_to_its_home_table() {
+        let theme = type_def::import::Identity::new([0x83; 32]);
+        let mut allocation = super::TestImportAllocation::default();
+        let table =
+            |root: &str, parameters: &[&str], allocation: &mut super::TestImportAllocation| {
+                let mut builder =
+                    facade::Builder::new_imported(root, facade::Abi::new(1).unwrap(), allocation)
+                        .unwrap();
+                builder
+                    .imported_type(
+                        "Theme",
+                        theme,
+                        &[],
+                        parameters.iter().map(|&name| name.into()).collect(),
+                        parameters.iter().map(|_| None).collect(),
+                        type_def::Shape::Opaque.into(),
+                        allocation,
+                    )
+                    .unwrap();
+                builder
+                    .finish_imported(Box::default(), allocation)
+                    .unwrap()
+                    .0
+            };
+        let user = |allocation: &mut super::TestImportAllocation| {
+            let mut builder =
+                facade::Builder::new_imported("user", facade::Abi::new(1).unwrap(), allocation)
+                    .unwrap();
+            let mut signature = super::signature::Builder::new();
+            signature.parameter(super::type_ref::Type::imported(theme, []));
+            builder
+                .imported_item(
+                    super::item::Definition::function("styled", signature.finish())
+                        .unwrap()
+                        .imported(rawr_identity::Selector::Function {
+                            item: rawr_identity::Definition::authenticated([0x84; 32]),
+                        }),
+                )
+                .unwrap();
+            builder
+                .finish_imported(Box::from([(theme, 0)]), allocation)
+                .unwrap()
+                .0
+        };
+        // The home declares `parameters`, which the user names none of.
+        let installed = |parameters: &[&str], allocation: &mut super::TestImportAllocation| {
+            let mut registry = Registry::new();
+            registry
+                .install(table("copy", parameters, allocation))
+                .unwrap();
+            registry
+                .install(table("ui", parameters, allocation))
+                .unwrap();
+            registry.install(user(allocation)).unwrap();
+            registry
+        };
+
+        let mut registry = installed(&[], &mut allocation);
+        registry
+            .link_imported([(theme, "ui".into())], Vec::new())
+            .unwrap();
+        let user_table = registry.facade("user").unwrap().clone();
+        let held = registry
+            .imported_type_held(&theme, Some(&user_table), None)
+            .unwrap();
+        assert_eq!(held.definition().path(), "ui::Theme");
+        assert_eq!(held.owner().map(facade::Dependency::root), Some("ui"));
+        assert_eq!(
+            registry
+                .type_with_identity(&type_def::Identity::Imported(theme))
+                .map(type_def::Definition::path)
+                .as_deref(),
+            Some("ui::Theme")
+        );
+
+        let unowned = installed(&[], &mut allocation).link_imported([], Vec::new());
+        assert!(
+            matches!(unowned, Err(Error::UnownedImportedType { facade, .. }) if &*facade == "user")
+        );
+        let misplaced =
+            installed(&[], &mut allocation).link_imported([(theme, "user".into())], Vec::new());
+        assert!(
+            matches!(misplaced, Err(Error::MisplacedImportedType { home, .. }) if &*home == "user")
+        );
+        let stale =
+            installed(&["T"], &mut allocation).link_imported([(theme, "ui".into())], Vec::new());
+        assert!(matches!(
+            stale,
+            Err(Error::StaleImportedType {
+                expected: 0,
+                actual: 1,
+                ..
+            })
+        ));
     }
 
     #[derive(Clone)]
