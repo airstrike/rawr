@@ -2907,6 +2907,10 @@
     {"t":"T2905","issue":2905,"title":"T2905: A crate's modules are held in its own API table","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
     {"t":"T2906","issue":2906,"title":"T2906: Re-exporting API tables hold alias edges, not foreign declarations","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":["D1207"],"commit":null,"release":null},
     {"t":"T2907","issue":2907,"title":"T2907: Split relation and projection case lists by impl writer","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":["D1209","D1205","D1210","D1212"],"commit":null,"release":null},
-    {"t":"T2908","issue":2908,"title":"T2908: Check re-exported variants of another API table's enum when tables link","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":["D1212"],"commit":null,"release":null}
+    {"t":"T2908","issue":2908,"title":"T2908: Check re-exported variants of another API table's enum when tables link","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":["D1212"],"commit":null,"release":null},
+    {"t":"T2909","issue":2909,"title":"T2909: `rawr check` on a large workspace resolves names in seconds where it took minutes, and holds…","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2910","issue":2910,"title":"T2910: Find a type's best path without listing every re-export spelling","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2911","issue":2911,"title":"T2911: Std table for nightly-2026-11-26 lost parameter stability and BTreeMap impls","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2912","issue":2912,"title":"T2912: Two block-local types of one name share an identity","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null}
   ]
 }

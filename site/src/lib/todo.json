@@ -42,7 +42,11 @@
         {"text":"A module of a crate that has its own root alias goes in that crate's API table, even when another crate's glob reaches it first, so `iced_core::window::settings::PlatformSpecific` is declared by iced_core's table, not iced's, and the loop between iced_core and iced is gone.","issues":[2905],"refs":[2904]},
         {"text":"A crate that no root alias names, such as iced_widget behind iced or wgpu_types behind wgpu, now gets its own API table, and every other path to it is an alias of that table. Workspaces whose dependencies share such a crate no longer fail every check with `API tables resolve types through each other`.","issues":[2904]},
         {"text":"A type a crate's signature names without re-exporting it, as harfrust's `coords() -> &[F2Dot14]`, is held only by the table of the crate that defines it, and an opaque output type resolves through the first table that declares it. A workspace with harfrust no longer fails with `API tables … both hold type`.","issues":[2904]},
-        {"text":"API tables now link another crate's types by identity to the one table that holds each, and install with no build order between them, so a workspace whose crate APIs are instantiated at each other's types, as iced's are at an application crate's own types, no longer fails with a table loop. An opaque type several tables give is shared by them, and a crate's `pub use` of another crate's enum variant, as hyozu's `pub use crate::core::font::Weight::Black;`, is a re-export of that crate's variant.","issues":[2904]}
+        {"text":"API tables now link another crate's types by identity to the one table that holds each, and install with no build order between them, so a workspace whose crate APIs are instantiated at each other's types, as iced's are at an application crate's own types, no longer fails with a table loop. An opaque type several tables give is shared by them, and a crate's `pub use` of another crate's enum variant, as hyozu's `pub use crate::core::font::Weight::Black;`, is a re-export of that crate's variant.","issues":[2904]},
+        {"text":"`rawr check` reads a crate module whose `pub use` names a module path inside a std re-export, as nom's `lib::std::collections`, declares a crate's derive macro import beside a type of the same name, as `use thiserror::Error;` beside `pub enum Error`, and leaves out an inline module's items that its crate's features turn off, as image's `codecs::dds`.","issues":[2904]},
+        {"text":"A line or column past 65,535 is read as itself, so a check reaching chrono-tz's 76,518-line timezones file no longer fails at line 65535.","issues":[2904]},
+        {"text":"A check whose name resolution fails at a place no program item covers reports the failure, where it went back to loading the program forever, printing nothing.","issues":[2904]},
+        {"text":"`rawr check` on a large workspace resolves names in seconds where it took minutes, and holds several GB less while it reads dependency APIs: a stored API's replay decodes only each crate's handshake, read from its file, and a kept install is read and written without a second copy of its API tables.","issues":[2909]}
       ]
     },
     "releases": [
@@ -6952,7 +6956,11 @@
     {"issue":2905,"title":"A crate's modules are held in its own API table","state":"open","category":"Health"},
     {"issue":2906,"title":"Re-exporting API tables hold alias edges, not foreign declarations","state":"open","category":"Health"},
     {"issue":2907,"title":"Split relation and projection case lists by impl writer","state":"open","category":"Health"},
-    {"issue":2908,"title":"Check re-exported variants of another API table's enum when tables link","state":"open","category":"Health"}
+    {"issue":2908,"title":"Check re-exported variants of another API table's enum when tables link","state":"open","category":"Health"},
+    {"issue":2909,"title":"`rawr check` on a large workspace resolves names in seconds where it took minutes, and holds…","state":"open","category":"Health"},
+    {"issue":2910,"title":"Find a type's best path without listing every re-export spelling","state":"open","category":"Health"},
+    {"issue":2911,"title":"Std table for nightly-2026-11-26 lost parameter stability and BTreeMap impls","state":"open","category":"Health"},
+    {"issue":2912,"title":"Two block-local types of one name share an identity","state":"open","category":"Health"}
   ],
   "groups": [
     {
