@@ -4278,6 +4278,16 @@ fn install(
                 },
             )
             .collect::<Vec<_>>();
+    // A type a facade holds is its defining crate's (D1211.2, D1212.1).
+    for table in &tables {
+        for identity in table.declared.iter().filter(|identity| {
+            !table.foreign.contains(*identity) && !table.shared.contains(*identity)
+        }) {
+            homes.holds(table.root, identity).map_err(|misplaced| {
+                rawr_import_model::surface::Error::Tables(Box::new(misplaced))
+            })?;
+        }
+    }
     let resolution = rawr_import_model::surface::facade::Resolution::new(&tables)
         .map_err(|unresolved| rawr_import_model::surface::Error::Tables(Box::new(unresolved)))?;
     // What each facade's dependents resolve through it, whose exports are
@@ -4355,7 +4365,7 @@ fn install(
 
 /// Each crate type a facade's items and types name, as `names_declared` reads them,
 /// other than those every facade has (`facade::Facade::named`).
-fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
+fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeMap<[u8; 32], Box<str>> {
     use representability::signature::Parameter;
     fn walk(
         ty: &representability::convert::Type,
@@ -4459,8 +4469,18 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
             walk(callable.output(), named);
         }
     }
-    let mut named = std::collections::BTreeSet::new();
+    // Each type with the first entry that names it, at its path from the
+    // root, which a message names (D1212.1).
+    let mut naming = std::collections::BTreeMap::<[u8; 32], Box<str>>::new();
+    let mut name = |named: std::collections::BTreeSet<[u8; 32]>, path: &str| {
+        for identity in named {
+            naming
+                .entry(identity)
+                .or_insert_with(|| format!("{}::{path}", facade.root).into_boxed_str());
+        }
+    };
     for entry in &facade.entries {
+        let mut named = std::collections::BTreeSet::new();
         outcome(entry.outcome, &mut named);
         // Another crate's impl is in its own facade (D1209.2).
         for associated in entry
@@ -4471,24 +4491,28 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
         {
             outcome(associated, &mut named);
         }
+        name(named, &entry.relative);
     }
     // An impl this crate writes for another crate's type names the type
-    // it extends, whose facade is installed first (D1209.3-4).
-    for (_, extends, implementation) in &facade.moved {
-        named.insert(*extends);
+    // it extends (D1209.3).
+    for (segment, extends, implementation) in &facade.moved {
+        let mut named = std::collections::BTreeSet::from([*extends]);
         for associated in implementation.associated() {
             outcome(associated, &mut named);
         }
+        name(named, segment);
     }
-    for (_, associated) in facade
+    for (path, associated) in facade
         .text_members
         .iter()
         .chain(&facade.scalar_members)
         .chain(&facade.self_members)
     {
+        let mut named = std::collections::BTreeSet::new();
         outcome(*associated, &mut named);
+        name(named, path);
     }
-    named
+    naming
 }
 
 #[allow(clippy::too_many_arguments)]
