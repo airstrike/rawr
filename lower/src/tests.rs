@@ -28,9 +28,10 @@ fn compiler_ir_layout_keeps_parser_types_compact() {
         std::mem::size_of::<super::ExecutableOp>()
     );
     // An intrinsic's proof holds where a call that gives a
-    // `std::panic::Location` is made, boxed (#1560).
+    // `std::panic::Location` is made, boxed (#1560). A position's line and
+    // column are 32 bits each, as Rust sets no limit on either.
     #[cfg(feature = "rust-import")]
-    assert_eq!(std::mem::size_of::<super::ExecutableOp>(), 608);
+    assert_eq!(std::mem::size_of::<super::ExecutableOp>(), 616);
 }
 
 #[cfg(feature = "rust-import")]

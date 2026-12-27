@@ -160,12 +160,11 @@ fn a_method_turbofish_names_the_methods_own_parameters() {
     );
 }
 
+/// Rust accepts a statement in an unnamed constant's block, and nothing
+/// names the value, so the program runs as rustc's build does (85527e0bc).
 #[test]
-fn a_statement_in_an_unnamed_const_is_not_supported_yet() {
-    let error =
-        rejected("const _: () = { let x = 1; }; pub fn run() -> String { String::new() } run()");
-    assert!(
-        error.contains("a statement in the block of `const _` is not supported yet"),
-        "{error}"
-    );
+fn a_statement_in_an_unnamed_const_is_passed_over() {
+    let value =
+        run_string("const _: () = { let x = 1; }; pub fn run() -> String { String::new() } run()");
+    assert_eq!(value, "");
 }
