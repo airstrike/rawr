@@ -1140,19 +1140,26 @@ fn keep_by(
     let directory = rawr.join(KEPT);
     let file = directory.join(RECORDS);
     let text = std::fs::read_to_string(&file).unwrap_or_default();
+    // A record is read back only while its cause is a program item the
+    // program has, or a crate module.
+    let read = |cause: &str| {
+        item_cause(cause, Some(build)).is_some_and(|key| items.contains(key))
+            || module_cause(cause, Some(build)).is_some()
+            || failed_cause(cause, Some(build)).is_some()
+    };
     let mut kept = text
         .lines()
-        .filter(|line| {
-            let cause = line.split('\t').next().unwrap_or_default();
-            item_cause(cause, Some(build)).is_some_and(|key| items.contains(key))
-                || module_cause(cause, Some(build)).is_some()
-                || failed_cause(cause, Some(build)).is_some()
-        })
+        .filter(|line| read(line.split('\t').next().unwrap_or_default()))
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let pruned = kept.len() != text.lines().count();
     let before = kept.len();
     let field = cause.field(build);
+    // A record of a cause no read keeps, as an item the program's items
+    // hold no key of, would be dropped before the next round reads it, so
+    // it grows nothing: kept, the round would grow it again each time and
+    // never end (#2904).
+    let found = if read(&field) { found } else { &[] };
     for (path, seed) in found {
         let line = format!("{field}\t{seed}\t{}", path.join("::"));
         if !kept.contains(&line) {
@@ -1259,6 +1266,44 @@ mod records_tests {
 
     fn path(text: &str) -> Box<[ImmutableString]> {
         text.split("::").map(ImmutableString::from).collect()
+    }
+
+    /// A record whose cause is an item the program's items hold no key
+    /// of is dropped by the next read, so keeping it grows nothing: a
+    /// round that grew it would grow it again every round and never end
+    /// (#2904).
+    #[test]
+    fn a_record_of_an_item_the_program_lacks_grows_nothing() {
+        let rawr = std::env::temp_dir().join(format!("rawr-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&rawr);
+        let main = Path::new("/p/src/main.rs");
+        let text = "fn view() { canvas(Sketch) }\n";
+        let items = program_items([(main, text)].into_iter());
+        let canvas = (path("events::canvas"), "events|canvas|canvas".to_owned());
+        let absent = Cause::Item("an item the program lacks".to_owned());
+        for _ in 0..2 {
+            assert!(!keep_in(
+                &rawr,
+                &items,
+                &absent,
+                std::slice::from_ref(&canvas)
+            ));
+        }
+        assert!(seeds_in(&rawr, &items).is_empty());
+        let view = program_item(main, text, text.find("canvas").unwrap()).unwrap();
+        assert!(keep_in(
+            &rawr,
+            &items,
+            &Cause::Item(view.clone()),
+            std::slice::from_ref(&canvas)
+        ));
+        assert!(!keep_in(
+            &rawr,
+            &items,
+            &Cause::Item(view),
+            std::slice::from_ref(&canvas)
+        ));
+        let _ = std::fs::remove_dir_all(&rawr);
     }
 
     /// A save reuses the records of the items it left as they were and
