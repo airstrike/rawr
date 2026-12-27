@@ -25,7 +25,6 @@ pub(crate) fn rebuilt(
         implementations,
         graph.scalar_predicate_proofs().cloned().collect(),
         graph.support().cloned().collect(),
-        graph.anonymous_imports().cloned().collect(),
         &mut allocation,
     )
     .expect("the fixture's parts seal again")
@@ -359,7 +358,6 @@ pub fn implementation_outcomes(lent: Option<model::Type>) -> api::Graph {
         implementations,
         Vec::new(),
         Vec::new(),
-        Vec::new(),
         &mut allocation,
     )
     .expect("implementation-outcome classifier fixture seals")
@@ -407,8 +405,6 @@ pub enum IcedElementCase {
     NonStructTarget,
     /// The alias reorders its otherwise exact generic parameter mapping.
     MisorderedArguments,
-    /// An anonymous same-spelling import targets the overlay sibling.
-    AnonymousSibling,
 }
 
 /// Return one exact public-Element fixture outcome.
@@ -541,8 +537,7 @@ fn iced_profile_graph_with_universe(
         | IcedElementCase::DuplicateAlias
         | IcedElementCase::NonTypeAlias
         | IcedElementCase::NonDefinitionTarget
-        | IcedElementCase::MisorderedArguments
-        | IcedElementCase::AnonymousSibling => &element,
+        | IcedElementCase::MisorderedArguments => &element,
     };
     let alias_kind = if case == IcedElementCase::NonTypeAlias {
         model::Kind::Struct {
@@ -870,7 +865,6 @@ fn iced_profile_graph_with_universe(
         | IcedElementCase::OverlayTarget
         | IcedElementCase::NonStructTarget
         | IcedElementCase::MisorderedArguments
-        | IcedElementCase::AnonymousSibling
         | IcedElementCase::DuplicateAlias => {
             exports.push(ledger::Path::Imported(ledger::Export::new(
                 element_key(),
@@ -894,26 +888,6 @@ fn iced_profile_graph_with_universe(
         exports.reverse();
     }
     exports.sort_unstable_by(|left, right| left.key().cmp(right.key()));
-    let anonymous = if case == IcedElementCase::AnonymousSibling {
-        vec![ledger::AnonymousImport::new(
-            "iced".into(),
-            path(&["Element"]),
-            overlay,
-            Box::from([ledger::Alias::new(
-                path(&["iced", "overlay", "Element"]),
-                path(&["iced", "Element"]),
-                span(407, 408),
-            )]),
-            Box::from([ledger::Reexport::identified(
-                ledger::ReexportKind::Single,
-                identity::Reexport::new(element_alias.unit().clone(), "22".into()),
-                span(409, 410),
-            )]),
-            span(411, 412),
-        )]
-    } else {
-        Vec::new()
-    };
     let mut allocation = api::Account::new();
     api::Graph::seal(
         &api::Context::fixture_with_universe(Some(universe)),
@@ -923,7 +897,6 @@ fn iced_profile_graph_with_universe(
         implementations,
         Vec::new(),
         Vec::new(),
-        anonymous,
         &mut allocation,
     )
 }
@@ -1315,7 +1288,6 @@ fn captured_graph_with_support_order(
         Vec::new(),
         Vec::new(),
         support,
-        Vec::new(),
         &mut allocation,
     )
     .expect("canonical classifier fixture seals")
@@ -1448,7 +1420,6 @@ pub fn representability_families() -> api::Graph {
         Vec::new(),
         Vec::new(),
         Vec::new(),
-        Vec::new(),
         &mut allocation,
     )
     .expect("representability-family fixture seals")
@@ -1494,7 +1465,6 @@ pub fn derive_exports() -> api::Graph {
         Vec::new(),
         Vec::new(),
         exports,
-        Vec::new(),
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -1566,7 +1536,6 @@ pub fn option_function() -> api::Graph {
         Vec::new(),
         definitions,
         exports,
-        Vec::new(),
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -1747,7 +1716,6 @@ pub fn result_function() -> api::Graph {
         Vec::new(),
         Vec::new(),
         Vec::new(),
-        Vec::new(),
         &mut allocation,
     )
     .expect("result fixture seals")
@@ -1908,7 +1876,6 @@ pub fn future_parameter_functions() -> api::Graph {
         Vec::new(),
         Vec::new(),
         Vec::new(),
-        Vec::new(),
         &mut allocation,
     )
     .expect("future parameter fixture seals")
@@ -2053,7 +2020,6 @@ pub fn opaque_left_out_functions() -> api::Graph {
         Vec::new(),
         definitions,
         exports,
-        Vec::new(),
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -2237,7 +2203,6 @@ pub fn future_closure_functions() -> api::Graph {
         Vec::new(),
         definitions,
         exports,
-        Vec::new(),
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -2564,7 +2529,6 @@ pub fn native_shapes() -> api::Graph {
         Vec::new(),
         Vec::new(),
         Vec::new(),
-        Vec::new(),
         &mut allocation,
     )
     .expect("native shapes fixture seals")
@@ -2589,7 +2553,6 @@ pub fn representability_generic() -> api::Graph {
             .filter(|export| export.key().path().eq(["family_2"]))
             .cloned()
             .collect(),
-        Vec::new(),
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -2666,7 +2629,6 @@ pub fn trait_methods() -> (api::Graph, identity::Definition) {
         &api::Context::fixture(),
         Vec::new(),
         definitions,
-        Vec::new(),
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -2827,7 +2789,6 @@ pub fn projected_implementations(
         definitions,
         Vec::new(),
         implementations,
-        Vec::new(),
         Vec::new(),
         Vec::new(),
         &mut allocation,

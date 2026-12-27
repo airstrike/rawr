@@ -11,6 +11,7 @@ mod account;
 pub mod context;
 pub mod decode;
 mod error;
+pub mod exclusion;
 #[cfg(any(test, feature = "test-fixtures"))]
 mod fixture;
 pub(crate) mod frame;
@@ -41,8 +42,12 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// (D1207.2). 29: the body holds the bindings and the roots, so both
 /// fingerprints do; a binding keeps a walk's passages and the definitions
 /// of crates with no authority; and the selected ledgers hold each binding
-/// target the import can't complete, by its definition.
-pub const CANONICALIZER_VERSION: u32 = 29;
+/// target the import can't complete, by its definition. 30: no path is
+/// held: the body and the selected ledgers hold no exports and no
+/// anonymous imports, an anonymous import is a binding, and a reader spells
+/// the paths from the bindings; the configuration's exclusions resolve to
+/// bindings in an overlay no stored record holds (D1207.4, D1208.2).
+pub const CANONICALIZER_VERSION: u32 = 30;
 
 /// A SHA-256 identity of canonical semantic API evidence.
 ///
@@ -72,20 +77,21 @@ pub struct Graph {
     // between saves hands each save the same ledgers (#1822).
     invocations: Arc<[Invocation]>,
     definitions: Arc<[model::Definition]>,
-    exports: Arc<[ledger::Path]>,
     implementations: Arc<[model::Implementation]>,
     scalar_predicate_proofs: Arc<[model::ScalarPredicateProof]>,
     support: Arc<[ledger::Support]>,
-    anonymous: Arc<[ledger::AnonymousImport]>,
     /// Each demanded dependency's name index, outside the fingerprint.
     index: Arc<[ledger::Index]>,
     /// Each public binding by its module's identity, and each root a walk
-    /// started from (D1207.2): outside the fingerprint, since the walk that
-    /// names the exports gives them.
+    /// started from (D1207.2). A path is spelled from them where a reader
+    /// asks ([`Graph::exports`]), never held.
     bindings: Arc<[ledger::Binding]>,
     roots: Arc<[ledger::Root]>,
     /// Each binding target the import can't complete, by its definition.
     rejections: Arc<[ledger::Rejection]>,
+    /// The configuration's exclusions, each resolved to the bindings its
+    /// path reaches (D1208.2): no stored record holds them.
+    exclusions: Arc<exclusion::Exclusions>,
     canonical: Arc<[u8]>,
     fingerprint: Fingerprint,
     semantic_fingerprint: Fingerprint,
@@ -113,6 +119,8 @@ struct Memo {
         std::sync::OnceLock<Box<[rawr_import_vocabulary::surface::identity::Implementation]>>,
     /// Each entry's digest, for what a recorded read gave (`reads`).
     digests: reads::Digests,
+    /// The outcome of each path the bindings spell (`spelling::exports`).
+    exports: std::sync::OnceLock<Box<[ledger::Path]>>,
 }
 
 /// Indexes of a graph's definitions and implementations keyed by rustc's
@@ -156,7 +164,6 @@ pub struct RetainedEvidence {
     pub export: Usage,
     pub implementation: Usage,
     pub support: Usage,
-    pub anonymous: Usage,
     pub canonical: Usage,
     pub total: Usage,
 }
@@ -183,7 +190,6 @@ impl RetainedEvidence {
             export: category(RetainedCategory::Export),
             implementation: category(RetainedCategory::Implementation),
             support: category(RetainedCategory::Support),
-            anonymous: category(RetainedCategory::Anonymous),
             canonical: category(RetainedCategory::Canonical),
             total,
         })
@@ -202,7 +208,6 @@ impl RetainedEvidence {
             self.export,
             self.implementation,
             self.support,
-            self.anonymous,
             self.canonical,
         ]
         .into_iter()
@@ -235,16 +240,12 @@ pub struct Raw {
 pub struct Ledgers {
     /// The definitions, in identity order.
     pub definitions: Arc<[model::Definition]>,
-    /// The selected paths, in key order.
-    pub exports: Arc<[ledger::Path]>,
     /// The implementations, in identity order.
     pub implementations: Arc<[model::Implementation]>,
     /// The completed closed-scalar predicate queries.
     pub scalar_predicate_proofs: Arc<[model::ScalarPredicateProof]>,
     /// The transitive-support outcomes.
     pub support: Arc<[ledger::Support]>,
-    /// The imports that bind no name.
-    pub anonymous: Arc<[ledger::AnonymousImport]>,
     /// Each demanded dependency's name index, outside the fingerprint.
     pub index: Arc<[ledger::Index]>,
     /// Each public binding by its module's identity (D1207.2).
@@ -253,6 +254,8 @@ pub struct Ledgers {
     pub roots: Arc<[ledger::Root]>,
     /// Each binding target the import can't complete, by its definition.
     pub rejections: Arc<[ledger::Rejection]>,
+    /// The configuration's exclusions, which no stored ledger holds.
+    pub exclusions: Arc<exclusion::Exclusions>,
 }
 
 /// Capability-free graph bytes retained by the content store.
@@ -624,11 +627,11 @@ struct Canonical<'a, C: Serialize, I: Serialize> {
     context: C,
     invocations: I,
     definitions: &'a [model::Definition],
-    exports: &'a [ledger::Path],
     implementations: &'a [model::Implementation],
     scalar_predicate_proofs: &'a [model::ScalarPredicateProof],
     support: &'a [ledger::Support],
-    anonymous: &'a [ledger::AnonymousImport],
+    bindings: &'a [ledger::Binding],
+    roots: &'a [ledger::Root],
 }
 
 struct ExactCanonical<'expected> {
@@ -706,10 +709,44 @@ impl Graph {
         self.definitions.len()
     }
 
-    /// Canonically ordered selected-path outcomes.
+    /// The outcome of each path the bindings spell from the roots, in key
+    /// order: spelled once for the graph and its copies, for the readers
+    /// that still read paths (`spelling::exports`).
     pub fn exports(&self) -> impl ExactSizeIterator<Item = &ledger::Path> {
-        reads::ledger(reads::Ledger::Exports);
-        self.exports.iter()
+        reads::ledger(reads::Ledger::Bindings);
+        reads::ledger(reads::Ledger::Definitions);
+        self.spelled().iter()
+    }
+
+    fn spelled(&self) -> &[ledger::Path] {
+        self.lookup.exports.get_or_init(|| {
+            let ledgers = spelling::Ledgers {
+                roots: &self.roots,
+                bindings: &self.bindings,
+                rejections: &self.rejections,
+                exclusions: &self.exclusions,
+            };
+            spelling::exports(&ledgers, |target| {
+                let found = self
+                    .definitions
+                    .binary_search_by(|definition| definition.id().cmp(target))
+                    .ok()?;
+                Some(
+                    self.definitions[found]
+                        .display_path()
+                        .map(Box::from)
+                        .collect(),
+                )
+            })
+            .into_boxed_slice()
+        })
+    }
+
+    /// The configuration's exclusion of the binding at `binding`, in
+    /// [`Self::bindings`]' order (D1208.2).
+    #[must_use]
+    pub fn exclusion(&self, binding: usize) -> Option<&exclusion::Exclusion> {
+        self.exclusions.get(binding)
     }
 
     /// Canonically ordered relevant implementation edges.
@@ -769,12 +806,6 @@ impl Graph {
     pub fn module_aliases(&self) -> Vec<spelling::Alias> {
         reads::ledger(reads::Ledger::Bindings);
         spelling::module_aliases(&self.roots, &self.bindings)
-    }
-
-    /// Canonical compiler-authenticated imports that intentionally bind no name.
-    pub fn anonymous_imports(&self) -> impl ExactSizeIterator<Item = &ledger::AnonymousImport> {
-        reads::ledger(reads::Ledger::Anonymous);
-        self.anonymous.iter()
     }
 
     /// The fingerprint of the exact current canonical graph.
@@ -844,10 +875,6 @@ impl Graph {
             Some(())
         })?;
         retained.category(RetainedCategory::Export, |retained| {
-            retained.slice(&self.exports)?;
-            for export in self.exports.iter() {
-                export.retain(retained)?;
-            }
             retained.slice(&self.index)?;
             for index in self.index.iter() {
                 index.retain(retained)?;
@@ -884,13 +911,6 @@ impl Graph {
             retained.slice(&self.support)?;
             for support in self.support.iter() {
                 support.retain(retained)?;
-            }
-            Some(())
-        })?;
-        retained.category(RetainedCategory::Anonymous, |retained| {
-            retained.slice(&self.anonymous)?;
-            for anonymous in self.anonymous.iter() {
-                anonymous.retain(retained)?;
             }
             Some(())
         })?;
@@ -953,15 +973,14 @@ impl Graph {
         Self {
             invocations: Arc::clone(&self.invocations),
             definitions: Arc::clone(&self.definitions),
-            exports: Arc::clone(&self.exports),
             implementations: Arc::clone(&self.implementations),
             scalar_predicate_proofs: Arc::clone(&self.scalar_predicate_proofs),
             support: Arc::clone(&self.support),
-            anonymous: Arc::clone(&self.anonymous),
             index: Arc::clone(&self.index),
             bindings: Arc::clone(&self.bindings),
             roots: Arc::clone(&self.roots),
             rejections: Arc::clone(&self.rejections),
+            exclusions: Arc::clone(&self.exclusions),
             canonical: Arc::clone(&self.canonical),
             fingerprint: self.fingerprint,
             semantic_fingerprint: self.semantic_fingerprint,
@@ -1067,9 +1086,14 @@ impl Graph {
         implementations: Vec<model::Implementation>,
         scalar_predicate_proofs: Vec<model::ScalarPredicateProof>,
         support: Vec<ledger::Support>,
-        anonymous: Vec<ledger::AnonymousImport>,
         account: &mut Account,
     ) -> Result<Self> {
+        let fixture::Bound {
+            roots,
+            bindings,
+            rejections,
+            exclusions,
+        } = fixture::bound(&exports);
         let encoding = |error: serde_json::Error| Error::Extraction {
             code: "canonical-encoding",
             reason: error.to_string().into_boxed_str(),
@@ -1082,11 +1106,11 @@ impl Graph {
                     context,
                     invocations: &invocations,
                     definitions: &definitions,
-                    exports: &exports,
                     implementations: &implementations,
                     scalar_predicate_proofs: &scalar_predicate_proofs,
                     support: &support,
-                    anonymous: &anonymous,
+                    bindings: &bindings,
+                    roots: &roots,
                 })
             });
         let mut canonical = canonical?;
@@ -1103,11 +1127,11 @@ impl Graph {
                 context: semantic::Context(context),
                 invocations: semantic::Invocations(&invocations),
                 definitions: &definitions,
-                exports: &exports,
                 implementations: &implementations,
                 scalar_predicate_proofs: &scalar_predicate_proofs,
                 support: &support,
-                anonymous: &anonymous,
+                bindings: &bindings,
+                roots: &roots,
             })
         });
         let mut semantic = semantic?;
@@ -1122,26 +1146,19 @@ impl Graph {
             tables,
             definitions.len(),
             implementations.len(),
-            exports.len(),
         )?);
-        let fixture::Bound {
-            roots,
-            bindings,
-            rejections,
-        } = fixture::bound(&exports);
         Self::seal_canonical(
             invocations,
             Ledgers {
                 definitions: definitions.into(),
-                exports: exports.into(),
                 implementations: implementations.into(),
                 scalar_predicate_proofs: scalar_predicate_proofs.into(),
                 support: support.into(),
-                anonymous: anonymous.into(),
                 index: Arc::default(),
                 bindings: bindings.into(),
                 roots: roots.into(),
                 rejections: rejections.into(),
+                exclusions: Arc::new(exclusions),
             },
             canonical,
             Semantic::Captured { semantic, places },
@@ -1213,28 +1230,26 @@ impl Graph {
         let fingerprint = Fingerprint(Sha256::digest(&canonical).into());
         let Ledgers {
             definitions,
-            exports,
             implementations,
             scalar_predicate_proofs,
             support,
-            anonymous,
             index,
             bindings,
             roots,
             rejections,
+            exclusions,
         } = ledgers;
         let mut graph = Self {
             invocations: invocations.into(),
             definitions,
-            exports,
             implementations,
             scalar_predicate_proofs,
             support,
-            anonymous,
             index,
             bindings,
             roots,
             rejections,
+            exclusions,
             canonical: canonical.into(),
             fingerprint,
             semantic_fingerprint,
@@ -1301,49 +1316,44 @@ impl Graph {
                 reason: "canonical definitions are duplicated or out of identity order".into(),
             });
         }
-        let mut paths = Vec::new();
-        account.temporary_conversions(self.exports.len());
-        account.reserve(&mut paths, self.exports.len())?;
-        for path in self.exports.iter() {
-            paths.push(path.key());
-        }
-        account.sort_keys(paths.len());
-        paths.sort_unstable();
-        if paths.windows(2).any(|pair| pair[0] == pair[1]) {
+        if self.bindings.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err(Error::Extraction {
-                code: "export-ledger-cardinality",
-                reason: "a selected public path has more than one outcome".into(),
+                code: "binding-ledger-cardinality",
+                reason: "public bindings are duplicated or out of canonical order".into(),
             });
         }
-        if self.anonymous.windows(2).any(|pair| pair[0] >= pair[1]) {
+        if self
+            .rejections
+            .windows(2)
+            .any(|pair| pair[0].target() >= pair[1].target())
+        {
             return Err(Error::Extraction {
-                code: "anonymous-import-ledger-cardinality",
-                reason: "anonymous imports are duplicated or out of canonical order".into(),
+                code: "rejection-ledger-cardinality",
+                reason: "a binding target is rejected more than once".into(),
             });
         }
-        for import in self.anonymous.iter() {
-            if import.binding_path().len() == 0
-                || import.aliases().len() == 0
-                || !import.reexports().last().is_some_and(|hop| {
-                    hop.item().is_some() && hop.kind() == ledger::ReexportKind::Single
-                })
-            {
-                return Err(Error::Extraction {
-                    code: "anonymous-import-ledger-evidence",
-                    reason: import.target().def_path_hash().into(),
-                });
+        // Each definition a binding names is held or rejected, unless the
+        // binding is a passage, binds no name, or the configuration
+        // excludes it.
+        for (index, binding) in self.bindings.iter().enumerate() {
+            let ledger::Bound::Definition(target) = binding.target() else {
+                continue;
+            };
+            if binding.passage() || binding.anonymous() || self.exclusions.get(index).is_some() {
+                continue;
             }
-        }
-        for path in self.exports.iter() {
-            if let ledger::Path::Imported(export) = path
+            if self
+                .definitions
+                .binary_search_by(|definition| definition.id().cmp(target))
+                .is_err()
                 && self
-                    .definitions
-                    .binary_search_by(|definition| definition.id().cmp(export.target()))
+                    .rejections
+                    .binary_search_by(|rejection| rejection.target().cmp(target))
                     .is_err()
             {
                 return Err(Error::Extraction {
                     code: "imported-definition-cardinality",
-                    reason: export.target().def_path_hash().into(),
+                    reason: target.def_path_hash().into(),
                 });
             }
         }
@@ -1647,7 +1657,7 @@ impl Graph {
     /// Each export's path. Where work on the graph is kept, not a read of
     /// it.
     pub fn export_keys(&self) -> impl Iterator<Item = &identity::Export> {
-        self.exports.iter().map(ledger::Path::key)
+        self.spelled().iter().map(ledger::Path::key)
     }
 
     /// Each export's path with the definition it reaches, none for a path
@@ -1656,7 +1666,7 @@ impl Graph {
     pub fn export_targets(
         &self,
     ) -> impl Iterator<Item = (&identity::Export, Option<&identity::Definition>)> {
-        self.exports.iter().map(|path| match path {
+        self.spelled().iter().map(|path| match path {
             ledger::Path::Imported(export) => (export.key(), Some(export.target())),
             ledger::Path::Excluded { key, .. } | ledger::Path::Rejected { key, .. } => (key, None),
         })
@@ -2073,7 +2083,6 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            Vec::new(),
             allocation,
         )
     }
@@ -2114,7 +2123,6 @@ mod tests {
         let sealed = Graph::seal(
             &Context::fixture(),
             invocations.clone(),
-            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -2249,7 +2257,6 @@ mod tests {
         let result = Graph::seal(
             &Context::fixture(),
             vec![invocation("duplicate"), invocation("duplicate")],
-            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),

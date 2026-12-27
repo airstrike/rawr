@@ -46,12 +46,30 @@ impl ItemKey {
                 variant: binding.variant().map(Box::from),
             },
             ledger::Bound::Unsupported { .. } | ledger::Bound::Unavailable { .. } => {
-                Self::Binding {
-                    module: binding.module().clone(),
-                    name: binding.name().into(),
-                    namespace: binding.namespace(),
-                }
+                Self::binding(binding)
             }
+        }
+    }
+
+    /// The key of `binding` itself, whatever it names: a binding with no
+    /// definition, or one the configuration excludes (D1208.2).
+    #[must_use]
+    pub fn binding(binding: &ledger::Binding) -> Self {
+        Self::Binding {
+            module: binding.module().clone(),
+            name: binding.name().into(),
+            namespace: binding.namespace(),
+        }
+    }
+
+    /// The key of the binding at `index` of `graph`'s `bindings`: its
+    /// own when the configuration excludes it, which is an item apart from
+    /// what it names.
+    fn at(graph: &api::Graph, bindings: &[&ledger::Binding], index: u32) -> Self {
+        let binding = bindings[index as usize];
+        match graph.exclusion(index as usize) {
+            Some(_) => Self::binding(binding),
+            None => Self::of(binding),
         }
     }
 
@@ -108,7 +126,8 @@ impl Spelled {
 
 /// The paths `graph`'s bindings spell from each root alias's roots, in
 /// their order, and the items they reach. A passage is an edge the walk
-/// took, and an anonymous import binds no name: neither is a path.
+/// took, and an anonymous import binds no name: neither is a path. A
+/// binding the configuration excludes is an item of its own.
 pub(crate) fn spell(graph: &api::Graph) -> Spelled {
     let bindings = graph.bindings().collect::<Vec<_>>();
     let roots = graph.roots().collect::<Vec<_>>();
@@ -166,7 +185,7 @@ pub(crate) fn spell(graph: &api::Graph) -> Spelled {
     paths.dedup_by(|later, first| later.0 == first.0);
     let mut items = BTreeMap::<ItemKey, u32>::new();
     for (_, binding) in &paths {
-        let key = ItemKey::of(bindings[*binding as usize]);
+        let key = ItemKey::at(graph, &bindings, *binding);
         let first = items.entry(key).or_insert(*binding);
         *first = (*first).min(*binding);
     }
@@ -174,7 +193,7 @@ pub(crate) fn spell(graph: &api::Graph) -> Spelled {
     let paths = paths
         .into_iter()
         .filter_map(|(export, binding)| {
-            let key = ItemKey::of(bindings[binding as usize]);
+            let key = ItemKey::at(graph, &bindings, binding);
             let item = items.binary_search_by(|(held, _)| held.cmp(&key)).ok()?;
             Some((export, binding, u32::try_from(item).ok()?))
         })

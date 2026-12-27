@@ -222,9 +222,6 @@ pub(crate) struct ModuleBinding {
     /// The module the binding names, by its definition path hash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) opens: Option<String>,
-    /// The path the target is defined at, an attribute only (D1207.1).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) defining: Vec<String>,
     /// The binding's own re-export hops.
     pub(crate) reexports: Vec<Reexport>,
     pub(crate) span: Span,

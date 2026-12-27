@@ -17,7 +17,7 @@ use crate::{Error, Result};
 use rawr_import_model::api;
 use rawr_import_vocabulary::api::{identity, ledger, model};
 
-use super::{conflict, protocol, Allocation, Catalog, Export, Rejected, ShapeFailure};
+use super::{conflict, protocol, Allocation, Catalog, Rejected, ShapeFailure};
 
 /// A fragment's records in the order a loop over the fragment meets them.
 /// When reading fails, the records stop where that loop would have stopped
@@ -27,7 +27,6 @@ pub(super) struct Read {
     pub(super) index: Vec<ledger::Index>,
     pub(super) invocation: Option<Invocation>,
     pub(super) definitions: Vec<Definition>,
-    pub(super) reached: Vec<Reached>,
     pub(super) implementations: Vec<Implementation>,
     pub(super) proofs: Vec<model::ScalarPredicateProof>,
     /// The definitions whose own crate's trait impls that name them the
@@ -37,8 +36,8 @@ pub(super) struct Read {
     /// the roots its walk started from (D1207.2).
     pub(super) bindings: Vec<ledger::Binding>,
     pub(super) roots: Vec<ledger::Root>,
-    /// The fragment's reachable paths, implementations and proofs, each
-    /// counted as it is met.
+    /// The fragment's implementations and proofs, each counted as it is
+    /// met.
     pub(super) edges: usize,
     pub(super) failure: Option<Error>,
 }
@@ -55,7 +54,6 @@ pub(super) struct Invocation {
 pub(super) struct Body {
     index: Vec<ledger::Index>,
     definitions: Vec<Definition>,
-    reached: Vec<Reached>,
     implementations: Vec<Implementation>,
     proofs: Vec<model::ScalarPredicateProof>,
     implemented: Vec<identity::Definition>,
@@ -84,7 +82,7 @@ pub(super) fn key(fragment: &protocol::Fragment) -> Option<[u8; 32]> {
         return None;
     }
     let mut digest = Digest(Sha256::new());
-    b"rawr.extract.fragment-read/v1".hash(&mut digest);
+    b"rawr.extract.fragment-read/v2".hash(&mut digest);
     fragment.handshake.root.hash(&mut digest);
     fragment.handshake.crate_name.hash(&mut digest);
     fragment
@@ -92,7 +90,6 @@ pub(super) fn key(fragment: &protocol::Fragment) -> Option<[u8; 32]> {
         .artifact
         .stable_crate_id
         .hash(&mut digest);
-    fragment.reachable.hash(&mut digest);
     fragment.definitions.hash(&mut digest);
     fragment.implementations.hash(&mut digest);
     fragment.scalar_predicate_proofs.hash(&mut digest);
@@ -181,13 +178,6 @@ pub(super) enum Definition {
     },
 }
 
-/// A reachable path and how it binds.
-#[derive(Clone)]
-pub(super) enum Reached {
-    Nameable(Export),
-    AnonymousImport(Export),
-}
-
 /// An implementation whose crate has authority.
 #[derive(Clone)]
 #[expect(
@@ -218,7 +208,6 @@ impl Read {
             index: Vec::new(),
             invocation: None,
             definitions: Vec::new(),
-            reached: Vec::new(),
             implementations: Vec::new(),
             proofs: Vec::new(),
             implemented: Vec::new(),
@@ -243,7 +232,6 @@ impl Read {
         let Body {
             index,
             definitions,
-            reached,
             implementations,
             proofs,
             implemented,
@@ -265,7 +253,6 @@ impl Read {
             index,
             invocation,
             definitions,
-            reached,
             implementations,
             proofs,
             implemented,
@@ -284,7 +271,6 @@ impl Read {
         Some(Body {
             index: self.index.clone(),
             definitions: self.definitions.clone(),
-            reached: self.reached.clone(),
             implementations: self.implementations.clone(),
             proofs: self.proofs.clone(),
             implemented: self.implemented.clone(),
@@ -332,7 +318,6 @@ impl Read {
             source: conflict::Source::new(&fragment.handshake),
         });
         let definitions = std::mem::take(&mut fragment.definitions);
-        let reachable = std::mem::take(&mut fragment.reachable);
         let implementations = std::mem::take(&mut fragment.implementations);
         let scalar_predicate_proofs = std::mem::take(&mut fragment.scalar_predicate_proofs);
         let implemented = std::mem::take(&mut fragment.implemented);
@@ -345,19 +330,6 @@ impl Read {
             {
                 self.definitions.push(definition);
             }
-        }
-        reserve(&mut self.reached, reachable.len(), allocation)?;
-        for raw in reachable {
-            self.edges = self.edges.saturating_add(1);
-            if !root_aliases.contains(raw.root_alias.as_str()) {
-                return Err(super::extraction("mismatched-root-alias", &raw.root_alias));
-            }
-            let binding = raw.binding;
-            let export = super::export(raw, catalog, allocation)?;
-            self.reached.push(match binding {
-                protocol::Binding::Nameable => Reached::Nameable(export),
-                protocol::Binding::AnonymousImport => Reached::AnonymousImport(export),
-            });
         }
         reserve(&mut self.implementations, implementations.len(), allocation)?;
         for raw in implementations {
@@ -411,6 +383,7 @@ impl Read {
         }
         reserve(&mut self.bindings, bindings.len(), allocation)?;
         for raw in bindings {
+            self.edges = self.edges.saturating_add(1);
             if let Some(binding) = super::binding(raw, &modules, catalog, allocation)? {
                 self.bindings.push(binding);
             }

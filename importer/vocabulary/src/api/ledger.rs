@@ -29,17 +29,6 @@ pub struct Export {
     variant: Option<Box<str>>,
 }
 
-/// One compiler-authenticated anonymous import retained only as support evidence.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
-pub struct AnonymousImport {
-    root_alias: Box<str>,
-    path: Box<[Box<str>]>,
-    target: identity::Definition,
-    aliases: Box<[Alias]>,
-    reexports: Box<[Reexport]>,
-    span: model::Span,
-}
-
 /// One exact compiler-recorded hop in a public re-export chain.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 pub enum Reexport {
@@ -334,72 +323,6 @@ impl Export {
     }
 
     /// The unchanged Rust export position.
-    pub const fn span(&self) -> &model::Span {
-        &self.span
-    }
-}
-
-impl AnonymousImport {
-    pub fn retain(&self, retained: &mut Retained) -> Option<()> {
-        retained.node()?;
-        retained.string(&self.root_alias)?;
-        retain_path(&self.path, retained)?;
-        self.target.retain(retained)?;
-        retained.slice(&self.aliases)?;
-        for alias in &self.aliases {
-            alias.retain(retained)?;
-        }
-        retained.slice(&self.reexports)?;
-        for reexport in &self.reexports {
-            reexport.retain(retained)?;
-        }
-        self.span.retain(retained)
-    }
-
-    pub const fn new(
-        root_alias: Box<str>,
-        path: Box<[Box<str>]>,
-        target: identity::Definition,
-        aliases: Box<[Alias]>,
-        reexports: Box<[Reexport]>,
-        span: model::Span,
-    ) -> Self {
-        Self {
-            root_alias,
-            path,
-            target,
-            aliases,
-            reexports,
-            span,
-        }
-    }
-
-    /// The selected Rawr root under which rustc resolved the anonymous binding.
-    pub fn root_alias(&self) -> &str {
-        &self.root_alias
-    }
-
-    /// The compiler-reported binding location, retained as provenance rather than a name.
-    pub fn binding_path(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.path.iter().map(AsRef::as_ref)
-    }
-
-    /// The exact semantic target imported without binding a name.
-    pub const fn target(&self) -> &identity::Definition {
-        &self.target
-    }
-
-    /// The exact compiler-resolved alias chain.
-    pub fn aliases(&self) -> impl ExactSizeIterator<Item = &Alias> {
-        self.aliases.iter()
-    }
-
-    /// Exact compiler-recorded re-export provenance.
-    pub fn reexports(&self) -> impl ExactSizeIterator<Item = &Reexport> {
-        self.reexports.iter()
-    }
-
-    /// The resolved underscore binding position.
     pub const fn span(&self) -> &model::Span {
         &self.span
     }

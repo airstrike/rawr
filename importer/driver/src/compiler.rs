@@ -166,8 +166,10 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // reached at several paths once, at the first in path order, and lists
 // each other path as an alias of it (D1206). Schema 141 writes each public
 // binding once, in the module it binds in, and the roots the walk started
-// from, with no path: a reader spells the paths (D1207.2).
-const PROTOCOL_SCHEMA: u32 = 141;
+// from, with no path: a reader spells the paths (D1207.2). Schema 142
+// writes no defining path beside a binding: a reader spells a path's alias
+// hop from its target's own path (D1207.4).
+const PROTOCOL_SCHEMA: u32 = 142;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,

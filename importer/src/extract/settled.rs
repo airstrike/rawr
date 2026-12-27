@@ -29,15 +29,15 @@ pub(super) struct Settled {
     /// Where the selected ledgers sit in the body.
     pub(super) places: Arc<api::selected::Places>,
     pub(super) definitions: Arc<[model::Definition]>,
-    pub(super) paths: Arc<[ledger::Path]>,
     pub(super) implementations: Arc<[model::Implementation]>,
     pub(super) scalar_predicate_proofs: Arc<[model::ScalarPredicateProof]>,
     pub(super) support: Arc<[ledger::Support]>,
-    pub(super) anonymous: Arc<[ledger::AnonymousImport]>,
     pub(super) index: Arc<[ledger::Index]>,
     pub(super) bindings: Arc<[ledger::Binding]>,
     pub(super) roots: Arc<[ledger::Root]>,
     pub(super) rejections: Arc<[ledger::Rejection]>,
+    /// The policy's exclusions, resolved to the bindings (D1208.2).
+    pub(super) exclusions: Arc<api::exclusion::Exclusions>,
 }
 
 impl Settled {
@@ -66,23 +66,21 @@ impl Settled {
         allocation.final_graph(
             count,
             self.definitions.len(),
-            self.paths.len(),
+            self.bindings.len(),
             self.implementations.len(),
             self.support.len(),
-            self.anonymous.len(),
         );
         let home = crate::store::api_home();
         let ledgers = api::Ledgers {
             definitions: Arc::clone(&self.definitions),
-            exports: Arc::clone(&self.paths),
             implementations: Arc::clone(&self.implementations),
             scalar_predicate_proofs: Arc::clone(&self.scalar_predicate_proofs),
             support: Arc::clone(&self.support),
-            anonymous: Arc::clone(&self.anonymous),
             index: Arc::clone(&self.index),
             bindings: Arc::clone(&self.bindings),
             roots: Arc::clone(&self.roots),
             rejections: Arc::clone(&self.rejections),
+            exclusions: Arc::clone(&self.exclusions),
         };
         let seal_graph = || {
             allocation

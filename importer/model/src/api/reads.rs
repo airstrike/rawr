@@ -44,10 +44,8 @@ pub(crate) enum Group {
 pub(crate) enum Ledger {
     Definitions,
     Implementations,
-    Exports,
     Support,
     Index,
-    Anonymous,
     ScalarProofs,
     /// The implementations whose self type is one of their own parameters
     /// (`Graph::blanket_implementations`).
@@ -241,7 +239,7 @@ pub(crate) const ABSENT: Digest = [0; 32];
 pub(super) struct Digests {
     definitions: OnceLock<Box<[OnceLock<Digest>]>>,
     implementations: OnceLock<Box<[OnceLock<Digest>]>>,
-    ledgers: [OnceLock<Digest>; 8],
+    ledgers: [OnceLock<Digest>; 7],
 }
 
 /// The digest of `value`'s canonical encoding.
@@ -356,10 +354,8 @@ impl Graph {
                 }
                 digest.finalize().into()
             }
-            Ledger::Exports => encoded(&*self.exports),
             Ledger::Support => encoded(&*self.support),
             Ledger::Index => encoded(&*self.index),
-            Ledger::Anonymous => encoded(&*self.anonymous),
             Ledger::Bindings => {
                 let mut digest = Sha256::new();
                 digest.update(encoded(&*self.bindings));

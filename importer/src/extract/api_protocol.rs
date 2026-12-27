@@ -677,9 +677,9 @@ fn exact_target_closure_is_computed_once_without_collapsing_alias_paths() {
     assert_eq!(evidence.counters.closure_computations, 1);
     assert_eq!(evidence.counters.closure_cache_hits, 1);
     assert_eq!(evidence.counters.candidate_definitions, 1);
-    assert_eq!(evidence.counters.candidate_exports, 2);
+    assert_eq!(evidence.counters.candidate_bindings, 2);
     assert_eq!(evidence.counters.final_definitions, 1);
-    assert_eq!(evidence.counters.final_exports, 2);
+    assert_eq!(evidence.counters.final_bindings, 2);
 }
 
 #[test]
@@ -741,7 +741,7 @@ fn global_fixed_point_owns_shared_diamond_nodes_and_edges_once() {
     assert_eq!(evidence.counters.reverse_queue_entries, 0);
     assert_eq!(evidence.counters.retained_queue_entries, 5);
     assert_eq!(evidence.counters.final_definitions, 5);
-    assert_eq!(evidence.counters.final_exports, 2);
+    assert_eq!(evidence.counters.final_bindings, 2);
     assert_eq!(evidence.counters.final_support, 6);
 }
 
@@ -849,7 +849,7 @@ fn global_fixed_point_high_fanout_has_linear_exact_work_bound() {
     assert_eq!(counters.reverse_queue_entries, 0);
     assert_eq!(counters.retained_queue_entries, ROOTS + 1);
     assert_eq!(counters.final_definitions, ROOTS + 1);
-    assert_eq!(counters.final_exports, ROOTS);
+    assert_eq!(counters.final_bindings, ROOTS);
     assert_eq!(counters.final_support, ROOTS);
     let fixed_work = counters
         .forward_queue_entries
@@ -902,7 +902,7 @@ fn cached_rejection_is_cloned_for_every_path_in_canonical_order() {
     let evidence = evidence(&[root]);
     assert_eq!(evidence.counters.closure_computations, 1);
     assert_eq!(evidence.counters.closure_cache_hits, 1);
-    assert_eq!(evidence.counters.final_exports, 2);
+    assert_eq!(evidence.counters.final_bindings, 2);
 }
 
 #[test]
@@ -912,7 +912,7 @@ fn evidence_counters_are_fixed_scalars_and_do_not_charge_allocation() {
         .into_evidence(&limits, protocol::Population::default())
         .expect("normal allocation transforms into private evidence");
     let before = allocation.usage();
-    allocation.candidate_population(1, 2, 3, 4, 5);
+    allocation.candidate_population(1, 2, 3, 4);
     allocation.queue_entries(6);
     allocation.dedup_entries(7);
     allocation.index_entries(8);
@@ -924,7 +924,7 @@ fn evidence_counters_are_fixed_scalars_and_do_not_charge_allocation() {
     allocation.fixed_queue(15, 16, 17);
     allocation.support_edges(11);
     allocation.raw_canonical_bytes(12);
-    allocation.final_graph(1, 2, 3, 4, 5, 6);
+    allocation.final_graph(1, 2, 3, 4, 5);
     assert_eq!(allocation.usage(), before);
     let counters = allocation
         .evidence_counters()
@@ -940,7 +940,7 @@ fn evidence_counters_are_fixed_scalars_and_do_not_charge_allocation() {
     assert_eq!(counters.forward_queue_entries, 15);
     assert_eq!(counters.reverse_queue_entries, 16);
     assert_eq!(counters.retained_queue_entries, 17);
-    assert_eq!(counters.final_graph_items, 21);
+    assert_eq!(counters.final_graph_items, 15);
 }
 
 #[test]
@@ -1288,7 +1288,8 @@ fn associated_owner_high_fanout_has_one_linear_impl_cycle() {
     assert_eq!(counters.retained_queue_entries, METHODS + 2);
     assert_eq!(counters.final_definitions, METHODS + 1);
     assert_eq!(counters.final_implementations, 1);
-    assert_eq!(counters.final_exports, METHODS);
+    // Each method binds in `Target`, which a passage opens.
+    assert_eq!(counters.final_bindings, METHODS + 1);
     assert_eq!(counters.final_support, METHODS + 1);
     let fixed_work = counters
         .forward_queue_entries
@@ -1501,24 +1502,21 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
         ),
         []
     )]);
-    let key = Key {
-        alias: "root".into(),
-        path: vec![Box::<str>::from("Thing")].into_boxed_slice(),
-        namespace: identity::Namespace::Type,
-    };
-    let policy = Policy::excluding(key.clone(), "not part of the contract", test_span());
+    let thing = ["Thing"];
+    let policy = Policy::excluding("root", &thing, "not part of the contract", test_span());
     let policy_identity = policy.cache_identity().unwrap();
     assert_ne!(policy_identity, Policy::empty().cache_identity().unwrap());
     assert_ne!(
         policy_identity,
-        Policy::excluding(key.clone(), "changed reason", test_span())
+        Policy::excluding("root", &thing, "changed reason", test_span())
             .cache_identity()
             .unwrap()
     );
     assert_ne!(
         policy_identity,
         Policy::excluding(
-            key.clone(),
+            "root",
+            &thing,
             "not part of the contract",
             rawr_import_vocabulary::api::model::Span::new("Cargo.toml".into(), 3, 9, 2, 1, 2, 7)
         )
@@ -1538,7 +1536,8 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
     ));
 
     let changed_policy = Policy::excluding(
-        key,
+        "root",
+        &thing,
         "excluded for a different Rawr policy reason",
         rawr_import_vocabulary::api::model::Span::new("Cargo.toml".into(), 3, 9, 2, 1, 2, 7),
     );
@@ -1614,15 +1613,7 @@ fn excluded_alias_does_not_seed_but_included_alias_retains_shared_target_once() 
             [alias(["Thing"], ["Keep"])]
         ),
     ]);
-    let policy = Policy::excluding(
-        Key {
-            alias: "root".into(),
-            path: vec![Box::<str>::from("Drop")].into_boxed_slice(),
-            namespace: identity::Namespace::Type,
-        },
-        "not part of the contract",
-        test_span(),
-    );
+    let policy = Policy::excluding("root", &["Drop"], "not part of the contract", test_span());
 
     let graph = graph(&[root], policy);
     assert_eq!(graph.definitions().len(), 2);
@@ -2412,39 +2403,6 @@ fn uppercase_protocol_digests_and_definition_hashes_reject() {
 }
 
 #[test]
-fn invalid_alias_chain_rejects_without_guessing_a_path() {
-    let mut root = fragment("root 0.1.0 (path+root)", "root", Some("root"));
-    root["definitions"] = json!([struct_definition(
-        "root 0.1.0 (path+root)",
-        "root",
-        "11111111111111111111111111111111",
-        ["private", "Thing"],
-        []
-    )]);
-    root["reachable"] = json!([export(
-        "root",
-        ["Thing"],
-        "type",
-        id(
-            "root 0.1.0 (path+root)",
-            "root",
-            "11111111111111111111111111111111"
-        ),
-        [alias(["wrong", "Thing"], ["Thing"])]
-    )]);
-    let limits = cargo::Limits::standard();
-    let expected = expected(std::slice::from_ref(&root), &limits);
-    let result = canonicalize(
-        &document(&[root]),
-        expected,
-        Policy::empty(),
-        &api::Context::fixture(),
-        &limits,
-    );
-    assert_code(result, "invalid-alias-chain");
-}
-
-#[test]
 fn duplicate_definition_identity_rejects_before_any_graph_exists() {
     let definition = struct_definition(
         "root 0.1.0 (path+root)",
@@ -2774,11 +2732,19 @@ fn a_module_reached_at_two_paths_is_held_once_and_aliased() {
     assert_eq!(aliases, [("widget::core".to_owned(), "core".to_owned())]);
 }
 
+/// How many anonymous imports `graph` binds.
+fn anonymous_imports(graph: &api::Graph) -> usize {
+    graph
+        .bindings()
+        .filter(|binding| binding.anonymous())
+        .count()
+}
+
 #[test]
 fn anonymous_import_nine_targets_share_one_binding_without_name_collision() {
     let root = anonymous_fixture(false);
     let graph = graph(&[root], Policy::empty());
-    assert_eq!(graph.anonymous_imports().len(), 9);
+    assert_eq!(anonymous_imports(&graph), 9);
     assert_eq!(graph.exports().len(), 0);
     assert_eq!(graph.definitions().len(), 0);
 }
@@ -2788,10 +2754,14 @@ fn anonymous_import_iced_shape_is_eighteen_records_over_nine_targets() {
     let root = anonymous_fixture(true);
     let graph = graph(&[root], Policy::empty());
     let targets = graph
-        .anonymous_imports()
-        .map(|import| import.target().def_path_hash())
+        .bindings()
+        .filter(|binding| binding.anonymous())
+        .filter_map(|binding| match binding.target() {
+            ledger::Bound::Definition(target) => Some(target.def_path_hash()),
+            ledger::Bound::Unsupported { .. } | ledger::Bound::Unavailable { .. } => None,
+        })
         .collect::<BTreeSet<_>>();
-    assert_eq!(graph.anonymous_imports().len(), 18);
+    assert_eq!(anonymous_imports(&graph), 18);
     assert_eq!(targets.len(), 9);
 }
 
@@ -2819,7 +2789,7 @@ fn anonymous_import_exact_duplicates_are_idempotent() {
     let duplicate = root["reachable"][0].clone();
     root["reachable"] = json!([duplicate.clone(), duplicate]);
     root["definitions"] = json!([root["definitions"][0].clone()]);
-    assert_eq!(graph(&[root], Policy::empty()).anonymous_imports().len(), 1);
+    assert_eq!(anonymous_imports(&graph(&[root], Policy::empty())), 1);
 }
 
 #[test]
@@ -2830,7 +2800,7 @@ fn anonymous_import_distinct_provenance_is_retained() {
         json!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     root["reachable"] = json!([root["reachable"][0].clone(), changed]);
     root["definitions"] = json!([root["definitions"][0].clone()]);
-    assert_eq!(graph(&[root], Policy::empty()).anonymous_imports().len(), 2);
+    assert_eq!(anonymous_imports(&graph(&[root], Policy::empty())), 2);
 }
 
 #[test]
@@ -2870,7 +2840,7 @@ fn anonymous_import_never_seeds_impl_closure_and_named_demand_still_promotes() {
         .expect("reachable fixture is an array")
         .push(export("root", ["Trait1"], "type", target, []));
     let promoted = graph(&[anonymous], Policy::empty());
-    assert_eq!(promoted.anonymous_imports().len(), 1);
+    assert_eq!(anonymous_imports(&promoted), 1);
     assert_eq!(promoted.exports().len(), 1);
     assert_eq!(promoted.definitions().len(), 1);
     assert_eq!(promoted.implementations().len(), 1);
@@ -2932,16 +2902,7 @@ fn anonymous_import_of_a_nontrait_adds_nothing() {
     )]);
     root["reachable"] = json!([root["reachable"][0].clone()]);
     // `use Struct as _` brings nothing into scope, as in rustc.
-    assert_eq!(graph(&[root], Policy::empty()).anonymous_imports().len(), 0);
-}
-
-#[test]
-fn anonymous_import_without_alias_fails_closed() {
-    let mut root = anonymous_fixture(false);
-    root["definitions"] = json!([root["definitions"][0].clone()]);
-    root["reachable"] = json!([root["reachable"][0].clone()]);
-    root["reachable"][0]["aliases"] = json!([]);
-    assert_anonymous_code(root, "anonymous-import-alias");
+    assert_eq!(anonymous_imports(&graph(&[root], Policy::empty())), 0);
 }
 
 #[test]
@@ -3010,12 +2971,32 @@ fn bound(fragment: &Value) -> Value {
     if fragment.get("bindings").is_some() {
         return fragment;
     }
+    // A passage names the module it opens, a definition of the fragment's
+    // own crate, whose hash names the crate as rustc's does.
+    let handshake = fragment["handshake"].clone();
     let module = |path: &[Value]| {
         let names = path
             .iter()
             .map(|name| name.as_str().unwrap_or_default())
             .collect::<Vec<_>>();
-        digest_text(&format!("module:{}", names.join("::")), 32)
+        digest_text(
+            &format!("module:{}:{}", handshake["crate_name"], names.join("::")),
+            32,
+        )
+    };
+    let own = |hash: String| {
+        json!({
+            "kind": "definition",
+            "id": {
+                "authority": {
+                    "kind": "compiler",
+                    "crate_name": handshake["crate_name"],
+                    "stable_crate_id": handshake["artifact"]["stable_crate_id"],
+                },
+                "def_path_hash": hash,
+                "namespace": "type",
+            },
+        })
     };
     let mut named = BTreeMap::<(String, String, String, String, String), Value>::new();
     let mut passages = BTreeMap::<(String, String), Value>::new();
@@ -3034,7 +3015,7 @@ fn bound(fragment: &Value) -> Value {
                         "name": prefix[end],
                         "namespace": "type",
                         "binding": "nameable",
-                        "target": {"kind":"unsupported", "compiler_kind":"module"},
+                        "target": own(module(&prefix[..=end])),
                         "opens": module(&prefix[..=end]),
                         "reexports": [],
                         "span": span_value(),
@@ -3042,18 +3023,12 @@ fn bound(fragment: &Value) -> Value {
                     })
                 });
         }
-        let path_value = Value::Array(path.clone());
-        let defining = match export["aliases"].as_array().map(Vec::as_slice) {
-            Some([alias]) if alias["to"] == path_value => alias["from"].clone(),
-            _ => json!([]),
-        };
         let mut binding = json!({
             "module": module(prefix),
             "name": last,
             "namespace": export["namespace"],
             "binding": export["binding"],
             "target": export["target"],
-            "defining": defining,
             "reexports": export["reexports"],
             "span": export["span"],
         });

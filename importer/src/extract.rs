@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::cargo;
 use crate::{Error, Result};
@@ -31,7 +31,6 @@ mod settled;
 #[cfg(feature = "rustc-driver")]
 pub(crate) mod shared;
 pub(crate) mod sidecar;
-pub(crate) use rawr_import_model::api::spelling;
 
 pub(crate) use reads::Reading;
 
@@ -588,7 +587,7 @@ impl ClassificationEvidenceCapability {
             .map_err(|error| extraction("classification-evidence", &error.to_string()))?;
         let retained = evidence.graph_retained;
         eprintln!(
-            "GRAPH_RETAINED context_items={} context_bytes={} invocation_items={} invocation_bytes={} definition_items={} definition_bytes={} kind_items={} kind_bytes={} type_items={} type_bytes={} predicate_items={} predicate_bytes={} generic_items={} generic_bytes={} instantiation_items={} instantiation_bytes={} export_items={} export_bytes={} implementation_items={} implementation_bytes={} support_items={} support_bytes={} anonymous_items={} anonymous_bytes={} canonical_items={} canonical_bytes={} total_items={} total_bytes={}",
+            "GRAPH_RETAINED context_items={} context_bytes={} invocation_items={} invocation_bytes={} definition_items={} definition_bytes={} kind_items={} kind_bytes={} type_items={} type_bytes={} predicate_items={} predicate_bytes={} generic_items={} generic_bytes={} instantiation_items={} instantiation_bytes={} export_items={} export_bytes={} implementation_items={} implementation_bytes={} support_items={} support_bytes={} canonical_items={} canonical_bytes={} total_items={} total_bytes={}",
             retained.context.items,
             retained.context.bytes,
             retained.invocation.items,
@@ -611,8 +610,6 @@ impl ClassificationEvidenceCapability {
             retained.implementation.bytes,
             retained.support.items,
             retained.support.bytes,
-            retained.anonymous.items,
-            retained.anonymous.bytes,
             retained.canonical.items,
             retained.canonical.bytes,
             retained.total.items,
@@ -922,17 +919,21 @@ impl Publication {
         // is all its entries keep. A program's own demand decides what its
         // API admits; no API of the whole closure is built: iced's closure
         // alone passed a gigabyte and minutes of closure work.
-        for export in candidate.exports.values() {
-            validate_alias_chain(export, &candidate.definitions, &candidate.spellings)?;
-        }
+        let exclusions = policy.resolve(&candidate.roots, &candidate.bindings);
+        let spelled = api::spelling::exports(
+            &api::spelling::Ledgers {
+                roots: &candidate.roots,
+                bindings: &candidate.bindings,
+                rejections: &[],
+                exclusions: &exclusions,
+            },
+            |_| None,
+        );
         let mut exports = Vec::new();
-        allocation.reserve(&mut exports, candidate.exports.len())?;
-        for export in candidate.exports.into_values() {
-            if is_excluded(&policy, &export) {
-                continue;
-            }
-            if let ExportTarget::Available(target) = export.target {
-                exports.push((export.key, target));
+        allocation.reserve(&mut exports, spelled.len())?;
+        for path in spelled {
+            if let ledger::Path::Imported(export) = path {
+                exports.push((export.key().clone(), export.target().clone()));
             }
         }
         exports.sort_unstable();
@@ -1169,13 +1170,6 @@ struct PolicyUsage {
     bytes: usize,
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct Key {
-    alias: Box<str>,
-    path: Box<[Box<str>]>,
-    namespace: identity::Namespace,
-}
-
 #[derive(Clone)]
 struct Exclusion {
     reason: Box<str>,
@@ -1219,56 +1213,13 @@ struct Candidate {
     unmodeled: BTreeSet<identity::Definition>,
     scalar_predicate_proofs: Vec<model::ScalarPredicateProof>,
     implementation_index: BTreeMap<identity::Definition, Vec<usize>>,
-    exports: BTreeMap<Key, Export>,
-    anonymous: BTreeSet<ledger::AnonymousImport>,
     invocations: Vec<api::Invocation>,
-    /// The other fragment's spelling of each definition merged from two
-    /// selected crates; exports keep their own fragment's spelling.
-    spellings: BTreeMap<identity::Definition, Box<[Box<str>]>>,
     /// Each demanded dependency's name index, per root alias.
     index: Vec<ledger::Index>,
     /// Each public binding, once, by its module's identity, and each root
     /// a walk started from, sorted (D1207.2).
     bindings: Vec<ledger::Binding>,
     roots: Vec<ledger::Root>,
-}
-
-/// A public path as a canonical body holds it, before the policy decides
-/// whether the selected ledger imports it.
-#[derive(Clone, Deserialize, Serialize)]
-pub(crate) struct Export {
-    key: identity::Export,
-    target: ExportTarget,
-    aliases: Box<[ledger::Alias]>,
-    reexports: Box<[ledger::Reexport]>,
-    span: model::Span,
-    variant: Option<Box<str>>,
-}
-
-impl Export {
-    /// The path a selected ledger imports this export as, when its target
-    /// is available.
-    pub(crate) fn imported(self) -> Option<ledger::Path> {
-        let ExportTarget::Available(target) = self.target else {
-            return None;
-        };
-        Some(ledger::Path::Imported(
-            ledger::Export::new(self.key, target, self.aliases, self.reexports, self.span)
-                .with_variant(self.variant),
-        ))
-    }
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-enum ExportTarget {
-    Available(identity::Definition),
-    ExternalAuthorityUnavailable {
-        crate_name: Box<str>,
-        stable_crate_id: Box<str>,
-    },
-    UnsupportedPublicPath {
-        compiler_kind: Box<str>,
-    },
 }
 
 #[derive(Clone, Eq, PartialEq, Serialize)]
@@ -1347,8 +1298,6 @@ enum SealMode<'evidence> {
 struct RawBody<'a> {
     definitions: &'a [&'a model::Definition],
     rejected: &'a [(&'a identity::Definition, &'a Rejected)],
-    exports: &'a [&'a Export],
-    anonymous: &'a [&'a ledger::AnonymousImport],
     implementations: &'a [&'a model::Implementation],
     scalar_predicate_proofs: &'a [model::ScalarPredicateProof],
     /// The public bindings and the roots, in the fingerprint: what
@@ -1432,8 +1381,7 @@ struct EvidenceCounters {
     candidate_definitions: usize,
     candidate_rejected: usize,
     candidate_implementations: usize,
-    candidate_exports: usize,
-    candidate_anonymous: usize,
+    candidate_bindings: usize,
     support_edges: usize,
     queue_entries: usize,
     dedup_entries: usize,
@@ -1453,10 +1401,9 @@ struct EvidenceCounters {
     retained_queue_entries: usize,
     final_invocations: usize,
     final_definitions: usize,
-    final_exports: usize,
+    final_bindings: usize,
     final_implementations: usize,
     final_support: usize,
-    final_anonymous: usize,
     final_graph_items: usize,
     raw_canonical_bytes: usize,
     item_charges: [usize; EVIDENCE_CATEGORY_COUNT],
@@ -1913,15 +1860,13 @@ impl Allocation {
         definitions: usize,
         rejected: usize,
         implementations: usize,
-        exports: usize,
-        anonymous: usize,
+        bindings: usize,
     ) {
         self.observe(|evidence| {
             evidence.candidate_definitions = definitions;
             evidence.candidate_rejected = rejected;
             evidence.candidate_implementations = implementations;
-            evidence.candidate_exports = exports;
-            evidence.candidate_anonymous = anonymous;
+            evidence.candidate_bindings = bindings;
         });
     }
 
@@ -2001,24 +1946,21 @@ impl Allocation {
         &mut self,
         invocations: usize,
         definitions: usize,
-        exports: usize,
+        bindings: usize,
         implementations: usize,
         support: usize,
-        anonymous: usize,
     ) {
         self.observe(|evidence| {
             evidence.final_invocations = invocations;
             evidence.final_definitions = definitions;
-            evidence.final_exports = exports;
+            evidence.final_bindings = bindings;
             evidence.final_implementations = implementations;
             evidence.final_support = support;
-            evidence.final_anonymous = anonymous;
             evidence.final_graph_items = invocations
                 .saturating_add(definitions)
-                .saturating_add(exports)
+                .saturating_add(bindings)
                 .saturating_add(implementations)
-                .saturating_add(support)
-                .saturating_add(anonymous);
+                .saturating_add(support);
         });
     }
 
@@ -2031,15 +1973,14 @@ impl Allocation {
             return;
         };
         eprintln!(
-            "CANONICAL_DECOMPOSITION captured_items={} captured_bytes={} document_nodes={} fragments={} document_definitions={} document_implementations={} document_exports={} document_anonymous={} owned_type_nodes={} owned_predicate_nodes={} owned_generic_nodes={} instantiation_nodes={} unique_complete_definitions={} unique_rejected_definitions={} unique_implementations={} unique_exports={} unique_anonymous_imports={} unique_support_edges={} queue_entries={} dedup_entries={} index_entries={} sort_keys={} temp_conversion_entries={} decoded_documents={} moved_documents={} accounted_clones={} closure_computations={} closure_cache_hits={} fixed_nodes={} fixed_edges={} fixed_targets={} forward_queue={} reverse_queue={} retained_queue={} final_invocations={} final_definitions={} final_exports={} final_implementations={} final_support={} final_anonymous={} final_graph_items={} canonical_encoded_bytes={} total_items={} total_bytes={}",
+            "CANONICAL_DECOMPOSITION captured_items={} captured_bytes={} document_nodes={} fragments={} document_definitions={} document_implementations={} document_bindings={} owned_type_nodes={} owned_predicate_nodes={} owned_generic_nodes={} instantiation_nodes={} unique_complete_definitions={} unique_rejected_definitions={} unique_implementations={} unique_bindings={} unique_support_edges={} queue_entries={} dedup_entries={} index_entries={} sort_keys={} temp_conversion_entries={} decoded_documents={} moved_documents={} accounted_clones={} closure_computations={} closure_cache_hits={} fixed_nodes={} fixed_edges={} fixed_targets={} forward_queue={} reverse_queue={} retained_queue={} final_invocations={} final_definitions={} final_bindings={} final_implementations={} final_support={} final_graph_items={} canonical_encoded_bytes={} total_items={} total_bytes={}",
             evidence.captured_items,
             evidence.captured_bytes,
             evidence.document_nodes,
             evidence.population.fragments,
             evidence.population.definitions,
             evidence.population.implementations,
-            evidence.population.exports,
-            evidence.population.anonymous,
+            evidence.population.bindings,
             evidence.population.types,
             evidence.population.predicates,
             evidence.population.generics,
@@ -2047,8 +1988,7 @@ impl Allocation {
             evidence.candidate_definitions,
             evidence.candidate_rejected,
             evidence.candidate_implementations,
-            evidence.candidate_exports,
-            evidence.candidate_anonymous,
+            evidence.candidate_bindings,
             evidence.support_edges,
             evidence.queue_entries,
             evidence.dedup_entries,
@@ -2068,10 +2008,9 @@ impl Allocation {
             evidence.retained_queue_entries,
             evidence.final_invocations,
             evidence.final_definitions,
-            evidence.final_exports,
+            evidence.final_bindings,
             evidence.final_implementations,
             evidence.final_support,
-            evidence.final_anonymous,
             evidence.final_graph_items,
             evidence.raw_canonical_bytes,
             self.account.usage().0,
@@ -2423,13 +2362,41 @@ impl Policy {
         }
     }
 
+    /// The policy's exclusions, each resolved once through `roots` and
+    /// `bindings` to the bindings its path reaches: the configuration's
+    /// overlay, which no stored record holds (D1208.2).
+    fn resolve(
+        &self,
+        roots: &[ledger::Root],
+        bindings: &[ledger::Binding],
+    ) -> api::exclusion::Exclusions {
+        api::exclusion::Exclusions::resolve(
+            roots,
+            bindings,
+            self.exclusions.iter().flat_map(|(alias, paths)| {
+                paths
+                    .iter()
+                    .map(move |(path, exclusion)| api::exclusion::Request {
+                        root_alias: alias,
+                        path,
+                        exclusion: api::exclusion::Exclusion::new(
+                            exclusion.reason.clone(),
+                            exclusion.span.clone(),
+                        ),
+                    })
+            }),
+        )
+    }
+
     #[cfg(test)]
-    fn excluding(key: Key, reason: &str, span: model::Span) -> Self {
+    fn excluding(alias: &str, path: &[&str], reason: &str, span: model::Span) -> Self {
         Self {
             exclusions: BTreeMap::from([(
-                key.alias,
+                alias.into(),
                 BTreeMap::from([(
-                    key.path,
+                    path.iter()
+                        .map(|segment| Box::<str>::from(*segment))
+                        .collect(),
                     Exclusion {
                         reason: reason.into(),
                         span,
@@ -3802,15 +3769,11 @@ impl Candidate {
     fn join(reads: Vec<fragment::Read>, allocation: &mut Allocation) -> Result<Self> {
         let mut definitions =
             BTreeMap::<identity::Definition, conflict::Sourced<model::Definition>>::new();
-        let mut spellings = BTreeMap::new();
         let mut rejected = BTreeMap::<identity::Definition, conflict::Sourced<Rejected>>::new();
         let mut sources = Vec::new();
         let mut implementations = Vec::new();
         let mut unmodeled = BTreeSet::new();
         let mut scalar_predicate_proofs = Vec::new();
-        let mut exports = BTreeMap::new();
-        let mut anonymous = BTreeSet::new();
-        let mut imports = Vec::new();
         let mut invocations = Vec::new();
         let mut index = Vec::new();
         let mut bindings = Vec::new();
@@ -3826,7 +3789,6 @@ impl Candidate {
                 index: read_index,
                 invocation,
                 definitions: read_definitions,
-                reached,
                 implementations: read_implementations,
                 proofs,
                 implemented: read_implemented,
@@ -3893,15 +3855,10 @@ impl Candidate {
                     // shape only and its own crate as a selected root; they
                     // are one definition under its own crate's spelling.
                     Some(previous) if previous.value.same_except_display_path(&definition) => {
-                        let other = if local {
+                        if local {
                             previous.fragment = source;
-                            std::mem::replace(&mut previous.value, definition)
-                        } else {
-                            definition
-                        };
-                        let key = allocation.clone_identity(&id)?;
-                        allocation.items(1)?;
-                        spellings.insert(key, other.display_path().map(Box::from).collect());
+                            previous.value = definition;
+                        }
                     }
                     Some(previous) => {
                         return Err(extraction(
@@ -3923,25 +3880,6 @@ impl Candidate {
                                 fragment: source,
                             },
                         );
-                    }
-                }
-            }
-            for reached in reached {
-                match reached {
-                    fragment::Reached::Nameable(export) => {
-                        let key = key(&export.key, allocation)?;
-                        if exports.contains_key(&key) {
-                            return Err(extraction("path-namespace-collision", &key.alias));
-                        }
-                        allocation.items(1)?;
-                        exports.insert(key, export);
-                    }
-                    // Checked once every fragment is in: a trait another
-                    // selected crate spells its own way is spelled so
-                    // only when that crate's fragment is.
-                    fragment::Reached::AnonymousImport(export) => {
-                        allocation.items(1)?;
-                        imports.push(export);
                     }
                 }
             }
@@ -3986,15 +3924,21 @@ impl Candidate {
             .into_iter()
             .map(|(id, sourced)| (id, sourced.value))
             .collect();
-        for export in imports {
-            // Only a trait's `use Trait as _` brings anything into scope.
-            let Some(import) = anonymous_import(export, &definitions, &spellings)? else {
-                continue;
-            };
-            if !anonymous.contains(&import) {
-                anonymous.insert(import);
+        allocation.sort_keys(bindings.len());
+        bindings.sort_unstable();
+        bindings.dedup();
+        roots.sort_unstable();
+        roots.dedup();
+        // Only a trait's `use Trait as _` brings anything into scope.
+        let mut kept = Vec::new();
+        allocation.reserve(&mut kept, bindings.len())?;
+        for binding in bindings {
+            if !binding.anonymous() || brings_methods(&binding, &definitions)? {
+                kept.push(binding);
             }
         }
+        let bindings = kept;
+        validate_bindings(&bindings)?;
         allocation.sort_keys(invocations.len());
         invocations.sort_unstable();
         reconcile_implementations(&mut implementations, allocation)?;
@@ -4034,15 +3978,13 @@ impl Candidate {
                 .saturating_add(rejected.len())
                 .saturating_add(implementations.len())
                 .saturating_add(scalar_predicate_proofs.len())
-                .saturating_add(exports.len())
-                .saturating_add(anonymous.len()),
+                .saturating_add(bindings.len()),
         );
         allocation.candidate_population(
             definitions.len(),
             rejected.len(),
             implementations.len(),
-            exports.len(),
-            anonymous.len(),
+            bindings.len(),
         );
         Ok(Self {
             definitions,
@@ -4051,20 +3993,9 @@ impl Candidate {
             unmodeled,
             scalar_predicate_proofs,
             implementation_index,
-            exports,
-            anonymous,
             invocations,
-            spellings,
-            bindings: {
-                bindings.sort_unstable();
-                bindings.dedup();
-                bindings
-            },
-            roots: {
-                roots.sort_unstable();
-                roots.dedup();
-                roots
-            },
+            bindings,
+            roots,
             index: {
                 index.sort_unstable();
                 index
@@ -4092,111 +4023,20 @@ impl Candidate {
         limits: &cargo::Limits,
         allocation: &mut Allocation,
     ) -> Result<(settled::Settled, Vec<api::Invocation>)> {
-        // Extraction reads only demanded items, so an exclusion for an
-        // item that was never read has nothing to exclude.
+        // Extraction reads only demanded items, so an exclusion whose path
+        // no binding answers is kept unresolved in the overlay (D142),
+        // never refused.
         allocation.category(EvidenceCategory::Raw);
         let body = raw_body(&self, allocation)?;
-        for export in self.exports.values() {
-            validate_alias_chain(export, &self.definitions, &self.spellings)?;
-        }
+        let exclusions = policy.resolve(&self.roots, &self.bindings);
         allocation.category(EvidenceCategory::Closure);
         let FixedClosure {
             definitions: retained_definitions,
             implementations: retained_implementations,
             outcomes,
             support,
-        } = self.fixed_closure(policy, limits, allocation)?;
+        } = self.fixed_closure(&exclusions, limits, allocation)?;
         allocation.category(EvidenceCategory::Retained);
-        // Each path with the place of the body export it is imported from.
-        let mut paths = Vec::new();
-        for (place, export) in (0_u32..).zip(self.exports.into_values()) {
-            let path_key = key(&export.key, allocation)?;
-            let rejection = match &export.target {
-                ExportTarget::Available(target) => match outcomes.get(target) {
-                    Some(ClosureOutcome::Complete) => None,
-                    Some(ClosureOutcome::Rejected(rejection)) => {
-                        Some(allocation.clone_rejected(rejection)?)
-                    }
-                    None => {
-                        return Err(extraction("internal-fixed-outcome", target.def_path_hash()))
-                    }
-                },
-                ExportTarget::ExternalAuthorityUnavailable {
-                    crate_name,
-                    stable_crate_id,
-                } => {
-                    allocation.cloned_ownership(2);
-                    Some(Rejected {
-                        reason: ledger::Reason::ExternalAuthorityUnavailable {
-                            crate_name: {
-                                allocation.string(crate_name)?;
-                                crate_name.clone()
-                            },
-                            stable_crate_id: {
-                                allocation.string(stable_crate_id)?;
-                                stable_crate_id.clone()
-                            },
-                        },
-                        span: allocation.clone_span(&export.span)?,
-                    })
-                }
-                ExportTarget::UnsupportedPublicPath { compiler_kind } => {
-                    allocation.cloned_ownership(1);
-                    Some(Rejected {
-                        reason: ledger::Reason::UnsupportedPublicPath {
-                            compiler_kind: {
-                                allocation.string(compiler_kind)?;
-                                compiler_kind.clone()
-                            },
-                        },
-                        span: allocation.clone_span(&export.span)?,
-                    })
-                }
-            };
-            if let Some(exclusion) = policy
-                .exclusions
-                .get(path_key.alias.as_ref())
-                .and_then(|paths| paths.get(path_key.path.as_ref()))
-            {
-                allocation.string(&exclusion.reason)?;
-                allocation.span(&exclusion.span)?;
-                allocation.cloned_ownership(2);
-                allocation.reserve(&mut paths, 1)?;
-                paths.push((
-                    ledger::Path::Excluded {
-                        key: export.key,
-                        reason: exclusion.reason.clone(),
-                        policy_span: exclusion.span.clone(),
-                        source_span: export.span,
-                    },
-                    None,
-                ));
-                continue;
-            }
-            if let Some(rejection) = rejection {
-                allocation.reserve(&mut paths, 1)?;
-                paths.push((
-                    ledger::Path::Rejected {
-                        key: export.key,
-                        reason: rejection.reason,
-                        span: rejection.span,
-                    },
-                    None,
-                ));
-            } else {
-                let Some(path) = export.imported() else {
-                    return Err(extraction(
-                        "missing-external-rejection",
-                        "unavailable external export was not rejected",
-                    ));
-                };
-                allocation.reserve(&mut paths, 1)?;
-                paths.push((path, Some(place)));
-            }
-        }
-        paths.sort_unstable_by(|(left, _), (right, _)| left.key().cmp(right.key()));
-        allocation.sort_keys(paths.len());
-        let (paths, exports): (Vec<_>, Vec<_>) = paths.into_iter().unzip();
         let places = api::selected::Places::new(
             body.tables,
             body.definitions
@@ -4205,7 +4045,6 @@ impl Candidate {
             body.implementations
                 .iter()
                 .map(|place| retained_implementations[*place]),
-            exports.into_boxed_slice(),
         )?;
         let expected_definitions = retained_definitions
             .iter()
@@ -4253,30 +4092,41 @@ impl Candidate {
         allocation.support_edges(support.len());
         allocation.reserve(&mut support_values, support.len())?;
         support_values.extend(support.into_values());
-        let mut anonymous = Vec::new();
-        allocation.reserve(&mut anonymous, self.anonymous.len())?;
-        anonymous.extend(self.anonymous);
         let rejections = binding_rejections(&self.bindings, &outcomes, allocation)?;
         let settled = settled::Settled {
             body: body.bytes.into(),
             places: std::sync::Arc::new(places),
             definitions: definitions.into(),
-            paths: paths.into(),
             implementations: implementations.into(),
             scalar_predicate_proofs: self.scalar_predicate_proofs.into(),
             support: support_values.into(),
-            anonymous: anonymous.into(),
             index: self.index.into(),
             bindings: self.bindings.into(),
             roots: self.roots.into(),
             rejections: rejections.into(),
+            exclusions: std::sync::Arc::new(exclusions),
         };
         Ok((settled, self.invocations))
     }
 
+    /// Each definition a binding names that is no passage and binds a
+    /// name, with the binding's position among the candidate's.
+    fn closure_targets(&self) -> impl Iterator<Item = (usize, &identity::Definition)> {
+        self.bindings
+            .iter()
+            .enumerate()
+            .filter(|(_, binding)| !binding.passage() && !binding.anonymous())
+            .filter_map(|(index, binding)| match binding.target() {
+                ledger::Bound::Definition(target) => Some((index, target)),
+                ledger::Bound::Unsupported { .. } | ledger::Bound::Unavailable { .. } => None,
+            })
+    }
+
+    /// The fixed closure of what the bindings name. A target stays a
+    /// closure root only through a binding `exclusions` leave (D1208.2).
     fn fixed_closure(
         &self,
-        policy: &Policy,
+        exclusions: &api::exclusion::Exclusions,
         limits: &cargo::Limits,
         allocation: &mut Allocation,
     ) -> Result<FixedClosure> {
@@ -4284,10 +4134,8 @@ impl Candidate {
         for id in self.definitions.keys().chain(self.rejected.keys()) {
             insert_fixed_node(&mut node_ids, id, allocation)?;
         }
-        for export in self.exports.values() {
-            if let ExportTarget::Available(target) = &export.target {
-                insert_fixed_node(&mut node_ids, target, allocation)?;
-            }
+        for (_, target) in self.closure_targets() {
+            insert_fixed_node(&mut node_ids, target, allocation)?;
         }
         for definition in self.definitions.values() {
             let mut result = Ok(());
@@ -4440,10 +4288,7 @@ impl Candidate {
 
         let mut forward = VecDeque::new();
         let mut target_count = 0_usize;
-        for export in self.exports.values() {
-            let ExportTarget::Available(target) = &export.target else {
-                continue;
-            };
+        for (_, target) in self.closure_targets() {
             let node = fixed_node_index(&nodes, target)?;
             if !states[node].reachable {
                 states[node].reachable = true;
@@ -4542,11 +4387,8 @@ impl Candidate {
         }
 
         let mut retained = VecDeque::new();
-        for export in self.exports.values() {
-            let ExportTarget::Available(target) = &export.target else {
-                continue;
-            };
-            if is_excluded(policy, export) {
+        for (index, target) in self.closure_targets() {
+            if exclusions.get(index).is_some() {
                 continue;
             }
             let node = fixed_node_index(&nodes, target)?;
@@ -4583,10 +4425,7 @@ impl Candidate {
 
         let mut outcomes = BTreeMap::new();
         allocation.closure_computation();
-        for export in self.exports.values() {
-            let ExportTarget::Available(target) = &export.target else {
-                continue;
-            };
+        for (_, target) in self.closure_targets() {
             if outcomes.contains_key(target) {
                 allocation.closure_cache_hit();
                 continue;
@@ -5114,19 +4953,9 @@ fn raw_body(candidate: &Candidate, allocation: &mut Allocation) -> Result<Body> 
     allocation.temporary_conversions(candidate.rejected.len());
     allocation.reserve(&mut rejected, candidate.rejected.len())?;
     rejected.extend(candidate.rejected.iter());
-    let mut exports = Vec::new();
-    allocation.temporary_conversions(candidate.exports.len());
-    allocation.reserve(&mut exports, candidate.exports.len())?;
-    exports.extend(candidate.exports.values());
-    let mut anonymous = Vec::new();
-    allocation.temporary_conversions(candidate.anonymous.len());
-    allocation.reserve(&mut anonymous, candidate.anonymous.len())?;
-    anonymous.extend(candidate.anonymous.iter());
     let body = RawBody {
         definitions: &definitions,
         rejected: &rejected,
-        exports: &exports,
-        anonymous: &anonymous,
         implementations: &implementations,
         scalar_predicate_proofs: &candidate.scalar_predicate_proofs,
         bindings: &candidate.bindings,
@@ -5256,87 +5085,6 @@ fn is_local_id(id: &protocol::Id, handshake: &protocol::Handshake) -> bool {
                 && stable_crate_id == &handshake.artifact.stable_crate_id
         }
     }
-}
-
-fn validate_alias_chain(
-    export: &Export,
-    definitions: &BTreeMap<identity::Definition, model::Definition>,
-    spellings: &BTreeMap<identity::Definition, Box<[Box<str>]>>,
-) -> Result<()> {
-    let ExportTarget::Available(target) = &export.target else {
-        for pair in export.aliases.windows(2) {
-            if pair[0].to_parts() != pair[1].from_parts() {
-                return Err(extraction(
-                    "invalid-alias-chain",
-                    "unavailable external alias chain is discontinuous",
-                ));
-            }
-        }
-        if export.aliases.last().is_some_and(|alias| {
-            !export
-                .key
-                .path()
-                .eq(alias.to_parts().iter().map(AsRef::as_ref))
-        }) {
-            return Err(extraction(
-                "invalid-alias-chain",
-                "unavailable external alias chain does not reach its export",
-            ));
-        }
-        return Ok(());
-    };
-    let Some(definition) = definitions.get(target) else {
-        return Ok(());
-    };
-    // Each fragment spells a definition relative to its own selected crate; a
-    // definition merged from two fragments carries both spellings.
-    let alternate = spellings.get(target).map(AsRef::as_ref);
-    let canonical = |parts: &[Box<str>]| {
-        definition
-            .display_path()
-            .eq(parts.iter().map(AsRef::as_ref))
-    };
-    let own = match export.aliases.first() {
-        Some(first) if first.to_parts().is_empty() => {
-            return Err(extraction("invalid-alias-chain", target.def_path_hash()));
-        }
-        Some(first) if canonical(first.from_parts()) => None,
-        Some(first) if alternate == Some(first.from_parts()) => alternate,
-        Some(_) => return Err(extraction("invalid-alias-chain", target.def_path_hash())),
-        None => None,
-    };
-    let is_own = |parts: &[Box<str>]| own.map_or_else(|| canonical(parts), |own| own == parts);
-    for (index, alias) in export.aliases.iter().enumerate() {
-        if alias.to_parts().is_empty()
-            || index
-                .checked_sub(1)
-                .is_some_and(|previous| export.aliases[previous].to_parts() != alias.from_parts())
-            || is_own(alias.to_parts())
-            || export.aliases[..index]
-                .iter()
-                .any(|previous| previous.to_parts() == alias.to_parts())
-        {
-            return Err(extraction("invalid-alias-chain", target.def_path_hash()));
-        }
-    }
-    let reaches_export = export.aliases.last().map_or_else(
-        || {
-            definition.display_path().eq(export.key.path())
-                || alternate.is_some_and(|alternate| {
-                    alternate.iter().map(AsRef::as_ref).eq(export.key.path())
-                })
-        },
-        |alias| {
-            export
-                .key
-                .path()
-                .eq(alias.to_parts().iter().map(AsRef::as_ref))
-        },
-    );
-    if !reaches_export {
-        return Err(extraction("invalid-alias-chain", target.def_path_hash()));
-    }
-    Ok(())
 }
 
 fn shape_id(
@@ -6224,59 +5972,6 @@ fn validate_unavailable_implementation(
     Ok(())
 }
 
-fn export(raw: protocol::Export, catalog: &Catalog, allocation: &mut Allocation) -> Result<Export> {
-    allocation.string(&raw.root_alias)?;
-    allocation.items(1)?;
-    let key = identity::Export::new(
-        boxed("selected root alias", &raw.root_alias, allocation)?,
-        strings("public export path", raw.path, allocation)?,
-        namespace(raw.namespace),
-    );
-    if key.path().len() == 0 {
-        return Err(extraction("empty-export-path", key.root_alias()));
-    }
-    let mut aliases = Vec::new();
-    allocation.reserve(&mut aliases, raw.aliases.len())?;
-    for alias in raw.aliases {
-        allocation.items(1)?;
-        aliases.push(ledger::Alias::new(
-            strings("alias source path", alias.from, allocation)?,
-            strings("alias target path", alias.to, allocation)?,
-            span(alias.span, allocation)?,
-        ));
-    }
-    let reexports = reexports(raw.reexports, key.root_alias(), catalog, allocation)?;
-    let target = match raw.target {
-        protocol::ExportTarget::Definition { id } => {
-            match catalog.unavailable_identity(&id, allocation)? {
-                Some(key) => ExportTarget::ExternalAuthorityUnavailable {
-                    crate_name: key.crate_name,
-                    stable_crate_id: key.stable_crate_id,
-                },
-                None => ExportTarget::Available(catalog.id(id, allocation)?),
-            }
-        }
-        protocol::ExportTarget::Unsupported { compiler_kind } => {
-            ExportTarget::UnsupportedPublicPath {
-                compiler_kind: boxed("unsupported public path kind", &compiler_kind, allocation)?,
-            }
-        }
-    };
-    let variant = raw
-        .variant
-        .map(|variant| boxed("re-exported variant name", &variant, allocation))
-        .transpose()?;
-    allocation.items(1)?;
-    Ok(Export {
-        key,
-        target,
-        aliases: aliases.into_boxed_slice(),
-        reexports: reexports.into_boxed_slice(),
-        span: span(raw.span, allocation)?,
-        variant,
-    })
-}
-
 /// `raw`'s re-export hops, `context` naming them in a failure.
 fn reexports(
     raw: Vec<protocol::Reexport>,
@@ -6480,22 +6175,21 @@ fn binding(
     )))
 }
 
-fn anonymous_import(
-    export: Export,
+/// Whether an anonymous import, `pub use Trait as _;`, brings a trait's
+/// methods into scope, checked against the candidate's `definitions`: it
+/// binds in the type namespace a definition the candidate holds, through a
+/// `use` item of its own. A declaration whose shape failed closed may be a
+/// trait, so it is refused, naming the item, rather than drop the methods.
+/// Any other item adds nothing, as in rustc.
+fn brings_methods(
+    binding: &ledger::Binding,
     definitions: &BTreeMap<identity::Definition, model::Definition>,
-    spellings: &BTreeMap<identity::Definition, Box<[Box<str>]>>,
-) -> Result<Option<ledger::AnonymousImport>> {
-    if export.key.namespace() != identity::Namespace::Type {
-        return Err(extraction(
-            "anonymous-import-namespace",
-            export.key.root_alias(),
-        ));
+) -> Result<bool> {
+    if binding.namespace() != identity::Namespace::Type {
+        return Err(extraction("anonymous-import-namespace", binding.name()));
     }
-    let ExportTarget::Available(target) = &export.target else {
-        return Err(extraction(
-            "anonymous-import-target",
-            export.key.root_alias(),
-        ));
+    let ledger::Bound::Definition(target) = binding.target() else {
+        return Err(extraction("anonymous-import-target", binding.name()));
     };
     let Some(definition) = definitions.get(target) else {
         return Err(extraction(
@@ -6505,26 +6199,14 @@ fn anonymous_import(
     };
     match definition.kind() {
         model::Kind::Trait { .. } => {}
-        // A declaration whose shape failed closed may be a trait, whose
-        // methods an underscore import brings into scope: refuse it, naming
-        // the item, rather than drop the methods.
         model::Kind::Rejected { .. } => {
-            let named = spellings
-                .get(target)
-                .map(|path| path.join("::"))
-                .unwrap_or_else(|| target.def_path_hash().to_string());
+            let named = definition.display_path().collect::<Vec<_>>().join("::");
             return Err(extraction("anonymous-import-kind", &named));
         }
-        // `use Item as _` brings only a trait's methods into scope, so any
-        // other item adds nothing, as in rustc.
-        _ => return Ok(None),
+        _ => return Ok(false),
     }
-    if export.aliases.is_empty() {
-        return Err(extraction("anonymous-import-alias", target.def_path_hash()));
-    }
-    validate_alias_chain(&export, definitions, spellings)?;
-    if !export
-        .reexports
+    if !binding
+        .reexports()
         .last()
         .is_some_and(|hop| hop.item().is_some() && hop.kind() == ledger::ReexportKind::Single)
     {
@@ -6533,24 +6215,31 @@ fn anonymous_import(
             target.def_path_hash(),
         ));
     }
-    let Export {
-        key,
-        target: ExportTarget::Available(target),
-        aliases,
-        reexports,
-        span,
-        variant: None,
-    } = export
-    else {
-        return Err(extraction(
-            "anonymous-import-target",
-            "validated target changed before transfer",
-        ));
+    Ok(true)
+}
+
+/// Check that no module binds one name in one namespace to two items:
+/// rustc's public children have resolved shadowing (D394.1), so two such
+/// bindings are a broken sidecar. `bindings` are sorted; a passage names
+/// nothing, and anonymous imports bind no name.
+fn validate_bindings(bindings: &[ledger::Binding]) -> Result<()> {
+    let mut named = bindings
+        .iter()
+        .filter(|binding| !binding.passage() && !binding.anonymous());
+    let Some(mut previous) = named.next() else {
+        return Ok(());
     };
-    let (root_alias, path, _) = key.into_parts();
-    Ok(Some(ledger::AnonymousImport::new(
-        root_alias, path, target, aliases, reexports, span,
-    )))
+    for binding in named {
+        if binding.module() == previous.module()
+            && binding.name() == previous.name()
+            && binding.namespace() == previous.namespace()
+            && (binding.target() != previous.target() || binding.variant() != previous.variant())
+        {
+            return Err(extraction("path-namespace-collision", binding.name()));
+        }
+        previous = binding;
+    }
+    Ok(())
 }
 
 fn visibility(
@@ -6930,32 +6619,6 @@ fn canonical_strings(values: &[String], allocation: &mut Allocation) -> Result<B
         canonical.push(value.as_str().into());
     }
     Ok(canonical.into_boxed_slice())
-}
-
-fn key(export: &identity::Export, allocation: &mut Allocation) -> Result<Key> {
-    allocation.items(1)?;
-    allocation.string(export.root_alias())?;
-    let mut path = Vec::new();
-    allocation.reserve(&mut path, export.path().len())?;
-    for part in export.path() {
-        allocation.string(part)?;
-        path.push(Box::from(part));
-    }
-    Ok(Key {
-        alias: export.root_alias().into(),
-        path: path.into_boxed_slice(),
-        namespace: export.namespace(),
-    })
-}
-
-fn is_excluded(policy: &Policy, export: &Export) -> bool {
-    let Some(paths) = policy.exclusions.get(export.key.root_alias()) else {
-        return false;
-    };
-    paths.keys().any(|excluded| {
-        excluded.len() == export.key.path().len()
-            && excluded.iter().map(AsRef::as_ref).eq(export.key.path())
-    })
 }
 
 fn namespace(namespace: protocol::Namespace) -> identity::Namespace {
@@ -7352,8 +7015,6 @@ mod allocation {
         let body = RawBody {
             definitions: &[],
             rejected: &[],
-            exports: &[],
-            anonymous: &[],
             implementations: &implementations,
             scalar_predicate_proofs: &proofs,
             bindings: &[],

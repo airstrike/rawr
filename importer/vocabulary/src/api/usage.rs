@@ -53,12 +53,11 @@ pub enum RetainedCategory {
     Export,
     Implementation,
     Support,
-    Anonymous,
     Canonical,
 }
 
 impl RetainedCategory {
-    const COUNT: usize = 13;
+    const COUNT: usize = 12;
 
     const fn index(self) -> usize {
         self as usize

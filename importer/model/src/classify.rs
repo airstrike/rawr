@@ -5325,8 +5325,9 @@ impl api::Graph {
                     .items
                     .iter()
                     .map(|(key, binding)| {
+                        let excluded = self.exclusion(*binding as usize);
                         let binding = bindings.get(*binding as usize).ok_or(Error::Cardinality)?;
-                        Ok((key, Input::of(key, binding, &rejections)?))
+                        Ok((key, Input::of(key, binding, excluded, &rejections)?))
                     })
                     .collect::<Result<Vec<_>, Error>>()
             })?;
@@ -6857,7 +6858,8 @@ impl OutcomeRecord {
 }
 
 /// What an item's classification reads of the binding that reaches it
-/// (D1208.1): a definition, or a binding target the import can't complete.
+/// (D1208.1): a definition, a binding target the import can't complete,
+/// or a binding the configuration excludes (D1208.2).
 #[derive(Serialize)]
 enum Input {
     /// A definition, or the variant of an enum it is.
@@ -6872,6 +6874,14 @@ enum Input {
         reason: ledger::Reason,
         span: model::Span,
     },
+    /// A binding the configuration excludes: its identity, the policy's
+    /// reason and position, and the binding's.
+    Excluded {
+        export: rawr_import_vocabulary::surface::identity::Export,
+        reason: Box<str>,
+        policy_span: model::Span,
+        source_span: model::Span,
+    },
 }
 
 /// Each rejected binding target, by its definition.
@@ -6879,14 +6889,32 @@ type Rejected<'graph> =
     BTreeMap<&'graph rawr_import_vocabulary::api::identity::Definition, &'graph ledger::Rejection>;
 
 impl Input {
-    /// What the item `key`, which `binding` first names, reads, its
-    /// definition rejected when `rejections` hold it.
+    /// What the item `key`, which `binding` first names, reads: the
+    /// configuration's exclusion of it, or its definition, rejected when
+    /// `rejections` hold it.
     fn of(
         key: &ItemKey,
         binding: &ledger::Binding,
+        excluded: Option<&api::exclusion::Exclusion>,
         rejections: &Rejected<'_>,
     ) -> Result<Self, Error> {
         use rawr_import_vocabulary::surface::identity::Export;
+        if let Some(exclusion) = excluded {
+            let ItemKey::Binding {
+                module,
+                name,
+                namespace,
+            } = key
+            else {
+                return Err(Error::Cardinality);
+            };
+            return Ok(Self::Excluded {
+                export: Export::binding(module, name, *namespace),
+                reason: exclusion.reason().into(),
+                policy_span: exclusion.span().clone(),
+                source_span: binding.span().clone(),
+            });
+        }
         Ok(match (key, binding.target()) {
             (
                 ItemKey::Definition {
@@ -6981,6 +7009,40 @@ impl<'graph> Context<'graph> {
         definitions: &[DefinitionPlan],
     ) -> Result<OutcomeRecord, Error> {
         match input {
+            Input::Excluded {
+                export,
+                reason,
+                policy_span,
+                source_span,
+            } => {
+                self.retain_str(reason)?;
+                self.retain_span(policy_span)?;
+                self.retain_span(source_span)?;
+                self.retain_inline_representability()?;
+                Ok(OutcomeRecord {
+                    identity: rawr_import_vocabulary::surface::identity::Identity::unavailable(
+                        *export,
+                    ),
+                    // An excluded item is named by the path that reads it.
+                    name: Box::default(),
+                    origin: None,
+                    evidence: OutcomeEvidence::Inline(std::sync::Arc::new(
+                        representability::Representability::Excluded(
+                            representability::exclude::Reason::policy(
+                                reason.clone(),
+                                policy_span.clone(),
+                                source_span.clone(),
+                            ),
+                        ),
+                    )),
+                    implementations: Box::default(),
+                    variant: None,
+                    member: None,
+                    trait_of: None,
+                    std_trait: None,
+                    outputs: None,
+                })
+            }
             Input::Rejected {
                 export,
                 reason,
@@ -21210,7 +21272,7 @@ mod tests {
         let methods = crate::test_fixture::representability_families()
             .classify(&Policy::standard(), &standard)
             .expect("method fixture classifies");
-        let method = methods.outcomes().nth(1).expect("fixture method exists");
+        let method = methods.outcomes().nth(2).expect("fixture method exists");
         let Selector::Method { item, receiver } = method.identity().selector() else {
             panic!("fixture method retains its exact selector")
         };
@@ -21974,31 +22036,37 @@ mod tests {
                 &rawr_import_vocabulary::limits::Limits::standard(),
             )
             .expect("the representability-family graph classifies");
-        // The excluded path binds nothing: an exclusion is the
-        // configuration's, resolved to a binding (D1208.2).
+        // The excluded path's binding is an item of its own, which the
+        // configuration's overlay excludes (D1208.2).
         let outcomes = contract.outcomes().collect::<Vec<_>>();
-        assert_eq!(outcomes.len(), 4);
+        assert_eq!(outcomes.len(), 5);
         assert!(matches!(
-            outcomes[0].representability(),
+            outcomes[1].representability(),
             Representability::Value(_)
         ));
         assert!(matches!(
-            outcomes[1].representability(),
+            outcomes[2].representability(),
             Representability::Method(plan)
                 if plan.receiver()
                     == rawr_identity::ownership::Receiver::Shared
         ));
         assert!(matches!(
-            outcomes[2].representability(),
+            outcomes[3].representability(),
             Representability::FunctionItem(plan)
                 if plan.signature().parameters().len() == 1
+        ));
+        assert!(matches!(
+            outcomes[0].representability(),
+            Representability::Excluded(reason)
+                if reason.policy_span().file() == "fixture/src/lib.rs"
+                    && reason.source_span().file() == "fixture/src/lib.rs"
         ));
         assert!(outcomes
             .iter()
             .all(|outcome| outcome.representability().is_demandable()
                 == matches!(outcome.representability(), Representability::Method(_))));
         assert!(matches!(
-            outcomes[3].representability(),
+            outcomes[4].representability(),
             Representability::Rejected(reason)
                 if reason.kind() == rawr_import_vocabulary::classify::representability::reject::Kind::Extraction
                     && matches!(

@@ -2829,7 +2829,7 @@ mod tests {
         let contract = crate::test_fixture::representability_families()
             .classify(&Policy::standard(), &limits)
             .expect("receiver fixture classifies");
-        let method = contract.outcomes().nth(1).expect("fixture method exists");
+        let method = contract.outcomes().nth(2).expect("fixture method exists");
         let compile = |range: std::ops::Range<u32>| {
             let mut compiler = contract
                 .compiler((), snapshot(b"receiver", &limits), &limits)

@@ -356,7 +356,6 @@ pub(crate) enum ChildTarget {
         /// Raised when the child is walked: an anonymous associated item or
         /// an anonymous import without trait evidence.
         error: Option<String>,
-        display_path: Vec<String>,
         /// The request a public walk makes, at the level its binding gives.
         request: Box<Result<(Request, Option<Request>), String>>,
         /// A nested module, and whether it is another crate's root.
@@ -1755,12 +1754,11 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     _ => continue,
                 }
             }
-            let (namespace, target, defining, nested, named) = match &export.target {
+            let (namespace, target, nested, named) = match &export.target {
                 ChildTarget::Definition {
                     key,
                     id,
                     error,
-                    display_path,
                     request,
                     module,
                 } => {
@@ -1785,7 +1783,6 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     (
                         key.namespace,
                         ExportTarget::Definition { id: id.clone() },
-                        display_path.clone(),
                         *module,
                         named,
                     )
@@ -1795,7 +1792,6 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     ExportTarget::Unsupported {
                         compiler_kind: compiler_kind.clone(),
                     },
-                    Vec::new(),
                     None,
                     true,
                 ),
@@ -1804,7 +1800,6 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     ExportTarget::Unsupported {
                         compiler_kind: DERIVE_MACRO.to_owned(),
                     },
-                    Vec::new(),
                     None,
                     true,
                 ),
@@ -1841,7 +1836,6 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     binding: export.binding,
                     target,
                     opens: nested.map(|nested| hex(&nested.module)),
-                    defining,
                     reexports: export.reexports.clone(),
                     span: export.span.clone(),
                     variant: export.variant.clone(),
@@ -2147,7 +2141,6 @@ mod tests {
                         key: key(1),
                         id: id(1),
                         error: None,
-                        display_path: vec!["One".to_owned()],
                         request: Box::new(Ok((
                             Request {
                                 key: key(1),
@@ -2187,7 +2180,7 @@ mod tests {
         let edges = extracted
             .bindings
             .iter()
-            .map(|bound| super::super::spelling::Edge {
+            .map(|bound| rawr_import_model::api::spelling::Edge {
                 module: &bound.module,
                 name: &bound.name,
                 opens: bound.opens.as_deref(),
@@ -2198,7 +2191,7 @@ mod tests {
             .iter()
             .map(|root| (root.path.clone(), root.module.as_str()))
             .collect::<Vec<_>>();
-        let spelled = super::super::spelling::spell(&roots, &edges);
+        let spelled = rawr_import_model::api::spelling::spell(&roots, &edges);
         let mut paths = extracted
             .bindings
             .iter()
@@ -2749,7 +2742,6 @@ mod tests {
                     key: key(byte),
                     id: id(byte),
                     error: None,
-                    display_path: vec![name.to_owned()],
                     request: Box::new(Ok((
                         Request {
                             key: key(byte),
@@ -2817,7 +2809,6 @@ mod tests {
                     key: key(byte),
                     id: id(byte),
                     error: None,
-                    display_path: vec![name.to_owned()],
                     request: Box::new(Ok((
                         Request {
                             key: key(byte),
@@ -3000,7 +2991,6 @@ mod tests {
                     key: key(byte),
                     id,
                     error: None,
-                    display_path: vec![name.to_owned()],
                     request: Box::new(Ok((
                         Request {
                             key: key(byte),

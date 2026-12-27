@@ -1602,7 +1602,6 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                         key: self.key(def_id, ns),
                         id: self.id(def_id, ns)?,
                         error,
-                        display_path: self.definition_path(def_id)?,
                         request: Box::new(request),
                         module,
                     }

@@ -38,8 +38,7 @@ pub(crate) struct Population {
     pub(crate) definitions: usize,
     pub(crate) implementations: usize,
     pub(crate) scalar_predicate_proofs: usize,
-    pub(crate) exports: usize,
-    pub(crate) anonymous: usize,
+    pub(crate) bindings: usize,
     pub(crate) types: usize,
     pub(crate) predicates: usize,
     pub(crate) generics: usize,
@@ -52,7 +51,6 @@ pub(crate) struct Fragment {
     #[cfg(feature = "rustc-driver")]
     pub(crate) inventory: Option<super::engine::model::Inventory>,
     pub(crate) handshake: Handshake,
-    pub(crate) reachable: Vec<Export>,
     pub(crate) definitions: Vec<Definition>,
     pub(crate) implementations: Vec<Implementation>,
     pub(crate) scalar_predicate_proofs: Vec<ScalarPredicateProof>,
@@ -102,8 +100,6 @@ pub(crate) struct ModuleBinding {
     pub(crate) target: ExportTarget,
     #[serde(default)]
     pub(crate) opens: Option<String>,
-    #[serde(default)]
-    pub(crate) defining: Vec<String>,
     pub(crate) reexports: Vec<Reexport>,
     pub(crate) span: Span,
     #[serde(default)]
@@ -120,76 +116,13 @@ pub(crate) struct RootModule {
     pub(crate) module: String,
 }
 
-/// The exports `bindings` spell from `roots`, under each of
-/// `root_aliases` (`spelling`): the paths classification still reads.
-pub(crate) fn spelled(
-    root_aliases: &[String],
-    roots: &[RootModule],
-    bindings: &[ModuleBinding],
-) -> Vec<Export> {
-    let edges = bindings
-        .iter()
-        .map(|bound| super::spelling::Edge {
-            module: &bound.module,
-            name: &bound.name,
-            opens: bound.opens.as_deref(),
-        })
-        .collect::<Vec<_>>();
-    let roots = roots
-        .iter()
-        .map(|root| (root.path.clone(), root.module.as_str()))
-        .collect::<Vec<_>>();
-    let spelled = super::spelling::spell(&roots, &edges);
-    let mut exports = Vec::new();
-    for (bound, at) in bindings.iter().zip(spelled.bindings) {
-        let Some((path, through)) = at else {
-            continue;
-        };
-        if bound.passage {
-            continue;
-        }
-        let mut reexports = through
-            .iter()
-            .flat_map(|&index| bindings[index].reexports.iter().cloned())
-            .collect::<Vec<_>>();
-        reexports.extend(bound.reexports.iter().cloned());
-        let aliases = if bound.defining.is_empty() || bound.defining == path {
-            Vec::new()
-        } else {
-            vec![Alias {
-                from: bound.defining.clone(),
-                to: path.clone(),
-                span: bound.span.clone(),
-            }]
-        };
-        for root_alias in root_aliases {
-            exports.push(Export {
-                binding: bound.binding,
-                root_alias: root_alias.clone(),
-                path: path.clone(),
-                namespace: bound.namespace,
-                target: bound.target.clone(),
-                aliases: aliases.clone(),
-                reexports: reexports.clone(),
-                span: bound.span.clone(),
-                variant: bound.variant.clone(),
-            });
-        }
-    }
-    exports.sort_unstable();
-    exports
-}
-
 impl From<Written> for Fragment {
     fn from(written: Written) -> Self {
         written.ids.close();
-        let Root::Selected { aliases } = &written.handshake.root;
-        let reachable = spelled(aliases, &written.roots, &written.bindings);
         Self {
             #[cfg(feature = "rustc-driver")]
             inventory: written.inventory,
             handshake: written.handshake,
-            reachable,
             definitions: written.definitions,
             implementations: written.implementations,
             scalar_predicate_proofs: written.scalar_predicate_proofs,
@@ -360,22 +293,6 @@ pub(crate) enum Namespace {
     Macro,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Export {
-    pub(crate) binding: Binding,
-    pub(crate) root_alias: String,
-    pub(crate) path: Vec<String>,
-    pub(crate) namespace: Namespace,
-    pub(crate) target: ExportTarget,
-    pub(crate) aliases: Vec<Alias>,
-    pub(crate) reexports: Vec<Reexport>,
-    pub(crate) span: Span,
-    /// A re-exported enum variant's name, whose enum `target` is.
-    #[serde(default)]
-    pub(crate) variant: Option<String>,
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Binding {
@@ -420,14 +337,6 @@ pub(crate) struct ReexportId {
     pub(crate) crate_name: String,
     pub(crate) stable_crate_id: String,
     pub(crate) def_path_hash: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Alias {
-    pub(crate) from: Vec<String>,
-    pub(crate) to: Vec<String>,
-    pub(crate) span: Span,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -913,14 +822,7 @@ impl Document {
             population.implementations = population
                 .implementations
                 .saturating_add(fragment.implementations.len());
-            population.exports = population.exports.saturating_add(fragment.reachable.len());
-            population.anonymous = population.anonymous.saturating_add(
-                fragment
-                    .reachable
-                    .iter()
-                    .filter(|export| matches!(export.binding, Binding::AnonymousImport))
-                    .count(),
-            );
+            population.bindings = population.bindings.saturating_add(fragment.bindings.len());
             for definition in &fragment.definitions {
                 population.shape(&definition.shape);
             }
@@ -1238,7 +1140,6 @@ pub(crate) fn decode_handshakes(bytes: &[u8]) -> Result<Document> {
             #[cfg(feature = "rustc-driver")]
             inventory: None,
             handshake: part.handshake,
-            reachable: Vec::new(),
             definitions: Vec::new(),
             implementations: Vec::new(),
             scalar_predicate_proofs: Vec::new(),

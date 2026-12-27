@@ -19,11 +19,9 @@ impl Shape {
             // This sole fixed array is inline in StoredSelected, not a Vec.
             b"universe" if depth == 1 => 0,
             b"definitions" => size_of::<model::Definition>(),
-            b"exports" => size_of::<ledger::Path>(),
             b"implementations" => size_of::<model::Implementation>(),
             b"scalar_predicate_proofs" => size_of::<model::ScalarPredicateProof>(),
             b"support" => size_of::<ledger::Support>(),
-            b"anonymous" => size_of::<ledger::AnonymousImport>(),
             b"bindings" => size_of::<ledger::Binding>(),
             b"roots" => size_of::<ledger::Root>(),
             b"rejections" => size_of::<ledger::Rejection>(),
@@ -50,11 +48,10 @@ impl Shape {
     pub fn widest() -> usize {
         [
             size_of::<model::Definition>(),
-            size_of::<ledger::Path>(),
             size_of::<model::Implementation>(),
             size_of::<model::ScalarPredicateProof>(),
             size_of::<ledger::Support>(),
-            size_of::<ledger::AnonymousImport>(),
+            size_of::<ledger::Binding>(),
             size_of::<model::Variant>(),
             size_of::<model::Field>(),
             size_of::<model::Binder>(),

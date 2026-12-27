@@ -6,6 +6,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use rawr_import_vocabulary::api::{identity, ledger};
+
 /// A binding as spelling reads it.
 pub struct Edge<'a> {
     /// The module the binding is in.
@@ -96,10 +98,7 @@ pub struct Alias {
 /// Each module alias `bindings` spell from each root alias's `roots`, in
 /// their order, sorted.
 #[must_use]
-pub fn module_aliases(
-    roots: &[rawr_import_vocabulary::api::ledger::Root],
-    bindings: &[rawr_import_vocabulary::api::ledger::Binding],
-) -> Vec<Alias> {
+pub fn module_aliases(roots: &[ledger::Root], bindings: &[ledger::Binding]) -> Vec<Alias> {
     let edges = bindings
         .iter()
         .map(|binding| Edge {
@@ -109,6 +108,167 @@ pub fn module_aliases(
         })
         .collect::<Vec<_>>();
     let mut aliases = Vec::new();
+    for Walk { alias, roots } in walked(roots) {
+        for (path, to) in spell(&roots, &edges).aliases {
+            aliases.push(Alias {
+                root_alias: alias.into(),
+                path: path.into_iter().map(String::into_boxed_str).collect(),
+                to: to.into_iter().map(String::into_boxed_str).collect(),
+            });
+        }
+    }
+    aliases.sort_unstable();
+    aliases
+}
+
+/// What a graph's paths are spelled from: its roots and bindings, the
+/// binding targets it can't complete, and the configuration's exclusions.
+pub struct Ledgers<'a> {
+    pub roots: &'a [ledger::Root],
+    pub bindings: &'a [ledger::Binding],
+    /// In target order.
+    pub rejections: &'a [ledger::Rejection],
+    pub exclusions: &'a super::exclusion::Exclusions,
+}
+
+/// The outcome of each path `ledgers`' bindings spell from each root
+/// alias's roots, in key order, for the readers that still read paths. A
+/// passage is an edge the walk took and an anonymous import binds no
+/// name: neither is a path. A path's re-export hops are those of the
+/// bindings it runs through, then its own, and its alias hop runs from the
+/// path its target's definition names, which `display_path` gives, to the
+/// path. Of two bindings spelled at one path, the first in graph order is
+/// it.
+#[must_use]
+pub fn exports(
+    ledgers: &Ledgers<'_>,
+    display_path: impl Fn(&identity::Definition) -> Option<Box<[Box<str>]>>,
+) -> Vec<ledger::Path> {
+    let bindings = ledgers.bindings;
+    let edges = bindings
+        .iter()
+        .map(|binding| Edge {
+            module: binding.module().def_path_hash(),
+            name: binding.name(),
+            opens: binding.opens().map(identity::Definition::def_path_hash),
+        })
+        .collect::<Vec<_>>();
+    let mut paths = Vec::new();
+    for Walk { alias, roots } in walked(ledgers.roots) {
+        let spelled = spell(&roots, &edges);
+        for (index, at) in spelled.bindings.into_iter().enumerate() {
+            let binding = &bindings[index];
+            let Some((path, through)) = at else {
+                continue;
+            };
+            if binding.passage() || binding.anonymous() {
+                continue;
+            }
+            let key = identity::Export::new(
+                alias.into(),
+                path.into_iter().map(String::into_boxed_str).collect(),
+                binding.namespace(),
+            );
+            paths.push((index, outcome(key, index, &through, ledgers, &display_path)));
+        }
+    }
+    paths.sort_by(|(left_index, left), (right_index, right)| {
+        left.key()
+            .cmp(right.key())
+            .then(left_index.cmp(right_index))
+    });
+    paths.dedup_by(|later, first| later.1.key() == first.1.key());
+    paths.into_iter().map(|(_, path)| path).collect()
+}
+
+/// The outcome of the binding at `index` spelled at `key` through the
+/// bindings `through`.
+fn outcome(
+    key: identity::Export,
+    index: usize,
+    through: &[usize],
+    ledgers: &Ledgers<'_>,
+    display_path: &impl Fn(&identity::Definition) -> Option<Box<[Box<str>]>>,
+) -> ledger::Path {
+    let binding = &ledgers.bindings[index];
+    let span = binding.span().clone();
+    if let Some(exclusion) = ledgers.exclusions.get(index) {
+        return ledger::Path::Excluded {
+            key,
+            reason: exclusion.reason().into(),
+            policy_span: exclusion.span().clone(),
+            source_span: span,
+        };
+    }
+    let target = match binding.target() {
+        ledger::Bound::Definition(target) => target,
+        ledger::Bound::Unsupported { compiler_kind } => {
+            return ledger::Path::Rejected {
+                key,
+                reason: ledger::Reason::UnsupportedPublicPath {
+                    compiler_kind: compiler_kind.clone(),
+                },
+                span,
+            };
+        }
+        ledger::Bound::Unavailable {
+            crate_name,
+            stable_crate_id,
+        } => {
+            return ledger::Path::Rejected {
+                key,
+                reason: ledger::Reason::ExternalAuthorityUnavailable {
+                    crate_name: crate_name.clone(),
+                    stable_crate_id: stable_crate_id.clone(),
+                },
+                span,
+            };
+        }
+    };
+    if let Ok(found) = ledgers
+        .rejections
+        .binary_search_by(|rejection| rejection.target().cmp(target))
+    {
+        let rejection = &ledgers.rejections[found];
+        return ledger::Path::Rejected {
+            key,
+            reason: rejection.reason().clone(),
+            span: rejection.span().clone(),
+        };
+    }
+    let reexports = through
+        .iter()
+        .flat_map(|&index| ledgers.bindings[index].reexports().iter().cloned())
+        .chain(binding.reexports().iter().cloned())
+        .collect();
+    let aliases = match display_path(target) {
+        Some(defining)
+            if !defining.is_empty() && !key.path().eq(defining.iter().map(AsRef::as_ref)) =>
+        {
+            Box::from([ledger::Alias::new(
+                defining,
+                key.path().map(Box::from).collect(),
+                span.clone(),
+            )])
+        }
+        _ => Box::default(),
+    };
+    ledger::Path::Imported(
+        ledger::Export::new(key, target.clone(), aliases, reexports, span)
+            .with_variant(binding.variant().map(Box::from)),
+    )
+}
+
+/// A root alias and the roots its walk started from, each a path and the
+/// module it opens, in order.
+struct Walk<'a> {
+    alias: &'a str,
+    roots: Vec<(Vec<String>, &'a str)>,
+}
+
+/// Each root alias of `roots`, in order, with its roots.
+fn walked(roots: &[ledger::Root]) -> Vec<Walk<'_>> {
+    let mut walked = Vec::new();
     let mut start = 0;
     while start < roots.len() {
         let alias = roots[start].root_alias();
@@ -117,26 +277,21 @@ pub fn module_aliases(
                 .iter()
                 .take_while(|root| root.root_alias() == alias)
                 .count();
-        let walked = roots[start..end]
-            .iter()
-            .map(|root| {
-                (
-                    root.path().map(str::to_owned).collect::<Vec<_>>(),
-                    root.module().def_path_hash(),
-                )
-            })
-            .collect::<Vec<_>>();
-        for (path, to) in spell(&walked, &edges).aliases {
-            aliases.push(Alias {
-                root_alias: alias.into(),
-                path: path.into_iter().map(String::into_boxed_str).collect(),
-                to: to.into_iter().map(String::into_boxed_str).collect(),
-            });
-        }
+        walked.push(Walk {
+            alias,
+            roots: roots[start..end]
+                .iter()
+                .map(|root| {
+                    (
+                        root.path().map(str::to_owned).collect::<Vec<_>>(),
+                        root.module().def_path_hash(),
+                    )
+                })
+                .collect(),
+        });
         start = end;
     }
-    aliases.sort_unstable();
-    aliases
+    walked
 }
 
 #[cfg(test)]

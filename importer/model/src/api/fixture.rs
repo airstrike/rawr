@@ -1,27 +1,32 @@
 //! The bindings and roots of a fixture graph, which names its paths as
 //! exports: each path's own segments become modules of its root alias, so
-//! the bindings spell each path at itself and nowhere else (D1207.2).
+//! the bindings spell each path at itself and nowhere else (D1207.2). An
+//! excluded path binds a definition of its own, which the configuration's
+//! overlay excludes (D1208.2).
 
 use std::collections::BTreeMap;
 
 use rawr_import_vocabulary::api::{identity, ledger};
 
-/// A fixture graph's roots, bindings and rejected binding targets.
+/// A fixture graph's roots, bindings, rejected binding targets and
+/// excluded bindings.
 pub(super) struct Bound {
     pub(super) roots: Vec<ledger::Root>,
     pub(super) bindings: Vec<ledger::Binding>,
     pub(super) rejections: Vec<ledger::Rejection>,
+    pub(super) exclusions: super::exclusion::Exclusions,
 }
 
 /// The bindings `exports` spell: a module for each path prefix under each
 /// root alias, a passage through it, and a binding naming each path's
 /// target in its last module. A rejected path with no definition names one
-/// of its own. An excluded path binds nothing: an exclusion is the
-/// configuration's (D1208.2).
+/// of its own, and so does an excluded path, whose binding the overlay
+/// excludes.
 pub(super) fn bound(exports: &[ledger::Path]) -> Bound {
     let mut roots = BTreeMap::new();
     let mut leaves = BTreeMap::new();
     let mut rejections = BTreeMap::new();
+    let mut excluded = Vec::new();
     for path in exports {
         let key = path.key();
         let alias = key.root_alias();
@@ -42,7 +47,26 @@ pub(super) fn bound(exports: &[ledger::Path]) -> Bound {
                 },
                 export.span().clone(),
             ),
-            ledger::Path::Excluded { .. } => continue,
+            ledger::Path::Excluded {
+                reason,
+                policy_span,
+                source_span,
+                ..
+            } => {
+                let target = definition(format!(
+                    "rawr-fixture-excluded/{alias}/{}",
+                    segments.join("::")
+                ));
+                excluded.push((
+                    target.clone(),
+                    super::exclusion::Exclusion::new(reason.clone(), policy_span.clone()),
+                ));
+                (
+                    ledger::Bound::Definition(target),
+                    ledger::Edge::default(),
+                    source_span.clone(),
+                )
+            }
             ledger::Path::Rejected { reason, span, .. } => {
                 let target = match reason {
                     ledger::Reason::ExternalAuthorityUnavailable {
@@ -132,6 +156,15 @@ pub(super) fn bound(exports: &[ledger::Path]) -> Bound {
         ));
     }
     bindings.sort_unstable();
+    let excluded = excluded
+        .into_iter()
+        .filter_map(|(target, exclusion)| {
+            let index = bindings.iter().position(|binding| {
+                matches!(binding.target(), ledger::Bound::Definition(bound) if *bound == target)
+            })?;
+            Some((u32::try_from(index).ok()?, exclusion))
+        })
+        .collect();
     Bound {
         roots: roots
             .into_iter()
@@ -139,6 +172,7 @@ pub(super) fn bound(exports: &[ledger::Path]) -> Bound {
             .collect(),
         bindings,
         rejections: rejections.into_values().collect(),
+        exclusions: super::exclusion::Exclusions::of(excluded),
     }
 }
 
@@ -153,15 +187,15 @@ fn span_of(path: &ledger::Path) -> &rawr_import_vocabulary::api::model::Span {
 
 /// The module at `path` below the root alias `alias`.
 fn module(alias: &str, path: &[&str]) -> identity::Definition {
-    fixture_definition(format!("rawr-fixture-module/{alias}/{}", path.join("::")))
+    definition(format!("rawr-fixture-module/{alias}/{}", path.join("::")))
 }
 
 /// The definition a rejected path with none of its own names.
 fn rejected(alias: &str, path: &[&str]) -> identity::Definition {
-    fixture_definition(format!("rawr-fixture-rejected/{alias}/{}", path.join("::")))
+    definition(format!("rawr-fixture-rejected/{alias}/{}", path.join("::")))
 }
 
-fn fixture_definition(hash: String) -> identity::Definition {
+pub(super) fn definition(hash: String) -> identity::Definition {
     identity::Definition::new(
         identity::Unit::new(
             identity::Authority::Cargo(identity::Package::new(

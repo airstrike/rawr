@@ -408,7 +408,6 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            Vec::new(),
             account,
         )
         .expect("the fixture graph seals")
@@ -550,7 +549,6 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            Vec::new(),
             &mut rawr_import_model::api::Account::new(),
         )
         .unwrap();
@@ -644,7 +642,6 @@ mod tests {
             Vec::new(),
             definitions,
             exports.clone(),
-            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -953,7 +950,6 @@ mod tests {
             &Context::fixture(),
             Vec::new(),
             vec![definition],
-            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),

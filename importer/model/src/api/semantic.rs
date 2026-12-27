@@ -148,15 +148,17 @@ pub struct Sections<'body> {
     #[serde(borrow)]
     rejected: Option<&'body RawValue>,
     #[serde(borrow)]
-    exports: &'body RawValue,
-    #[serde(borrow)]
-    anonymous: &'body RawValue,
-    #[serde(borrow)]
     implementations: &'body RawValue,
     #[serde(borrow)]
     scalar_predicate_proofs: &'body RawValue,
     #[serde(borrow)]
     support: Option<&'body RawValue>,
+    /// The public bindings and the roots, which the body holds in place
+    /// of paths (D1207.2).
+    #[serde(borrow)]
+    bindings: Option<&'body RawValue>,
+    #[serde(borrow)]
+    roots: Option<&'body RawValue>,
     /// The table of the re-export hops the body names by key
     /// (`keyed::Tables`).
     #[serde(borrow)]
@@ -175,10 +177,12 @@ struct Current<'value> {
 impl Serialize for Current<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         let body = self.sections;
-        let fields = 7
+        let fields = 5
             + usize::from(body.schema.is_some())
             + usize::from(body.rejected.is_some())
             + usize::from(body.support.is_some())
+            + usize::from(body.bindings.is_some())
+            + usize::from(body.roots.is_some())
             + usize::from(body.reexports.is_some())
             + usize::from(body.units.is_some());
         let mut value = serializer.serialize_struct("RawCanonical", fields)?;
@@ -191,18 +195,16 @@ impl Serialize for Current<'_> {
         if let Some(rejected) = body.rejected {
             value.serialize_field("rejected", rejected)?;
         }
-        value.serialize_field("exports", body.exports)?;
-        // Preserve both existing raw encoder orders exactly.
-        if body.schema.is_some() {
-            value.serialize_field("anonymous", body.anonymous)?;
-        }
         value.serialize_field("implementations", body.implementations)?;
         value.serialize_field("scalar_predicate_proofs", body.scalar_predicate_proofs)?;
         if let Some(support) = body.support {
             value.serialize_field("support", support)?;
         }
-        if body.schema.is_none() {
-            value.serialize_field("anonymous", body.anonymous)?;
+        if let Some(bindings) = body.bindings {
+            value.serialize_field("bindings", bindings)?;
+        }
+        if let Some(roots) = body.roots {
+            value.serialize_field("roots", roots)?;
         }
         if let Some(reexports) = body.reexports {
             value.serialize_field("reexports", reexports)?;
@@ -227,12 +229,6 @@ impl<'body> Sections<'body> {
     #[must_use]
     pub const fn definitions(&self) -> &'body RawValue {
         self.definitions
-    }
-
-    /// The body's exports, as written.
-    #[must_use]
-    pub const fn exports(&self) -> &'body RawValue {
-        self.exports
     }
 
     /// The body's implementations, as written.

@@ -397,7 +397,6 @@ pub fn run(generator: Option<crate::bridge::Generator<()>>) {
                             Vec::new(),
                             Vec::new(),
                             Vec::new(),
-                            Vec::new(),
                             &mut rawr_import_model::api::Account::new(),
                         )
                         .map_err(crate::Error::from)

@@ -1227,7 +1227,6 @@ mod tests {
             graph.implementations().cloned().collect(),
             graph.scalar_predicate_proofs().cloned().collect(),
             graph.support().cloned().collect(),
-            graph.anonymous_imports().cloned().collect(),
             &mut allocation,
         )
         .unwrap()
