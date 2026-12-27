@@ -258,6 +258,11 @@ pub struct Facade {
     /// D1207.1).
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     foreign: Box<[[u8; 32]]>,
+    /// The types the table declares of a crate no table holds, the
+    /// sysroot's, in identity order: a table that names one resolves it
+    /// through the first that declares it (`Resolution`, D1211.6).
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    shared: Box<[[u8; 32]]>,
     /// The package that builds the crate a table under its segment holds,
     /// from its unit, which the runner depends on when it writes a path
     /// through the segment (D1211.1, D1211.3).
@@ -1739,8 +1744,12 @@ impl Plan {
             // A type at a path into a crate another table holds, as a
             // crate's `pub use other::Thing;` reaches it, is that table's:
             // another table naming it resolves it there (`Resolution`).
-            if homes.get(outcome.krate()).is_none_or(|home| home != root) {
-                building[index].foreign(&contribution);
+            // A type of a crate no table holds, the sysroot's, is any
+            // declaring table's.
+            match homes.get(outcome.krate()) {
+                None => building[index].shared(&contribution),
+                Some(home) if home != root => building[index].foreign(&contribution),
+                Some(_) => {}
             }
         }
         // Each moved item in the table that holds its writer, once
@@ -1818,6 +1827,7 @@ impl Plan {
                             reexports: Box::default(),
                             extensions: Box::default(),
                             foreign: Box::default(),
+                            shared: Box::default(),
                             package: None,
                         },
                     );
@@ -1857,6 +1867,7 @@ impl Plan {
                             reexports: Box::default(),
                             extensions: Box::default(),
                             foreign: Box::default(),
+                            shared: Box::default(),
                             package: None,
                         },
                     );
@@ -1896,6 +1907,7 @@ impl Plan {
                             reexports: Box::default(),
                             extensions: Box::default(),
                             foreign: Box::default(),
+                            shared: Box::default(),
                             package: None,
                         },
                     );
@@ -2525,6 +2537,7 @@ pub(crate) fn iced_semantic_fixture() -> Box<[u8]> {
             reexports: Box::default(),
             extensions: Box::default(),
             foreign: Box::default(),
+            shared: Box::default(),
             package: None,
         }]),
     })
@@ -2684,6 +2697,7 @@ pub(crate) fn iced_projection_fixture() -> Box<[u8]> {
                 reexports: Box::default(),
                 extensions: Box::default(),
                 foreign: Box::default(),
+                shared: Box::default(),
                 package: None,
             },
             iced,
@@ -2837,6 +2851,7 @@ fn runner_fixture(foreign: bool) -> Box<[u8]> {
         reexports: Box::default(),
         extensions: Box::default(),
         foreign: Box::default(),
+        shared: Box::default(),
         package: None,
     };
     let source = [11; 32];
@@ -3039,10 +3054,12 @@ pub struct Table<'a> {
     /// crate another table holds, as a crate's `pub use other::Thing;`
     /// declares `Thing` (`Facade::foreign`).
     pub foreign: std::collections::BTreeSet<[u8; 32]>,
-    /// The opaque types among `declared`, as a function's `impl Trait`
-    /// output, which each table that gives one spells from its own root:
-    /// another table resolves one through the first that declares it.
-    pub opaque: std::collections::BTreeSet<[u8; 32]>,
+    /// The types among `declared` any declaring table holds: an opaque
+    /// type, as a function's `impl Trait` output, which each table that
+    /// gives one spells from its own root, and a type of a crate no table
+    /// holds, the sysroot's (`Facade::shared`). Another table resolves one
+    /// through the first that declares it.
+    pub shared: std::collections::BTreeSet<[u8; 32]>,
     /// The types the table's items, types and aliases name.
     pub named: std::collections::BTreeSet<[u8; 32]>,
 }
@@ -3164,7 +3181,7 @@ impl Resolution {
         let mut providers = std::collections::BTreeMap::<[u8; 32], usize>::new();
         for (index, table) in tables.iter().enumerate() {
             for identity in table.declared.difference(&table.foreign) {
-                if table.opaque.contains(identity) {
+                if table.shared.contains(identity) {
                     providers.entry(*identity).or_insert(index);
                     continue;
                 }
@@ -3284,6 +3301,7 @@ impl Facade {
             reexports: Box::default(),
             extensions: Box::default(),
             foreign: Box::default(),
+            shared: Box::default(),
             package: None,
         }
     }
@@ -3339,11 +3357,12 @@ impl Facade {
             root: &self.root,
             declared: self.types.iter().map(|ty| ty.body.identity).collect(),
             foreign: self.foreign.iter().copied().collect(),
-            opaque: self
+            shared: self
                 .types
                 .iter()
                 .filter(|ty| ty.opaque())
                 .map(|ty| ty.body.identity)
+                .chain(self.shared.iter().copied())
                 .collect(),
             named: self.named(),
         }
@@ -5899,7 +5918,7 @@ mod resolution_tests {
             root,
             declared: set(declared),
             foreign: set(foreign),
-            opaque: set(&[]),
+            shared: set(&[]),
             named: set(named),
         }
     }
@@ -6043,6 +6062,7 @@ mod resolution_tests {
             reexports: Box::default(),
             extensions: Box::default(),
             foreign: Box::default(),
+            shared: Box::default(),
             package: None,
         };
         assert_eq!(facade.named(), set(&[2]));

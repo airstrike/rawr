@@ -866,6 +866,8 @@ pub(super) struct Building {
     /// The types declared at a path into a crate another table holds
     /// (`Facade::foreign`).
     foreign: std::collections::BTreeSet<[u8; 32]>,
+    /// The types of a crate no table holds (`Facade::shared`).
+    shared: std::collections::BTreeSet<[u8; 32]>,
 }
 
 /// A re-exported variant: its root, its path, its enum and its name.
@@ -892,6 +894,7 @@ impl Building {
             extensions: Vec::new(),
             extended: std::collections::HashSet::new(),
             foreign: std::collections::BTreeSet::new(),
+            shared: std::collections::BTreeSet::new(),
         }
     }
 
@@ -902,6 +905,16 @@ impl Building {
         for op in &contribution.ops {
             if let Op::Type(ty) = op {
                 self.foreign.insert(ty.body.identity);
+            }
+        }
+    }
+
+    /// Mark the types `contribution` declares as those of a crate no table
+    /// holds, the sysroot's (`Facade::shared`).
+    pub(super) fn shared(&mut self, contribution: &Contribution) {
+        for op in &contribution.ops {
+            if let Op::Type(ty) = op {
+                self.shared.insert(ty.body.identity);
             }
         }
     }
@@ -1035,6 +1048,7 @@ impl Building {
             reexports: Box::default(),
             extensions: self.extensions.into_boxed_slice(),
             foreign: self.foreign.into_iter().collect(),
+            shared: self.shared.into_iter().collect(),
             package: None,
         }
     }

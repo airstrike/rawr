@@ -4233,13 +4233,20 @@ fn install(
                     .filter(|entry| {
                         homes
                             .get(entry.outcome.krate())
-                            .is_none_or(|home| home != facade.root)
+                            .is_some_and(|home| home != facade.root)
                     })
                     .map(|entry| *entry.definition.as_bytes())
                     .collect(),
-                // An opaque type is no struct or enum, which alone the
-                // facade declares here.
-                opaque: std::collections::BTreeSet::new(),
+                // A type of a crate no table holds, the sysroot's, is any
+                // declaring facade's; an opaque type is no struct or enum,
+                // which alone the facade declares here.
+                shared: facade
+                    .entries
+                    .iter()
+                    .filter(|entry| declared.contains(&entry.definition))
+                    .filter(|entry| homes.get(entry.outcome.krate()).is_none())
+                    .map(|entry| *entry.definition.as_bytes())
+                    .collect(),
                 named: facade_named(facade),
             },
         )
