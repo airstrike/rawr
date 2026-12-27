@@ -3223,7 +3223,9 @@ fn imported_paths<'contract>(
         // segment of that crate's table (D1209.2).
         if let Some(extends) = outcome.identity().definition() {
             for implementation in outcome.implementations() {
-                if implementation.writer().is_some()
+                if implementation
+                    .writer()
+                    .is_some_and(|writer| homes.get(writer).is_some())
                     && counted.insert(rawr_import_model::surface::facade::segment(
                         implementation.identity().as_bytes(),
                         extends.as_bytes(),
@@ -3398,7 +3400,10 @@ fn imported_paths<'contract>(
                 let Some(writer) = implementation.writer() else {
                     continue;
                 };
-                let root = homes.of(writer)?;
+                // A sysroot crate's impl has no table (D1211.6).
+                let Some(root) = homes.of(writer)? else {
+                    continue;
+                };
                 let segment = rawr_import_model::surface::facade::segment(
                     implementation.identity().as_bytes(),
                     extends.as_bytes(),
@@ -4094,7 +4099,10 @@ fn install(
     // once whatever paths read its type (D1209.2, D1209.5, D1211.2).
     let homes = rawr_import_model::surface::facade::Homes::new(contract.raw_graph());
     for (writer, extends, implementation) in moved {
-        let root = homes.of(writer)?;
+        // A sysroot crate's impl has no table (D1211.6).
+        let Some(root) = homes.of(writer)? else {
+            continue;
+        };
         let extends = *extends.as_bytes();
         let segment = rawr_import_model::surface::facade::segment(
             implementation.identity().as_bytes(),

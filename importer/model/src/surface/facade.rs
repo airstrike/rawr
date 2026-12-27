@@ -1622,7 +1622,7 @@ impl Type {
 /// The API table that holds each crate, by its stable crate id
 /// (`api::Graph::homes`, D1211.1-2).
 #[derive(Clone, Copy)]
-pub struct Homes<'g>(&'g std::collections::HashMap<Box<str>, Box<str>>);
+pub struct Homes<'g>(&'g std::collections::HashMap<Box<str>, Option<Box<str>>>);
 
 impl<'g> Homes<'g> {
     #[must_use]
@@ -1633,17 +1633,20 @@ impl<'g> Homes<'g> {
     /// The table that holds the crate `krate`, by its stable crate id.
     #[must_use]
     pub fn get(self, krate: &str) -> Option<&'g str> {
-        self.0.get(krate).map(AsRef::as_ref)
+        self.0.get(krate)?.as_deref()
     }
 
-    /// [`get`](Self::get), where a crate no table holds is an internal
-    /// error.
+    /// The table that holds the crate `krate`, by its stable crate id, or
+    /// `None` for a crate of the sysroot no table holds (D1211.6).
     ///
     /// # Errors
     ///
-    /// [`super::Error::TableHome`] when no table holds `krate`.
-    pub fn of(self, krate: &str) -> Result<&'g str, super::Error> {
-        self.get(krate)
+    /// [`super::Error::TableHome`] when `krate` is no crate of the graph,
+    /// which no table can hold.
+    pub fn of(self, krate: &str) -> Result<Option<&'g str>, super::Error> {
+        self.0
+            .get(krate)
+            .map(Option::as_deref)
             .ok_or_else(|| super::Error::TableHome(krate.into()))
     }
 }
@@ -1756,7 +1759,11 @@ impl Plan {
         // Each moved item in the table that holds its writer, once
         // whatever paths read its type (D1209.2, D1209.5, D1211.2).
         for (writer, extension, item) in moved {
-            let root = homes.of(&writer)?;
+            // A sysroot crate's blanket impl, as alloc's `ToString`, has
+            // no table to move to (D1211.6).
+            let Some(root) = homes.of(&writer)? else {
+                continue;
+            };
             let index = match building.binary_search_by(|facade| facade.root.as_ref().cmp(root)) {
                 Ok(index) => index,
                 Err(index) => {
@@ -5955,6 +5962,25 @@ mod resolution_tests {
         };
         assert_eq!(cycle.links(), [link("a", 2, "b"), link("b", 1, "a")]);
         assert!(cycle.to_string().starts_with("`a` names type 0202"));
+    }
+
+    /// A crate of the sysroot no root reaches has no table, so its blanket
+    /// impl a type's outcome lists, as alloc's `ToString`, stays where it
+    /// is; a crate the graph doesn't hold is an internal error (D1211.2,
+    /// D1211.6).
+    #[test]
+    fn a_sysroot_crate_has_no_table_and_an_unknown_crate_is_an_error() {
+        let graph = crate::test_fixture::opaque_left_out_functions();
+        let homes = super::Homes::new(&graph);
+        let sysroot = graph
+            .definition_ids()
+            .find(|definition| definition.unit().authority().sysroot().is_some())
+            .expect("the fixture names core's `Future`")
+            .unit()
+            .stable_crate_id()
+            .to_owned();
+        assert_eq!(homes.of(&sysroot).ok(), Some(None));
+        assert!(homes.of("ffffffffffffffff").is_err());
     }
 
     /// A crate's segment names its table in a message as the crate's own
