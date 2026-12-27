@@ -2,7 +2,8 @@
 //! names each public binding once, in the module it binds in, and each
 //! root by the module it opens. A module is spelled at the first path that
 //! reaches it from the roots in their order, paths compared in order within
-//! a root, and each other path that reaches it is an alias of that one.
+//! a root, and each other path that reaches it, a root's included, is an
+//! alias of that one.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -37,7 +38,16 @@ pub fn spell(roots: &[(Vec<String>, &str)], edges: &[Edge<'_>]) -> Spelled {
     }
     let mut kept = HashMap::<&str, (Vec<String>, Vec<usize>)>::new();
     let mut order = Vec::new();
+    let mut aliases = Vec::new();
     for (path, module) in roots {
+        // A root an earlier root already reached, as a `$crate` segment
+        // reaches its own crate, is an alias of the path it is spelled at.
+        if let Some((to, _)) = kept.get(module) {
+            if to != path {
+                aliases.push((path.clone(), to.clone()));
+            }
+            continue;
+        }
         let mut frontier = BTreeMap::<Vec<String>, (&str, Vec<usize>)>::new();
         frontier.insert(path.clone(), (module, Vec::new()));
         while let Some((path, (module, hops))) = frontier.pop_first() {
@@ -65,7 +75,6 @@ pub fn spell(roots: &[(Vec<String>, &str)], edges: &[Edge<'_>]) -> Spelled {
         }
     }
     let mut bindings = vec![None; edges.len()];
-    let mut aliases = Vec::new();
     for module in order {
         let (path, hops) = &kept[module];
         for &index in children.get(module).into_iter().flatten() {
@@ -329,5 +338,21 @@ mod tests {
             )]
         );
         assert_eq!(spelled.bindings[4].as_ref().unwrap().1, [1]);
+    }
+
+    /// A root that reaches a module an earlier root reached, as a `$crate`
+    /// segment reaches its own crate, is an alias of its path, and nothing
+    /// is spelled below it again.
+    #[test]
+    fn a_root_reaching_a_kept_module_is_an_alias_of_it() {
+        let edges = [
+            edge("root", "badge", Some("b")),
+            edge("b", "composed", None),
+        ];
+        let krate = vec!["__rawr_crate_natives".to_owned()];
+        let spelled = spell(&[(Vec::new(), "root"), (krate.clone(), "root")], &edges);
+        let path = |index: usize| spelled.bindings[index].as_ref().unwrap().0.join("::");
+        assert_eq!(path(1), "badge::composed");
+        assert_eq!(spelled.aliases, [(krate, Vec::new())]);
     }
 }

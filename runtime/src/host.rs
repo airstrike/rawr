@@ -831,11 +831,15 @@ impl Registry {
         self.reexported
             .try_reserve(parts.reexports.len())
             .map_err(|_| Error::Allocation)?;
+        // A path below the module it reaches, as a `$crate` segment is
+        // below its own crate's root, spells nothing new of that module's:
+        // each spelling below it would hold another, without end.
         merge::merge(
             &mut self.reexported,
             parts
                 .reexports
                 .iter()
+                .filter(|(path, module)| !path.segments().starts_with(module.segments()))
                 .map(|(path, module)| (module.clone(), path.clone()))
                 .collect(),
             Ord::cmp,

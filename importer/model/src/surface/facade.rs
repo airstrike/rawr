@@ -22,7 +22,9 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766). 111: a plan
 /// carries each module the walk reached again as a re-export (D1206.2).
-pub const SCHEMA: u32 = 112;
+/// 113: a root that reaches a module an earlier root reached, as a `$crate`
+/// segment reaches its own crate, is a re-export of it (D1207.2).
+pub const SCHEMA: u32 = 113;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
