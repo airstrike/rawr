@@ -4220,13 +4220,19 @@ fn install(
                 declared.insert(entry.definition);
                 parameters.entry(entry.definition).or_insert(count);
             }
-            for (_, definition, opaque, _) in opaque_types(&surface.opaque, facade) {
+            let mut opaque = std::collections::BTreeSet::new();
+            for (_, definition, parameters_of, _) in opaque_types(&surface.opaque, facade) {
                 declared.insert(definition);
-                parameters.entry(definition).or_insert(opaque.len());
+                opaque.insert(*definition.as_bytes());
+                parameters.entry(definition).or_insert(parameters_of.len());
             }
-            declared
+            (declared, opaque)
         })
         .collect::<Vec<_>>();
+    // Each facade's opaque types, a trait method's type parameter's
+    // among them, which `opaque_types` finds beside the API's own: any
+    // declaring facade's (D1211.6).
+    let (declared, opaque): (Vec<_>, Vec<_>) = declared.into_iter().unzip();
     // A type at a path into a crate another facade holds, as a crate's
     // `pub use other::Thing;` reaches it, resolves through that facade
     // (`facade::Table::foreign`, D1207.1).
@@ -4234,8 +4240,9 @@ fn install(
         facades
             .iter()
             .zip(&declared)
+            .zip(&opaque)
             .map(
-                |(facade, declared)| rawr_import_model::surface::facade::Table {
+                |((facade, declared), opaque)| rawr_import_model::surface::facade::Table {
                     root: facade.root,
                     declared: declared
                         .iter()
@@ -4273,12 +4280,7 @@ fn install(
                                 .is_none()
                         })
                         .map(|entry| *entry.definition.as_bytes())
-                        .chain(
-                            declared
-                                .iter()
-                                .map(|definition| *definition.as_bytes())
-                                .filter(|identity| surface.opaque.contains(identity)),
-                        )
+                        .chain(opaque.iter().copied())
                         .collect(),
                     named: facade_named(facade),
                 },

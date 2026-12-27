@@ -3238,9 +3238,16 @@ impl Resolution {
     pub fn new(tables: &[Table<'_>]) -> Result<Self, Unresolved> {
         // Each held type's table: the one table that holds its crate.
         let mut providers = std::collections::BTreeMap::<[u8; 32], usize>::new();
+        // A type any table holds as shared, as an opaque type each table
+        // that gives it declares, is shared in every table, whatever their
+        // order.
+        let shared = tables
+            .iter()
+            .flat_map(|table| table.shared.iter().copied())
+            .collect::<std::collections::BTreeSet<_>>();
         for (index, table) in tables.iter().enumerate() {
             for identity in table.declared.difference(&table.foreign) {
-                if table.shared.contains(identity) {
+                if shared.contains(identity) {
                     providers.entry(*identity).or_insert(index);
                     continue;
                 }
@@ -6108,6 +6115,25 @@ mod resolution_tests {
         );
         // A type the graph doesn't define is no crate's to check.
         assert!(homes.holds("__rawr_source_iced_wgpu", &[8; 32]).is_ok());
+    }
+
+    /// rand re-exports rand_core's `SeedableRng`, so both tables give the
+    /// opaque type the trait method `from_rng<R: RngCore>`'s parameter is.
+    /// A table that holds it as shared makes it shared in every table,
+    /// whichever comes first, so the two never both hold it (D1211.6,
+    /// D1212.2).
+    #[test]
+    fn an_opaque_type_two_tables_give_is_shared_in_both() {
+        let rand = "__rawr_crate_rand__0_8_8_58bea016dbdc066f";
+        let rand_core = "__rawr_crate_rand_core__0_6_4_2486490de81cace3";
+        let mut first = table(rand, &[1], &[], &[1]);
+        first.shared = set(&[1]);
+        let resolution = Resolution::new(&[first, table(rand_core, &[1], &[], &[1])]);
+        assert!(resolution.is_ok(), "{:?}", resolution.err());
+        let mut second = table(rand_core, &[1], &[], &[1]);
+        second.shared = set(&[1]);
+        let resolution = Resolution::new(&[table(rand, &[1], &[], &[1]), second]);
+        assert!(resolution.is_ok(), "{:?}", resolution.err());
     }
 
     /// A crate's segment names its table in a message as the crate's own
