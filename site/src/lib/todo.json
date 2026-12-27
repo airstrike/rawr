@@ -39,7 +39,8 @@
         {"text":"A source edited while `rawr check` builds a resolution makes the run start again, where it failed with \"invalid stored baseline: complete current input entries differ\".","issues":[2900]},
         {"text":"`rawr check` no longer fails with `unresolved-compiler-unit` when a dependency re-exports another crate as a module, as rand's `pub use rand_core;`, and nothing of that crate's locked version is used. Stored dependency tables are extracted once again.","issues":[2902]},
         {"text":"A check of a workspace whose dependencies include a crate family, such as iced, iced_core and iced_widget, no longer fails with \"API tables resolve types through each other\": a type one crate re-exports from another resolves through the table of the crate that defines it. If such a loop does occur, the error names each table in it and the type it resolves through the next.","issues":[2903]},
-        {"text":"A module of a crate that has its own root alias goes in that crate's API table, even when another crate's glob reaches it first, so `iced_core::window::settings::PlatformSpecific` is declared by iced_core's table, not iced's, and the loop between iced_core and iced is gone.","issues":[2905],"refs":[2904]}
+        {"text":"A module of a crate that has its own root alias goes in that crate's API table, even when another crate's glob reaches it first, so `iced_core::window::settings::PlatformSpecific` is declared by iced_core's table, not iced's, and the loop between iced_core and iced is gone.","issues":[2905],"refs":[2904]},
+        {"text":"A crate that no root alias names, such as iced_widget behind iced or wgpu_types behind wgpu, now gets its own API table, and every other path to it is an alias of that table. Workspaces whose dependencies share such a crate no longer fail every check with `API tables resolve types through each other`.","issues":[2904]}
       ]
     },
     "releases": [
@@ -6945,8 +6946,9 @@
     {"issue":2901,"title":"Eight node store tests fail on main","state":"open","category":"Health"},
     {"issue":2902,"title":"A re-exported crate module whose crate nothing else names is registered","state":"open","category":"Health"},
     {"issue":2903,"title":"A re-exported type resolves through its defining crate's API table","state":"open","category":"Health"},
-    {"issue":2904,"title":"Give every crate its own API table, not the first alias table that reaches it","state":"open","category":"Health"},
-    {"issue":2905,"title":"A crate's modules are held in its own API table","state":"open","category":"Health"}
+    {"issue":2904,"title":"Give every crate its own API table, not the first alias table that reaches it","state":"closed","category":"Health"},
+    {"issue":2905,"title":"A crate's modules are held in its own API table","state":"open","category":"Health"},
+    {"issue":2906,"title":"Re-exporting API tables hold alias edges, not foreign declarations","state":"open","category":"Health"}
   ],
   "groups": [
     {
