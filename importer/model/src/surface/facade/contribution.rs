@@ -1035,6 +1035,7 @@ impl Building {
             reexports: Box::default(),
             extensions: self.extensions.into_boxed_slice(),
             foreign: self.foreign.into_iter().collect(),
+            package: None,
         }
     }
 }

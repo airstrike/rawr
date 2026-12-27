@@ -45,7 +45,7 @@ mod written;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        607,
+        608,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -9602,9 +9602,22 @@ fn hidden_crate(
     lock: &locked::Locked,
     paths: &[(String, String)],
     segment: &str,
+    package: Option<&rawr_import_model::surface::facade::Package>,
 ) -> Option<HiddenCrate> {
     use rawr_import_vocabulary::api::segment;
     let named = segment::named(segment)?;
+    // The package the crate's unit names, where its table carries one
+    // (D1211.3).
+    if let Some(package) = package
+        && accepted_source(package.source())
+    {
+        return Some(HiddenCrate {
+            segment: segment.to_owned(),
+            package: package.name().to_owned(),
+            version: package.version().to_owned(),
+            source: package.source().to_owned(),
+        });
+    }
     let mut found = lock.of_crate(named.name).filter(|package| {
         named
             .version
@@ -9626,15 +9639,20 @@ fn hidden_crate(
             format!("path+file://{directory}")
         }
     };
-    (source.starts_with("git+")
+    accepted_source(&source).then(|| HiddenCrate {
+        segment: segment.to_owned(),
+        package: package.name().to_owned(),
+        version: package.version().to_owned(),
+        source,
+    })
+}
+
+/// Whether a manifest can name a package at `source`: a git repository, a
+/// path, or crates.io.
+fn accepted_source(source: &str) -> bool {
+    source.starts_with("git+")
         || source.starts_with("path+file://")
-        || source == "registry+https://github.com/rust-lang/crates.io-index")
-        .then(|| HiddenCrate {
-            segment: segment.to_owned(),
-            package: package.name().to_owned(),
-            version: package.version().to_owned(),
-            source,
-        })
+        || source == "registry+https://github.com/rust-lang/crates.io-index"
 }
 
 /// `hidden`'s dependency table: the package at its locked source, with no
@@ -10207,27 +10225,46 @@ fn render_source(
         declare_ops(plans, ty)?;
     }
     if let Some(plan) = facade {
+        // Each trait some table spells at a path through no segment, which
+        // brings it into scope as a program writes it (D1211.3).
+        let plain = plan
+            .facades()
+            .flat_map(|owner| {
+                owner
+                    .trait_headers()
+                    .filter(move |header| {
+                        !through_segment(&format!("{}::{}", owner.root(), header.path()))
+                    })
+                    .map(|header| *header.identity())
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let segments = plan_segments(Some(plan));
         for facade in plan.facades() {
-            // A macro's `$crate` path to a trait names the crate that
-            // defines it, which the runner depends on as Rust's `$crate`
-            // reaches it (`HiddenCrate`).
+            // A path to a trait through a crate's segment, a macro's
+            // `$crate` path or the table of a crate no root alias opens,
+            // names the crate that defines it, which the runner depends on
+            // as Rust's `$crate` reaches it (`HiddenCrate`), unless another
+            // table brings the trait in by a path through no segment.
             for path in facade.traits() {
-                if path.contains(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT) {
-                    let Some((segment, rest)) = path
-                        .split("::")
-                        .position(|segment| {
-                            segment.starts_with(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)
-                        })
-                        .map(|at| {
-                            let segments = path.split("::").collect::<Vec<_>>();
-                            (segments[at].to_owned(), segments[at + 1..].join("::"))
-                        })
-                    else {
-                        continue;
-                    };
-                    if rest.is_empty() {
+                let full = format!("{}::{}", facade.root(), path);
+                if through_segment(&full) {
+                    let identity = facade
+                        .trait_headers()
+                        .find(|header| header.path() == path)
+                        .map(|header| *header.identity());
+                    if identity.is_some_and(|identity| plain.contains(&identity)) {
                         continue;
                     }
+                    let Some(spelled) = hidden_spelling(&full) else {
+                        continue;
+                    };
+                    let segment = spelled
+                        .trim_start_matches("::")
+                        .split("::")
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned();
+                    let rest = &spelled[2 + segment.len()..].trim_start_matches("::");
                     if !hidden.iter().any(|known| known.segment == segment) {
                         // A trait in scope only, which no adapter needs of
                         // a crate the target never builds: one of two
@@ -10235,14 +10272,18 @@ fn render_source(
                         // target builds, as swash's read-fonts 0.31 is
                         // only the host's, so it joins the runner only
                         // where an adapter names it (`hidden_segments`).
-                        let Some(found) = hidden_crate(lock, paths, &segment)
-                            .filter(|found| single_locked(lock, &found.package))
-                        else {
+                        let Some(found) = hidden_crate(
+                            lock,
+                            paths,
+                            &segment,
+                            segments.get(&segment).copied().flatten(),
+                        )
+                        .filter(|found| single_locked(lock, &found.package)) else {
                             continue;
                         };
                         hidden.push(found);
                     }
-                    let rest = raw_path(&rest);
+                    let rest = raw_path(rest);
                     writeln!(
                         traits,
                         "#[allow(unused_imports, deprecated)]\npub use ::{segment}::{rest} as _;"
@@ -10252,9 +10293,8 @@ fn render_source(
                 }
                 writeln!(
                     traits,
-                    "#[allow(unused_imports, deprecated)]\npub use {}::{} as _;",
-                    facade.root(),
-                    raw_path(path),
+                    "#[allow(unused_imports, deprecated)]\npub use {} as _;",
+                    raw_path(&full),
                 )
                 .map_err(request::unwritable)?;
             }
@@ -10504,10 +10544,16 @@ fn render_source(
                 .filter(|(path, _)| **path != *BINDINGS_PATH)
                 .map(|(_, source)| source),
         );
+    let segments = plan_segments(facade);
     for source in texts {
-        for segment in hidden_segments(source) {
+        for segment in hidden_segments(source, &segments) {
             if !hidden.iter().any(|known| known.segment == segment)
-                && let Some(found) = hidden_crate(lock, paths, &segment)
+                && let Some(found) = hidden_crate(
+                    lock,
+                    paths,
+                    segment,
+                    segments.get(segment).copied().flatten(),
+                )
             {
                 hidden.push(found);
             }
@@ -11281,31 +11327,87 @@ fn render_macro_exports(output: &mut Vec<u8>) -> Result<(), request::Error> {
 }
 
 /// `path`, a root's path through a crate it reaches only as a macro's
-/// `$crate` does (`__rawr_crate_<name>_<id>`), from that crate, which the
-/// runner depends on under the segment's name: `::__rawr_crate_..::rest`.
+/// `$crate` does (`__rawr_crate_<name>_<id>`), or a path in the table of
+/// a crate no root alias opens, which that segment names (D1211.1), from
+/// that crate, which the runner depends on under the segment's name:
+/// `::__rawr_crate_..::rest`.
 fn hidden_spelling(path: &str) -> Option<String> {
     let segments = path.split("::").collect::<Vec<_>>();
-    let at = segments.iter().position(|segment| {
-        segment.starts_with(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)
-    })?;
+    let at = segments
+        .iter()
+        .position(|segment| rawr_import_vocabulary::api::segment::named(segment).is_some())?;
     (at + 1 < segments.len()).then(|| format!("::{}", segments[at..].join("::")))
 }
 
-/// Each `::__rawr_crate_<name>_<id>` crate a generated source names, once.
-fn hidden_segments(source: &[u8]) -> std::collections::BTreeSet<String> {
-    let marker = format!("::{}", rawr_import_vocabulary::api::ledger::CRATE_SEGMENT);
-    let mut found = std::collections::BTreeSet::new();
+/// Whether `path` passes through a crate's segment, at its root or below:
+/// a path no program writes, which the runner writes only where no other
+/// path reaches the item (D1211.3). Only a segment that names a crate
+/// counts, never a program module's name that shares its prefix.
+fn through_segment(path: &str) -> bool {
+    path.split("::")
+        .any(|segment| rawr_import_vocabulary::api::segment::named(segment).is_some())
+}
+
+/// Each of `segments`, crates the facade plan's tables are of or reach
+/// under a segment, that a generated source names from the crate's root
+/// (`::<segment>`), once.
+fn hidden_segments<'s>(
+    source: &[u8],
+    segments: &'s std::collections::BTreeMap<
+        String,
+        Option<&rawr_import_model::surface::facade::Package>,
+    >,
+) -> Vec<&'s str> {
     let Ok(text) = std::str::from_utf8(source) else {
-        return found;
+        return Vec::new();
     };
-    for (at, _) in text.match_indices(&marker) {
-        let segment = text[at + 2..]
-            .split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
-            .next()
-            .unwrap_or_default();
-        found.insert(segment.to_owned());
+    segments
+        .keys()
+        .filter(|segment| {
+            text.match_indices(&format!("::{segment}"))
+                .any(|(at, found)| {
+                    !text[at + found.len()..].starts_with(|character: char| {
+                        character.is_ascii_alphanumeric() || character == '_'
+                    })
+                })
+        })
+        .map(String::as_str)
+        .collect()
+}
+
+/// The crates the facade plan's tables are of or reach under a segment,
+/// each by its segment with the package that builds it where its table
+/// carries one (D1211.1, D1211.3): a table under a segment, and the target
+/// of a module re-export into one.
+fn plan_segments(
+    facade: Option<&rawr_import_model::surface::facade::Plan>,
+) -> std::collections::BTreeMap<String, Option<&rawr_import_model::surface::facade::Package>> {
+    let mut segments = std::collections::BTreeMap::new();
+    for owner in facade
+        .into_iter()
+        .flat_map(rawr_import_model::surface::facade::Plan::facades)
+    {
+        if rawr_import_vocabulary::api::segment::named(owner.root()).is_some() {
+            segments.insert(owner.root().to_owned(), owner.package());
+        }
+        for (_, target) in owner.reexports() {
+            let Some(target) = target.strip_prefix("::") else {
+                continue;
+            };
+            let root = target.split("::").next().unwrap_or_default();
+            if rawr_import_vocabulary::api::segment::named(root).is_some() {
+                segments.entry(root.to_owned()).or_insert(None);
+            }
+        }
+        for path in owner.traits().chain(owner.types().map(|ty| ty.path())) {
+            for segment in path.split("::") {
+                if rawr_import_vocabulary::api::segment::named(segment).is_some() {
+                    segments.entry(segment.to_owned()).or_insert(None);
+                }
+            }
+        }
     }
-    found
+    segments
 }
 
 /// The path of the facade item the adapter is for, as the runtime's facade
@@ -18588,7 +18690,7 @@ fn render_imported_defaults(
             else {
                 continue;
             };
-            if path.contains(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT) {
+            if through_segment(&path) {
                 continue;
             }
             let give = if FACADE_VALUES.with_borrow(|values| values.contains(ty.identity())) {
@@ -22567,11 +22669,13 @@ fn unraw_rust_path(plan: &Plan) -> String {
         path.push_str("::");
         path.push_str(segment);
     }
-    if !path.contains(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT) {
+    if !through_segment(&path) {
         return path;
     }
-    // A macro's `$crate` path, which Rust cannot write: the root's own
-    // spelling of the item, or of the type an associated item is on.
+    // A macro's `$crate` path, or one in the table of a crate no root alias
+    // opens, which Rust cannot write as it stands: the first path a table
+    // spells through no segment, of the item, or of the type an
+    // associated item is on (D1211.3).
     if let Some(spelled) = plan
         .selector()
         .and_then(|selector| ITEM_PATHS.with_borrow(|paths| paths.get(selector).cloned()))
@@ -22586,13 +22690,7 @@ fn unraw_rust_path(plan: &Plan) -> String {
             // A trait reached through a macro's `$crate` is imported as
             // a direct dependency by `render_source`. Its provided method
             // uses that dependency's root, just as its trait import does.
-            let segments = path.split("::").collect::<Vec<_>>();
-            match segments.iter().position(|segment| {
-                segment.starts_with(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)
-            }) {
-                Some(at) => format!("::{}", segments[at..].join("::")),
-                None => path,
-            }
+            hidden_spelling(&path).unwrap_or(path)
         })
 }
 
@@ -33005,14 +33103,13 @@ impl TypePaths {
                 values.clear();
                 // A type's own spelling through its root comes before a
                 // macro's `$crate` path to it, which Rust cannot write.
-                let through_crate =
-                    |path: &str| path.contains(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT);
                 let types = facade
                     .into_iter()
                     .flat_map(rawr_import_model::surface::facade::Plan::facades)
                     .flat_map(|owner| owner.types().map(move |ty| (owner, ty)));
-                let (plain, through): (Vec<_>, Vec<_>) =
-                    types.partition(|(_, ty)| !through_crate(ty.path()));
+                let (plain, through): (Vec<_>, Vec<_>) = types.partition(|(owner, ty)| {
+                    !through_segment(&format!("{}::{}", owner.root(), ty.path()))
+                });
                 for (owner, ty) in &plain {
                     let path = format!("{}::{}", owner.root(), ty.path());
                     // The facade's own value at this path, as a view's
@@ -33034,10 +33131,9 @@ impl TypePaths {
                     .into_iter()
                     .flat_map(rawr_import_model::surface::facade::Plan::facades)
                 {
-                    for alias in owner
-                        .type_aliases()
-                        .filter(|alias| !through_crate(alias.path()))
-                    {
+                    for alias in owner.type_aliases().filter(|alias| {
+                        !through_segment(&format!("{}::{}", owner.root(), alias.path()))
+                    }) {
                         if let Some(identity) = passed_on(alias) {
                             paths
                                 .entry(identity)
@@ -33071,9 +33167,7 @@ impl TypePaths {
                         item.kind(),
                         rawr_import_model::surface::facade::ItemKind::Function
                             | rawr_import_model::surface::facade::ItemKind::Constant
-                    ) && !item
-                        .path()
-                        .contains(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)
+                    ) && !through_segment(&format!("{}::{}", owner.root(), item.path()))
                         // An impl's segment is no Rust path (D1209.2).
                         && !item
                             .path()
@@ -33241,7 +33335,7 @@ impl TypePaths {
                 PATH_IDENTITIES.with_borrow_mut(|identities| {
                     identities.entry(path.clone()).or_insert(*header.identity());
                 });
-                if path.contains(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT) {
+                if through_segment(&path) {
                     through.push((*header.identity(), path));
                 } else {
                     TYPE_PATHS.with_borrow_mut(|paths| {
@@ -35120,16 +35214,34 @@ mod tests {
         );
         assert_eq!(super::hidden_spelling("iced::widget::Button"), None);
         assert_eq!(super::hidden_spelling(&format!("iced::{segment}")), None);
+        // A path in the table of a crate no root alias opens is under that
+        // crate's segment, from its root (D1211.1).
+        assert_eq!(
+            super::hidden_spelling(&format!("{segment}::widget::Map")),
+            Some(format!("::{segment}::widget::Map"))
+        );
         let source = format!(
             "type Of<'x> = ::{segment}::widget::Map<iced::widget::Button<'x>, F, A>;\n\
-             let m: ::{segment}::widget::Map<_, _, _> = x;"
+             let m: ::{segment}::widget::Map<_, _, _> = x;\n\
+             use crate::__rawr_crate__events__tinted::Tint;"
         );
+        // Only a crate a table is of or reaches is a candidate, and only
+        // one the source names from its root.
+        let unnamed = format!(
+            "{}wgpu_types_0123456789abcdef",
+            rawr_import_vocabulary::api::ledger::CRATE_SEGMENT
+        );
+        let segments = [(segment.clone(), None), (unnamed, None)]
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>();
         assert_eq!(
-            super::hidden_segments(source.as_bytes())
-                .into_iter()
-                .collect::<Vec<_>>(),
-            vec![segment]
+            super::hidden_segments(source.as_bytes(), &segments),
+            vec![segment.as_str()]
         );
+        assert!(!super::through_segment(
+            "crate::__rawr_crate__events__tinted::Tint"
+        ));
+        assert!(super::through_segment(&format!("{segment}::widget::Map")));
     }
 
     /// A script type in a generic item crosses as `rawr::Value`, by value,
@@ -35784,6 +35896,30 @@ mod tests {
         );
     }
 
+    /// A crate whose table carries the package its unit names is the
+    /// runner's dependency on that package, whatever the lock holds
+    /// (D1211.3).
+    #[test]
+    fn a_hidden_crate_is_the_package_its_table_carries() {
+        let locked = super::locked::Locked::read(b"version = 4\n").unwrap();
+        let segment = rawr_import_vocabulary::api::segment::crate_segment(
+            "wgpu_types",
+            Some("27.0.1"),
+            "0123456789abcdef",
+        );
+        let package = rawr_import_model::surface::facade::Package::new(
+            "wgpu-types".into(),
+            "27.0.1".into(),
+            "registry+https://github.com/rust-lang/crates.io-index".into(),
+        );
+        let found = super::hidden_crate(&locked, &[], &segment, Some(&package)).unwrap();
+        assert_eq!(
+            (found.package.as_str(), found.version.as_str()),
+            ("wgpu-types", "27.0.1")
+        );
+        assert!(super::hidden_crate(&locked, &[], &segment, None).is_none());
+    }
+
     /// A crate the lock holds at two versions, as hashbrown 0.16.1 and
     /// 0.17.1, is named by a segment that carries its version: the runner
     /// depends on the version the segment names under the segment, and a
@@ -35800,12 +35936,18 @@ mod tests {
                 "0123456789abcdef",
             )
         };
-        let older = super::hidden_crate(&locked, &[], &segment("0.16.1")).unwrap();
-        let newer = super::hidden_crate(&locked, &[], &segment("0.17.1")).unwrap();
+        let older = super::hidden_crate(&locked, &[], &segment("0.16.1"), None).unwrap();
+        let newer = super::hidden_crate(&locked, &[], &segment("0.17.1"), None).unwrap();
         assert_eq!(older.version, "0.16.1");
         assert_eq!(newer.version, "0.17.1");
         assert!(
-            super::hidden_crate(&locked, &[], "__rawr_crate_hashbrown_0123456789abcdef").is_none(),
+            super::hidden_crate(
+                &locked,
+                &[],
+                "__rawr_crate_hashbrown_0123456789abcdef",
+                None
+            )
+            .is_none(),
             "a segment with no version can't tell the two apart"
         );
         let (manifest, aliases) =

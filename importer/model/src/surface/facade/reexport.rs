@@ -88,6 +88,7 @@ impl Facade {
             // An impl's segment is at the root, below no re-export.
             extensions: self.extensions.clone(),
             foreign: self.foreign.clone(),
+            package: self.package.clone(),
         })
     }
 }

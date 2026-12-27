@@ -41,8 +41,9 @@ pub use contribution::{segment, unnamed, Contributions, Owner, SEGMENT};
 /// 120: a crate no root alias opens has its own table, named by its crate
 /// segment; every table that holds a crate is the one table a type of it
 /// resolves through, and each moved impl is in its writer's table
-/// (D1211.1-2).
-pub const SCHEMA: u32 = 120;
+/// (D1211.1-2). 121: a table under a crate's segment carries the package
+/// that builds the crate, from its unit (D1211.3).
+pub const SCHEMA: u32 = 121;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -257,6 +258,46 @@ pub struct Facade {
     /// D1207.1).
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     foreign: Box<[[u8; 32]]>,
+    /// The package that builds the crate a table under its segment holds,
+    /// from its unit, which the runner depends on when it writes a path
+    /// through the segment (D1211.1, D1211.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    package: Option<Package>,
+}
+
+/// The package that builds a crate, as Cargo records it: its name, its
+/// version and its source (`registry+…`, `git+…`, `path+file://…`).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Package {
+    name: Box<str>,
+    version: Box<str>,
+    source: Box<str>,
+}
+
+impl Package {
+    #[must_use]
+    pub fn new(name: Box<str>, version: Box<str>, source: Box<str>) -> Self {
+        Self {
+            name,
+            version,
+            source,
+        }
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[must_use]
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    #[must_use]
+    pub fn source(&self) -> &str {
+        &self.source
+    }
 }
 
 /// A segment of a facade's impls for another crate's type: the segment,
@@ -1728,6 +1769,29 @@ impl Plan {
             .into_iter()
             .map(contribution::Building::into_facade)
             .collect::<Vec<_>>();
+        // A table under a crate's segment carries the package that builds
+        // the crate, from its unit (D1211.3).
+        for facade in &mut facades {
+            if rawr_import_vocabulary::api::segment::named(&facade.root).is_some() {
+                facade.package = graph
+                    .definition_ids()
+                    .chain(
+                        graph
+                            .implementations()
+                            .map(|implementation| implementation.id()),
+                    )
+                    .map(rawr_import_vocabulary::api::identity::Definition::unit)
+                    .find(|unit| unit.crate_segment() == *facade.root)
+                    .and_then(rawr_import_vocabulary::api::identity::Unit::package)
+                    .map(|package| {
+                        Package::new(
+                            package.name().into(),
+                            package.version().into(),
+                            package.source().into(),
+                        )
+                    });
+            }
+        }
         // A dependency's `macro_rules!` macros: Rawr expands their source.
         for (root, rules) in macros(graph)? {
             let index = match facades.binary_search_by(|facade| facade.root.cmp(&root)) {
@@ -1754,6 +1818,7 @@ impl Plan {
                             reexports: Box::default(),
                             extensions: Box::default(),
                             foreign: Box::default(),
+                            package: None,
                         },
                     );
                     index
@@ -1792,6 +1857,7 @@ impl Plan {
                             reexports: Box::default(),
                             extensions: Box::default(),
                             foreign: Box::default(),
+                            package: None,
                         },
                     );
                     index
@@ -1830,6 +1896,7 @@ impl Plan {
                             reexports: Box::default(),
                             extensions: Box::default(),
                             foreign: Box::default(),
+                            package: None,
                         },
                     );
                     index
@@ -2458,6 +2525,7 @@ pub(crate) fn iced_semantic_fixture() -> Box<[u8]> {
             reexports: Box::default(),
             extensions: Box::default(),
             foreign: Box::default(),
+            package: None,
         }]),
     })
     .expect("the static iced semantic fixture encodes")
@@ -2616,6 +2684,7 @@ pub(crate) fn iced_projection_fixture() -> Box<[u8]> {
                 reexports: Box::default(),
                 extensions: Box::default(),
                 foreign: Box::default(),
+                package: None,
             },
             iced,
         ]),
@@ -2768,6 +2837,7 @@ fn runner_fixture(foreign: bool) -> Box<[u8]> {
         reexports: Box::default(),
         extensions: Box::default(),
         foreign: Box::default(),
+        package: None,
     };
     let source = [11; 32];
     let produce = Item {
@@ -3214,6 +3284,7 @@ impl Facade {
             reexports: Box::default(),
             extensions: Box::default(),
             foreign: Box::default(),
+            package: None,
         }
     }
 
@@ -3276,6 +3347,13 @@ impl Facade {
                 .collect(),
             named: self.named(),
         }
+    }
+
+    /// The package that builds the crate a table under its segment holds
+    /// (D1211.3).
+    #[must_use]
+    pub fn package(&self) -> Option<&Package> {
+        self.package.as_ref()
     }
 
     /// Return the Rawr-visible facade root.
@@ -5965,6 +6043,7 @@ mod resolution_tests {
             reexports: Box::default(),
             extensions: Box::default(),
             foreign: Box::default(),
+            package: None,
         };
         assert_eq!(facade.named(), set(&[2]));
         let resolution =
