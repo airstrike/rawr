@@ -48,8 +48,10 @@ pub use contribution::{segment, unnamed, Contributions, Owner, SEGMENT};
 /// an error, never the first declarer's (D1212.1). 123: tables link by
 /// identity, with no build order: a runner image holds the table that
 /// holds each type in place of the order, and tables that name each
-/// other's types are no error (D1212.2).
-pub const SCHEMA: u32 = 123;
+/// other's types are no error (D1212.2). 124: a table holds a crate's
+/// re-export of a std module and nothing of the sysroot below it, neither
+/// a re-export nor a module alias (D1211.6).
+pub const SCHEMA: u32 = 124;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -813,7 +815,18 @@ pub fn module_reexports(graph: &crate::api::Graph) -> Result<Vec<ModuleReexport>
     reexports
         .try_reserve_exact(aliases.len())
         .map_err(|_| super::Error::Allocation)?;
-    for alias in aliases {
+    // What lies below a crate's re-export of a std module is std's, as
+    // nom's `lib::std::collections::binary_heap` is std's
+    // `collections::binary_heap`: the crate's table holds the re-export,
+    // never modules of the sysroot below it (D1211.6).
+    let std = std_reexports(graph)?;
+    for alias in aliases.into_iter().filter(|alias| {
+        !below_std(
+            &std,
+            &alias.root_alias,
+            &path(alias.path.iter().map(AsRef::as_ref)),
+        )
+    }) {
         let to = if alias.to_root == alias.root_alias {
             path(alias.to.iter().map(AsRef::as_ref))
         } else {
@@ -903,7 +916,34 @@ pub fn std_reexports(graph: &crate::api::Graph) -> Result<Vec<StdReexport>, supe
     }
     reexports.sort_unstable();
     reexports.dedup();
-    Ok(reexports)
+    Ok(outermost(reexports))
+}
+
+/// `reexports`, sorted, without each below another of the same root, as
+/// nom's `lib::std::collections::binary_heap` below
+/// `lib::std::collections`: that one reaches it, at std's own path
+/// (D1211.6).
+fn outermost(reexports: Vec<StdReexport>) -> Vec<StdReexport> {
+    let below = reexports
+        .iter()
+        .map(|reexport| below_std(&reexports, &reexport.root, &reexport.path))
+        .collect::<Vec<_>>();
+    reexports
+        .into_iter()
+        .zip(below)
+        .filter_map(|(reexport, below)| (!below).then_some(reexport))
+        .collect()
+}
+
+/// Whether `path` under `root` lies strictly below one of `reexports`, a
+/// crate's re-export of a std item or module, which reaches all of it.
+fn below_std(reexports: &[StdReexport], root: &str, path: &str) -> bool {
+    path.match_indices("::").any(|(end, _)| {
+        let prefix = &path[..end];
+        reexports
+            .binary_search_by(|reexport| (&*reexport.root, &*reexport.path).cmp(&(root, prefix)))
+            .is_ok()
+    })
 }
 
 /// One imported nominal definition and complete admitted shape at one of
@@ -5949,6 +5989,60 @@ fn copy(source: &str) -> Result<Box<str>, super::Error> {
         .map_err(|_| super::Error::Allocation)?;
     output.push_str(source);
     Ok(output.into_boxed_str())
+}
+
+#[cfg(test)]
+mod std_reexport_tests {
+    use super::StdReexport;
+
+    fn reexport(path: &str, std: &str) -> StdReexport {
+        StdReexport {
+            root: "__rawr_source_nom".into(),
+            path: path.into(),
+            std: std.into(),
+        }
+    }
+
+    /// A crate's re-export of a std module, as nom's `pub mod lib { pub
+    /// mod std { pub use std::{collections, vec}; } }`, reaches all that
+    /// lies below it at std's own path: its table holds that re-export,
+    /// and neither a re-export nor a module of the sysroot below it, so no
+    /// module of it is declared without its parent (D1211.6).
+    #[test]
+    fn a_reexported_std_module_holds_what_lies_below_it() {
+        let reexports = super::outermost(vec![
+            reexport("lib::std::collections", "std::collections"),
+            reexport(
+                "lib::std::collections::binary_heap",
+                "std::collections::binary_heap",
+            ),
+            reexport(
+                "lib::std::collections::binary_heap::BinaryHeap",
+                "std::collections::binary_heap::BinaryHeap",
+            ),
+            reexport("lib::std::vec", "std::vec"),
+        ]);
+        let paths = reexports
+            .iter()
+            .map(|reexport| &*reexport.path)
+            .collect::<Vec<_>>();
+        assert_eq!(paths, ["lib::std::collections", "lib::std::vec"]);
+        assert!(super::below_std(
+            &reexports,
+            "__rawr_source_nom",
+            "lib::std::collections::binary_heap"
+        ));
+        assert!(!super::below_std(
+            &reexports,
+            "__rawr_source_nom",
+            "lib::std"
+        ));
+        assert!(!super::below_std(
+            &reexports,
+            "other",
+            "lib::std::collections::binary_heap"
+        ));
+    }
 }
 
 #[cfg(test)]
