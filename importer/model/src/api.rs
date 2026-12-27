@@ -800,9 +800,16 @@ impl Graph {
         self.rejections.iter()
     }
 
-    /// Each other path under a root alias that a module is reached at,
-    /// beside the path it is spelled at, as the bindings spell them from
-    /// that alias's roots (`spelling`), sorted.
+    /// Where the bindings are spelled from the roots, each path its root
+    /// alias first (`spelling::spelled`).
+    pub fn spelling(&self) -> spelling::Spelled {
+        reads::ledger(reads::Ledger::Bindings);
+        spelling::spelled(&self.roots, &self.bindings)
+    }
+
+    /// Each other path that a module is reached at, beside the path it is
+    /// spelled at, under the same root alias or another, as the bindings
+    /// spell them from the roots (`spelling`), sorted.
     pub fn module_aliases(&self) -> Vec<spelling::Alias> {
         reads::ledger(reads::Ledger::Bindings);
         spelling::module_aliases(&self.roots, &self.bindings)

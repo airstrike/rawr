@@ -103,9 +103,13 @@ impl Plan {
                 .reexports()?
                 .iter()
                 .map(|(path, module)| {
-                    // An empty module is the root itself (D1206.2).
+                    // An empty module is the root itself (D1206.2), and
+                    // one after a leading `::` starts at another root
+                    // alias (D1207.2).
                     let module = if module.is_empty() {
                         root.clone()
+                    } else if let Some(absolute) = module.strip_prefix("::") {
+                        host::path::Path::parse(absolute).map_err(|_| Error::Canonical)?
                     } else {
                         qualify(module)?
                     };

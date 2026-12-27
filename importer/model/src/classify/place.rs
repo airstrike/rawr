@@ -124,61 +124,32 @@ impl Spelled {
     }
 }
 
-/// The paths `graph`'s bindings spell from each root alias's roots, in
-/// their order, and the items they reach. A passage is an edge the walk
-/// took, and an anonymous import binds no name: neither is a path. A
-/// binding the configuration excludes is an item of its own.
+/// The paths `graph`'s bindings spell from its roots, each item once
+/// whatever root alias reaches it (`api::spelling::spelled`), and the
+/// items they reach. A passage is an edge the walk took, and an anonymous
+/// import binds no name: neither is a path. A binding the configuration
+/// excludes is an item of its own.
 pub(crate) fn spell(graph: &api::Graph) -> Spelled {
     let bindings = graph.bindings().collect::<Vec<_>>();
-    let roots = graph.roots().collect::<Vec<_>>();
-    let edges = bindings
-        .iter()
-        .map(|binding| api::spelling::Edge {
-            module: binding.module().def_path_hash(),
-            name: binding.name(),
-            opens: binding.opens().map(identity::Definition::def_path_hash),
-        })
-        .collect::<Vec<_>>();
+    let spelled = graph.spelling();
     let mut paths = Vec::new();
-    let mut start = 0;
-    while start < roots.len() {
-        let alias = roots[start].root_alias();
-        let end = start
-            + roots[start..]
-                .iter()
-                .take_while(|root| root.root_alias() == alias)
-                .count();
-        let walked = roots[start..end]
-            .iter()
-            .map(|root| {
-                (
-                    root.path().map(str::to_owned).collect::<Vec<_>>(),
-                    root.module().def_path_hash(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let spelled = api::spelling::spell(&walked, &edges);
-        for (index, at) in spelled.bindings.into_iter().enumerate() {
-            let binding = bindings[index];
-            let Some((path, _)) = at else {
-                continue;
-            };
-            if binding.passage() || binding.anonymous() {
-                continue;
-            }
-            let Ok(index) = u32::try_from(index) else {
-                continue;
-            };
-            paths.push((
-                identity::Export::new(
-                    alias.into(),
-                    path.into_iter().map(String::into_boxed_str).collect(),
-                    binding.namespace(),
-                ),
-                index,
-            ));
+    for (index, at) in spelled.bindings.into_iter().enumerate() {
+        let binding = bindings[index];
+        let Some((path, _)) = at else {
+            continue;
+        };
+        if binding.passage() || binding.anonymous() {
+            continue;
         }
-        start = end;
+        let Ok(index) = u32::try_from(index) else {
+            continue;
+        };
+        let mut segments = path.into_iter().map(String::into_boxed_str);
+        let alias = segments.next().unwrap_or_default();
+        paths.push((
+            identity::Export::new(alias, segments.collect(), binding.namespace()),
+            index,
+        ));
     }
     // Of two bindings spelled at one path, the first in graph order is it.
     paths.sort_unstable();

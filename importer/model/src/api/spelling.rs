@@ -1,11 +1,15 @@
 //! The paths an extraction's module graph spells (D1207.4). An extraction
 //! names each public binding once, in the module it binds in, and each
-//! root by the module it opens. A module is spelled at the first path that
-//! reaches it from the roots in their order, paths compared in order within
-//! a root, and each other path that reaches it, a root's included, is an
-//! alias of that one.
+//! root by the module it opens. A graph's roots are spelled together, each
+//! path starting at its root alias: a module is spelled once, at the first
+//! path that reaches it from the roots in their order, paths compared in
+//! order within a root, and each other path that reaches it, a root's
+//! included, is an alias of that one, under the same root alias or
+//! another. A crate a configuration names at a root alias is spelled there
+//! before any other path reaches it, as rustc's visible parents prefer an
+//! extern crate's own name.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rawr_import_vocabulary::api::{identity, ledger};
 
@@ -30,12 +34,18 @@ pub struct Spelled {
 }
 
 /// Spell `edges` from `roots`, each a path and the module it opens, in
-/// order.
-pub fn spell(roots: &[(Vec<String>, &str)], edges: &[Edge<'_>]) -> Spelled {
+/// order. The first `crates` roots each open a crate at its own root
+/// alias, so no other path holds their modules.
+pub fn spell(roots: &[(Vec<String>, &str)], crates: usize, edges: &[Edge<'_>]) -> Spelled {
     let mut children = HashMap::<&str, Vec<usize>>::new();
     for (index, edge) in edges.iter().enumerate() {
         children.entry(edge.module).or_default().push(index);
     }
+    let held = roots
+        .iter()
+        .take(crates)
+        .map(|(_, module)| *module)
+        .collect::<HashSet<_>>();
     let mut kept = HashMap::<&str, (Vec<String>, Vec<usize>)>::new();
     let mut order = Vec::new();
     let mut aliases = Vec::new();
@@ -59,7 +69,7 @@ pub fn spell(roots: &[(Vec<String>, &str)], edges: &[Edge<'_>]) -> Spelled {
                 let Some(nested) = edge.opens else {
                     continue;
                 };
-                if kept.contains_key(nested) {
+                if kept.contains_key(nested) || held.contains(nested) {
                     continue;
                 }
                 let mut below = path.clone();
@@ -96,36 +106,73 @@ pub fn spell(roots: &[(Vec<String>, &str)], edges: &[Edge<'_>]) -> Spelled {
 }
 
 /// A path under a root alias at which a module is reached that is not the
-/// path it is spelled at: what lies below `path` is what lies below `to`.
+/// path it is spelled at: what lies below `path` is what lies below `to`,
+/// under `to_root`.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Alias {
     pub root_alias: Box<str>,
     pub path: Box<[Box<str>]>,
+    pub to_root: Box<str>,
     pub to: Box<[Box<str>]>,
 }
 
-/// Each module alias `bindings` spell from each root alias's `roots`, in
-/// their order, sorted.
+/// Where `bindings` are spelled from `roots`, each path its root alias
+/// first: each crate a root alias opens first, then the other roots, each
+/// in graph order.
 #[must_use]
-pub fn module_aliases(roots: &[ledger::Root], bindings: &[ledger::Binding]) -> Vec<Alias> {
+pub fn spelled(roots: &[ledger::Root], bindings: &[ledger::Binding]) -> Spelled {
     let edges = bindings
         .iter()
         .map(|binding| Edge {
             module: binding.module().def_path_hash(),
             name: binding.name(),
-            opens: binding.opens().map(|opened| opened.def_path_hash()),
+            opens: binding.opens().map(identity::Definition::def_path_hash),
         })
         .collect::<Vec<_>>();
-    let mut aliases = Vec::new();
-    for Walk { alias, roots } in walked(roots) {
-        for (path, to) in spell(&roots, &edges).aliases {
-            aliases.push(Alias {
-                root_alias: alias.into(),
-                path: path.into_iter().map(String::into_boxed_str).collect(),
-                to: to.into_iter().map(String::into_boxed_str).collect(),
-            });
-        }
+    fn rooted(root: &ledger::Root) -> (Vec<String>, &str) {
+        let mut path = vec![root.root_alias().to_owned()];
+        path.extend(root.path().map(str::to_owned));
+        (path, root.module().def_path_hash())
     }
+    let mut ordered = roots
+        .iter()
+        .filter(|root| root.path().len() == 0)
+        .map(rooted)
+        .collect::<Vec<_>>();
+    let crates = ordered.len();
+    ordered.extend(
+        roots
+            .iter()
+            .filter(|root| root.path().len() != 0)
+            .map(rooted),
+    );
+    spell(&ordered, crates, &edges)
+}
+
+/// `path`'s root alias and the path below it.
+fn split(path: Vec<String>) -> (Box<str>, Box<[Box<str>]>) {
+    let mut segments = path.into_iter().map(String::into_boxed_str);
+    let root = segments.next().unwrap_or_default();
+    (root, segments.collect())
+}
+
+/// Each module alias `bindings` spell from `roots`, sorted.
+#[must_use]
+pub fn module_aliases(roots: &[ledger::Root], bindings: &[ledger::Binding]) -> Vec<Alias> {
+    let mut aliases = spelled(roots, bindings)
+        .aliases
+        .into_iter()
+        .map(|(path, to)| {
+            let (root_alias, path) = split(path);
+            let (to_root, to) = split(to);
+            Alias {
+                root_alias,
+                path,
+                to_root,
+                to,
+            }
+        })
+        .collect::<Vec<_>>();
     aliases.sort_unstable();
     aliases
 }
@@ -140,8 +187,8 @@ pub struct Ledgers<'a> {
     pub exclusions: &'a super::exclusion::Exclusions,
 }
 
-/// The outcome of each path `ledgers`' bindings spell from each root
-/// alias's roots, in key order, for the readers that still read paths. A
+/// The outcome of each path `ledgers`' bindings spell from the roots, in
+/// key order, for the readers that still read paths. A
 /// passage is an edge the walk took and an anonymous import binds no
 /// name: neither is a path. A path's re-export hops are those of the
 /// bindings it runs through, then its own, and its alias hop runs from the
@@ -154,32 +201,19 @@ pub fn exports(
     display_path: impl Fn(&identity::Definition) -> Option<Box<[Box<str>]>>,
 ) -> Vec<ledger::Path> {
     let bindings = ledgers.bindings;
-    let edges = bindings
-        .iter()
-        .map(|binding| Edge {
-            module: binding.module().def_path_hash(),
-            name: binding.name(),
-            opens: binding.opens().map(identity::Definition::def_path_hash),
-        })
-        .collect::<Vec<_>>();
     let mut paths = Vec::new();
-    for Walk { alias, roots } in walked(ledgers.roots) {
-        let spelled = spell(&roots, &edges);
-        for (index, at) in spelled.bindings.into_iter().enumerate() {
-            let binding = &bindings[index];
-            let Some((path, through)) = at else {
-                continue;
-            };
-            if binding.passage() || binding.anonymous() {
-                continue;
-            }
-            let key = identity::Export::new(
-                alias.into(),
-                path.into_iter().map(String::into_boxed_str).collect(),
-                binding.namespace(),
-            );
-            paths.push((index, outcome(key, index, &through, ledgers, &display_path)));
+    let spelled = spelled(ledgers.roots, bindings);
+    for (index, at) in spelled.bindings.into_iter().enumerate() {
+        let binding = &bindings[index];
+        let Some((path, through)) = at else {
+            continue;
+        };
+        if binding.passage() || binding.anonymous() {
+            continue;
         }
+        let (alias, path) = split(path);
+        let key = identity::Export::new(alias, path, binding.namespace());
+        paths.push((index, outcome(key, index, &through, ledgers, &display_path)));
     }
     paths.sort_by(|(left_index, left), (right_index, right)| {
         left.key()
@@ -268,41 +302,6 @@ fn outcome(
     )
 }
 
-/// A root alias and the roots its walk started from, each a path and the
-/// module it opens, in order.
-struct Walk<'a> {
-    alias: &'a str,
-    roots: Vec<(Vec<String>, &'a str)>,
-}
-
-/// Each root alias of `roots`, in order, with its roots.
-fn walked(roots: &[ledger::Root]) -> Vec<Walk<'_>> {
-    let mut walked = Vec::new();
-    let mut start = 0;
-    while start < roots.len() {
-        let alias = roots[start].root_alias();
-        let end = start
-            + roots[start..]
-                .iter()
-                .take_while(|root| root.root_alias() == alias)
-                .count();
-        walked.push(Walk {
-            alias,
-            roots: roots[start..end]
-                .iter()
-                .map(|root| {
-                    (
-                        root.path().map(str::to_owned).collect::<Vec<_>>(),
-                        root.module().def_path_hash(),
-                    )
-                })
-                .collect(),
-        });
-        start = end;
-    }
-    walked
-}
-
 #[cfg(test)]
 mod tests {
     use super::{spell, Edge};
@@ -326,7 +325,7 @@ mod tests {
             edge("w", "up", Some("root")),
             edge("c", "Point", None),
         ];
-        let spelled = spell(&[(Vec::new(), "root")], &edges);
+        let spelled = spell(&[(Vec::new(), "root")], 0, &edges);
         let path = |index: usize| spelled.bindings[index].as_ref().unwrap().0.join("::");
         assert_eq!(path(4), "core::Point");
         assert_eq!(path(2), "widget::core");
@@ -340,6 +339,32 @@ mod tests {
         assert_eq!(spelled.bindings[4].as_ref().unwrap().1, [1]);
     }
 
+    /// A crate a root alias opens is spelled there, once for every root
+    /// alias: another alias's root of it and another crate's re-export of
+    /// it are aliases of it, though their aliases come first.
+    #[test]
+    fn a_crate_is_spelled_once_at_its_own_root_alias() {
+        let edges = [edge("n", "reexported", Some("p")), edge("p", "Row", None)];
+        let path = |segments: &[&str]| segments.iter().map(|&s| s.to_owned()).collect::<Vec<_>>();
+        let roots = [
+            (path(&["natives"]), "n"),
+            (path(&["parts"]), "p"),
+            (path(&["natives", "__rawr_crate_parts"]), "p"),
+        ];
+        let spelled = spell(&roots, 2, &edges);
+        assert_eq!(
+            spelled.bindings[1].as_ref().unwrap().0,
+            path(&["parts", "Row"])
+        );
+        assert_eq!(
+            spelled.aliases,
+            [
+                (path(&["natives", "__rawr_crate_parts"]), path(&["parts"])),
+                (path(&["natives", "reexported"]), path(&["parts"])),
+            ]
+        );
+    }
+
     /// A root that reaches a module an earlier root reached, as a `$crate`
     /// segment reaches its own crate, is an alias of its path, and nothing
     /// is spelled below it again.
@@ -350,7 +375,7 @@ mod tests {
             edge("b", "composed", None),
         ];
         let krate = vec!["__rawr_crate_natives".to_owned()];
-        let spelled = spell(&[(Vec::new(), "root"), (krate.clone(), "root")], &edges);
+        let spelled = spell(&[(Vec::new(), "root"), (krate.clone(), "root")], 0, &edges);
         let path = |index: usize| spelled.bindings[index].as_ref().unwrap().0.join("::");
         assert_eq!(path(1), "badge::composed");
         assert_eq!(spelled.aliases, [(krate, Vec::new())]);

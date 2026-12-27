@@ -1370,7 +1370,9 @@ fn host_type(
             identity,
             arguments: inner,
         } => {
-            let imported = host.imported_type(identity, owner?, originating)?;
+            // A crate type is held once, in the table that holds its crate,
+            // which may be another root alias's (D1207.1-2).
+            let imported = host.imported_type_held(identity, owner, originating)?;
             let definition = imported.definition().clone();
             let owner = imported.owner().cloned();
             let inner = convert(inner, owner.as_ref())?;

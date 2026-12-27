@@ -2191,7 +2191,7 @@ mod tests {
             .iter()
             .map(|root| (root.path.clone(), root.module.as_str()))
             .collect::<Vec<_>>();
-        let spelled = rawr_import_model::api::spelling::spell(&roots, &edges);
+        let spelled = rawr_import_model::api::spelling::spell(&roots, 0, &edges);
         let mut paths = extracted
             .bindings
             .iter()

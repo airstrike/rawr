@@ -23,8 +23,11 @@ pub use contribution::{unnamed, Contributions, Owner};
 /// contract it keeps, so nothing is classified again (#1766). 111: a plan
 /// carries each module the walk reached again as a re-export (D1206.2).
 /// 113: a root that reaches a module an earlier root reached, as a `$crate`
-/// segment reaches its own crate, is a re-export of it (D1207.2).
-pub const SCHEMA: u32 = 113;
+/// segment reaches its own crate, is a re-export of it (D1207.2). 114: a
+/// crate is held once whatever root aliases reach it, at its own alias
+/// first, and another alias's path to it is a re-export of it there, as is
+/// a variant of an enum another alias holds (D1207.2, D1207.4).
+pub const SCHEMA: u32 = 114;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -711,7 +714,9 @@ pub struct ModuleReexport {
     /// The path under that root the module is reached at again (`core`).
     pub path: Box<str>,
     /// The path under that root the module is kept at, empty for the root
-    /// itself.
+    /// itself, or, when another root alias keeps it, that alias and the
+    /// path under it after a leading `::`, as Rust names an extern crate
+    /// (`::iced_core`).
     pub to: Box<str>,
 }
 
@@ -724,10 +729,20 @@ pub fn module_reexports(graph: &crate::api::Graph) -> Result<Vec<ModuleReexport>
         .try_reserve_exact(aliases.len())
         .map_err(|_| super::Error::Allocation)?;
     for alias in aliases {
+        let to = if alias.to_root == alias.root_alias {
+            path(alias.to.iter().map(AsRef::as_ref))
+        } else {
+            let mut to = format!("::{}", alias.to_root);
+            for segment in &alias.to {
+                to.push_str("::");
+                to.push_str(segment);
+            }
+            to.into_boxed_str()
+        };
         reexports.push(ModuleReexport {
             root: alias.root_alias,
             path: path(alias.path.iter().map(AsRef::as_ref)),
-            to: path(alias.to.iter().map(AsRef::as_ref)),
+            to,
         });
     }
     reexports.sort_unstable();
@@ -1732,10 +1747,19 @@ impl Plan {
             facade.std_reexports = list.into_boxed_slice();
         }
         // A module reached again is the module at the path it is kept at,
-        // which holds its entries once (D1206.2).
+        // which holds its entries once (D1206.2), under its own root alias
+        // or another's (D1207.2): a root alias whose crate another keeps
+        // has a facade of its re-exports alone.
         for alias in module_reexports(graph)? {
-            let Ok(index) = facades.binary_search_by(|facade| facade.root.cmp(&alias.root)) else {
-                continue;
+            let index = match facades.binary_search_by(|facade| facade.root.cmp(&alias.root)) {
+                Ok(index) => index,
+                Err(index) => {
+                    facades
+                        .try_reserve(1)
+                        .map_err(|_| super::Error::Allocation)?;
+                    facades.insert(index, Facade::empty(alias.root.clone()));
+                    index
+                }
             };
             let facade = &mut facades[index];
             let mut list = std::mem::take(&mut facade.reexports).into_vec();
@@ -1980,12 +2004,28 @@ impl Plan {
             let Ok(index) = facades.binary_search_by(|facade| facade.root.cmp(&root)) else {
                 continue;
             };
-            let facade = &mut facades[index];
-            // A variant of an enum the facade does not declare is unavailable.
-            let Some(owner) = facade.types.iter().find(|ty| ty.body.identity == identity) else {
-                continue;
+            // A variant names its enum where the facade declares it, or
+            // where another root alias keeps it, after a leading `::`
+            // (D1207.2). One of an enum no facade declares is unavailable.
+            let declared = |facade: &Facade| {
+                facade
+                    .types
+                    .iter()
+                    .find(|ty| ty.body.identity == identity)
+                    .map(|ty| ty.path.clone())
             };
-            let target = copy(&format!("{}::{variant}", owner.path))?;
+            let target = match declared(&facades[index]) {
+                Some(owner) => format!("{owner}::{variant}"),
+                None => match facades
+                    .iter()
+                    .find_map(|facade| Some((facade.root.clone(), declared(facade)?)))
+                {
+                    Some((root, owner)) => format!("::{root}::{owner}::{variant}"),
+                    None => continue,
+                },
+            };
+            let target = copy(&target)?;
+            let facade = &mut facades[index];
             let mut named = std::mem::take(&mut facade.variants).into_vec();
             if let Err(position) =
                 named.binary_search_by(|(candidate, _)| candidate.as_ref().cmp(path.as_ref()))
@@ -2868,8 +2908,28 @@ impl Resolution {
 }
 
 impl Facade {
-    /// Each crate type its items and type aliases name, other than those
-    /// every facade has.
+    /// A facade of `root` that holds nothing yet.
+    fn empty(root: Box<str>) -> Self {
+        Self {
+            root,
+            types: Box::default(),
+            items: Box::default(),
+            traits: Box::default(),
+            builtins: Box::default(),
+            variants: Box::default(),
+            type_aliases: Box::default(),
+            macros: Box::default(),
+            derives: Box::default(),
+            trait_headers: Box::default(),
+            impls: Box::default(),
+            std_reexports: Box::default(),
+            reexports: Box::default(),
+        }
+    }
+
+    /// Each crate type its items, its types' fields and defaults, and its
+    /// type aliases name, other than those every facade has: another root
+    /// alias may hold it (D1207.2).
     #[must_use]
     pub fn named(&self) -> std::collections::BTreeSet<[u8; 32]> {
         let mut named = std::collections::BTreeSet::new();
@@ -2878,6 +2938,25 @@ impl Facade {
         for item in self.items.iter().filter(|item| seen.insert(item.body())) {
             for signature in std::iter::once(&item.body.signature).chain(&item.body.values) {
                 signature.named(&mut named);
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for ty in self
+            .types
+            .iter()
+            .filter(|ty| seen.insert(std::sync::Arc::as_ptr(&ty.body)))
+        {
+            let fields: Box<dyn Iterator<Item = &Field>> = match &ty.body.shape {
+                Shape::Struct { fields, .. } => Box::new(fields.iter()),
+                Shape::Enum { variants, .. } => {
+                    Box::new(variants.iter().flat_map(|variant| variant.fields.iter()))
+                }
+            };
+            for field in fields {
+                field.ty.named(&mut named);
+            }
+            for default in ty.body.defaults.iter().flatten() {
+                default.named(&mut named);
             }
         }
         for alias in self.type_aliases.iter() {

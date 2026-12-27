@@ -3438,6 +3438,31 @@ struct Facade<'contract> {
     /// The root's re-exports of std items, as iced's `time::Duration`:
     /// each path and the std path it names (`std::time::Duration`).
     std_reexports: Vec<(Box<str>, Box<str>)>,
+    /// The re-exported enum variants whose enum another root alias's facade
+    /// declares: each path and the variant's path from that alias, after a
+    /// leading `::` (D1207.2).
+    foreign_variants: Vec<(Box<str>, Box<str>)>,
+}
+
+impl<'contract> Facade<'contract> {
+    /// The facade of `root`, which holds nothing yet.
+    fn empty(root: &'contract str) -> Self {
+        Self {
+            root,
+            entries: Vec::new(),
+            traits: Vec::new(),
+            trait_identities: Vec::new(),
+            variants: Vec::new(),
+            macros: Vec::new(),
+            derives: Vec::new(),
+            text_members: Vec::new(),
+            scalar_members: Vec::new(),
+            self_members: Vec::new(),
+            opaque_members: Vec::new(),
+            std_reexports: Vec::new(),
+            foreign_variants: Vec::new(),
+        }
+    }
 }
 
 /// What every facade reads of the contract, read once for all of them
@@ -3808,23 +3833,7 @@ fn install(
             Ok(index) => index,
             Err(index) => {
                 facades.try_reserve(1).map_err(|_| Error::Allocation)?;
-                facades.insert(
-                    index,
-                    Facade {
-                        root,
-                        entries: Vec::new(),
-                        traits: Vec::new(),
-                        variants: Vec::new(),
-                        macros: Vec::new(),
-                        derives: Vec::new(),
-                        trait_identities: Vec::new(),
-                        text_members: Vec::new(),
-                        scalar_members: Vec::new(),
-                        self_members: Vec::new(),
-                        opaque_members: Vec::new(),
-                        std_reexports: Vec::new(),
-                    },
-                );
+                facades.insert(index, Facade::empty(root));
                 index
             }
         };
@@ -3835,27 +3844,19 @@ fn install(
             Ok(index) => index,
             Err(index) => {
                 facades.try_reserve(1).map_err(|_| Error::Allocation)?;
-                facades.insert(
-                    index,
-                    Facade {
-                        root,
-                        entries: Vec::new(),
-                        traits: Vec::new(),
-                        variants: Vec::new(),
-                        macros: Vec::new(),
-                        derives: Vec::new(),
-                        trait_identities: Vec::new(),
-                        text_members: Vec::new(),
-                        scalar_members: Vec::new(),
-                        self_members: Vec::new(),
-                        opaque_members: Vec::new(),
-                        std_reexports: Vec::new(),
-                    },
-                );
+                facades.insert(index, Facade::empty(root));
                 index
             }
         };
         facades[index].derives.push(path);
+    }
+    // A root alias whose crate another alias holds has a facade of its
+    // re-exports alone (D1207.2).
+    for reexport in &module_reexports {
+        if let Err(index) = facades.binary_search_by(|facade| facade.root.cmp(&reexport.root)) {
+            facades.try_reserve(1).map_err(|_| Error::Allocation)?;
+            facades.insert(index, Facade::empty(&reexport.root));
+        }
     }
     for outcome in contract.outcomes() {
         let named_trait = matches!(
@@ -3870,23 +3871,7 @@ fn install(
                 Ok(index) => index,
                 Err(index) => {
                     facades.try_reserve(1).map_err(|_| Error::Allocation)?;
-                    facades.insert(
-                        index,
-                        Facade {
-                            root,
-                            entries: Vec::new(),
-                            traits: Vec::new(),
-                            variants: Vec::new(),
-                            macros: Vec::new(),
-                            derives: Vec::new(),
-                            trait_identities: Vec::new(),
-                            text_members: Vec::new(),
-                            scalar_members: Vec::new(),
-                            self_members: Vec::new(),
-                            opaque_members: Vec::new(),
-                            std_reexports: Vec::new(),
-                        },
-                    );
+                    facades.insert(index, Facade::empty(root));
                     index
                 }
             };
@@ -3975,23 +3960,7 @@ fn install(
         let facade_index = match facades.binary_search_by(|facade| facade.root.cmp(root)) {
             Ok(index) => index,
             Err(index) => {
-                facades.insert(
-                    index,
-                    Facade {
-                        root,
-                        entries: Vec::new(),
-                        traits: Vec::new(),
-                        variants: Vec::new(),
-                        macros: Vec::new(),
-                        derives: Vec::new(),
-                        trait_identities: Vec::new(),
-                        text_members: Vec::new(),
-                        scalar_members: Vec::new(),
-                        self_members: Vec::new(),
-                        opaque_members: Vec::new(),
-                        std_reexports: Vec::new(),
-                    },
-                );
+                facades.insert(index, Facade::empty(root));
                 index
             }
         };
@@ -4066,23 +4035,7 @@ fn install(
                     continue;
                 };
                 facades.try_reserve(1).map_err(|_| Error::Allocation)?;
-                facades.insert(
-                    index,
-                    Facade {
-                        root,
-                        entries: Vec::new(),
-                        traits: Vec::new(),
-                        variants: Vec::new(),
-                        macros: Vec::new(),
-                        derives: Vec::new(),
-                        trait_identities: Vec::new(),
-                        text_members: Vec::new(),
-                        scalar_members: Vec::new(),
-                        self_members: Vec::new(),
-                        opaque_members: Vec::new(),
-                        std_reexports: Vec::new(),
-                    },
-                );
+                facades.insert(index, Facade::empty(root));
                 index
             }
         };
@@ -4091,6 +4044,36 @@ fn install(
         reexports.push((relative, std));
     }
 
+    // A variant whose enum its own facade does not declare names it where
+    // another root alias's facade does (D1207.2).
+    let mut enums = std::collections::BTreeMap::new();
+    for facade in &facades {
+        for entry in &facade.entries {
+            if matches!(entry.outcome.representability(), Representability::Enum(_)) {
+                enums
+                    .entry(entry.definition)
+                    .or_insert((facade.root, &*entry.relative));
+            }
+        }
+    }
+    let mut foreign_variants = Vec::new();
+    for (index, facade) in facades.iter().enumerate() {
+        for (path, definition, variant) in &facade.variants {
+            let own = facade.entries.iter().any(|entry| {
+                entry.definition == *definition
+                    && matches!(entry.outcome.representability(), Representability::Enum(_))
+            });
+            let Some((root, relative)) = enums.get(definition).filter(|_| !own) else {
+                continue;
+            };
+            let target = format!("::{root}::{relative}::{variant}");
+            allocation.retain(1, path.len() + target.len())?;
+            foreign_variants.push((index, path.clone(), target.into_boxed_str()));
+        }
+    }
+    for (index, path, target) in foreign_variants {
+        facades[index].foreign_variants.push((path, target));
+    }
     let shape_count = first_types(facades.iter().flat_map(|facade| &facade.entries));
     allocation.retain_checked(
         Some(shape_count),
@@ -4215,9 +4198,10 @@ fn install(
     Ok(reports.into_lines())
 }
 
-/// Each crate type a facade's items name, as `names_declared` reads them,
+/// Each crate type a facade's items and types name, as `names_declared` reads them,
 /// other than those every facade has (`facade::Facade::named`).
 fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
+    use representability::signature::Parameter;
     fn walk(
         ty: &representability::convert::Type,
         named: &mut std::collections::BTreeSet<[u8; 32]>,
@@ -4284,6 +4268,29 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
             }
             Representability::Invocation(plan) => (plan.signature(), plan.call(), plan.crossings()),
             Representability::Constant(plan) => return walk(plan.ty(), named),
+            // A type's fields and its parameters' defaults may name a type
+            // another root alias holds (D1207.2).
+            Representability::Struct(plan) => {
+                let fields = plan
+                    .fields()
+                    .iter()
+                    .map(representability::structure::Field::ty);
+                for ty in fields.chain(plan.parameters().iter().filter_map(Parameter::default)) {
+                    walk(ty, named);
+                }
+                return;
+            }
+            Representability::Enum(plan) => {
+                let fields = plan
+                    .variants()
+                    .iter()
+                    .flat_map(representability::enumeration::Variant::fields)
+                    .map(representability::structure::Field::ty);
+                for ty in fields.chain(plan.parameters().iter().filter_map(Parameter::default)) {
+                    walk(ty, named);
+                }
+                return;
+            }
             _ => return,
         };
         for input in signature.inputs().iter().chain(signature.instance()) {
@@ -5180,7 +5187,8 @@ fn build<'contract>(
         ))?;
     }
     // A re-exported variant names its enum's variant, through a path the
-    // facade declares the enum at. One of an enum it does not declare is
+    // facade declares the enum at, or another root alias's facade does
+    // (`foreign_variants`). One of an enum no facade declares is
     // unavailable.
     for (path, definition, variant) in &facade.variants {
         let Some(owner) = facade.entries.iter().find(|entry| {
@@ -5192,6 +5200,9 @@ fn build<'contract>(
         let target = format!("{}::{variant}", owner.relative);
         allocation.retain(1, target.len())?;
         builder.variant_alias(path.as_ref(), &target)?;
+    }
+    for (path, target) in &facade.foreign_variants {
+        builder.variant_alias(path.as_ref(), target)?;
     }
     for (path, std) in &facade.std_reexports {
         match builder.std_alias(path.as_ref(), std.as_ref()) {

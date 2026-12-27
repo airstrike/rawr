@@ -1135,7 +1135,9 @@ impl Builder {
     /// Declare the module at `path` the one at `target`, both relative,
     /// as `pub use iced_wgpu as wgpu;` makes iced_renderer's `wgpu`: what
     /// lies below `path` is what lies below `target`, which holds it
-    /// (`Registry::canonical`). An empty `target` is the root itself.
+    /// (`Registry::canonical`). An empty `target` is the root itself, and
+    /// one after a leading `::` starts at another root alias, as
+    /// `natives::__rawr_crate_parts` is `::parts`.
     #[cfg(feature = "rust-import")]
     pub fn imported_reexport<A: host::ImportAllocation + ?Sized>(
         &mut self,
@@ -1155,8 +1157,12 @@ impl Builder {
             host::path::Path::parse_imported(path, allocation)?,
             allocation,
         )?;
+        // A target another root alias keeps starts at that alias, after a
+        // leading `::` (D1207.2).
         let target = if target.is_empty() {
             self.root.clone()
+        } else if let Some(absolute) = target.strip_prefix("::") {
+            host::path::Path::parse_imported(absolute, allocation)?
         } else {
             host::path::Path::qualify_imported(
                 &self.root,
@@ -1371,7 +1377,8 @@ impl Builder {
 
     /// Re-export this facade's enum variant `variant` at `path`, as Rust's
     /// `pub use Alignment::Center;`: `variant` is the variant's path through
-    /// its enum (`alignment::Alignment::Center`). Both are relative.
+    /// its enum (`alignment::Alignment::Center`). Both are relative, or
+    /// `variant` starts at another root alias after a leading `::`.
     #[cfg(feature = "rust-import")]
     pub fn variant_alias(
         &mut self,
@@ -1379,7 +1386,12 @@ impl Builder {
         variant: &str,
     ) -> Result<&mut Self, host::Error> {
         let path = host::path::Path::qualify(&self.root, &host::path::Path::parse(path)?);
-        let target = host::path::Path::qualify(&self.root, &host::path::Path::parse(variant)?);
+        // An enum another root alias keeps is named from that alias, after
+        // a leading `::` (D1207.2).
+        let target = match variant.strip_prefix("::") {
+            Some(absolute) => host::path::Path::parse(absolute)?,
+            None => host::path::Path::qualify(&self.root, &host::path::Path::parse(variant)?),
+        };
         self.ensure_vacant(&path, "re-export")?;
         self.insert_alias(path, target)?;
         Ok(self)

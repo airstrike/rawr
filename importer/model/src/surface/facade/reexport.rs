@@ -95,6 +95,10 @@ impl Facade {
 /// ([`canonical`]), so each step leaves fewer segments to rebase and the
 /// walk ends.
 fn through<'path>(reexports: &[(&str, &str)], path: &'path str) -> Cow<'path, str> {
+    // A path another root alias keeps is that alias's to rebase.
+    if path.starts_with("::") {
+        return Cow::Borrowed(path);
+    }
     let mut path = Cow::Borrowed(path);
     loop {
         let found = path.rmatch_indices("::").find_map(|(end, _)| {
