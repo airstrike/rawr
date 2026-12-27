@@ -180,11 +180,28 @@ impl Memo {
         })
     }
 
-    /// What the API is built from, read from disk alone.
+    /// What the API is built from, read from disk alone. The document is
+    /// the file opened, when the digests table gives its digest for the
+    /// file as it is open, so the API reads only as much of it as it needs:
+    /// a large workspace's is over a gigabyte. Else its bytes, read whole
+    /// and digested.
     pub(super) fn materials(self, rawr: &Path) -> Option<super::Materials> {
-        let (document, digest) = crate::file_digest::read_sha256(&rawr.join(DOCUMENT)).ok()?;
-        (document.len() as u64 == self.document.0
-            && crate::extract::engine::hex(&digest) == self.document.1)
+        let path = rawr.join(DOCUMENT);
+        let file = fs::File::open(&path).ok()?;
+        let metadata = file.metadata().ok()?;
+        let known = crate::file_digest::get(
+            crate::file_digest::Identity::of(&metadata),
+            crate::file_digest::Domain::Sha256,
+        );
+        let (document, length, digest) = match known {
+            Some(digest) => (crate::extract::Sidecar::File(file), metadata.len(), digest),
+            None => {
+                let (bytes, digest) = crate::file_digest::read_sha256(&path).ok()?;
+                let length = bytes.len() as u64;
+                (crate::extract::Sidecar::Bytes(bytes), length, digest)
+            }
+        };
+        (length == self.document.0 && crate::extract::engine::hex(&digest) == self.document.1)
             .then_some(super::Materials {
                 document,
                 external: self.external,
@@ -257,12 +274,17 @@ pub(super) fn remember(rawr: &Path, resolution: &Resolution<'_>) {
     }
     let hex = crate::extract::engine::hex;
     let materials = resolution.materials;
-    let document: [u8; 32] = Sha256::digest(&materials.document).into();
+    // Only a resolution that replayed the tables has the document's bytes
+    // to remember; a remembered one's are on disk already.
+    let crate::extract::Sidecar::Bytes(bytes) = &materials.document else {
+        return;
+    };
+    let document: [u8; 32] = Sha256::digest(bytes).into();
     // The memo is written only after its document, so it never names one
     // that is not there. The document's digest is remembered for the file
     // written. The next run's `materials` finds it in the digests table, and
     // an unchanged run appends nothing there (#1780).
-    let Some(written) = write(&rawr.join(DOCUMENT), &materials.document) else {
+    let Some(written) = write(&rawr.join(DOCUMENT), bytes) else {
         return;
     };
     crate::file_digest::insert(
@@ -279,7 +301,7 @@ pub(super) fn remember(rawr: &Path, resolution: &Resolution<'_>) {
         files: resolution.files,
         entries,
         local_closures: resolution.local_closures,
-        document: (materials.document.len() as u64, hex(&document)),
+        document: (bytes.len() as u64, hex(&document)),
         external: &materials.external,
         context: &materials.context,
     };
@@ -507,7 +529,7 @@ mod tests {
                 local_closures: &[],
                 generations: &generations,
                 materials: &super::super::Materials {
-                    document: b"{\"schema\":1}".to_vec(),
+                    document: crate::extract::Sidecar::Bytes(b"{\"schema\":1}".to_vec()),
                     external: Vec::new(),
                     context: rawr_import_model::api::Context::fixture(),
                 },
@@ -553,7 +575,12 @@ mod tests {
         // no answer, so the resolution runs again rather than failing on
         // them (#484).
         let materials = memo.materials(&rawr).unwrap();
-        assert_eq!(materials.document, b"{\"schema\":1}");
+        let crate::extract::Sidecar::File(mut file) = materials.document else {
+            panic!("the remembered document is read from its file");
+        };
+        let mut document = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut document).unwrap();
+        assert_eq!(document, b"{\"schema\":1}");
         std::fs::write(rawr.join(super::DOCUMENT), "{}").unwrap();
         assert!(recall(&rawr, &request, &attestation, &current, &mut witnessed).is_none());
         std::fs::remove_file(rawr.join(super::DOCUMENT)).unwrap();
@@ -602,7 +629,7 @@ mod tests {
                 local_closures: &[],
                 generations: &generations,
                 materials: &super::super::Materials {
-                    document: b"old document".to_vec(),
+                    document: crate::extract::Sidecar::Bytes(b"old document".to_vec()),
                     external: Vec::new(),
                     context: rawr_import_model::api::Context::fixture(),
                 },

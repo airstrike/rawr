@@ -1095,64 +1095,90 @@ pub(crate) fn decode_accounted(
     Ok(document)
 }
 
-/// Decode only the handshakes of sidecar bytes already authenticated against
-/// the sealed bundle that fully decoded them; `Capture::into_parts` decodes the
-/// complete document if a consumer needs it.
-pub(crate) fn decode_handshakes(bytes: &[u8]) -> Result<Document> {
-    use serde::de::IgnoredAny;
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Shell {
-        schema: u32,
-        fragments: Vec<Part>,
+/// A sidecar document as its handshakes are read: each fragment's payload
+/// skipped, not decoded.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Handshakes {
+    schema: u32,
+    fragments: Vec<Introduced>,
+}
+
+/// One fragment of [`Handshakes`]: its handshake, and the rest passed over.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code, reason = "the payload fields are skipped, not read")]
+struct Introduced {
+    handshake: Handshake,
+    #[serde(default)]
+    ids: serde::de::IgnoredAny,
+    bindings: serde::de::IgnoredAny,
+    roots: serde::de::IgnoredAny,
+    definitions: serde::de::IgnoredAny,
+    implementations: serde::de::IgnoredAny,
+    scalar_predicate_proofs: serde::de::IgnoredAny,
+    #[serde(default)]
+    index: serde::de::IgnoredAny,
+    #[serde(default)]
+    implemented: serde::de::IgnoredAny,
+}
+
+impl Handshakes {
+    /// The document of these handshakes, each fragment's payload empty.
+    fn document(self) -> Result<Document> {
+        if self.schema != SCHEMA {
+            return Err(Error::Extraction {
+                code: "unknown-sidecar-schema",
+                reason: format!("expected {SCHEMA}, found {}", self.schema).into_boxed_str(),
+            });
+        }
+        let fragments = self
+            .fragments
+            .into_iter()
+            .map(|part| Fragment {
+                #[cfg(feature = "rustc-driver")]
+                inventory: None,
+                handshake: part.handshake,
+                definitions: Vec::new(),
+                implementations: Vec::new(),
+                scalar_predicate_proofs: Vec::new(),
+                index: Vec::new(),
+                implemented: Vec::new(),
+                bindings: Vec::new(),
+                roots: Vec::new(),
+            })
+            .collect();
+        Ok(Document {
+            schema: self.schema,
+            fragments,
+        })
     }
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    #[allow(dead_code, reason = "the payload fields are skipped, not read")]
-    struct Part {
-        handshake: Handshake,
-        #[serde(default)]
-        ids: IgnoredAny,
-        bindings: IgnoredAny,
-        roots: IgnoredAny,
-        definitions: IgnoredAny,
-        implementations: IgnoredAny,
-        scalar_predicate_proofs: IgnoredAny,
-        #[serde(default)]
-        index: IgnoredAny,
-        #[serde(default)]
-        implemented: IgnoredAny,
-    }
-    let shell: Shell = super::sidecar::read(bytes).map_err(|error| Error::Extraction {
+}
+
+fn handshakes_schema(error: &serde_json::Error) -> Error {
+    Error::Extraction {
         code: "sidecar-schema",
         reason: error.to_string().into_boxed_str(),
-    })?;
-    if shell.schema != SCHEMA {
-        return Err(Error::Extraction {
-            code: "unknown-sidecar-schema",
-            reason: format!("expected {SCHEMA}, found {}", shell.schema).into_boxed_str(),
-        });
     }
-    let fragments = shell
-        .fragments
-        .into_iter()
-        .map(|part| Fragment {
-            #[cfg(feature = "rustc-driver")]
-            inventory: None,
-            handshake: part.handshake,
-            definitions: Vec::new(),
-            implementations: Vec::new(),
-            scalar_predicate_proofs: Vec::new(),
-            index: Vec::new(),
-            implemented: Vec::new(),
-            bindings: Vec::new(),
-            roots: Vec::new(),
-        })
-        .collect();
-    Ok(Document {
-        schema: shell.schema,
-        fragments,
-    })
+}
+
+/// Decode only the handshakes of sidecar bytes already authenticated against
+/// the bundle that fully decoded them; `Capture::into_parts` decodes the
+/// complete document if a consumer needs it.
+pub(crate) fn decode_handshakes(bytes: &[u8]) -> Result<Document> {
+    super::sidecar::read::<Handshakes>(bytes)
+        .map_err(|error| handshakes_schema(&error))?
+        .document()
+}
+
+/// [`decode_handshakes`] of a document read from `reader` as it reads, so
+/// no copy of its whole text is held: a large workspace's is over a
+/// gigabyte.
+#[cfg(feature = "rustc-driver")]
+pub(crate) fn decode_handshakes_from(reader: impl std::io::Read) -> Result<Document> {
+    super::sidecar::read_seeded_from(reader, std::marker::PhantomData::<Handshakes>)
+        .map_err(|error| handshakes_schema(&error))?
+        .document()
 }
 
 #[cfg(test)]

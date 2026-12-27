@@ -1677,7 +1677,7 @@ pub(crate) struct Shared {
 /// All plain data, so a remembered resolution keeps it on disk and builds
 /// the API with no Cargo, no tables and no store (`memo`).
 struct Materials {
-    document: Vec<u8>,
+    document: crate::extract::Sidecar,
     external: Vec<crate::extract::ExternalBinding>,
     context: rawr_import_model::api::Context,
 }
@@ -1774,7 +1774,7 @@ impl Evaluation {
             .semantic_identity();
         Some(Shared {
             materials: Materials {
-                document: shared.document,
+                document: crate::extract::Sidecar::Bytes(shared.document),
                 external: shared.external,
                 context: crate::extract::shared_context(
                     harness.metadata,

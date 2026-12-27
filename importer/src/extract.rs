@@ -347,20 +347,57 @@ impl Payload {
     }
 }
 
+/// The sidecar document a shared run's API is built from.
+#[cfg(feature = "rustc-driver")]
+pub(crate) enum Sidecar {
+    /// Its bytes, as the resolution that replayed the tables gave them.
+    Bytes(Vec<u8>),
+    /// The file a remembered resolution kept it in, opened, whose digest
+    /// the digests table gave for the file as it is open (`owner::memo`):
+    /// read only as far as the API reads it.
+    File(std::fs::File),
+}
+
+#[cfg(feature = "rustc-driver")]
+impl Sidecar {
+    /// Its bytes, read whole.
+    fn bytes(self) -> Result<Vec<u8>> {
+        match self {
+            Self::Bytes(bytes) => Ok(bytes),
+            Self::File(mut file) => {
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut file, &mut bytes).map_err(|error| {
+                    Error::Extraction {
+                        code: "shared-document",
+                        reason: error.to_string().into_boxed_str(),
+                    }
+                })?;
+                Ok(bytes)
+            }
+        }
+    }
+}
+
 /// The sidecar `document` of a shared run, decoded as far as `payload`
-/// reads. The bytes are dropped once decoded, before any graph is built of
-/// them: a large workspace's document is over a gigabyte, and its decoded
-/// payload some gigabytes more, which a stored API's replay never reads.
+/// reads. Its bytes are dropped once decoded, before any graph is built of
+/// them, and a kept file's handshakes are read from it as it reads: a
+/// large workspace's document is over a gigabyte, and its decoded payload
+/// some gigabytes more, which a stored API's replay never reads.
 #[cfg(feature = "rustc-driver")]
 fn decode_shared(
-    document: Vec<u8>,
+    document: Sidecar,
     payload: Payload,
     limits: &cargo::Limits,
     allocation: &mut Allocation,
 ) -> Result<protocol::Document> {
-    match payload {
-        Payload::Read => protocol::decode_accounted(&document, limits, allocation),
-        Payload::Skipped => protocol::decode_handshakes(&document),
+    match (payload, document) {
+        (Payload::Read, document) => {
+            protocol::decode_accounted(&document.bytes()?, limits, allocation)
+        }
+        (Payload::Skipped, Sidecar::Bytes(bytes)) => protocol::decode_handshakes(&bytes),
+        (Payload::Skipped, Sidecar::File(file)) => {
+            protocol::decode_handshakes_from(std::io::BufReader::new(file))
+        }
     }
 }
 
@@ -370,7 +407,7 @@ fn decode_shared(
 #[cfg(feature = "rustc-driver")]
 pub(crate) fn materialize_shared(
     basis: crate::api::retained::Basis<'_>,
-    document: Vec<u8>,
+    document: Sidecar,
     external: Vec<ExternalBinding>,
     context: &api::Context,
     policy: &Policy,

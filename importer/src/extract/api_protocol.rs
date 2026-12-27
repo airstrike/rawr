@@ -2290,7 +2290,7 @@ fn a_shared_document_replayed_from_a_stored_api_decodes_its_handshakes_alone() {
     let limits = cargo::Limits::standard();
     let decoded = |payload| {
         decode_shared(
-            bytes.clone(),
+            Sidecar::Bytes(bytes.clone()),
             payload,
             &limits,
             &mut Allocation::new(&limits),
@@ -2305,6 +2305,42 @@ fn a_shared_document_replayed_from_a_stored_api_decodes_its_handshakes_alone() {
         skipped.fragments[0].handshake.unit_key,
         read.fragments[0].handshake.unit_key,
     );
+}
+
+#[test]
+fn a_kept_shared_document_is_decoded_from_its_file_as_from_its_bytes() {
+    let mut zeta = fragment("zeta 0.1.0 (path+zeta)", "zeta", Some("zeta"));
+    zeta["definitions"] = json!([struct_definition(
+        "zeta 0.1.0 (path+zeta)",
+        "zeta",
+        "22222222222222222222222222222222",
+        ["Zed"],
+        [],
+    )]);
+    let bytes = document(&[zeta]);
+    let path =
+        std::env::temp_dir().join(format!("rawr-shared-document-{}.json", std::process::id()));
+    std::fs::write(&path, &bytes).unwrap();
+    let limits = cargo::Limits::standard();
+    let decoded = |document, payload| {
+        decode_shared(document, payload, &limits, &mut Allocation::new(&limits))
+            .expect("the document decodes")
+    };
+    let file = || Sidecar::File(std::fs::File::open(&path).unwrap());
+    for payload in [Payload::Read, Payload::Skipped] {
+        let kept = decoded(file(), payload);
+        let given = decoded(Sidecar::Bytes(bytes.clone()), payload);
+        assert_eq!(kept.fragments.len(), given.fragments.len());
+        assert_eq!(
+            kept.fragments[0].handshake.unit_key,
+            given.fragments[0].handshake.unit_key,
+        );
+        assert_eq!(
+            kept.fragments[0].definitions.len(),
+            given.fragments[0].definitions.len(),
+        );
+    }
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
