@@ -7,11 +7,21 @@
 //! included, is an alias of that one, under the same root alias or
 //! another. A crate a configuration names at a root alias is spelled there
 //! before any other path reaches it, as rustc's visible parents prefer an
-//! extern crate's own name.
+//! extern crate's own name, and so is every module of it the crate's own
+//! modules reach, so its items are held in its own table (D1207.1).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use rawr_import_vocabulary::api::{identity, ledger};
+
+/// A module as spelling reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct Module<'a> {
+    /// The module's definition path hash.
+    pub id: &'a str,
+    /// The stable crate id of the crate that defines it.
+    pub krate: &'a str,
+}
 
 /// A binding as spelling reads it.
 pub struct Edge<'a> {
@@ -19,7 +29,7 @@ pub struct Edge<'a> {
     pub module: &'a str,
     pub name: &'a str,
     /// The module the binding names, if it names one.
-    pub opens: Option<&'a str>,
+    pub opens: Option<Module<'a>>,
 }
 
 /// Where a module graph's bindings are spelled.
@@ -35,55 +45,59 @@ pub struct Spelled {
 
 /// Spell `edges` from `roots`, each a path and the module it opens, in
 /// order. The first `crates` roots each open a crate at its own root
-/// alias, so no other path holds their modules.
-pub fn spell(roots: &[(Vec<String>, &str)], crates: usize, edges: &[Edge<'_>]) -> Spelled {
-    let mut children = HashMap::<&str, Vec<usize>>::new();
+/// alias, which holds every module of that crate its own modules reach,
+/// whatever other crate's path reaches the module first, as each item is
+/// held in its defining crate's table (D1207.1).
+pub fn spell(roots: &[(Vec<String>, Module<'_>)], crates: usize, edges: &[Edge<'_>]) -> Spelled {
+    let mut walk = Walk {
+        edges,
+        children: HashMap::new(),
+        kept: HashMap::new(),
+        order: Vec::new(),
+    };
     for (index, edge) in edges.iter().enumerate() {
-        children.entry(edge.module).or_default().push(index);
+        walk.children.entry(edge.module).or_default().push(index);
     }
-    let held = roots
-        .iter()
-        .take(crates)
-        .map(|(_, module)| *module)
-        .collect::<HashSet<_>>();
-    let mut kept = HashMap::<&str, (Vec<String>, Vec<usize>)>::new();
-    let mut order = Vec::new();
-    let mut aliases = Vec::new();
-    for (path, module) in roots {
-        // A root an earlier root already reached, as a `$crate` segment
-        // reaches its own crate, is an alias of the path it is spelled at.
-        if let Some((to, _)) = kept.get(module) {
-            if to != path {
-                aliases.push((path.clone(), to.clone()));
-            }
-            continue;
+    // Each crate's own modules, from the root alias that opens it.
+    let mut own = vec![Vec::new(); crates];
+    for (index, (path, module)) in roots.iter().take(crates).enumerate() {
+        if !walk.kept.contains_key(module.id) {
+            own[index] = walk.walk(Walk::start(path, module.id), Some(module.krate));
         }
-        let mut frontier = BTreeMap::<Vec<String>, (&str, Vec<usize>)>::new();
-        frontier.insert(path.clone(), (module, Vec::new()));
-        while let Some((path, (module, hops))) = frontier.pop_first() {
-            if kept.contains_key(module) {
-                continue;
+    }
+    let mut aliases = Vec::new();
+    for (index, (path, module)) in roots.iter().enumerate() {
+        let frontier = match own.get(index) {
+            // From a crate's own modules into the modules of crates no
+            // root alias opens.
+            Some(modules) if !modules.is_empty() => {
+                let mut frontier = BTreeMap::new();
+                for &module in modules {
+                    walk.expand(module, &mut frontier, None);
+                }
+                frontier
             }
-            for &index in children.get(module).into_iter().flatten() {
-                let edge = &edges[index];
-                let Some(nested) = edge.opens else {
-                    continue;
-                };
-                if kept.contains_key(nested) || held.contains(nested) {
+            _ => match walk.kept.get(module.id) {
+                // A root an earlier root already reached, as a `$crate`
+                // segment reaches its own crate, is an alias of the path
+                // it is spelled at.
+                Some((to, _)) => {
+                    if to != path {
+                        aliases.push((path.clone(), to.clone()));
+                    }
                     continue;
                 }
-                let mut below = path.clone();
-                below.push(edge.name.to_owned());
-                frontier.entry(below).or_insert_with(|| {
-                    let mut through = hops.clone();
-                    through.push(index);
-                    (nested, through)
-                });
-            }
-            order.push(module);
-            kept.insert(module, (path, hops));
-        }
+                None => Walk::start(path, module.id),
+            },
+        };
+        walk.walk(frontier, None);
     }
+    let Walk {
+        children,
+        kept,
+        order,
+        ..
+    } = walk;
     let mut bindings = vec![None; edges.len()];
     for module in order {
         let (path, hops) = &kept[module];
@@ -91,7 +105,7 @@ pub fn spell(roots: &[(Vec<String>, &str)], crates: usize, edges: &[Edge<'_>]) -
             let edge = &edges[index];
             let mut at = path.clone();
             at.push(edge.name.to_owned());
-            if let Some((to, _)) = edge.opens.and_then(|nested| kept.get(nested)) {
+            if let Some((to, _)) = edge.opens.and_then(|nested| kept.get(nested.id)) {
                 // A module that re-exports its own ancestor is no alias.
                 if *to != at && !at.starts_with(to) {
                     aliases.push((at.clone(), to.clone()));
@@ -103,6 +117,68 @@ pub fn spell(roots: &[(Vec<String>, &str)], crates: usize, edges: &[Edge<'_>]) -
     aliases.sort_unstable();
     aliases.dedup();
     Spelled { bindings, aliases }
+}
+
+/// Paths still to be walked, by path, each with the module it reaches and
+/// the bindings it runs through.
+type Frontier<'a> = BTreeMap<Vec<String>, (&'a str, Vec<usize>)>;
+
+/// The modules a spelling has kept so far, each at the first path that
+/// reaches it.
+struct Walk<'e, 'a> {
+    edges: &'e [Edge<'a>],
+    /// Each module's bindings, by index.
+    children: HashMap<&'a str, Vec<usize>>,
+    /// Each module's path and the bindings it is reached through.
+    kept: HashMap<&'a str, (Vec<String>, Vec<usize>)>,
+    /// The modules in the order they were kept.
+    order: Vec<&'a str>,
+}
+
+impl<'a> Walk<'_, 'a> {
+    /// A frontier holding `module` alone, at `path`.
+    fn start(path: &[String], module: &'a str) -> Frontier<'a> {
+        BTreeMap::from([(path.to_vec(), (module, Vec::new()))])
+    }
+
+    /// Keep each module `frontier` reaches, paths compared in order, and
+    /// with `krate`, only that crate's modules. Returns the modules kept.
+    fn walk(&mut self, mut frontier: Frontier<'a>, krate: Option<&str>) -> Vec<&'a str> {
+        let mut walked = Vec::new();
+        while let Some((path, (module, hops))) = frontier.pop_first() {
+            if self.kept.contains_key(module) {
+                continue;
+            }
+            self.kept.insert(module, (path, hops));
+            self.expand(module, &mut frontier, krate);
+            self.order.push(module);
+            walked.push(module);
+        }
+        walked
+    }
+
+    /// Add to `frontier` each module the kept `module`'s bindings open that
+    /// is not kept yet, with `krate`, only that crate's modules.
+    fn expand(&self, module: &'a str, frontier: &mut Frontier<'a>, krate: Option<&str>) {
+        let (path, hops) = &self.kept[module];
+        for &index in self.children.get(module).into_iter().flatten() {
+            let edge = &self.edges[index];
+            let Some(nested) = edge.opens else {
+                continue;
+            };
+            if self.kept.contains_key(nested.id) || krate.is_some_and(|krate| krate != nested.krate)
+            {
+                continue;
+            }
+            let mut below = path.clone();
+            below.push(edge.name.to_owned());
+            frontier.entry(below).or_insert_with(|| {
+                let mut through = hops.clone();
+                through.push(index);
+                (nested.id, through)
+            });
+        }
+    }
 }
 
 /// A path under a root alias at which a module is reached that is not the
@@ -126,13 +202,19 @@ pub fn spelled(roots: &[ledger::Root], bindings: &[ledger::Binding]) -> Spelled 
         .map(|binding| Edge {
             module: binding.module().def_path_hash(),
             name: binding.name(),
-            opens: binding.opens().map(identity::Definition::def_path_hash),
+            opens: binding.opens().map(module),
         })
         .collect::<Vec<_>>();
-    fn rooted(root: &ledger::Root) -> (Vec<String>, &str) {
+    fn module(definition: &identity::Definition) -> Module<'_> {
+        Module {
+            id: definition.def_path_hash(),
+            krate: definition.unit().stable_crate_id(),
+        }
+    }
+    fn rooted(root: &ledger::Root) -> (Vec<String>, Module<'_>) {
         let mut path = vec![root.root_alias().to_owned()];
         path.extend(root.path().map(str::to_owned));
-        (path, root.module().def_path_hash())
+        (path, module(root.module()))
     }
     let mut ordered = roots
         .iter()
@@ -304,13 +386,21 @@ fn outcome(
 
 #[cfg(test)]
 mod tests {
-    use super::{spell, Edge};
+    use super::{spell, Edge, Module};
+
+    /// The module `id`, of the crate its first `.`-separated part names.
+    fn module(id: &str) -> Module<'_> {
+        Module {
+            id,
+            krate: id.split('.').next().unwrap_or(id),
+        }
+    }
 
     fn edge<'a>(module: &'a str, name: &'a str, opens: Option<&'a str>) -> Edge<'a> {
         Edge {
             module,
             name,
-            opens,
+            opens: opens.map(self::module),
         }
     }
 
@@ -325,7 +415,7 @@ mod tests {
             edge("w", "up", Some("root")),
             edge("c", "Point", None),
         ];
-        let spelled = spell(&[(Vec::new(), "root")], 0, &edges);
+        let spelled = spell(&[(Vec::new(), module("root"))], 0, &edges);
         let path = |index: usize| spelled.bindings[index].as_ref().unwrap().0.join("::");
         assert_eq!(path(4), "core::Point");
         assert_eq!(path(2), "widget::core");
@@ -347,9 +437,9 @@ mod tests {
         let edges = [edge("n", "reexported", Some("p")), edge("p", "Row", None)];
         let path = |segments: &[&str]| segments.iter().map(|&s| s.to_owned()).collect::<Vec<_>>();
         let roots = [
-            (path(&["natives"]), "n"),
-            (path(&["parts"]), "p"),
-            (path(&["natives", "__rawr_crate_parts"]), "p"),
+            (path(&["natives"]), module("n")),
+            (path(&["parts"]), module("p")),
+            (path(&["natives", "__rawr_crate_parts"]), module("p")),
         ];
         let spelled = spell(&roots, 2, &edges);
         assert_eq!(
@@ -375,9 +465,50 @@ mod tests {
             edge("b", "composed", None),
         ];
         let krate = vec!["__rawr_crate_natives".to_owned()];
-        let spelled = spell(&[(Vec::new(), "root"), (krate.clone(), "root")], 0, &edges);
+        let spelled = spell(
+            &[
+                (Vec::new(), module("root")),
+                (krate.clone(), module("root")),
+            ],
+            0,
+            &edges,
+        );
         let path = |index: usize| spelled.bindings[index].as_ref().unwrap().0.join("::");
         assert_eq!(path(1), "badge::composed");
         assert_eq!(spelled.aliases, [(krate, Vec::new())]);
+    }
+
+    /// A module of a crate a root alias opens is spelled under that alias,
+    /// though another crate's root comes first and reaches it first, as
+    /// iced's `window` globs `iced_core::window::*` and so reaches
+    /// `iced_core`'s `settings`: the type `settings` declares is held in
+    /// its own crate's table, and iced's path to the module is an alias of
+    /// it (D1207.1).
+    #[test]
+    fn a_crates_module_another_root_reaches_first_is_spelled_under_its_own_alias() {
+        let edges = [
+            edge("iced", "window", Some("iced.window")),
+            edge("iced.window", "settings", Some("core.settings")),
+            edge("core", "window", Some("core.window")),
+            edge("core.window", "settings", Some("core.settings")),
+            edge("core.settings", "PlatformSpecific", None),
+        ];
+        let path = |segments: &[&str]| segments.iter().map(|&s| s.to_owned()).collect::<Vec<_>>();
+        let roots = [
+            (path(&["iced"]), module("iced")),
+            (path(&["iced_core"]), module("core")),
+        ];
+        let spelled = spell(&roots, 2, &edges);
+        assert_eq!(
+            spelled.bindings[4].as_ref().unwrap().0,
+            path(&["iced_core", "window", "settings", "PlatformSpecific"])
+        );
+        assert_eq!(
+            spelled.aliases,
+            [(
+                path(&["iced", "window", "settings"]),
+                path(&["iced_core", "window", "settings"])
+            )]
+        );
     }
 }

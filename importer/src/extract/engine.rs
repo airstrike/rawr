@@ -2197,19 +2197,22 @@ mod tests {
     /// Each path the walk's named bindings are spelled at, sorted, and
     /// each module alias, as a reader spells them (`spelling`).
     fn spelled(extracted: &super::Extracted) -> (Vec<String>, Vec<(String, String)>) {
+        // No root opens a crate at its own alias, so no module's crate is
+        // read.
+        let module = |id| rawr_import_model::api::spelling::Module { id, krate: "" };
         let edges = extracted
             .bindings
             .iter()
             .map(|bound| rawr_import_model::api::spelling::Edge {
                 module: &bound.module,
                 name: &bound.name,
-                opens: bound.opens.as_deref(),
+                opens: bound.opens.as_deref().map(module),
             })
             .collect::<Vec<_>>();
         let roots = extracted
             .roots
             .iter()
-            .map(|root| (root.path.clone(), root.module.as_str()))
+            .map(|root| (root.path.clone(), module(root.module.as_str())))
             .collect::<Vec<_>>();
         let spelled = rawr_import_model::api::spelling::spell(&roots, 0, &edges);
         let mut paths = extracted

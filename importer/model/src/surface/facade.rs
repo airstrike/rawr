@@ -35,8 +35,10 @@ pub use contribution::{segment, unnamed, Contributions, Owner, SEGMENT};
 /// type is keyed by the impl alone (D1210.2). 118: a table lists the types
 /// it declares at a path into a crate another table holds, and a table
 /// naming one resolves it through the table that holds its crate
-/// (D1207.1, D1209.4).
-pub const SCHEMA: u32 = 118;
+/// (D1207.1, D1209.4). 119: each module of a crate a root alias opens is
+/// spelled under that alias, though another crate's path reaches it
+/// first, so its types are declared in their own crate's table (D1207.1).
+pub const SCHEMA: u32 = 119;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
