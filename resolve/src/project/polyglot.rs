@@ -479,8 +479,9 @@ pub fn cfg_resolved(text: &str, features: &Enabled) -> String {
             .min(text.len())
     };
     let mut blank = Vec::new();
-    // The brace depths whose items are read: the module's, and each
-    // impl's or trait's body.
+    // The brace depths whose items are read: the module's, each inline
+    // module's, as image's `pub mod codecs { #[cfg(feature = "dds")] pub
+    // mod dds; }` is, and each impl's or trait's body.
     let mut item_depths = vec![0_usize];
     // The brace depths whose fields or variants are read: each struct's,
     // enum's or union's body, as rustc reads a field's `#[cfg]`.
@@ -544,7 +545,7 @@ pub fn cfg_resolved(text: &str, features: &Enabled) -> String {
                 index = end;
                 continue;
             }
-            Token::Ident("impl" | "trait", _) if at_items => opens_items = true,
+            Token::Ident("impl" | "trait" | "mod", _) if at_items => opens_items = true,
             Token::Ident("struct" | "enum" | "union", _) if at_items => opens_fields = true,
             Token::Punct(b'{') => {
                 depth += 1;
@@ -1699,6 +1700,31 @@ mod tests {
                 "",
                 "    fn kept() {}",
                 "}"
+            ]
+        );
+    }
+
+    /// An item of an inline module whose `cfg` fails goes, as image's
+    /// `pub mod codecs { #[cfg(feature = "dds")] pub mod dds; }` loses
+    /// `dds` with the feature off, so no module the build leaves out is
+    /// read as one (#2904).
+    #[test]
+    fn an_inline_modules_items_are_read_under_the_crates_features() {
+        let text = "pub mod codecs {\n    #[cfg(feature = \"y\")]\n    pub mod gated;\n    \
+                    #[cfg(feature = \"x\")]\n    pub mod plain;\n}\nmod declared;\nfn kept() {}\n";
+        let resolved = super::cfg_resolved(text, &features());
+        let lines = resolved.lines().map(str::trim_end).collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            [
+                "pub mod codecs {",
+                "",
+                "",
+                "",
+                "    pub mod plain;",
+                "}",
+                "mod declared;",
+                "fn kept() {}",
             ]
         );
     }
