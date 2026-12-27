@@ -5695,6 +5695,51 @@ mod implemented_tests {
 }
 
 #[cfg(test)]
+mod painted_surface_tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use rawr_import_vocabulary::surface::identity;
+
+    /// `impl<T> Painter for Surface<T>`, written in the trait's crate: the
+    /// type's own list leaves the trait out, and the trait crate's list of
+    /// implementors names the type by the identity its facade type has, so
+    /// a lookup never proves `paint` absent from a `Surface` (D1210.1).
+    #[test]
+    fn a_trait_crates_impl_for_another_crates_type_is_in_the_traits_implementors() {
+        let (graph, surface, painter) = crate::test_fixture::painted_surface();
+        let painter = *identity::of(&painter).as_bytes();
+        let implementors = crate::surface::headers::Models::new(&graph)
+            .facade(&BTreeSet::new(), &BTreeMap::new())
+            .trait_header("painter::Painter", &painter)
+            .expect("the fixture's trait has a header")
+            .implementors
+            .expect("the trait's implementors were read whole");
+        let contract = graph
+            .classify(
+                &crate::classify::Policy::standard(),
+                &rawr_import_vocabulary::limits::Limits::standard(),
+            )
+            .expect("the fixture classifies");
+        let outcome = contract
+            .outcomes()
+            .find(|outcome| {
+                matches!(
+                    outcome.representability(),
+                    super::Representability::Struct(_)
+                )
+            })
+            .expect("the fixture's struct is classified");
+        let ty = super::type_definition("surface::Surface", outcome)
+            .expect("the struct's facade type is written")
+            .expect("the struct declares a facade type");
+        let own = ty.implemented().expect("the type's impls were read whole");
+        assert!(!own.traits().contains(&painter));
+        assert_eq!(*ty.identity(), *identity::of(&surface).as_bytes());
+        assert_eq!(implementors.types(), [*ty.identity()]);
+    }
+}
+
+#[cfg(test)]
 mod derive_tests {
     #[test]
     fn a_crates_derive_macros_are_its_rejected_macro_paths_of_the_derive_kind() {

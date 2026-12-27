@@ -211,7 +211,7 @@ impl Parser<'_> {
                 Some(methods) if !methods.iter().any(|name| name.as_str() == member) => {
                     Bound::Nothing
                 }
-                Some(_) if unimplemented(header, definition, &self.models.host) => Bound::Nothing,
+                Some(_) if unimplemented(header, definition) => Bound::Nothing,
                 Some(_) => Bound::Declares,
                 None => Bound::Unread,
             };
@@ -249,13 +249,12 @@ impl Parser<'_> {
 /// a trait with no type parameters, and both lists are read whole and
 /// lack it. A trait with type parameters may also be implemented in any
 /// crate that names a type of its own as an argument, whose impls are
-/// unread (#2760), so it may be implemented. The type's own list holds its
-/// crate's impls alone, and another crate's impl for it is in that
-/// crate's table, which the registry's index finds (D1209.4).
+/// unread (#2760), so it may be implemented. The type's own list holds the
+/// impls its crate writes, and the trait's list the impls the trait's
+/// crate writes; a list that wasn't read whole proves nothing (D1210.1).
 fn unimplemented(
     header: &rawr_runtime::host::facade::TraitHeader,
     definition: &rawr_runtime::host::type_def::Definition,
-    host: &rawr_runtime::host::Registry,
 ) -> bool {
     let rawr_runtime::host::type_def::Identity::Imported(ty) = definition.identity() else {
         return false;
@@ -268,7 +267,6 @@ fn unimplemented(
         && header
             .implementors()
             .is_some_and(|implementors| !implementors.may_implement(ty.as_bytes()))
-        && !host.implemented_elsewhere(ty.as_bytes(), &identity)
 }
 
 /// Whether `root` is the first segment of a std path, whose traits the

@@ -167,6 +167,109 @@ pub(crate) fn trait_implementors() -> (api::Graph, identity::Definition, [identi
     (graph, shape, types)
 }
 
+/// A generic struct `Surface<S>` of the crate `parts`, whose own crate's
+/// impls were read whole, and the trait `Painter` of the crate `natives`,
+/// read with the types its crate implements it for, which writes `impl<T>
+/// Painter for Surface<T>`. Each crate has its own unit. Returns the graph
+/// with the identities of `Surface` and `Painter` (D1210.1).
+#[cfg(test)]
+pub(crate) fn painted_surface() -> (api::Graph, identity::Definition, identity::Definition) {
+    let surface = unit_definition(
+        "parts",
+        "0000000000000003",
+        "surface",
+        identity::Namespace::Type,
+    );
+    let painter = unit_definition(
+        "natives",
+        "0000000000000004",
+        "painter",
+        identity::Namespace::Type,
+    );
+    let implementation = unit_definition(
+        "natives",
+        "0000000000000004",
+        "painter-surface",
+        identity::Namespace::Type,
+    );
+    let mut definitions = vec![
+        model::Definition::new(
+            surface.clone(),
+            path(&["parts", "surface", "Surface"]),
+            model::Owner::Free,
+            model::Visibility::Public,
+            model::Kind::Struct {
+                fields: model::FieldSet::new(model::FieldForm::Unit, Box::default(), true, false),
+                generics: type_generics(&surface, 0),
+            },
+            span(0, 1),
+            model::Origin::Source,
+        )
+        .with_implementations_read(),
+        model::Definition::new(
+            painter.clone(),
+            path(&["natives", "painter", "Painter"]),
+            model::Owner::Free,
+            model::Visibility::Public,
+            model::Kind::Trait {
+                unsafe_trait: false,
+                auto_trait: false,
+                supertraits: Box::default(),
+                associated: Box::default(),
+                provided: Box::default(),
+                generics: generics(),
+                visible_path: Box::default(),
+                elaborated: Box::default(),
+            },
+            span(2, 3),
+            model::Origin::Source,
+        )
+        .with_implementors(Some(model::Implementors::new(vec![surface.clone()], false))),
+    ];
+    definitions.sort_by(|left, right| left.id().cmp(right.id()));
+    let implementations = vec![model::Implementation::new(
+        "natives-painter-surface".into(),
+        implementation.clone(),
+        Box::from([surface.clone(), painter.clone()]),
+        model::Trait::Trait {
+            id: painter.clone(),
+            arguments: Box::default(),
+        },
+        model::Type::Definition {
+            id: surface.clone(),
+            arguments: Box::from([model::Argument::Type(model::Type::Parameter {
+                owner: implementation.clone(),
+                index: 0,
+            })]),
+        },
+        model::Safety::Safe,
+        model::Polarity::Positive,
+        false,
+        false,
+        type_generics(&implementation, 0),
+        Box::default(),
+        span(4, 5),
+        model::Origin::Source,
+    )];
+    let exports = vec![ledger::Path::Imported(ledger::Export::new(
+        identity::Export::new(
+            "parts".into(),
+            Box::from([Box::<str>::from("surface"), Box::<str>::from("Surface")]),
+            identity::Namespace::Type,
+        ),
+        surface.clone(),
+        Box::default(),
+        Box::default(),
+        span(6, 7),
+    ))];
+    let (empty, _, _) = projected_implementations(0);
+    (
+        rebuilt(&empty, definitions, exports, implementations),
+        surface,
+        painter,
+    )
+}
+
 /// Return classifier evidence with both complete and rejected recursive support.
 pub fn support_outcomes() -> api::Graph {
     graph_with_support(true)
@@ -2987,6 +3090,36 @@ fn package_definition(
             identity::Compilation::Target,
             Box::default(),
             "0000000000000001".into(),
+        ),
+        hash.into(),
+        namespace,
+    )
+}
+
+/// A definition of the crate `package` whose unit has the stable crate id
+/// `stable_crate_id`, apart from [`definition`]'s.
+#[cfg(test)]
+fn unit_definition(
+    package: &str,
+    stable_crate_id: &str,
+    hash: &str,
+    namespace: identity::Namespace,
+) -> identity::Definition {
+    let source = format!("path+file:///{package}");
+    identity::Definition::new(
+        identity::Unit::new(
+            identity::Authority::Cargo(identity::Package::new(
+                format!("{source}#{package}@0.1.0").into_boxed_str(),
+                package.into(),
+                "0.1.0".into(),
+                source.into_boxed_str(),
+            )),
+            "fixture-target".into(),
+            "lib".into(),
+            package.into(),
+            identity::Compilation::Target,
+            Box::default(),
+            stable_crate_id.into(),
         ),
         hash.into(),
         namespace,
