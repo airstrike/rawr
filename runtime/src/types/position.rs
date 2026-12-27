@@ -91,6 +91,59 @@ pub fn line_start(text: &str, line: usize) -> Option<usize> {
     None
 }
 
+/// Where each line of a text starts, found in one pass over the text, so
+/// the text of many spans of one long text is read without a pass over
+/// the text before each, as [`Span::text`] makes. The newlines of each 64
+/// bytes are counted at once, as [`line_start`] counts them, and only a
+/// chunk that holds one is searched.
+#[derive(Clone, Debug)]
+pub struct Lines<'t> {
+    text: &'t str,
+    /// The byte each line starts at, the first line's 0.
+    starts: Vec<usize>,
+}
+
+impl<'t> Lines<'t> {
+    /// The lines of `text`.
+    #[must_use]
+    pub fn new(text: &'t str) -> Self {
+        let mut starts = vec![0];
+        let mut start = 0;
+        for chunk in text.as_bytes().chunks(64) {
+            if chunk.iter().filter(|&&byte| byte == b'\n').count() > 0 {
+                starts.extend(
+                    chunk
+                        .iter()
+                        .enumerate()
+                        .filter(|&(_, &byte)| byte == b'\n')
+                        .map(|(at, _)| start + at + 1),
+                );
+            }
+            start += chunk.len();
+        }
+        Self { text, starts }
+    }
+
+    /// The text these are the lines of.
+    #[must_use]
+    pub const fn source(&self) -> &'t str {
+        self.text
+    }
+
+    /// Where line `line`, counted from 1, starts, as [`line_start`]
+    /// finds it.
+    #[must_use]
+    pub fn start(&self, line: usize) -> Option<usize> {
+        self.starts.get(line.checked_sub(1)?).copied()
+    }
+
+    /// The text `span` covers, as [`Span::text`] reads it.
+    #[must_use]
+    pub fn text(&self, span: Span) -> &'t str {
+        span.covered(self.text, |line| self.start(line))
+    }
+}
+
 /// Run `read`, which reads positions, each on a line among `lines` moved
 /// `by` lines: what a kept body's lowering holds of the body, read where
 /// the body now is (D1167.2). With whether it read a position outside
@@ -513,22 +566,31 @@ impl Span {
     }
     /// The text of `source` this span covers. Positions are lines and
     /// 1-based character columns, the end exclusive.
+    ///
+    /// Each call counts the newlines before the span: [`Lines`] reads
+    /// many spans of one text after a single pass.
     #[must_use]
     pub fn text(self, source: &str) -> &str {
-        fn offset(text: &str, position: Position) -> usize {
+        self.covered(source, |line| line_start(source, line))
+    }
+
+    /// The text of `source` this span covers, each line found by
+    /// `line_start`, which says where a line, counted from 1, starts.
+    fn covered(self, source: &str, line_start: impl Fn(usize) -> Option<usize>) -> &str {
+        let offset = |position: Position| {
             let (Some(line), Some(column)) = (position.line(), position.position()) else {
-                return text.len();
+                return source.len();
             };
-            let Some(start) = line_start(text, line) else {
-                return text.len();
+            let Some(start) = line_start(line) else {
+                return source.len();
             };
-            text[start..]
+            source[start..]
                 .char_indices()
                 .nth(column.saturating_sub(1))
-                .map_or(text.len(), |(at, _)| start + at)
-        }
-        let start = offset(source, self.start);
-        let end = offset(source, self.end).max(start);
+                .map_or(source.len(), |(at, _)| start + at)
+        };
+        let start = offset(self.start);
+        let end = offset(self.end).max(start);
         &source[start..end]
     }
 }
@@ -563,5 +625,26 @@ impl fmt::Debug for Span {
             return write!(f, "{:?}-{:?}", self.start, self.end);
         }
         fmt::Display::fmt(self, f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Lines, Position, Span};
+
+    #[test]
+    fn lines_read_each_span_as_the_span_reads_itself() {
+        let text = (1..=300)
+            .map(|line| format!("let é{line} = \"{}\";", "x".repeat(line % 70)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let lines = Lines::new(&text);
+        for line in [1_u16, 2, 64, 65, 150, 299, 300, 301] {
+            for (from, to) in [(1, 1), (1, 6), (5, 9), (12, 80), (0, 3)] {
+                let span = Span::new(Position::new(line, from), Position::new(line + 1, to));
+                assert_eq!(lines.text(span), span.text(&text), "{span:?}");
+            }
+        }
+        assert_eq!(lines.text(Span::NONE), Span::NONE.text(&text));
     }
 }

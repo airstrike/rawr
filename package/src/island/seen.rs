@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rawr_runtime::item;
+use rawr_runtime::types::position::Lines;
 use rawr_runtime::ImmutableString;
 
 /// The private items of one marked module that native modules below it
@@ -58,11 +59,11 @@ impl Seen {
     }
 
     /// What native code sees once the names it writes are followed through
-    /// the module's `items`, written in `text`: an item it sees is one its
+    /// the module's `items`, written in the text of `lines`: an item it sees is one its
     /// copy or trampoline declares, so each private item that item's
     /// declaration names is seen too, and so are the methods of a type it
     /// sees, which a native module calls without naming them.
-    pub(super) fn closed(&self, text: &str, items: &[item::Parsed]) -> Self {
+    pub(super) fn closed(&self, lines: &Lines<'_>, items: &[item::Parsed]) -> Self {
         let Self::Names(names) = self else {
             return self.clone();
         };
@@ -71,7 +72,7 @@ impl Seen {
             let before = names.len();
             for item in items {
                 for declaration in declarations(item, &names) {
-                    let declaration = super::slice(text, declaration);
+                    let declaration = lines.text(declaration);
                     names.extend(
                         super::identifiers(declaration)
                             .into_iter()

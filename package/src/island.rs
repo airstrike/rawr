@@ -44,6 +44,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use rawr_runtime::item::{self, type_ref};
+use rawr_runtime::types::position::Lines;
 use rawr_runtime::{ImmutableString, Span};
 
 mod handle;
@@ -415,6 +416,9 @@ struct Source<'a> {
     modules: &'a [ImmutableString],
     path: &'a Path,
     text: &'a str,
+    /// Where each line of `text` starts, which reads each span's text
+    /// without a pass over the text before it.
+    lines: Lines<'a>,
     items: &'a [item::Parsed],
     /// The private items native modules below it see, as a child module
     /// sees its ancestors', by the paths they write ([`Seen`]).
@@ -431,17 +435,24 @@ impl<'a> Source<'a> {
         items: &'a [item::Parsed],
         below: &Below,
     ) -> Self {
+        let lines = Lines::new(text);
         let seen = below
             .get(modules)
-            .map(|seen| seen.closed(text, items))
+            .map(|seen| seen.closed(&lines, items))
             .unwrap_or_default();
         Self {
             modules,
             path,
             text,
+            lines,
             items,
             seen,
         }
+    }
+
+    /// The text of this source `span` covers.
+    fn slice(&self, span: Span) -> &'a str {
+        self.lines.text(span)
     }
 
     /// Whether native code sees this source's item `name`, declared with
@@ -676,14 +687,12 @@ pub(crate) fn native_statics<'a>(
             let item::Parsed::Function(declared) = item else {
                 continue;
             };
-            let keyword = slice(
-                source.text,
-                Span::new(declared.span.start(), declared.name.span.start()),
-            );
+            let keyword =
+                source.slice(Span::new(declared.span.start(), declared.name.span.start()));
             let Some(ty) = declared.output.as_ref() else {
                 continue;
             };
-            let marked = identifiers(slice(source.text, ty.span()))
+            let marked = identifiers(source.slice(ty.span()))
                 .into_iter()
                 .any(|name| name == "Self" || generator.names_type(name));
             if declared.constant
@@ -1021,6 +1030,7 @@ impl<'a> Generator<'a> {
             modules: &[],
             path: Path::new(""),
             text: "",
+            lines: Lines::new(""),
             items: root,
             seen: Seen::default(),
         };
@@ -1347,12 +1357,10 @@ impl<'a> Generator<'a> {
             // iterator, which native code pulls from (#1600).
             type_ref::Type::Path(path)
                 if let Some((Container::Box, inner)) = container(path)
-                    && slice(file.text, inner.span())
-                        .trim_start()
-                        .starts_with("dyn ") =>
+                    && file.slice(inner.span()).trim_start().starts_with("dyn ") =>
             {
-                let written = slice(file.text, ty.span());
-                Ok(match pulled_item(file.text, inner) {
+                let written = file.slice(ty.span());
+                Ok(match pulled_item(file, inner) {
                     Some(item) => Held::Pulled { written, item },
                     None => Held::Native(written),
                 })
@@ -1375,13 +1383,13 @@ impl<'a> Generator<'a> {
                 mutable: false,
                 target,
                 ..
-            } if slice(file.text, target.span()).trim() == "str" => Ok(Held::Text),
+            } if file.slice(target.span()).trim() == "str" => Ok(Held::Text),
             _ => {
                 let Err(reason) = crossed else {
                     return Ok(Held::Wire);
                 };
                 if self.lendable(file, ty, owner) {
-                    Ok(Held::Native(slice(file.text, ty.span())))
+                    Ok(Held::Native(file.slice(ty.span())))
                 } else {
                     Err(reason)
                 }
@@ -1540,7 +1548,7 @@ impl<'a> Generator<'a> {
             Err(reason) => match slice_element(target) {
                 Some(element) if !*mutable && self.lendable(file, element, owner) => {
                     Ok(Pass::LendSlice {
-                        element: unnamed_lifetimes(slice(file.text, element.span())),
+                        element: unnamed_lifetimes(file.slice(element.span())),
                     })
                 }
                 _ => Err(reason),
@@ -1562,7 +1570,7 @@ impl<'a> Generator<'a> {
         parameter: &item::Parameter,
         owner: Owner<'_>,
     ) -> Option<Result<(Option<Stand>, Pass), String>> {
-        let written = slice(file.text, parameter.ty.span()).trim();
+        let written = file.slice(parameter.ty.span()).trim();
         if !written.starts_with("impl") {
             return None;
         }
@@ -1632,7 +1640,7 @@ impl<'a> Generator<'a> {
             } else if self.crosses(file, ty, owner).is_ok() {
                 Some(Held::Wire)
             } else if self.lendable(file, ty, owner) {
-                Some(Held::Native(slice(file.text, ty.span())))
+                Some(Held::Native(file.slice(ty.span())))
             } else {
                 self.given(file, ty, owner)
             }
@@ -1722,7 +1730,7 @@ impl<'a> Generator<'a> {
             // (D869).
             _ if name != "Result" && !self.lendable(file, ty, owner) => Err(reason),
             ("Result", _) => {
-                let written = static_lifetimes(slice(file.text, ty.span()));
+                let written = static_lifetimes(file.slice(ty.span()));
                 let part = |part: &str| {
                     format!(
                         "|input| (&{island}::Back::<<{written} as {island}::Outcome>::{part}>::new()).take(input)"
@@ -1732,7 +1740,7 @@ impl<'a> Generator<'a> {
             }
             _ => Ok(format!(
                 "(&{island}::Back::<{}>::new()).take(input)",
-                static_lifetimes(slice(file.text, ty.span()))
+                static_lifetimes(file.slice(ty.span()))
             )),
         }
     }
@@ -1784,7 +1792,9 @@ impl<'a> Generator<'a> {
             if path.segments.len() == 1 && path.segments[0].name.text == "str");
         if let Some(lifetime) = lifetime
             && lifetime.name.text != "_"
-            && !slice(file.text, *receiver).contains(&format!("'{}", lifetime.name.text))
+            && !file
+                .slice(*receiver)
+                .contains(&format!("'{}", lifetime.name.text))
             && (!text
                 || function
                     .lifetimes
@@ -1815,7 +1825,7 @@ impl<'a> Generator<'a> {
                 if let Err(reason) = self.crosses(file, element, Owner::None) {
                     return Some(Err(reason));
                 }
-                format!("::std::vec::Vec<{}>", slice(file.text, element.span()))
+                format!("::std::vec::Vec<{}>", file.slice(element.span()))
             }
             // A native value the receiver holds is lent where it is.
             target
@@ -1828,7 +1838,7 @@ impl<'a> Generator<'a> {
                 if let Err(reason) = self.crosses(file, target, Owner::None) {
                     return Some(Err(reason));
                 }
-                slice(file.text, target.span()).to_owned()
+                file.slice(target.span()).to_owned()
             }
         };
         Some(Ok(Borrowed::Kept(owned)))
@@ -1853,14 +1863,14 @@ impl<'a> Generator<'a> {
         if matches!(output, type_ref::Type::Reference { .. }) {
             return None;
         }
-        let named = lifetimes(slice(file.text, output.span()))
+        let named = lifetimes(file.slice(output.span()))
             .into_iter()
             .filter(|name| *name != "_")
             .collect::<Vec<_>>();
         let names = |text: &str| lifetimes(text).iter().any(|name| named.contains(name));
         let borrows = |ty: &type_ref::Type| {
             matches!(ty, type_ref::Type::Reference { .. })
-                || !lifetimes(slice(file.text, ty.span())).is_empty()
+                || !lifetimes(file.slice(ty.span())).is_empty()
         };
         let receiver = match (&function.receiver, receiver) {
             (Some(item::Receiver::Shared(span)), Some(pass)) => Some((*span, pass)),
@@ -1870,7 +1880,7 @@ impl<'a> Generator<'a> {
             if named.is_empty() {
                 true
             } else {
-                names(slice(file.text, *span))
+                names(file.slice(*span))
             }
         });
         // An elided lifetime of a `&mut self` method is the receiver's,
@@ -1896,7 +1906,7 @@ impl<'a> Generator<'a> {
                 .parameters
                 .iter()
                 .enumerate()
-                .filter(|(_, parameter)| names(slice(file.text, parameter.ty.span())))
+                .filter(|(_, parameter)| names(file.slice(parameter.ty.span())))
                 .map(|(index, _)| index)
                 .collect()
         };
@@ -2155,7 +2165,7 @@ impl<'a> Generator<'a> {
             // A re-export is part of what native code sees, and so is
             // each import a native module below names.
             if file.shows_use(declared) {
-                let line = without_rawr_attributes(slice(file.text, declared.span));
+                let line = without_rawr_attributes(file.slice(declared.span));
                 let _ = writeln!(text, "{line}");
                 shape.insert(
                     format!("{} uses {}", path_of(file.modules, ""), line),
@@ -2167,7 +2177,7 @@ impl<'a> Generator<'a> {
                 continue;
             }
             if matches!(declared.tree, item::UseTree::Glob { .. }) {
-                let _ = writeln!(text, "{}", slice(file.text, declared.span));
+                let _ = writeln!(text, "{}", file.slice(declared.span));
                 continue;
             }
             for (name, path) in declared.bindings() {
@@ -2211,7 +2221,7 @@ impl<'a> Generator<'a> {
         items: &mut String,
         shape: &mut BTreeMap<String, Entry>,
     ) {
-        let text = format!("{}\n", without_rawr_attributes(slice(file.text, span)));
+        let text = format!("{}\n", without_rawr_attributes(file.slice(span)));
         items.push_str(&text);
         shape.insert(
             path_of(file.modules, &name.text),
@@ -2235,10 +2245,7 @@ impl<'a> Generator<'a> {
             if !provided {
                 continue;
             }
-            text.push_str(slice(
-                file.text,
-                Span::new(cursor, function.body_span.start()),
-            ));
+            text.push_str(file.slice(Span::new(cursor, function.body_span.start())));
             let _ = write!(
                 text,
                 "{{\n        ::core::panic!({:?})\n    }}",
@@ -2250,7 +2257,7 @@ impl<'a> Generator<'a> {
             );
             cursor = function.body_span.end();
         }
-        text.push_str(slice(file.text, Span::new(cursor, declared.span.end())));
+        text.push_str(file.slice(Span::new(cursor, declared.span.end())));
         let Some(end) = text.rfind('}') else {
             return format!("{}\n", without_rawr_attributes(&text));
         };
@@ -2335,19 +2342,11 @@ impl<'a> Generator<'a> {
         if functions.is_empty() && trait_.is_none() {
             return;
         }
-        let header = slice(
-            file.text,
-            Span::new(declared.span.start(), declared.header.span.end()),
-        );
+        let header = file.slice(Span::new(declared.span.start(), declared.header.span.end()));
         let header = header.trim_end().trim_end_matches('{').trim_end();
         let mut text = format!("{header} {{\n");
         for (name, ty) in &declared.associated {
-            let _ = writeln!(
-                text,
-                "    type {} = {};",
-                name.text,
-                slice(file.text, ty.span())
-            );
+            let _ = writeln!(text, "    type {} = {};", name.text, file.slice(ty.span()));
         }
         // Each function is its owner's member, a trait's by the trait's
         // instance, `From<palette::Theme>::from`, as the interpreter keys
@@ -2473,14 +2472,14 @@ impl<'a> Generator<'a> {
         }
         let statics = arguments
             .iter()
-            .map(|ty| format!("{}: 'static", slice(file.text, ty.span()).trim()))
+            .map(|ty| format!("{}: 'static", file.slice(ty.span()).trim()))
             .collect::<Vec<_>>();
         let clause = if statics.is_empty() {
             " ".to_owned()
         } else {
             format!("\nwhere\n    {},\n", statics.join(",\n    "))
         };
-        let owner_written = slice(file.text, declared.owner.span()).trim();
+        let owner_written = file.slice(declared.owner.span()).trim();
         let (stand, pass) = match generic {
             Some(generic) => {
                 let stand = stand_for(file, generic, owner_written).ok()?;
@@ -2592,14 +2591,14 @@ impl<'a> Generator<'a> {
                 text.push_str(&std.implementation(&full, &path, ""));
             }
         }
-        let written = slice(file.text, trait_.span);
+        let written = file.slice(trait_.span);
         let _ = writeln!(text, "impl {written} for {full} {{");
         for (associated, ty) in &declared.associated {
             let _ = writeln!(
                 text,
                 "    type {} = {};",
                 associated.text,
-                slice(file.text, ty.span())
+                file.slice(ty.span())
             );
         }
         for function in &declared.functions {
@@ -2682,7 +2681,7 @@ impl<'a> Generator<'a> {
                 return Err(Refusal {
                     message: format!(
                         "`{path}` returns `{}`, and native code can't call it through rawr yet",
-                        slice(file.text, output.span)
+                        file.slice(output.span)
                     ),
                     at: output.span,
                     label: None,
@@ -2716,7 +2715,7 @@ impl<'a> Generator<'a> {
                 matches!(&parameter.ty, type_ref::Type::Path(path)
                     if matches!(&path.segments[..], [segment]
                         if segment.name.text == generic.name.text)
-                    && slice(file.text, path.span).trim_start().starts_with("impl"))
+                    && file.slice(path.span).trim_start().starts_with("impl"))
             })
         };
         // A function generic over named types, its impl's first, has one
@@ -2746,8 +2745,8 @@ impl<'a> Generator<'a> {
                 .push("a function of an impl for every type of a bound can't cross yet".to_owned());
         }
         for (index, parameter) in function.parameters.iter().enumerate() {
-            signature.push_str(slice(file.text, Span::new(cursor, parameter.span.start())));
-            let written = slice(file.text, parameter.ty.span());
+            signature.push_str(file.slice(Span::new(cursor, parameter.span.start())));
+            let written = file.slice(parameter.ty.span());
             let _ = write!(signature, "__a{index}: {written}");
             cursor = parameter.span.end();
             let pass = match self.owned(file, function, parameter, owner) {
@@ -2766,10 +2765,9 @@ impl<'a> Generator<'a> {
                 }
             }
         }
-        signature.push_str(slice(file.text, Span::new(cursor, end)));
+        signature.push_str(file.slice(Span::new(cursor, end)));
         // On a stand-in, `Self` is the stand-in, which doesn't cross.
-        let names_self =
-            |ty: &type_ref::Type| identifiers(slice(file.text, ty.span())).contains("Self");
+        let names_self = |ty: &type_ref::Type| identifiers(file.slice(ty.span())).contains("Self");
         if object
             && function
                 .parameters
@@ -3125,7 +3123,7 @@ impl<'a> Generator<'a> {
         let output = function
             .output
             .as_ref()
-            .map_or("()", |ty| slice(file.text, ty.span()));
+            .map_or("()", |ty| file.slice(ty.span()));
         if let Some(lasting) = lasting {
             // A static's own place, which lives as long as the program.
             let read = match lasting {
@@ -3670,11 +3668,9 @@ impl<'a> Generator<'a> {
 fn visible_fields(file: &Source<'_>, declared: &item::Struct) -> bool {
     file.seen.contains(&declared.name.text)
         || declared.fields.iter().any(|field| {
-            let before = slice(
-                file.text,
-                Span::new(declared.span.start(), field.span.start()),
-            )
-            .trim_end();
+            let before = file
+                .slice(Span::new(declared.span.start(), field.span.start()))
+                .trim_end();
             before.ends_with("pub") || before.ends_with(')')
         })
 }
@@ -3737,7 +3733,7 @@ impl Crossed {
                 let bounds = generic
                     .bounds
                     .iter()
-                    .map(|bound| slice(file.text, bound.span).trim())
+                    .map(|bound| file.slice(bound.span).trim())
                     .collect::<Vec<_>>();
                 if bounds.is_empty() {
                     format!("{}: 'static", generic.name.text)
@@ -4202,10 +4198,10 @@ impl Held<'_> {
 }
 
 /// The item type, as written, of `inner`, the trait object of a boxed
-/// field written in `text`, when it is std's `dyn Iterator<Item = T>` with
+/// field written in `file`, when it is std's `dyn Iterator<Item = T>` with
 /// at most a lifetime beside it, as `dyn Iterator<Item =
 /// Element<'a, Message>> + 'a`: what [`Held::Pulled`] stands in for.
-fn pulled_item<'t>(text: &'t str, inner: &type_ref::Type) -> Option<&'t str> {
+fn pulled_item<'t>(file: &Source<'t>, inner: &type_ref::Type) -> Option<&'t str> {
     let type_ref::Type::Path(path) = inner else {
         return None;
     };
@@ -4218,9 +4214,7 @@ fn pulled_item<'t>(text: &'t str, inner: &type_ref::Type) -> Option<&'t str> {
     if segment.name.text != type_ref::ITER_TYPE {
         return None;
     }
-    let written = slice(text, inner.span())
-        .trim_start()
-        .strip_prefix("dyn ")?;
+    let written = file.slice(inner.span()).trim_start().strip_prefix("dyn ")?;
     let (trait_, _) = written.split_once('<')?;
     let trait_ = trait_.trim();
     if !(trait_ == "Iterator" || trait_.ends_with("::iter::Iterator")) {
@@ -4245,7 +4239,7 @@ fn pulled_item<'t>(text: &'t str, inner: &type_ref::Type) -> Option<&'t str> {
     bounds[1..]
         .iter()
         .all(|bound| bound.trim().starts_with('\''))
-        .then(|| slice(text, item.span()))
+        .then(|| file.slice(item.span()))
 }
 
 /// The box of std's iterator of `item` a [`Held::Pulled`] crosses as.
@@ -4637,11 +4631,6 @@ fn type_arguments(arguments: &[type_ref::Argument]) -> String {
         .join(", ")
 }
 
-/// The text `span` covers.
-fn slice(text: &str, span: Span) -> &str {
-    span.text(text)
-}
-
 /// `text` without the attributes only Rawr reads (`#[preview]`,
 /// `#[rawr::…]`).
 fn without_rawr_attributes(text: &str) -> String {
@@ -4708,7 +4697,7 @@ fn generic_trampoline(
     } = generic;
     let owner = generic
         .outer
-        .map(|outer| slice(file.text, outer.owner.span()).trim());
+        .map(|outer| file.slice(outer.owner.span()).trim());
     // `Self` and `self` of a method, outside its impl.
     let outside = |text: &str| match owner {
         Some(owner) => replace_word(&replace_word(text, "self", "__self"), "Self", owner),
@@ -4717,7 +4706,7 @@ fn generic_trampoline(
     let written_output = function
         .output
         .as_ref()
-        .map_or("()", |ty| slice(file.text, ty.span()));
+        .map_or("()", |ty| file.slice(ty.span()));
     let output = outside(written_output);
     let receiver = function.receiver.as_ref().map(|receiver| {
         let owner = owner.unwrap_or("Self");
@@ -4750,7 +4739,7 @@ fn generic_trampoline(
         bound.push(format!("__a{index}"));
         types.push(match generic.stood.get(index) {
             Some(Some(stood)) => outside(stood),
-            _ => outside(slice(file.text, parameter.ty.span())),
+            _ => outside(file.slice(parameter.ty.span())),
         });
     }
     let tuple_of = |items: &[String]| {
@@ -4800,10 +4789,10 @@ fn instance_header(
     generic: &Generic<'_>,
     owner: Option<&str>,
 ) -> (String, String) {
-    let after = slice(
-        file.text,
-        Span::new(function.name.span.end(), function.body_span.start()),
-    );
+    let after = file.slice(Span::new(
+        function.name.span.end(),
+        function.body_span.start(),
+    ));
     let mut written = Vec::new();
     let mut predicates = generic
         .named
@@ -4813,18 +4802,16 @@ fn instance_header(
     let mut name = String::new();
     if let (Some(outer), Some(owner)) = (generic.outer, owner) {
         // The impl's header as written: `impl<..> Trait for Type where ..`.
-        let header = slice(
-            file.text,
-            Span::new(outer.span.start(), outer.header.span.end()),
-        );
+        let header = file.slice(Span::new(outer.span.start(), outer.header.span.end()));
         let header = header.trim_end().trim_end_matches('{').trim_end();
         let after_impl = header.trim_start().trim_start_matches("impl");
         written.extend(parameters(generics_written(after_impl)));
         predicates
             .extend(where_clause(header).map(|clause| clause.trim_end_matches(',').to_owned()));
-        let trait_ = outer.trait_.as_ref().map_or(String::new(), |trait_| {
-            slice(file.text, trait_.span).to_owned()
-        });
+        let trait_ = outer
+            .trait_
+            .as_ref()
+            .map_or(String::new(), |trait_| file.slice(trait_.span).to_owned());
         name = identifier(&format!("{trait_} {owner} "));
     }
     written.extend(parameters(generics_written(after)));
@@ -5041,7 +5028,7 @@ fn give(pass: &Pass, name: &str, call: &str, island: &str, text: &mut String) {
 /// The `Vec` of `item`, written in `file`, that stands in for an `impl
 /// IntoIterator<Item = item>` at `span`: its items drained into it.
 fn collected(file: &Source<'_>, item: &type_ref::Type, span: Span) -> Stand {
-    let item_written = slice(file.text, item.span());
+    let item_written = file.slice(item.span());
     Stand {
         ty: std_path("Vec", vec![type_ref::Argument::Type(item.clone())], span),
         written: format!("::std::vec::Vec<{item_written}>"),
@@ -5091,7 +5078,7 @@ fn given_path(file: &Source<'_>, bound: &type_ref::Path) -> String {
         .iter()
         .map(|segment| segment.name.text.as_str())
         .collect::<Vec<_>>();
-    let written = slice(file.text, bound.span).trim();
+    let written = file.slice(bound.span).trim();
     let arguments = written.find('<').map_or("", |at| &written[at..]);
     let mut path = match absolute(file, &names, 0).filter(|_| !bound.global) {
         Some(path) => std::iter::once("crate".to_owned()).chain(path).collect(),
@@ -5215,7 +5202,7 @@ fn stand_for(
             .map(|(_, _, item)| collected(file, item, bound.span))
             .ok_or_else(refused),
         ("Into", [type_ref::Argument::Type(target)]) => {
-            let target_written = slice(file.text, target.span()).to_owned();
+            let target_written = file.slice(target.span()).to_owned();
             Ok(Stand {
                 ty: target.clone(),
                 make: format!("::std::convert::Into::<{target_written}>::into(__value)"),
@@ -5223,7 +5210,7 @@ fn stand_for(
             })
         }
         ("AsRef", [type_ref::Argument::Type(target)])
-            if slice(file.text, target.span()).trim() == "str" =>
+            if file.slice(target.span()).trim() == "str" =>
         {
             Ok(Stand {
                 ty: string(),
@@ -5299,7 +5286,7 @@ fn kept_lends(file: &Source<'_>, function: &item::Function, passes: &[Pass]) -> 
     let Some(output) = &function.output else {
         return Vec::new();
     };
-    let named = lifetimes(slice(file.text, output.span()))
+    let named = lifetimes(file.slice(output.span()))
         .into_iter()
         .filter(|name| *name != "_")
         .collect::<Vec<_>>();
@@ -5314,7 +5301,7 @@ fn kept_lends(file: &Source<'_>, function: &item::Function, passes: &[Pass]) -> 
                 Pass::Lend { mutable: false, .. }
                     | Pass::LendSlice { .. }
                     | Pass::LendParts { mutable: false }
-            ) && lifetimes(slice(file.text, parameter.ty.span()))
+            ) && lifetimes(file.slice(parameter.ty.span()))
                 .iter()
                 .any(|name| named.contains(name))
         })
@@ -5333,7 +5320,7 @@ fn borrows_nothing(file: &Source<'_>, function: &item::Function) -> bool {
     if matches!(output, type_ref::Type::Reference { .. }) {
         return false;
     }
-    let written = slice(file.text, output.span());
+    let written = file.slice(output.span());
     if written.contains('\'') {
         return false;
     }
@@ -5350,7 +5337,7 @@ fn borrows_nothing(file: &Source<'_>, function: &item::Function) -> bool {
     }
     let borrowing = function.parameters.iter().filter(|parameter| {
         matches!(parameter.ty, type_ref::Type::Reference { .. })
-            || slice(file.text, parameter.ty.span()).contains('\'')
+            || file.slice(parameter.ty.span()).contains('\'')
     });
     borrowing.count() != 1
 }
@@ -8578,7 +8565,7 @@ mod tests {
         let items = unit.items();
         let mut seen = Seen::default();
         seen.name(Some("colors"));
-        let closed = seen.closed(source, items);
+        let closed = seen.closed(&Lines::new(source), items);
         for name in ["colors", "Item", "doubled"] {
             assert!(closed.contains(name), "{name}: {closed:?}");
         }

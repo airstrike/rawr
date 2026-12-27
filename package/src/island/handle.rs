@@ -24,7 +24,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use super::{item, path_of, slice, type_ref, Generator, Owner, Shape, Source, Std, MODULE};
+use super::{item, path_of, type_ref, Generator, Owner, Shape, Source, Std, MODULE};
 
 impl Generator<'_> {
     /// The marked structs and enums among `sources` native code holds by
@@ -103,17 +103,17 @@ impl Generator<'_> {
             .header
             .visibility
             .as_ref()
-            .map_or("", |visibility| slice(file.text, visibility.span));
+            .map_or("", |visibility| file.slice(visibility.span));
         let mut derives = String::new();
         for attribute in &declared.header.attributes {
             if derive(attribute) {
-                let _ = writeln!(derives, "{}", slice(file.text, attribute.span));
+                let _ = writeln!(derives, "{}", file.slice(attribute.span));
             }
         }
         let fields = declared
             .types
             .iter()
-            .map(|ty| slice(file.text, ty.span()).trim())
+            .map(|ty| file.slice(ty.span()).trim())
             .collect::<Vec<_>>();
         let marker = format!("__RawrFields{name}");
         let phantom = "::std::marker::PhantomData";
