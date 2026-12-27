@@ -3637,6 +3637,46 @@ mod tests {
         assert!(registry.overloads(&format!("{OTHER}::select")).is_none());
     }
 
+    /// A table's `pub use` of another table's enum variant, as hyozu's
+    /// `pub use crate::core::font::Weight::Black;` of iced_core's unit
+    /// variant, is a re-export the other table answers for, beside its
+    /// own enum's (`pub use Position::Above;`); a variant of an enum the
+    /// table itself doesn't declare stays an error (D1207.2).
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn a_variant_of_another_tables_enum_is_a_reexport() {
+        let mut builder = facade::Builder::new("hyozu", facade::Abi::new(1).unwrap()).unwrap();
+        let mut allocation = super::TestImportAllocation::default();
+        builder.imported_module("bar", &mut allocation).unwrap();
+        builder
+            .imported_type(
+                "bar::Position",
+                type_def::import::Identity::new([0x51; 32]),
+                &[],
+                Box::default(),
+                Box::default(),
+                type_def::Shape::Opaque.into(),
+                &mut allocation,
+            )
+            .unwrap();
+        builder
+            .variant_alias("bar::Above", "bar::Position::Above")
+            .unwrap()
+            .variant_alias("bar::Black", "::iced_core::font::Weight::Black")
+            .unwrap();
+        assert!(builder.finish().is_ok());
+
+        let mut unknown = facade::Builder::new("hyozu", facade::Abi::new(1).unwrap()).unwrap();
+        unknown.imported_module("bar", &mut allocation).unwrap();
+        unknown
+            .variant_alias("bar::Black", "bar::Weight::Black")
+            .unwrap();
+        assert!(matches!(
+            unknown.finish(),
+            Err(Error::DuplicateFacadeEntry { .. })
+        ));
+    }
+
     /// A facade installed among others keeps each imported type's paths
     /// in the runs a whole rebuild of the index gives them, and each type
     /// at its place among the others' (#1755).

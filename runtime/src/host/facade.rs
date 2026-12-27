@@ -2033,11 +2033,15 @@ impl Builder {
                     .binary_search_by(|definition| definition.path_ref().cmp(path))
                     .is_ok()
             };
-            // A re-exported variant names a variant of one of its types.
+            // A re-exported variant names a variant of one of its types,
+            // or of an enum another root alias's table holds, as hyozu's
+            // `pub use crate::core::font::Weight::Black;` names iced_core's
+            // (D1207.2): that table answers for it.
             if !host::is_builtin_alias_target(target)
                 && !host::is_std_alias_target(target)
                 && !declared(target)
                 && !target.parent().is_some_and(|owner| declared(&owner))
+                && target.segments().starts_with(self.root.segments())
             {
                 return Err(host::Error::DuplicateFacadeEntry {
                     path: alias.to_string().into(),
@@ -2193,11 +2197,15 @@ impl Builder {
                     .binary_search_by(|definition| definition.path_ref().cmp(path))
                     .is_ok()
             };
-            // A re-exported variant names a variant of one of its types.
+            // A re-exported variant names a variant of one of its types,
+            // or of an enum another root alias's table holds, as hyozu's
+            // `pub use crate::core::font::Weight::Black;` names iced_core's
+            // (D1207.2): that table answers for it.
             if !host::is_builtin_alias_target(target)
                 && !host::is_std_alias_target(target)
                 && !declared(target)
                 && !target.parent().is_some_and(|owner| declared(&owner))
+                && target.segments().starts_with(self.root.segments())
             {
                 return Err(host::Error::DuplicateFacadeEntry {
                     path: alias.to_string().into(),
