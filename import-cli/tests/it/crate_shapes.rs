@@ -728,6 +728,17 @@ fn a_crate_reexporting_std_modules_under_its_own_imports() {
     runs_as_cargo_does("heaped", "[1, 2, 3]\n2\n2\n");
 }
 
+/// A generic item of a crate the program's package names only as a
+/// dev-dependency, as Veere names `iced_winit`, and its binary reaches only
+/// through another crate's re-export, runs from source at the program's own
+/// type: the binary doesn't link a dev-dependency, so its program module
+/// reaches the crate by the program's hidden dependency on it, never by the
+/// dev-dependency's name (#2904).
+#[test]
+fn a_generic_item_of_a_crate_only_a_dev_dependency_names_runs_from_source() {
+    runs_as_cargo_does("themed_text", "hello 3\n");
+}
+
 /// A crate's recursive enum, whose group holds `&'static [Self]`, is built
 /// from literals in a static and in a call and read by the crate's
 /// functions. A facade names another facade's type by its fingerprint,

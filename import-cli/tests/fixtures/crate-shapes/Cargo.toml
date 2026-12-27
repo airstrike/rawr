@@ -9,5 +9,10 @@ natives = { path = "natives" }
 opener = { path = "opener" }
 parts = { path = "parts" }
 
+# A crate the program's tests name, which its binary reaches only through
+# `natives`, as Veere's tests name `iced_winit`.
+[dev-dependencies]
+widgets = { path = "widgets" }
+
 # Its own workspace: it is not a member of Rawr's.
 [workspace]

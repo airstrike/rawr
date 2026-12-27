@@ -1845,11 +1845,16 @@ fn built_features(manifest: &Path) -> Option<Built> {
     Some(built)
 }
 
-/// A node of `cargo metadata`'s resolved graph.
+/// A node of `cargo metadata`'s resolved graph, with the dependencies
+/// Cargo links into the package's library and binaries: a dev-dependency
+/// links only into its tests, examples and benches, and a build-dependency
+/// only into its build script, so a program's crate names neither, as
+/// Veere's binary doesn't name its dev-dependency `iced_winit` (#2904).
 fn node(node: &serde_json::Value) -> Option<Node> {
     let dependencies: Vec<Edge> = node["deps"]
         .as_array()?
         .iter()
+        .filter(|edge| linked(edge))
         .filter_map(|edge| {
             Some(Edge {
                 name: edge["name"].as_str()?.to_owned(),
@@ -1867,6 +1872,15 @@ fn node(node: &serde_json::Value) -> Option<Node> {
         dependencies,
         features,
     })
+}
+
+/// Whether Cargo links the resolved dependency `edge` into its dependent's
+/// library and binaries: one of its kinds is a normal dependency's, or
+/// metadata that names no kinds says nothing to the contrary.
+fn linked(edge: &serde_json::Value) -> bool {
+    edge["dep_kinds"]
+        .as_array()
+        .is_none_or(|kinds| kinds.iter().any(|kind| kind["kind"].is_null()))
 }
 
 /// Every import the `use` declarations of `items` make.
@@ -1949,6 +1963,28 @@ fn tree_imports(
 
 #[cfg(test)]
 mod tests {
+    /// A dependency Cargo links only into tests, examples and benches, or
+    /// only into a build script, is no name of the program's library or
+    /// binary; one that is also a normal dependency is (#2904).
+    #[test]
+    fn only_a_normal_dependency_is_linked_by_name() {
+        let edge = |kinds: &str| {
+            serde_json::from_str::<serde_json::Value>(&format!(
+                r#"{{"name":"widgets","pkg":"widgets 0.1.0","dep_kinds":{kinds}}}"#
+            ))
+            .unwrap()
+        };
+        assert!(super::linked(&edge(r#"[{"kind":null,"target":null}]"#)));
+        assert!(!super::linked(&edge(r#"[{"kind":"dev","target":null}]"#)));
+        assert!(!super::linked(&edge(r#"[{"kind":"build","target":null}]"#)));
+        assert!(super::linked(&edge(
+            r#"[{"kind":"dev","target":null},{"kind":null,"target":null}]"#
+        )));
+        assert!(super::linked(
+            &serde_json::from_str(r#"{"name":"widgets","pkg":"widgets 0.1.0"}"#).unwrap()
+        ));
+    }
+
     /// A `mod` item is another crate's to name only when it is `pub` with
     /// no restriction, and so is a `use` item's import, as rustc reads
     /// their visibility from each item's own first tokens.
