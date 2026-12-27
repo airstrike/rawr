@@ -2895,6 +2895,8 @@
     {"t":"T2893","issue":2893,"title":"T2893: Rename the code's facade to API table","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
     {"t":"T2894","issue":2894,"title":"T2894: Seven crate_shapes tests fail on main","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
     {"t":"T2895","issue":2895,"title":"T2895: The plan validation corruption test fails on main","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
-    {"t":"T2896","issue":2896,"title":"T2896: A struct's instance holds a const argument in order with its types","state":"open","category":"No glue (D593)","labels":["no glue"],"gantt":null,"decisions":[],"commit":null,"release":null}
+    {"t":"T2896","issue":2896,"title":"T2896: A struct's instance holds a const argument in order with its types","state":"open","category":"No glue (D593)","labels":["no glue"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2897","issue":2897,"title":"T2897: API tables hold each crate and each foreign impl once","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2898","issue":2898,"title":"T2898: Hold an impl item once when a type names it as a trait argument","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":["D1210"],"commit":null,"release":null}
   ]
 }

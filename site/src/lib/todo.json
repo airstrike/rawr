@@ -33,7 +33,8 @@
         {"text":"A recorded extraction table writes each distinct object once and names it by index, about 3x smaller on a large workspace (extraction protocol 139).","issues":[2886]},
         {"text":"A classified item notes each read once, where each read appended a copy however often the item made it. A large workspace's classification holds about 10 GB where it held over 30.","issues":[2890],"refs":[2875]},
         {"text":"A dependency's API table holds each item once, at the first public path that reaches its module. Each other path to a module, through a re-exported crate, a renamed module, a glob or a crate's hidden segment, is one alias that lookups follow, where every path through the re-export graph was listed (iced_core's table listed 1.5 million entries for about 2,100 items). Extraction protocol 140.","issues":[2891],"refs":[2875]},
-        {"text":"A crate struct with a const parameter, as `Dial<3>`, can be made by a native call such as its derived `Default`, where the import refused the call.","issues":[2896]}
+        {"text":"A crate struct with a const parameter, as `Dial<3>`, can be made by a native call such as its derived `Default`, where the import refused the call.","issues":[2896]},
+        {"text":"A crate is held once in the API table of its own root alias, and a trait impl another crate writes for a type is held once in that crate's table under the impl's segment, so tables follow Cargo's crate graph. Absence of a trait is proven only from the type's own list and the trait crate's implementors.","issues":[2897],"refs":[2894]}
       ]
     },
     "releases": [
@@ -6931,7 +6932,9 @@
     {"issue":2893,"title":"Rename the code's facade to API table","state":"open","category":"Health"},
     {"issue":2894,"title":"Seven crate_shapes tests fail on main","state":"open","category":"Health"},
     {"issue":2895,"title":"The plan validation corruption test fails on main","state":"open","category":"Health"},
-    {"issue":2896,"title":"A struct's instance holds a const argument in order with its types","state":"open","category":"No glue (D593)"}
+    {"issue":2896,"title":"A struct's instance holds a const argument in order with its types","state":"open","category":"No glue (D593)"},
+    {"issue":2897,"title":"API tables hold each crate and each foreign impl once","state":"open","category":"Health"},
+    {"issue":2898,"title":"Hold an impl item once when a type names it as a trait argument","state":"open","category":"Health"}
   ],
   "groups": [
     {
