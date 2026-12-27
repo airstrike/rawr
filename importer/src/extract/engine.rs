@@ -40,8 +40,10 @@ use model::{
 /// (#1665). A table of 9 names a crate's segment without its package's
 /// version, so two locked versions of one crate were one. A table of 10
 /// wrote each object of its answers in full wherever it occurred; one of
-/// 11 writes each distinct object once (`interned`).
-pub(crate) const TABLE_SCHEMA: u32 = 11;
+/// 11 writes each distinct object once (`interned`). A table of 11 named
+/// a nested module without its crate, so a names-only walk's binding of
+/// another crate's module named a crate the walk never registered.
+pub(crate) const TABLE_SCHEMA: u32 = 12;
 
 /// The compiler kind of a derive macro's public path, as serde's
 /// `Serialize`: its export is unsupported with this kind, and the facade
@@ -377,11 +379,15 @@ pub(crate) enum ChildTarget {
 }
 
 /// A nested module, and whether it is another crate's root.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Nested {
     #[serde(with = "hex16")]
     pub(crate) module: Hash,
     pub(crate) foreign: bool,
+    /// The module's crate when it is another crate than the selected one.
+    /// A names-only walk extracts nothing of it, so its binding of the
+    /// module registers the crate it names.
+    pub(crate) krate: Option<Box<Crate>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -1783,7 +1789,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     (
                         key.namespace,
                         ExportTarget::Definition { id: id.clone() },
-                        *module,
+                        module.as_ref(),
                         named,
                     )
                 }
@@ -1828,6 +1834,16 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     self.register(hop.clone())?;
                 }
             }
+            // A names-only walk's binding of another crate's module names
+            // that crate though the walk extracts nothing of it, as rand's
+            // `pub use rand_core;` names one locked rand_core of several.
+            if names_only
+                && let Some(Nested {
+                    krate: Some(krate), ..
+                }) = nested
+            {
+                self.register(Crate::clone(krate))?;
+            }
             if named || nested.is_some() {
                 self.bindings.push(ModuleBinding {
                     module: module_hash.clone(),
@@ -1849,11 +1865,15 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 Some(Nested {
                     module,
                     foreign: true,
+                    ..
                 }) if !names_only => {
-                    self.foreign_roots.push(ForeignRoot { module, depth });
+                    self.foreign_roots.push(ForeignRoot {
+                        module: *module,
+                        depth,
+                    });
                 }
                 Some(Nested { module, .. }) => {
-                    self.walk(module, depth, names_only)?;
+                    self.walk(*module, depth, names_only)?;
                 }
                 None => {}
             }
@@ -2753,6 +2773,7 @@ mod tests {
                     module: Some(Nested {
                         module: into,
                         foreign: false,
+                        krate: None,
                     }),
                 },
             }),
@@ -2820,6 +2841,7 @@ mod tests {
                     module: into.map(|module| Nested {
                         module,
                         foreign: false,
+                        krate: None,
                     }),
                 },
             }),
@@ -3094,6 +3116,7 @@ mod tests {
                 Some(Nested {
                     module: hash(8),
                     foreign: false,
+                    krate: None,
                 }),
             )],
         );
@@ -3129,5 +3152,119 @@ mod tests {
         unique.dedup();
         assert_eq!(unique.len(), paths.len(), "each path once: {paths:?}");
         assert!(!fixture.asked.contains_key(&Unit::Shape(key(3))));
+    }
+
+    /// A demanded walk names the selected crate's `pub use rand_core;` and
+    /// the modules under it though it extracts nothing of that rand_core,
+    /// while a signature registers another locked rand_core: each crate a
+    /// binding names is registered, both versions alike, so the reader
+    /// finds a unit for every id the bindings name.
+    #[test]
+    fn a_module_a_names_only_walk_passes_through_registers_its_crate() {
+        let crate_of = |stable_crate_id: &str| super::Crate {
+            sysroot: false,
+            crate_name: "rand_core".to_owned(),
+            stable_crate_id: stable_crate_id.to_owned(),
+            segment: format!("{}rand_core_{stable_crate_id}", super::CRATE_SEGMENT),
+        };
+        let (reexported, signature) = (crate_of("00000000000000a1"), crate_of("00000000000000b2"));
+        let module = |name: &str, byte: u8, foreign: bool| Child {
+            name: name.to_owned(),
+            landing: None,
+            export: Some(ChildExport {
+                binding: Binding::Nameable,
+                variant: None,
+                span: span(),
+                reexports: Vec::new(),
+                hops: Vec::new(),
+                target: ChildTarget::Definition {
+                    key: key(byte),
+                    id: Id {
+                        authority: Authority::Compiler {
+                            crate_name: reexported.crate_name.clone(),
+                            stable_crate_id: reexported.stable_crate_id.clone(),
+                        },
+                        def_path_hash: super::hex(&hash(byte)),
+                        namespace: Namespace::Type,
+                    },
+                    error: None,
+                    request: Box::new(Ok((
+                        Request {
+                            key: key(byte),
+                            owner: raw(r#"{"kind":"free"}"#),
+                            level: Level::Shape,
+                        },
+                        None,
+                    ))),
+                    module: Some(Nested {
+                        module: hash(byte),
+                        foreign,
+                        krate: Some(Box::new(reexported.clone())),
+                    }),
+                },
+            }),
+        };
+        let mut fixture = Fixture::default();
+        exporting(&mut fixture);
+        fixture.modules.get_mut(&hash(0)).unwrap()[0].landing = Some(Ok(super::Landing {
+            requests: vec![(
+                Request {
+                    key: key(1),
+                    owner: raw(r#"{"kind":"free"}"#),
+                    level: Level::Selected,
+                },
+                None,
+            )],
+            next: super::Next::Other,
+        }));
+        fixture
+            .modules
+            .get_mut(&hash(0))
+            .unwrap()
+            .push(module("rand_core", 6, true));
+        fixture
+            .modules
+            .insert(hash(6), vec![module("block", 7, false)]);
+        fixture.units.insert(
+            Unit::Shape(key(1)),
+            vec![
+                definition(1),
+                Emission::Register {
+                    sysroot: signature.sysroot,
+                    crate_name: signature.crate_name.clone(),
+                    stable_crate_id: signature.stable_crate_id.clone(),
+                    segment: signature.segment.clone(),
+                },
+            ],
+        );
+        let demand = vec![selected(&["fixture", "One"])];
+        let extracted = Engine::new(
+            &mut fixture,
+            root(),
+            vec!["fixture".to_owned()],
+            String::new(),
+        )
+        .run(Seed::Paths(&demand))
+        .unwrap();
+        assert!(!fixture.asked.contains_key(&Unit::Shape(key(6))));
+        let registered = |krate: &super::Crate| extracted.crates.contains(krate);
+        assert!(registered(&reexported), "{:?}", extracted.crates);
+        assert!(registered(&signature), "{:?}", extracted.crates);
+        for bound in &extracted.bindings {
+            let super::ExportTarget::Definition { id } = &bound.target else {
+                continue;
+            };
+            let Authority::Compiler {
+                crate_name,
+                stable_crate_id,
+            } = &id.authority;
+            assert!(
+                *stable_crate_id == root().krate
+                    || extracted.crates.iter().any(|krate| {
+                        krate.crate_name == *crate_name && krate.stable_crate_id == *stable_crate_id
+                    }),
+                "a binding names the unregistered {crate_name} {stable_crate_id}"
+            );
+        }
     }
 }

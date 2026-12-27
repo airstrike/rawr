@@ -1594,10 +1594,18 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                     let request = self
                         .compiler_definition_owner(def_id)
                         .and_then(|owner| self.definition_request(def_id, ns, owner, level));
-                    let module = (kind == DefKind::Mod).then(|| engine::Nested {
-                        module: self.hash(def_id),
-                        foreign: def_id.is_crate_root() && def_id.krate != self.selected,
-                    });
+                    let module = if kind == DefKind::Mod {
+                        let other = def_id.krate != self.selected;
+                        Some(engine::Nested {
+                            module: self.hash(def_id),
+                            foreign: def_id.is_crate_root() && other,
+                            krate: other
+                                .then(|| self.engine_crate(def_id.krate).map(Box::new))
+                                .transpose()?,
+                        })
+                    } else {
+                        None
+                    };
                     engine::ChildTarget::Definition {
                         key: self.key(def_id, ns),
                         id: self.id(def_id, ns)?,
@@ -1625,12 +1633,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             if let Some(hop) = reexport.id()
                 && hop.krate != self.selected
             {
-                hops.push(engine::Crate {
-                    sysroot: self.is_sysroot_crate(hop.krate)?,
-                    crate_name: tcx.crate_name(hop.krate).as_str().to_owned(),
-                    stable_crate_id: format!("{:016x}", tcx.stable_crate_id(hop.krate)),
-                    segment: self.crate_segment(hop.krate),
-                });
+                hops.push(self.engine_crate(hop.krate)?);
             }
             reexports.push(self.reexport(*reexport)?);
         }
@@ -1764,5 +1767,15 @@ impl Builder<'_, '_, '_, '_> {
         let segment = super::crate_segment(self.tcx, self.invocation, self.selected, krate);
         self.segments.insert(krate, segment.clone());
         segment
+    }
+
+    /// `krate` as a walk registers it.
+    fn engine_crate(&mut self, krate: CrateNum) -> Result<engine::Crate, String> {
+        Ok(engine::Crate {
+            sysroot: self.is_sysroot_crate(krate)?,
+            crate_name: self.tcx.crate_name(krate).as_str().to_owned(),
+            stable_crate_id: format!("{:016x}", self.tcx.stable_crate_id(krate)),
+            segment: self.crate_segment(krate),
+        })
     }
 }
