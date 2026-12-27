@@ -31,6 +31,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - Editing a workspace member during `rawr check` extracts that member again, with the members that depend on it and any crate whose table is missing or doesn't answer. Every other dependency is read from its table, where before all of them were extracted again. A source edited while an extraction runs starts the round again and keeps later extractions narrowed. (#2899; part of #1794)
 - A source edited while `rawr check` builds a resolution makes the run start again, where it failed with "invalid stored baseline: complete current input entries differ". (#2900)
 - `rawr check` no longer fails with `unresolved-compiler-unit` when a dependency re-exports another crate as a module, as rand's `pub use rand_core;`, and nothing of that crate's locked version is used. Stored dependency tables are extracted once again. (#2902)
+- A check of a workspace whose dependencies include a crate family, such as iced, iced_core and iced_widget, no longer fails with "API tables resolve types through each other": a type one crate re-exports from another resolves through the table of the crate that defines it. If such a loop does occur, the error names each table in it and the type it resolves through the next. (#2903)
 
 ## 0.5.27 (2026-12-23)
 
