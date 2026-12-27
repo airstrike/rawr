@@ -1256,9 +1256,9 @@ impl Evaluation {
         crate::progress::timed("the resolution's harness was prepared", preparing.elapsed());
         // Every selected crate's table in the home: no nightly build and no
         // probe. The attempt is abandoned; the API is read from the tables.
-        // When the only crates that don't replay have no table, the probe
-        // extracts those alone, and the API is read from the tables then
-        // (D1153.1).
+        // When the only crates that don't replay have no table, lack a unit
+        // or changed inputs, as an edited member, the probe extracts those
+        // alone, and the API is read from the tables then (D1153.1, #1794).
         let final_form = layout.final_form();
         let basis = carried::Basis {
             plan: &harness.extraction_plan,
@@ -1293,6 +1293,12 @@ impl Evaluation {
                 }
                 Err(unreplayed) => match unreplayed.narrowed() {
                     Some(crates) if narrowing::open(self.cached.context.rawr()) => {
+                        if crate::progress::verbose() {
+                            crate::progress::say(&format!(
+                                "rawr-import: {unreplayed}, so {} crates are probed alone",
+                                crates.len()
+                            ));
+                        }
                         narrowed = Some(Box::<[Box<str>]>::from(crates));
                     }
                     // A probe of every crate, and why, for a verbose run.
@@ -1397,16 +1403,29 @@ impl Evaluation {
                 .carry(&self.limits)
                 .demand(&self.request.demand)
                 .map_err(|_| unanswered())?;
+            // A source edited while the probe ran leaves the probe's tables
+            // answering an older build: the run starts again and narrows to
+            // the edited crates, since the probe did not fail (#1794).
             let mut parts = self
                 .shared_parts(&carrying.basis(&plan), &mut tables)
                 .map_err(|unreplayed| {
+                    let edited = unreplayed.edited();
                     if crate::progress::verbose() {
+                        let next = if edited {
+                            "the preparation starts again"
+                        } else {
+                            "the preparation starts again, probing every crate"
+                        };
                         eprintln!(
-                            "rawr-import: the narrowed probe's tables don't answer, so the \
-                             preparation starts again: {unreplayed}"
+                            "rawr-import: the narrowed probe's tables don't answer, so {next}: \
+                             {unreplayed}"
                         );
                     }
-                    unanswered()
+                    if edited {
+                        node::Error::Importer(Box::new(crate::Error::Unanswered))
+                    } else {
+                        unanswered()
+                    }
                 })?;
             // Settling keeps the first entry of each key: the tables the
             // probe extracted publish, where the hit only read them staged.
@@ -1565,7 +1584,8 @@ mod narrowing {
     }
 
     /// Record that a narrowed probe of the project at `rawr` left tables
-    /// that don't answer.
+    /// that don't answer. Tables that don't answer because a source changed
+    /// while the probe ran are no failure, and are not recorded.
     pub(super) fn failed(rawr: &Path) {
         if let Ok(mut failed) = FAILED.lock() {
             failed.insert(rawr.to_path_buf());

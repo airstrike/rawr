@@ -78,9 +78,18 @@ pub(crate) struct SharedDocument {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Unreplayed {
     /// The recorded inputs of these selected crates, by crate name, no
-    /// longer hold: the demand is of another build, which its own
-    /// harness probes (#1794).
+    /// longer hold, and no other crate's do: a probe of every crate
+    /// extracts them.
     Changed(Box<[Box<str>]>),
+    /// The recorded inputs of the `changed` crates, by crate name, no
+    /// longer hold, as an edited workspace member's and each member's
+    /// whose closure reaches it: a probe of the `narrowed` crates alone, by
+    /// unit correlation, extracts them with those whose table is missing
+    /// or lacks a unit, while every other crate replays (D1153.1, #1794).
+    Edited {
+        changed: Box<[Box<str>]>,
+        narrowed: Box<[Box<str>]>,
+    },
     /// The inputs hold, but no crate has an entry, or a table could not be
     /// read: a probe run again over the same artifacts may grow it.
     Unanswered,
@@ -97,13 +106,21 @@ pub(crate) enum Unreplayed {
 
 impl Unreplayed {
     /// The crates, by unit correlation, that a probe of them alone
-    /// answers while every other crate replays (D1153.1): those with no
-    /// table, and those whose table lacks a unit the demand reaches.
+    /// answers while every other crate replays (D1153.1): those whose
+    /// inputs changed, those with no table, and those whose table lacks a
+    /// unit the demand reaches.
     pub(crate) fn narrowed(&self) -> Option<&[Box<str>]> {
         match self {
             Self::Missing(crates) | Self::Lacking(crates) => Some(crates),
+            Self::Edited { narrowed, .. } => Some(narrowed),
             Self::Changed(_) | Self::Unanswered => None,
         }
+    }
+
+    /// Whether some selected crate's inputs changed since its table was
+    /// made, as a source edited while a probe ran.
+    pub(crate) fn edited(&self) -> bool {
+        matches!(self, Self::Changed(_) | Self::Edited { .. })
     }
 }
 
@@ -111,7 +128,7 @@ impl Unreplayed {
 impl std::fmt::Display for Unreplayed {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Changed(changed) => {
+            Self::Changed(changed) | Self::Edited { changed, .. } => {
                 write!(formatter, "the inputs of {} changed", changed.join(", "))
             }
             Self::Unanswered => {
@@ -706,9 +723,11 @@ impl Plan {
     /// kept there, even when another crate's is not. No document when a
     /// selected crate is not shared, its entry is not in the home, its
     /// inputs changed, or its table lacks a unit the demand needs: the
-    /// probe extracts then. When the only crates that don't replay are
-    /// some that have no table, [`Unreplayed::Missing`] names them, and
-    /// every other crate's replay is kept in `tables`.
+    /// probe extracts then. When some crate's inputs changed and another's
+    /// hold, [`Unreplayed::Edited`] names the changed crates and every
+    /// crate a narrowed probe extracts; when the only crates that don't
+    /// replay are some that have no table, [`Unreplayed::Missing`] names
+    /// them. Either way every other crate's replay is kept in `tables`.
     pub(crate) fn shared_document(
         &self,
         graph: &unit::BuildGraph,
@@ -722,9 +741,10 @@ impl Plan {
         {
             return Err(Unreplayed::Unanswered);
         }
-        // Every crate's inputs are checked before any table is read: one
-        // that changed makes this demand another build, whose tables no
-        // replay here would answer.
+        // Every crate's inputs are checked before any table is read. A crate
+        // whose inputs changed, as an edited workspace member and each member
+        // whose closure reaches it, is probed with those that have no table,
+        // while every other crate replays (#1794).
         let entries = self.entries.iter().collect::<Vec<_>>();
         // Each worker observes a file many crates' inputs share once.
         let (checked, _) = rawr_import_model::parallel::try_map_with_on(
@@ -740,9 +760,6 @@ impl Plan {
             .filter(|(checked, _)| matches!(checked, Checked::Changed))
             .map(|(_, entry)| entry.crate_name.clone())
             .collect::<Box<[_]>>();
-        if !changed.is_empty() {
-            return Err(Unreplayed::Changed(changed));
-        }
         let mut held = Vec::with_capacity(checked.len());
         let mut missing = Vec::new();
         for (index, checked) in checked.into_iter().enumerate() {
@@ -755,7 +772,11 @@ impl Plan {
         }
         // A probe of every crate is the ordinary one.
         if held.is_empty() {
-            return Err(Unreplayed::Unanswered);
+            return Err(if changed.is_empty() {
+                Unreplayed::Unanswered
+            } else {
+                Unreplayed::Changed(changed)
+            });
         }
         // Each crate's table replays on its own, across the cores; what binds
         // them together is folded in the entries' order below.
@@ -822,11 +843,21 @@ impl Plan {
                     .filter(|(_, (replay, _))| replay.is_none())
                     .map(|((index, _), _)| self.entries[*index].unit_correlation.clone()),
             );
-            return Err(Unreplayed::Lacking(missing.into_boxed_slice()));
+            let narrowed = missing.into_boxed_slice();
+            return Err(if changed.is_empty() {
+                Unreplayed::Lacking(narrowed)
+            } else {
+                Unreplayed::Edited { changed, narrowed }
+            });
         }
         tables.retain(&self.shared_keys());
         if !missing.is_empty() {
-            return Err(Unreplayed::Missing(missing.into_boxed_slice()));
+            let narrowed = missing.into_boxed_slice();
+            return Err(if changed.is_empty() {
+                Unreplayed::Missing(narrowed)
+            } else {
+                Unreplayed::Edited { changed, narrowed }
+            });
         }
         let mut fragments = Vec::new();
         let mut external = BTreeMap::new();
@@ -3295,6 +3326,24 @@ mod tests {
         assert_eq!(missing.narrowed(), Some(&*crates));
         assert_eq!(super::Unreplayed::Unanswered.narrowed(), None);
         assert_eq!(super::Unreplayed::Changed(crates).narrowed(), None);
+    }
+
+    /// An edited member is probed with the crates whose tables don't
+    /// answer, while every other crate replays: no edit probes every
+    /// dependency (#1794).
+    #[test]
+    fn an_edited_crate_is_probed_alone_with_the_crates_lacking_a_table() {
+        let narrowed: Box<[Box<str>]> = Box::from([Box::from("app 0.1.0"), Box::from("libc")]);
+        let edited = super::Unreplayed::Edited {
+            changed: Box::from([Box::from("app")]),
+            narrowed: Box::clone(&narrowed),
+        };
+        assert_eq!(edited.narrowed(), Some(&*narrowed));
+        assert!(edited.edited());
+        assert!(super::Unreplayed::Changed(Box::from([Box::from("app")])).edited());
+        assert!(!super::Unreplayed::Lacking(Box::clone(&narrowed)).edited());
+        assert!(!super::Unreplayed::Missing(narrowed).edited());
+        assert!(!super::Unreplayed::Unanswered.edited());
     }
 
     #[test]

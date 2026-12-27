@@ -124,15 +124,18 @@ impl super::Evaluation {
     /// Whether `reprobe`, a probe plan of this build that an earlier round
     /// bound, ran again for the crates `unreplayed` says lack a unit of
     /// this demand, and grew the staged tables `plan` names. A crate whose
-    /// inputs changed is of another build, which its harness probes once
-    /// (#1794): the round's key names Cargo's view, not the crates' files.
+    /// inputs changed is of another build, which its harness probes
+    /// narrowed to it (#1794): the round's key names Cargo's view, not the
+    /// crates' files, and the kept plan's artifacts are the old sources'.
     /// A crate with no table, as one its settlement sent to be extracted
     /// again (D742), is extracted under a build of its own: the probe run
     /// again reads the artifacts the table was refused for, and grows no
     /// table that has no entry (D1153.1).
     pub(super) fn reprobed(&self, reprobe: &Reprobe, unreplayed: &Unreplayed, plan: &Plan) -> bool {
         let crates = match unreplayed {
-            Unreplayed::Changed(_) | Unreplayed::Missing(_) => return false,
+            Unreplayed::Changed(_) | Unreplayed::Edited { .. } | Unreplayed::Missing(_) => {
+                return false;
+            }
             Unreplayed::Unanswered => None,
             Unreplayed::Lacking(crates) => Some(&**crates),
         };
