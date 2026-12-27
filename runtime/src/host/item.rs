@@ -925,6 +925,9 @@ impl Definition {
         // associated functions, as iced's `widget::Text::new`.
         let alias_function = matches!(self.kind, Kind::AssociatedFunction | Kind::AssociatedValue)
             && declared.type_alias(&parent);
+        // A trait impl's segment in its writing crate's table holds the
+        // impl's items as the type it extends would (D1209.2).
+        let extension = declared.extension(&parent);
 
         match self.kind {
             Kind::Value | Kind::Function | Kind::IntrinsicFunction => {
@@ -947,7 +950,7 @@ impl Definition {
             | Kind::AssociatedFunction
             | Kind::Method
             | Kind::IntrinsicMethod => {
-                if !alias_function && declared.ty(&parent).is_none() {
+                if !alias_function && !extension && declared.ty(&parent).is_none() {
                     return Err(host::Error::InvalidAssociatedOwner {
                         item: path.to_string().into(),
                         owner: parent.to_string().into(),

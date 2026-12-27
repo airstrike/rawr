@@ -176,6 +176,16 @@ pub struct Registry {
     /// trait's identity: a lookup reads its trait's alone.
     #[cfg(feature = "rust-import")]
     impl_index: std::collections::BTreeMap<[u8; 32], Vec<usize>>,
+    /// The segments of the trait impls other crates than a type's write
+    /// for it, by the type's identity, each with the root of the table
+    /// that holds it, in the order installed: a type's members, items and
+    /// overloads chain them after its own (D1209.3).
+    #[cfg(feature = "rust-import")]
+    extensions: std::collections::BTreeMap<[u8; 32], Vec<(path::Path, ImmutableString)>>,
+    /// The paths whose items a family merged with other tables' members of
+    /// the type holds, as a lookup reads them (`Self::merge_extensions`).
+    #[cfg(feature = "rust-import")]
+    superseded: std::collections::BTreeSet<path::Path>,
     /// Where each facade's impl headers end in `impl_headers`, and its
     /// root, in the order they were registered: a header names its types
     /// as its own facade has them.
@@ -385,6 +395,10 @@ impl Registry {
             impl_headers: Vec::new(),
             #[cfg(feature = "rust-import")]
             impl_index: std::collections::BTreeMap::new(),
+            #[cfg(feature = "rust-import")]
+            extensions: std::collections::BTreeMap::new(),
+            #[cfg(feature = "rust-import")]
+            superseded: std::collections::BTreeSet::new(),
             impl_roots: Vec::new(),
             derives: Vec::new(),
             exported: Vec::new(),
@@ -685,6 +699,10 @@ impl Registry {
         }
         #[cfg(feature = "rust-import")]
         clone.impl_index.clone_from(&self.impl_index);
+        #[cfg(feature = "rust-import")]
+        clone.extensions.clone_from(&self.extensions);
+        #[cfg(feature = "rust-import")]
+        clone.superseded.clone_from(&self.superseded);
         clone.impl_roots.clone_from(&self.impl_roots);
         clone
             .derives
@@ -801,7 +819,13 @@ impl Registry {
                 .map_err(|_| Error::Allocation)?;
         }
 
-        let parts = definition.into_registry_parts();
+        #[cfg_attr(not(feature = "rust-import"), allow(unused_mut))]
+        let mut parts = definition.into_registry_parts();
+        #[cfg(feature = "rust-import")]
+        let extensions = match &held {
+            Some(held) => held.extensions().to_vec(),
+            None => std::mem::take(&mut parts.extensions).into_vec(),
+        };
         let dependency = facade::Dependency::try_new(&parts.root, parts.fingerprint)?;
         self.declare(|digest| {
             digest.update(b"facade");
@@ -887,6 +911,8 @@ impl Registry {
             .facades
             .binary_search_by(|facade| facade.root().cmp(dependency.root()))
             .expect_err("registration preflight rejects occupied roots");
+        #[cfg(feature = "rust-import")]
+        let dependency_root = ImmutableString::from(dependency.root());
         self.facades.insert(facade_index, dependency);
         #[cfg(feature = "rust-import")]
         if let Some(held) = held {
@@ -900,7 +926,128 @@ impl Registry {
         }
         #[cfg(feature = "rust-import")]
         self.index_installed(&types, facade_index);
+        #[cfg(feature = "rust-import")]
+        self.merge_extensions(extensions, &dependency_root)?;
         Ok(self)
+    }
+
+    /// Index `extensions`, the segments of the trait impls the facade of
+    /// `root` writes for other crates' types, by each type's identity, and
+    /// merge each of their methods into the family at each path that holds
+    /// the type, beside its own of that name, recording each member's
+    /// table by its path (D1209.3). A facade is installed after those
+    /// whose types it names, so each type is in.
+    #[cfg(feature = "rust-import")]
+    fn merge_extensions(
+        &mut self,
+        extensions: Vec<(path::Path, [u8; 32])>,
+        root: &ImmutableString,
+    ) -> Result<(), Error> {
+        for (segment, extends) in extensions {
+            let owners = self.type_paths_with_identity(&extends);
+            let members = self
+                .members_at(&segment)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>();
+            for owner in owners {
+                let mut names = members
+                    .iter()
+                    .map(|member| member.path_ref().name_owned())
+                    .collect::<Vec<_>>();
+                names.sort();
+                names.dedup();
+                for name in names {
+                    let path = owner.child(&name);
+                    let mut methods = match self.pending_family_at(&path) {
+                        Some(family) => family.methods().to_vec(),
+                        None => self
+                            .item_slice(&path)
+                            .map(<[_]>::to_vec)
+                            .unwrap_or_default(),
+                    };
+                    // A path with nothing of the type's own is reached
+                    // through the extension's segment (`Self::extended`).
+                    if methods.is_empty() {
+                        continue;
+                    }
+                    methods.extend(
+                        members
+                            .iter()
+                            .filter(|member| member.path_ref().name() == name.as_str())
+                            .cloned(),
+                    );
+                    let family = family::Pending::merged(path.try_clone()?, methods);
+                    match self
+                        .families
+                        .binary_search_by(|prior| prior.path().cmp(&path))
+                    {
+                        Ok(index) => self.families[index] = family,
+                        Err(index) => {
+                            self.families
+                                .try_reserve(1)
+                                .map_err(|_| Error::Allocation)?;
+                            self.families.insert(index, family);
+                        }
+                    }
+                    self.superseded.insert(path);
+                }
+            }
+            self.extensions
+                .entry(extends)
+                .or_default()
+                .push((segment, root.clone()));
+        }
+        Ok(())
+    }
+
+    /// Every path a type of `identity` is held at, in the installed
+    /// facades and the held ones.
+    #[cfg(feature = "rust-import")]
+    fn type_paths_with_identity(&self, identity: &[u8; 32]) -> Vec<path::Path> {
+        let imported = type_def::import::Identity::new(*identity);
+        let first = self
+            .imported
+            .partition_point(|entry| entry.identity < imported);
+        let mut paths = self.imported[first..]
+            .iter()
+            .take_while(|entry| entry.identity == imported)
+            .flat_map(|entry| entry.aliases.clone())
+            .map(|alias| self.types[self.imported_aliases[alias]].path_ref().clone())
+            .collect::<Vec<_>>();
+        for (held, _) in &self.held {
+            for index in held.identity_types(&imported) {
+                paths.push(held.type_at(index).path_ref().clone());
+            }
+        }
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    /// The segments of the trait impls other crates write for the type at
+    /// `owner`, by its identity (D1209.3).
+    #[cfg(feature = "rust-import")]
+    fn extending(&self, owner: &path::Path) -> &[(path::Path, ImmutableString)] {
+        self.type_by_path(owner)
+            .and_then(|ty| ty.identity().imported())
+            .and_then(|identity| self.extensions.get(identity.as_bytes()))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The items at `path` that an extension of its owner type holds,
+    /// when the type's own facade holds none there: those of the one
+    /// segment that holds some (D1209.3).
+    #[cfg(feature = "rust-import")]
+    fn extended(&self, path: &path::Path) -> Option<&[item::Definition]> {
+        let owner = path.parent()?;
+        let name = path.name_owned();
+        let mut found = self
+            .extending(&owner)
+            .iter()
+            .filter_map(|(segment, _)| self.item_slice(&segment.child(&name)));
+        let items = found.next()?;
+        found.next().is_none().then_some(items)
     }
 
     /// Every path the registry holds a module, type, item, family or
@@ -1480,8 +1627,12 @@ impl Registry {
         let path = path::Path::parse(path).ok()?;
         let items = self
             .item_slice(&path)
-            .or_else(|| self.item_slice(&self.through_reexports(&path)?))?;
-        let [item] = items else {
+            .or_else(|| self.item_slice(&self.through_reexports(&path)?));
+        // Then what another crate's impl for the owner type holds there
+        // (D1209.3).
+        #[cfg(feature = "rust-import")]
+        let items = items.or_else(|| self.extended(&path));
+        let [item] = items? else {
             return None;
         };
         Some(item)
@@ -1530,28 +1681,38 @@ impl Registry {
             || owner.to_owned(),
             |registry, owner| reads::digest(&registry.members(owner).collect::<Vec<_>>()),
         );
-        let owner = path::Path::parse(owner)
+        let Some(owner) = path::Path::parse(owner)
             .ok()
-            .map(|owner| self.through_reexports(&owner).unwrap_or(owner));
+            .map(|owner| self.through_reexports(&owner).unwrap_or(owner))
+        else {
+            return Vec::new().into_iter();
+        };
+        #[cfg_attr(not(feature = "rust-import"), allow(unused_mut))]
+        let mut members = self.members_at(&owner);
+        // Then those of the trait impls other crates write for the owner
+        // type, in their tables (D1209.3).
         #[cfg(feature = "rust-import")]
-        if let Some(held) = owner.as_ref().and_then(|owner| self.held(owner)) {
-            return held
-                .members(owner.as_ref().expect("a held facade's owner parsed"))
-                .into_iter();
+        for (segment, _) in self.extending(&owner) {
+            members.extend(self.members_at(segment));
+        }
+        members.into_iter()
+    }
+
+    /// Items declared directly under exactly `owner`.
+    fn members_at(&self, owner: &path::Path) -> Vec<&item::Definition> {
+        #[cfg(feature = "rust-import")]
+        if let Some(held) = self.held(owner) {
+            return held.members(owner);
         }
         // The items are sorted by path, so those below `owner` are the run
         // that starts where `owner` would be.
-        let Some(owner) = owner else {
-            return Vec::new().into_iter();
-        };
         let depth = owner.segments().len();
-        let start = self.items.partition_point(|item| *item.path_ref() < owner);
+        let start = self.items.partition_point(|item| item.path_ref() < owner);
         self.items[start..]
             .iter()
             .take_while(|item| item.path_ref().segments().starts_with(owner.segments()))
             .filter(|item| item.path_ref().segments().len() == depth + 1)
-            .collect::<Vec<_>>()
-            .into_iter()
+            .collect()
     }
 
     pub fn overloads(&self, path: &str) -> Option<&[item::Definition]> {
@@ -1561,9 +1722,15 @@ impl Registry {
         );
         let path = path::Path::parse(path).ok()?;
         // `canvas::stroke::Style::Solid` through the re-export of `Style`.
-        self.item_slice(&path)
+        let found = self
+            .item_slice(&path)
             .or_else(|| self.item_slice(&self.canonical(&path)?))
-            .or_else(|| self.hidden_macro(&path))
+            .or_else(|| self.hidden_macro(&path));
+        // Then what another crate's impl for the owner type holds there
+        // (D1209.3).
+        #[cfg(feature = "rust-import")]
+        let found = found.or_else(|| self.extended(&path));
+        found
     }
 
     /// The `macro_rules!` macro at a path through its crate's hidden
@@ -1591,6 +1758,30 @@ impl Registry {
     #[cfg(feature = "rust-import")]
     pub fn defer_imported(&mut self, families: Vec<family::Pending>) -> Result<(), Error> {
         self.changed();
+        // A family at a member of a type other crates' impls extend holds
+        // theirs of its name too (D1209.3).
+        let families = families
+            .into_iter()
+            .map(|family| {
+                let (Some(owner), name) = (family.path().parent(), family.path().name()) else {
+                    return family;
+                };
+                let extended = self
+                    .extending(&owner)
+                    .iter()
+                    .flat_map(|(segment, _)| self.members_at(segment))
+                    .filter(|member| member.path_ref().name() == name)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if extended.is_empty() {
+                    return family;
+                }
+                let path = family.path().clone();
+                let mut methods = family.methods().to_vec();
+                methods.extend(extended);
+                family::Pending::merged(path, methods)
+            })
+            .collect::<Vec<_>>();
         for family in &families {
             // Families stay sorted by path, so a prior one is found by search.
             if self.item_slice(family.path()).is_some()
@@ -1692,14 +1883,19 @@ impl Registry {
             |registry, qualified| reads::digest(&registry.pending_family(qualified)),
         );
         let path = path::Path::parse(qualified).ok()?;
-        let find = |path: &path::Path| {
-            self.families
-                .binary_search_by(|family| family.path().cmp(path))
-                .ok()
-                .map(|index| &self.families[index])
-                .or_else(|| self.held(path)?.family(path))
-        };
-        find(&path).or_else(|| find(&self.canonical(&path)?))
+        self.pending_family_at(&path)
+            .or_else(|| self.pending_family_at(&self.canonical(&path)?))
+    }
+
+    /// The family at exactly `path`: one this registry merged or deferred,
+    /// else a held facade's.
+    #[cfg(feature = "rust-import")]
+    fn pending_family_at(&self, path: &path::Path) -> Option<&family::Pending> {
+        self.families
+            .binary_search_by(|family| family.path().cmp(path))
+            .ok()
+            .map(|index| &self.families[index])
+            .or_else(|| self.held(path)?.family(path))
     }
 
     /// Return the exact facade owner of a registered type: the facade that
@@ -2606,6 +2802,12 @@ impl Registry {
     }
 
     fn item_slice(&self, path: &path::Path) -> Option<&[item::Definition]> {
+        // A family merged across tables holds the items at its path
+        // (`Self::merge_extensions`).
+        #[cfg(feature = "rust-import")]
+        if self.superseded.contains(path) {
+            return None;
+        }
         let found = item_group(&self.items, path);
         #[cfg(feature = "rust-import")]
         let found = found.or_else(|| self.held(path)?.items(path));
@@ -3346,6 +3548,74 @@ mod tests {
         registry.install(builder.finish().unwrap()).unwrap();
         let found = registry.overloads("lone::Application::theme").unwrap();
         assert_eq!(found[0].trait_of(), Some(&program));
+    }
+
+    /// A trait impl another crate writes for a type is held in that
+    /// crate's table under its own segment: the type's path finds its
+    /// members, its items and its family beside the type's own, each
+    /// member keeping the path of its table (D1209.3).
+    #[test]
+    fn another_tables_impl_of_a_type_is_found_at_the_types_paths() {
+        let slot = [0x81; 32];
+        let from = |path: &str, item: u8| {
+            let mut signature = super::signature::Builder::new();
+            signature.parameter(super::type_ref::Type::unit());
+            super::item::Definition::associated_function(path, signature.finish())
+                .unwrap()
+                .imported(rawr_identity::Selector::AssociatedFunction {
+                    item: rawr_identity::Definition::authenticated([item; 32]),
+                })
+        };
+        let mut allocation = super::TestImportAllocation::default();
+        let mut parts =
+            facade::Builder::new_imported("parts", facade::Abi::new(1).unwrap(), &mut allocation)
+                .unwrap();
+        parts
+            .imported_type(
+                "Slot",
+                type_def::import::Identity::new(slot),
+                &[],
+                Box::default(),
+                Box::default(),
+                type_def::Shape::Opaque.into(),
+                &mut allocation,
+            )
+            .unwrap();
+        parts.imported_item(from("Slot::from", 1)).unwrap();
+        parts.imported_item(from("Slot::from", 2)).unwrap();
+        let (parts, families) = parts
+            .finish_imported(Box::default(), &mut allocation)
+            .unwrap();
+        let mut registry = Registry::new();
+        registry.install(parts).unwrap();
+        registry.defer_imported(families).unwrap();
+
+        let mut natives =
+            facade::Builder::new_imported("natives", facade::Abi::new(1).unwrap(), &mut allocation)
+                .unwrap();
+        natives.extension("__rawr_impl_ab", slot).unwrap();
+        natives
+            .imported_item(from("__rawr_impl_ab::from", 3))
+            .unwrap();
+        natives
+            .imported_item(from("__rawr_impl_ab::label", 4))
+            .unwrap();
+        let (natives, families) = natives
+            .finish_imported(Box::default(), &mut allocation)
+            .unwrap();
+        registry.install(natives).unwrap();
+        registry.defer_imported(families).unwrap();
+
+        let family = registry.pending_family("parts::Slot::from").unwrap();
+        assert_eq!(family.len(), 3);
+        assert_eq!(
+            family.methods()[2].path().to_string(),
+            "natives::__rawr_impl_ab::from"
+        );
+        let label = registry.item("parts::Slot::label").unwrap();
+        assert_eq!(label.path().to_string(), "natives::__rawr_impl_ab::label");
+        assert_eq!(registry.overloads("parts::Slot::label").unwrap().len(), 1);
+        assert_eq!(registry.members("parts::Slot").count(), 2);
     }
 
     #[derive(Clone)]

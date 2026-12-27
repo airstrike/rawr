@@ -18,6 +18,12 @@ pub trait Declared {
     #[cfg(feature = "rust-import")]
     fn type_alias(&self, path: &host::path::Path) -> bool;
 
+    /// Whether `path` is the segment of a trait impl the facade's crate
+    /// writes for another crate's type, which holds the impl's items as
+    /// the type would (D1209.2).
+    #[cfg(feature = "rust-import")]
+    fn extension(&self, path: &host::path::Path) -> bool;
+
     /// How many type parameters the crate type `identity` declares, when
     /// this facade or one it resolves through declares it.
     #[cfg(feature = "rust-import")]
@@ -46,6 +52,8 @@ pub(crate) struct Slices<'facade> {
     aliases: &'facade [host::path::Path],
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     imported: &'facade host::type_ref::ImportedTypes,
+    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+    extensions: &'facade [(host::path::Path, [u8; 32])],
 }
 
 impl<'facade> Slices<'facade> {
@@ -60,7 +68,19 @@ impl<'facade> Slices<'facade> {
             types,
             aliases,
             imported,
+            extensions: &[],
         }
+    }
+
+    /// These declarations with the segments of the trait impls the
+    /// facade's crate writes for other crates' types, sorted (D1209.2).
+    #[cfg(feature = "rust-import")]
+    pub(crate) const fn with_extensions(
+        mut self,
+        extensions: &'facade [(host::path::Path, [u8; 32])],
+    ) -> Self {
+        self.extensions = extensions;
+        self
     }
 }
 
@@ -79,6 +99,13 @@ impl Declared for Slices<'_> {
     #[cfg(feature = "rust-import")]
     fn type_alias(&self, path: &host::path::Path) -> bool {
         self.aliases.contains(path)
+    }
+
+    #[cfg(feature = "rust-import")]
+    fn extension(&self, path: &host::path::Path) -> bool {
+        self.extensions
+            .binary_search_by(|(segment, _)| segment.cmp(path))
+            .is_ok()
     }
 
     #[cfg(feature = "rust-import")]

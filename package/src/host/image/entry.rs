@@ -255,6 +255,12 @@ impl host::declared::Declared for Held {
         Held::module(self, path)
     }
 
+    fn extension(&self, path: &host::path::Path) -> bool {
+        host::Source::extensions(self)
+            .binary_search_by(|(segment, _)| segment.cmp(path))
+            .is_ok()
+    }
+
     fn ty(&self, path: &host::path::Path) -> Option<&host::type_def::Definition> {
         self.type_index(path).map(|index| self.type_at(index))
     }

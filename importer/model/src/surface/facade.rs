@@ -15,7 +15,7 @@ mod reexport;
 mod sites;
 
 pub use bodies::Bodies;
-pub use contribution::{unnamed, Contributions, Owner};
+pub use contribution::{segment, unnamed, Contributions, Owner, SEGMENT};
 
 /// The bindings plan's version: which classified paths the facade plan
 /// selects and how it encodes them. Bump it when a change alters a plan
@@ -1551,7 +1551,7 @@ impl Type {
 /// The root alias whose table holds each crate, by its stable crate id:
 /// the first that reaches its root in the order its roots are spelled, a
 /// root alias's own crate first (`api::spelling::spelled`).
-fn homes(graph: &crate::api::Graph) -> std::collections::HashMap<&str, &str> {
+pub fn homes(graph: &crate::api::Graph) -> std::collections::HashMap<&str, &str> {
     let roots = graph.roots().collect::<Vec<_>>();
     let mut homes = std::collections::HashMap::new();
     for root in roots
@@ -2993,7 +2993,13 @@ impl Facade {
     /// alias may hold it (D1207.2).
     #[must_use]
     pub fn named(&self) -> std::collections::BTreeSet<[u8; 32]> {
-        let mut named = std::collections::BTreeSet::new();
+        // An impl this crate writes for another crate's type names the type
+        // it extends, whose facade is built first (D1209.3-4).
+        let mut named = self
+            .extensions
+            .iter()
+            .map(|(_, extends)| *extends)
+            .collect::<std::collections::BTreeSet<_>>();
         // An item's paths share its body, which names its types once.
         let mut seen = std::collections::HashSet::new();
         for item in self.items.iter().filter(|item| seen.insert(item.body())) {

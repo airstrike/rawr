@@ -29,6 +29,13 @@ pub trait Source: fmt::Debug + SendSync {
     /// they are held at, sorted.
     fn reexports(&self) -> &[(host::path::Path, host::path::Path)];
 
+    /// The impls of another crate's types the facade's crate writes: each
+    /// one's segment and the identity of the type its items extend, sorted
+    /// (D1209.2-3).
+    fn extensions(&self) -> &[(host::path::Path, [u8; 32])] {
+        &[]
+    }
+
     /// How many types the facade holds, at each of their paths.
     fn type_count(&self) -> usize;
 

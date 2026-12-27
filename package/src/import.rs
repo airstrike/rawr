@@ -3442,6 +3442,14 @@ struct Facade<'contract> {
     /// declares: each path and the variant's path from that alias, after a
     /// leading `::` (D1207.2).
     foreign_variants: Vec<(Box<str>, Box<str>)>,
+    /// The trait impls the root's crate writes for other crates' types,
+    /// each held once under its own segment (D1209.2): the segment, the
+    /// identity of the type it extends, and the impl.
+    moved: Vec<(
+        String,
+        [u8; 32],
+        rawr_import_model::classify::ImplementationOutcome<'contract>,
+    )>,
 }
 
 impl<'contract> Facade<'contract> {
@@ -3461,6 +3469,7 @@ impl<'contract> Facade<'contract> {
             opaque_members: Vec::new(),
             std_reexports: Vec::new(),
             foreign_variants: Vec::new(),
+            moved: Vec::new(),
         }
     }
 }
@@ -3804,6 +3813,9 @@ fn install(
     // prior outcomes for each one is quadratic (minutes on a thousand-package
     // workspace).
     let mut roots = Vec::<&str>::new();
+    // Each trait impl another crate writes for a type, by its writer
+    // (D1209.2).
+    let mut moved = Vec::new();
     for outcome in contract.outcomes() {
         let root = outcome.export().root_alias();
         if let Err(index) = roots.binary_search(&root) {
@@ -4014,6 +4026,40 @@ fn install(
             definition,
             outcome,
         });
+        // A trait impl another crate writes for the type is held in that
+        // crate's facade, under its own segment (D1209.2).
+        for implementation in outcome.implementations() {
+            if let Some(writer) = implementation.writer() {
+                moved.try_reserve(1).map_err(|_| Error::Allocation)?;
+                moved.push((writer, definition, implementation));
+            }
+        }
+    }
+    // Each moved impl in the facade of the root alias that holds its
+    // writer, once whatever paths read its type (D1209.2, D1209.5).
+    let homes = rawr_import_model::surface::facade::homes(contract.raw_graph());
+    for (writer, extends, implementation) in moved {
+        let Some(&root) = homes.get(writer) else {
+            continue;
+        };
+        let extends = *extends.as_bytes();
+        let segment = rawr_import_model::surface::facade::segment(
+            implementation.identity().as_bytes(),
+            &extends,
+        );
+        let index = match facades.binary_search_by(|facade| facade.root.cmp(root)) {
+            Ok(index) => index,
+            Err(index) => {
+                facades.try_reserve(1).map_err(|_| Error::Allocation)?;
+                facades.insert(index, Facade::empty(root));
+                index
+            }
+        };
+        let held = &mut facades[index].moved;
+        if let Err(position) = held.binary_search_by(|(known, ..)| known.cmp(&segment)) {
+            held.try_reserve(1).map_err(|_| Error::Allocation)?;
+            held.insert(position, (segment, extends, implementation));
+        }
     }
     // A crate's re-export of a std item is that item, so the program names
     // it by its std path (`iced::time::Duration` is `std::time::Duration`).
@@ -4308,11 +4354,21 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
     let mut named = std::collections::BTreeSet::new();
     for entry in &facade.entries {
         outcome(entry.outcome, &mut named);
+        // Another crate's impl is in its own facade (D1209.2).
         for associated in entry
             .outcome
             .implementations()
+            .filter(|implementation| implementation.writer().is_none())
             .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
         {
+            outcome(associated, &mut named);
+        }
+    }
+    // An impl this crate writes for another crate's type names the type
+    // it extends, whose facade is installed first (D1209.3-4).
+    for (_, extends, implementation) in &facade.moved {
+        named.insert(*extends);
+        for associated in implementation.associated() {
             outcome(associated, &mut named);
         }
     }
@@ -4765,9 +4821,12 @@ fn build<'contract>(
             entry.relative.to_string()
         };
         let mut seen = std::collections::HashMap::<&str, usize>::new();
+        // A trait impl another crate writes is in that crate's facade
+        // (`Facade::moved`, D1209.2).
         for associated in entry
             .outcome
             .implementations()
+            .filter(|implementation| implementation.writer().is_none())
             .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
         {
             let count = seen.entry(associated.name()).or_default();
@@ -4818,6 +4877,27 @@ fn build<'contract>(
     // as a function's member is (`surface::opaque`).
     for (path, member) in &facade.opaque_members {
         take(&mut steps, path.clone(), *member, false);
+    }
+    // The items of each trait impl this crate writes for another crate's
+    // type, under the impl's own segment, which extends the type: only the
+    // type it is for, as a type's own impls are read (D1209.2-3).
+    for (segment, extends, implementation) in &facade.moved {
+        builder.extension(segment, *extends)?;
+        for associated in implementation.associated() {
+            if let Representability::Invocation(plan) = associated.representability()
+                && let Some(representability::convert::Type::Nominal { definition, .. }) =
+                    plan.signature().instance()
+                && definition.as_bytes() != extends
+            {
+                continue;
+            }
+            take(
+                &mut steps,
+                format!("{segment}::{}", associated.name()),
+                associated,
+                false,
+            );
+        }
     }
     let mut converted = converted::convert(&jobs, types, allocation, surface.workers).into_iter();
     for step in steps {

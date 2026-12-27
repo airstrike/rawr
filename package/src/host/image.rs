@@ -32,6 +32,10 @@ struct Facade {
     /// The modules the facade reaches at another path, each with the path
     /// they are held at, qualified and sorted.
     reexports: Box<[(host::path::Path, host::path::Path)]>,
+    /// The impls of another crate's types its crate writes: each one's
+    /// segment, qualified, and the identity of the type it extends, sorted
+    /// (D1209.2-3).
+    extensions: Box<[(host::path::Path, [u8; 32])]>,
     /// Its type aliases' paths, qualified, which hold the associated
     /// functions of the types they pass their parameters to.
     type_aliases: Box<[host::path::Path]>,
@@ -117,6 +121,12 @@ impl Plan {
                 })
                 .collect::<Result<Vec<_>, Error>>()?;
             reexports.sort();
+            let mut extensions = view
+                .extensions()?
+                .iter()
+                .map(|(segment, extends)| Ok((qualify(segment)?, *extends)))
+                .collect::<Result<Vec<_>, Error>>()?;
+            extensions.sort();
             let type_aliases = view
                 .type_aliases()?
                 .iter()
@@ -127,6 +137,7 @@ impl Plan {
                 fingerprint: host::facade::Fingerprint::carried(&root, abi, view.digest()),
                 root,
                 reexports: reexports.into_boxed_slice(),
+                extensions: extensions.into_boxed_slice(),
                 type_aliases,
                 types: slots(view.types()),
                 groups: slots(view.groups()),

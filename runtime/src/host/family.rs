@@ -103,6 +103,17 @@ impl Pending {
         }
     }
 
+    /// The family at `path` of `methods`, the members of one name a type's
+    /// own table and other crates' impls for it hold, each keeping its own
+    /// path, which names its table (D1209.3).
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn merged(path: host::path::Path, methods: Vec<host::item::Definition>) -> Self {
+        Self {
+            path,
+            methods: methods.into_boxed_slice(),
+        }
+    }
+
     pub(crate) fn path(&self) -> &host::path::Path {
         &self.path
     }

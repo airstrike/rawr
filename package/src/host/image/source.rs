@@ -24,6 +24,10 @@ impl host::Source for Held {
         Held::reexports(self)
     }
 
+    fn extensions(&self) -> &[(host::path::Path, [u8; 32])] {
+        &self.facade().extensions
+    }
+
     fn type_count(&self) -> usize {
         Held::type_count(self)
     }

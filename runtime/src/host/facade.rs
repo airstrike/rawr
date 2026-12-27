@@ -63,6 +63,11 @@ pub struct Body {
     /// runner binds each by its own selector.
     #[cfg(feature = "rust-import")]
     families: Box<[host::family::Pending]>,
+    /// The impls of another crate's types this crate writes: each one's
+    /// segment and the identity of the type its items extend, sorted
+    /// (D1209.2-3).
+    #[cfg(feature = "rust-import")]
+    extensions: Box<[(host::path::Path, [u8; 32])]>,
     fingerprint: Fingerprint,
     /// The facade as its runner's image holds it, which builds each entry
     /// a lookup reaches (`host::image`): the slices above stay empty but
@@ -796,6 +801,30 @@ fn header_parameters(
 
 /// A header joins a facade's proof as a pseudo-module under a spelling
 /// no module has: `prefix` and a digest of what it holds.
+/// `extensions`, sorted, each once, with the proof module each joins
+/// `modules` as, as a header does (D1209.4).
+#[cfg(feature = "rust-import")]
+fn extension_proofs(
+    root: &host::path::Path,
+    mut extensions: Vec<(host::path::Path, [u8; 32])>,
+    modules: &mut Vec<host::path::Path>,
+) -> Result<Box<[(host::path::Path, [u8; 32])]>, host::Error> {
+    use std::fmt::Write as _;
+    extensions.sort();
+    extensions.dedup();
+    for (segment, extends) in &extensions {
+        let mut written = format!("{segment}|");
+        for byte in extends {
+            write!(written, "{byte:02x}").map_err(|_| host::Error::Allocation)?;
+        }
+        modules
+            .try_reserve(1)
+            .map_err(|_| host::Error::Allocation)?;
+        modules.push(header_proof_path(root, "extension", &written)?);
+    }
+    Ok(extensions.into_boxed_slice())
+}
+
 fn header_proof_path(
     root: &host::path::Path,
     prefix: &str,
@@ -818,6 +847,8 @@ pub(crate) struct RegistryParts {
     pub(crate) trait_headers: Box<[TraitHeader]>,
     pub(crate) impl_headers: Box<[ImplHeader]>,
     pub(crate) derives: Box<[host::path::Path]>,
+    #[cfg(feature = "rust-import")]
+    pub(crate) extensions: Box<[(host::path::Path, [u8; 32])]>,
     pub(crate) fingerprint: Fingerprint,
 }
 
@@ -840,6 +871,8 @@ pub struct Stored {
     impl_headers: Box<[ImplHeader]>,
     derives: Box<[host::path::Path]>,
     families: Box<[host::family::Pending]>,
+    #[serde(default)]
+    extensions: Box<[(host::path::Path, [u8; 32])]>,
     /// The proof's modules, which hold its re-exports, aliases and headers
     /// besides the facade's modules, in the order the proof took them.
     proofs: Box<[ImmutableString]>,
@@ -864,6 +897,7 @@ pub struct Storing<'a> {
     impl_headers: &'a [ImplHeader],
     derives: &'a [host::path::Path],
     families: &'a [host::family::Pending],
+    extensions: &'a [(host::path::Path, [u8; 32])],
     proofs: &'a [ImmutableString],
     content: &'a [u8; 32],
 }
@@ -896,6 +930,7 @@ impl Stored {
                 impl_headers: self.impl_headers,
                 derives: self.derives,
                 families: self.families,
+                extensions: self.extensions,
                 fingerprint,
                 held: None,
             })),
@@ -1021,6 +1056,8 @@ pub struct Builder {
     #[cfg(feature = "rust-import")]
     impl_headers: Vec<ImplHeader>,
     derives: Vec<host::path::Path>,
+    #[cfg(feature = "rust-import")]
+    extensions: Vec<(host::path::Path, [u8; 32])>,
 }
 
 #[derive(Debug)]
@@ -1061,6 +1098,8 @@ impl Builder {
             #[cfg(feature = "rust-import")]
             impl_headers: Vec::new(),
             derives: Vec::new(),
+            #[cfg(feature = "rust-import")]
+            extensions: Vec::new(),
         })
     }
 
@@ -1089,6 +1128,8 @@ impl Builder {
             #[cfg(feature = "rust-import")]
             impl_headers: Vec::new(),
             derives: Vec::new(),
+            #[cfg(feature = "rust-import")]
+            extensions: Vec::new(),
         })
     }
 
@@ -1362,6 +1403,23 @@ impl Builder {
             .try_reserve(1)
             .map_err(|_| host::Error::Allocation)?;
         self.derives.push(path);
+        Ok(self)
+    }
+
+    /// Record the segment `segment`, relative, under which this crate's
+    /// trait impl for another crate's type `extends` holds its items, as
+    /// natives' `From<Pill> for parts::Slot` holds `from` (D1209.2-3).
+    #[cfg(feature = "rust-import")]
+    pub fn extension(
+        &mut self,
+        segment: &str,
+        extends: [u8; 32],
+    ) -> Result<&mut Self, host::Error> {
+        let segment = host::path::Path::qualify(&self.root, &host::path::Path::parse(segment)?);
+        self.extensions
+            .try_reserve(1)
+            .map_err(|_| host::Error::Allocation)?;
+        self.extensions.push((segment, extends));
         Ok(self)
     }
 
@@ -1985,6 +2043,9 @@ impl Builder {
                 &derive.to_string(),
             )?);
         }
+        // An extension joins the proof as a header does (D1209.4).
+        #[cfg(feature = "rust-import")]
+        let extensions = extension_proofs(&self.root, self.extensions, &mut modules)?;
         let fingerprint = fingerprint(&self.root, self.abi, &modules, &self.types, &items)?;
         Ok(Definition(Shared::new(Body {
             root: self.root,
@@ -2005,6 +2066,8 @@ impl Builder {
             },
             #[cfg(feature = "rust-import")]
             families: Box::default(),
+            #[cfg(feature = "rust-import")]
+            extensions,
             fingerprint,
             #[cfg(feature = "rust-import")]
             held: None,
@@ -2046,8 +2109,11 @@ impl Builder {
             .iter()
             .map(|alias| alias.path.clone())
             .collect::<Vec<_>>();
+        self.extensions.sort();
+        self.extensions.dedup();
         let declared =
-            host::declared::Slices::new(&self.modules, &self.types, &alias_paths, &imported);
+            host::declared::Slices::new(&self.modules, &self.types, &alias_paths, &imported)
+                .with_extensions(&self.extensions);
         let mut families = Vec::new();
         // Resolving one group temporarily owns its new storage while the
         // declaration and final ordinary-item buffers are still alive.
@@ -2186,6 +2252,12 @@ impl Builder {
                 &derive.to_string(),
             )?);
         }
+        // An extension joins the proof as a header does (D1209.4).
+        let extensions = extension_proofs(
+            &self.root,
+            std::mem::take(&mut self.extensions),
+            &mut modules,
+        )?;
         let fingerprint = fingerprint(&self.root, self.abi, &modules, &self.types, &items)?;
         Ok((
             Definition(Shared::new(Body {
@@ -2205,6 +2277,7 @@ impl Builder {
                     self.derives.into_boxed_slice()
                 },
                 families: families.clone().into_boxed_slice(),
+                extensions,
                 fingerprint,
                 #[cfg(feature = "rust-import")]
                 held: None,
@@ -2551,6 +2624,7 @@ impl Definition {
             impl_headers: Box::default(),
             derives: Box::default(),
             families: Box::default(),
+            extensions: held.extensions().into(),
             fingerprint: held.fingerprint().clone(),
             held: Some(held),
         }))
@@ -2578,6 +2652,7 @@ impl Definition {
             impl_headers: &self.impl_headers,
             derives: &self.derives,
             families: &self.families,
+            extensions: &self.extensions,
             proofs: &self.fingerprint.modules,
             content: &self.fingerprint.content,
         })
@@ -2782,6 +2857,8 @@ impl Definition {
             trait_headers: body.trait_headers,
             impl_headers: body.impl_headers,
             derives: body.derives,
+            #[cfg(feature = "rust-import")]
+            extensions: body.extensions,
             fingerprint: body.fingerprint,
         }
     }
