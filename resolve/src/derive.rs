@@ -1127,6 +1127,34 @@ mod tests {
         (error, text)
     }
 
+    /// A derive macro is in Rust's macro namespace, so a module that
+    /// imports thiserror's `Error` derive imports a type named `Error`
+    /// beside it, as a crate module's piece imports its own `Error` from
+    /// where an ancestor re-exports it (#2904).
+    #[test]
+    fn a_derive_import_and_a_type_import_of_one_name_both_bind() {
+        let mut engine = Engine::new();
+        let mut builder = facade::Builder::new("thiserror", facade::Abi::new(1).unwrap()).unwrap();
+        builder.derive("Error").unwrap();
+        engine
+            .register_host_facade(builder.finish().unwrap())
+            .unwrap();
+        let mut builder = facade::Builder::new("model", facade::Abi::new(1).unwrap()).unwrap();
+        builder
+            .type_::<Opaque>("Error", &[], &[capability::Kind::Send])
+            .unwrap();
+        engine
+            .register_host_facade(builder.finish().unwrap())
+            .unwrap();
+        let unit = engine
+            .parse_unit(
+                "use thiserror::Error;\nuse model::Error;\nfn kept(error: Error) -> Error { error }",
+            )
+            .unwrap();
+        let resolved = crate::resolve(unit, engine.host_registry());
+        assert!(resolved.is_ok(), "{:?}", resolved.err());
+    }
+
     #[test]
     fn a_std_derive_resolves_by_its_name_or_its_std_path() {
         let engine = Engine::new();

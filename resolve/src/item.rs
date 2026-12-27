@@ -201,11 +201,13 @@ impl Import {
             {
                 Namespace::Macro
             }
-            Self::Module
-            | Self::ScriptType { .. }
-            | Self::Type { .. }
-            | Self::Alias
-            | Self::Derive => Namespace::Type,
+            Self::Module | Self::ScriptType { .. } | Self::Type { .. } | Self::Alias => {
+                Namespace::Type
+            }
+            // A derive macro is in the macro namespace, beside a type of its
+            // name, as thiserror's `Error` is beside a crate's own `Error`
+            // enum (#2904).
+            Self::Derive => Namespace::Macro,
             Self::ScriptItem { .. } | Self::Item { .. } | Self::CrateSource => Namespace::Value,
             Self::ModuleItem { .. }
             | Self::Variant { .. }
