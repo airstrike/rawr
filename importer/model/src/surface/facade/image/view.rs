@@ -94,6 +94,11 @@ impl<'bytes> Image<'bytes> {
 /// held at.
 pub type Reexports = Vec<(Box<str>, Box<str>)>;
 
+/// The segment of a trait impl a facade's crate writes for another
+/// crate's type, relative to its root, and the identity of the type it
+/// extends (D1209.2-3).
+pub type Extension = (Box<str>, [u8; 32]);
+
 /// One facade of an image: its root, its digest, and each table its
 /// registry searches, sorted as the registry sorts paths (segment by
 /// segment). Every path is relative to the root.
@@ -474,7 +479,7 @@ impl<'bytes> Facade<'bytes> {
     /// The impls of another crate's types the facade's crate writes: each
     /// segment, relative to the root, and the identity of the type its
     /// items extend, in segment order (D1209.2-3).
-    pub fn extensions(&self) -> Result<Vec<(Box<str>, [u8; 32])>, crate::surface::Error> {
+    pub fn extensions(&self) -> Result<Vec<Extension>, crate::surface::Error> {
         self.json(Field::Extensions)
     }
 

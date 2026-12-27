@@ -3206,8 +3206,30 @@ fn imported_paths<'contract>(
     contract: &'contract rawr_import_model::Contract<rawr_import_model::Classified>,
     allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<ImportedPaths<'contract>, Error> {
+    let homes = rawr_import_model::surface::facade::homes(contract.raw_graph());
+    // Each moved impl's segment, read once whatever paths read its type.
+    let mut counted = std::collections::HashSet::new();
+    let mut held_segments = std::collections::HashSet::new();
     let mut capacity = contract.outcomes().len();
     for outcome in contract.outcomes() {
+        // Each item of a trait impl another crate writes, again at its
+        // segment of that crate's table (D1209.2).
+        if let Some(extends) = outcome.identity().definition() {
+            for implementation in outcome.implementations() {
+                if implementation
+                    .writer()
+                    .is_some_and(|writer| homes.contains_key(writer))
+                    && counted.insert(rawr_import_model::surface::facade::segment(
+                        implementation.identity().as_bytes(),
+                        extends.as_bytes(),
+                    ))
+                {
+                    capacity = capacity
+                        .checked_add(implementation.associated().len())
+                        .ok_or(Error::Allocation)?;
+                }
+            }
+        }
         // Each associated item, and each member of the opaque type a
         // trait's method over its `Self` gives (`surface::opaque`).
         let associated = outcome
@@ -3361,6 +3383,32 @@ fn imported_paths<'contract>(
                 path: associated_path.into_boxed_str(),
                 outcome: associated,
             });
+        }
+        // A trait impl another crate writes for the type is also read at
+        // its segment of that crate's table, where its items are held
+        // (D1209.2).
+        if let Some(extends) = definition {
+            for implementation in outcome.implementations() {
+                let Some(root) = implementation.writer().and_then(|writer| homes.get(writer))
+                else {
+                    continue;
+                };
+                let segment = rawr_import_model::surface::facade::segment(
+                    implementation.identity().as_bytes(),
+                    extends.as_bytes(),
+                );
+                if !held_segments.insert(segment.clone()) {
+                    continue;
+                }
+                for associated in implementation.associated() {
+                    let held = format!("{root}::{segment}::{}", associated.name());
+                    allocation.retain(1, held.len())?;
+                    entries.push(ImportedPath {
+                        path: held.into_boxed_str(),
+                        outcome: associated,
+                    });
+                }
+            }
         }
         entries.push(ImportedPath {
             path: path.into_boxed_str(),
@@ -4882,7 +4930,7 @@ fn build<'contract>(
     // type, under the impl's own segment, which extends the type: only the
     // type it is for, as a type's own impls are read (D1209.2-3).
     for (segment, extends, implementation) in &facade.moved {
-        builder.extension(segment, *extends)?;
+        let mut extended = false;
         for associated in implementation.associated() {
             if let Representability::Invocation(plan) = associated.representability()
                 && let Some(representability::convert::Type::Nominal { definition, .. }) =
@@ -4890,6 +4938,12 @@ fn build<'contract>(
                 && definition.as_bytes() != extends
             {
                 continue;
+            }
+            // A segment the impl's items of another type alone fill
+            // extends nothing.
+            if !extended {
+                builder.extension(segment, *extends)?;
+                extended = true;
             }
             take(
                 &mut steps,

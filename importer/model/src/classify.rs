@@ -36,7 +36,7 @@ const CONTRACT_SCHEMA: u32 = 9;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 391;
+const CLASSIFIER_VERSION: u32 = 392;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -16620,14 +16620,6 @@ impl<'graph> Context<'graph> {
                 continue;
             };
             if implementation.polarity() != model::Polarity::Positive || self_id != definition.id()
-            {
-                continue;
-            }
-            // Only the type's own crate's impls: another crate's lives in
-            // that crate's table, which the registry's index finds
-            // (D1209.4).
-            if implementation.id().unit().stable_crate_id()
-                != definition.id().unit().stable_crate_id()
             {
                 continue;
             }

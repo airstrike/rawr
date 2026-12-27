@@ -35,7 +35,7 @@ struct Facade {
     /// The impls of another crate's types its crate writes: each one's
     /// segment, qualified, and the identity of the type it extends, sorted
     /// (D1209.2-3).
-    extensions: Box<[(host::path::Path, [u8; 32])]>,
+    extensions: Box<[host::facade::Extension]>,
     /// Its type aliases' paths, qualified, which hold the associated
     /// functions of the types they pass their parameters to.
     type_aliases: Box<[host::path::Path]>,

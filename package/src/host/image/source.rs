@@ -24,7 +24,7 @@ impl host::Source for Held {
         Held::reexports(self)
     }
 
-    fn extensions(&self) -> &[(host::path::Path, [u8; 32])] {
+    fn extensions(&self) -> &[host::facade::Extension] {
         &self.facade().extensions
     }
 

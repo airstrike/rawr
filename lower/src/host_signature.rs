@@ -826,10 +826,16 @@ impl<'a> Parser<'a> {
                 .host_owner
                 .as_ref()
                 .map(|owner| self.inference.resolve(owner))
-            && item
-                .path()
-                .rsplit_once("::")
-                .is_some_and(|(owner, _)| owner == proof.definition.path())
+            && item.path().rsplit_once("::").is_some_and(|(owner, _)| {
+                // Or an impl's segment in another crate's table, which
+                // stands for the type it extends (D1209.2).
+                owner == proof.definition.path()
+                    || self
+                        .models
+                        .host
+                        .type_(owner)
+                        .is_some_and(|ty| ty.identity() == proof.definition.identity())
+            })
         {
             let names = item
                 .receiver_parameters()

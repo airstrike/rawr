@@ -67,7 +67,7 @@ pub struct Body {
     /// segment and the identity of the type its items extend, sorted
     /// (D1209.2-3).
     #[cfg(feature = "rust-import")]
-    extensions: Box<[(host::path::Path, [u8; 32])]>,
+    extensions: Box<[host::facade::Extension]>,
     fingerprint: Fingerprint,
     /// The facade as its runner's image holds it, which builds each entry
     /// a lookup reaches (`host::image`): the slices above stay empty but
@@ -75,6 +75,11 @@ pub struct Body {
     #[cfg(feature = "rust-import")]
     held: Option<Shared<dyn host::Source>>,
 }
+
+/// The segment of a trait impl a facade's crate writes for another
+/// crate's type, and the identity of the type its items extend
+/// (D1209.2-3).
+pub type Extension = (host::path::Path, [u8; 32]);
 
 /// A crate's type alias, as `pub type Result = std::result::Result<(),
 /// Error>;` or `pub type Element<'a, Message, Theme = Plain> =
@@ -806,9 +811,9 @@ fn header_parameters(
 #[cfg(feature = "rust-import")]
 fn extension_proofs(
     root: &host::path::Path,
-    mut extensions: Vec<(host::path::Path, [u8; 32])>,
+    mut extensions: Vec<host::facade::Extension>,
     modules: &mut Vec<host::path::Path>,
-) -> Result<Box<[(host::path::Path, [u8; 32])]>, host::Error> {
+) -> Result<Box<[host::facade::Extension]>, host::Error> {
     use std::fmt::Write as _;
     extensions.sort();
     extensions.dedup();
@@ -848,7 +853,7 @@ pub(crate) struct RegistryParts {
     pub(crate) impl_headers: Box<[ImplHeader]>,
     pub(crate) derives: Box<[host::path::Path]>,
     #[cfg(feature = "rust-import")]
-    pub(crate) extensions: Box<[(host::path::Path, [u8; 32])]>,
+    pub(crate) extensions: Box<[host::facade::Extension]>,
     pub(crate) fingerprint: Fingerprint,
 }
 
@@ -872,7 +877,7 @@ pub struct Stored {
     derives: Box<[host::path::Path]>,
     families: Box<[host::family::Pending]>,
     #[serde(default)]
-    extensions: Box<[(host::path::Path, [u8; 32])]>,
+    extensions: Box<[host::facade::Extension]>,
     /// The proof's modules, which hold its re-exports, aliases and headers
     /// besides the facade's modules, in the order the proof took them.
     proofs: Box<[ImmutableString]>,
@@ -897,7 +902,7 @@ pub struct Storing<'a> {
     impl_headers: &'a [ImplHeader],
     derives: &'a [host::path::Path],
     families: &'a [host::family::Pending],
-    extensions: &'a [(host::path::Path, [u8; 32])],
+    extensions: &'a [host::facade::Extension],
     proofs: &'a [ImmutableString],
     content: &'a [u8; 32],
 }
@@ -1057,7 +1062,7 @@ pub struct Builder {
     impl_headers: Vec<ImplHeader>,
     derives: Vec<host::path::Path>,
     #[cfg(feature = "rust-import")]
-    extensions: Vec<(host::path::Path, [u8; 32])>,
+    extensions: Vec<host::facade::Extension>,
 }
 
 #[derive(Debug)]

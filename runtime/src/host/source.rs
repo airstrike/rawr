@@ -32,7 +32,7 @@ pub trait Source: fmt::Debug + SendSync {
     /// The impls of another crate's types the facade's crate writes: each
     /// one's segment and the identity of the type its items extend, sorted
     /// (D1209.2-3).
-    fn extensions(&self) -> &[(host::path::Path, [u8; 32])] {
+    fn extensions(&self) -> &[host::facade::Extension] {
         &[]
     }
 

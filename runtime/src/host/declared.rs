@@ -53,7 +53,7 @@ pub(crate) struct Slices<'facade> {
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     imported: &'facade host::type_ref::ImportedTypes,
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    extensions: &'facade [(host::path::Path, [u8; 32])],
+    extensions: &'facade [host::facade::Extension],
 }
 
 impl<'facade> Slices<'facade> {
@@ -77,7 +77,7 @@ impl<'facade> Slices<'facade> {
     #[cfg(feature = "rust-import")]
     pub(crate) const fn with_extensions(
         mut self,
-        extensions: &'facade [(host::path::Path, [u8; 32])],
+        extensions: &'facade [host::facade::Extension],
     ) -> Self {
         self.extensions = extensions;
         self

@@ -80,6 +80,18 @@ pub trait ImportAllocation {
     }
 }
 
+/// What a registry's own merge of other tables' members retains: the
+/// members are already held, so it admits each (D1209.3).
+#[cfg(feature = "rust-import")]
+struct Admitted;
+
+#[cfg(feature = "rust-import")]
+impl ImportAllocation for Admitted {
+    fn retain_checked(&mut self, _: Option<usize>, _: Option<usize>) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
 #[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
 pub struct TestImportAllocation {
     items: usize,
@@ -186,6 +198,14 @@ pub struct Registry {
     /// the type holds, as a lookup reads them (`Self::merge_extensions`).
     #[cfg(feature = "rust-import")]
     superseded: std::collections::BTreeSet<path::Path>,
+    /// The items at each path where a type's own and other tables' members
+    /// of one name are ordinary overloads together, as a lookup reads them
+    /// (`Self::merge_extensions`).
+    #[cfg(feature = "rust-import")]
+    merged: std::collections::BTreeMap<path::Path, Box<[item::Definition]>>,
+    /// The type each impl segment extends, by the segment (D1209.2).
+    #[cfg(feature = "rust-import")]
+    segments: std::collections::BTreeMap<path::Path, [u8; 32]>,
     /// Where each facade's impl headers end in `impl_headers`, and its
     /// root, in the order they were registered: a header names its types
     /// as its own facade has them.
@@ -399,6 +419,10 @@ impl Registry {
             extensions: std::collections::BTreeMap::new(),
             #[cfg(feature = "rust-import")]
             superseded: std::collections::BTreeSet::new(),
+            #[cfg(feature = "rust-import")]
+            merged: std::collections::BTreeMap::new(),
+            #[cfg(feature = "rust-import")]
+            segments: std::collections::BTreeMap::new(),
             impl_roots: Vec::new(),
             derives: Vec::new(),
             exported: Vec::new(),
@@ -703,6 +727,10 @@ impl Registry {
         clone.extensions.clone_from(&self.extensions);
         #[cfg(feature = "rust-import")]
         clone.superseded.clone_from(&self.superseded);
+        #[cfg(feature = "rust-import")]
+        clone.merged.clone_from(&self.merged);
+        #[cfg(feature = "rust-import")]
+        clone.segments.clone_from(&self.segments);
         clone.impl_roots.clone_from(&self.impl_roots);
         clone
             .derives
@@ -940,7 +968,7 @@ impl Registry {
     #[cfg(feature = "rust-import")]
     fn merge_extensions(
         &mut self,
-        extensions: Vec<(path::Path, [u8; 32])>,
+        extensions: Vec<facade::Extension>,
         root: &ImmutableString,
     ) -> Result<(), Error> {
         for (segment, extends) in extensions {
@@ -977,26 +1005,53 @@ impl Registry {
                             .filter(|member| member.path_ref().name() == name.as_str())
                             .cloned(),
                     );
-                    let family = family::Pending::merged(path.try_clone()?, methods);
-                    match self
-                        .families
-                        .binary_search_by(|prior| prior.path().cmp(&path))
-                    {
-                        Ok(index) => self.families[index] = family,
-                        Err(index) => {
-                            self.families
-                                .try_reserve(1)
-                                .map_err(|_| Error::Allocation)?;
-                            self.families.insert(index, family);
-                        }
-                    }
-                    self.superseded.insert(path);
+                    self.admit_merged(path, methods)?;
                 }
             }
+            self.segments.insert(segment.clone(), extends);
             self.extensions
                 .entry(extends)
                 .or_default()
                 .push((segment, root.clone()));
+        }
+        Ok(())
+    }
+
+    /// Hold `methods`, a type's own members at `path` and other tables'
+    /// of its name, as a facade holds a group of its own: ordinary
+    /// overloads, or a family when their inputs are alike
+    /// (`family::Pending::partition`), either one read at `path` in place
+    /// of what was there (D1209.3).
+    #[cfg(feature = "rust-import")]
+    fn admit_merged(
+        &mut self,
+        path: path::Path,
+        methods: Vec<item::Definition>,
+    ) -> Result<(), Error> {
+        let position = self
+            .families
+            .binary_search_by(|prior| prior.path().cmp(&path));
+        match family::Pending::partition(methods, &mut Admitted)? {
+            family::Admission::Ordinary(items) => {
+                if let Ok(index) = position {
+                    self.families.remove(index);
+                }
+                self.superseded.remove(&path);
+                self.merged.insert(path, items.into_boxed_slice());
+            }
+            family::Admission::Pending(family) => {
+                match position {
+                    Ok(index) => self.families[index] = family,
+                    Err(index) => {
+                        self.families
+                            .try_reserve(1)
+                            .map_err(|_| Error::Allocation)?;
+                        self.families.insert(index, family);
+                    }
+                }
+                self.merged.remove(&path);
+                self.superseded.insert(path);
+            }
         }
         Ok(())
     }
@@ -1165,8 +1220,18 @@ impl Registry {
         );
         let path = path::Path::parse(path).ok()?;
         // Below a re-exported module, the type below the module it names.
-        self.type_at(&path)
-            .or_else(|| self.type_at(&self.through_reexports(&path)?))
+        let found = self
+            .type_at(&path)
+            .or_else(|| self.type_at(&self.through_reexports(&path)?));
+        // An impl's segment in another crate's table stands for the type
+        // its items extend, as their owner (D1209.2).
+        #[cfg(feature = "rust-import")]
+        let found = found.or_else(|| {
+            let extends = self.segments.get(&path)?;
+            let owner = self.type_paths_with_identity(extends).into_iter().next()?;
+            self.type_at(&owner)
+        });
+        found
     }
 
     #[cfg(feature = "rust-import")]
@@ -1802,6 +1867,8 @@ impl Registry {
                 family::Pending::merged(path, methods)
             })
             .collect::<Vec<_>>();
+        self.merged
+            .retain(|path, _| families.iter().all(|family| family.path() != path));
         for family in &families {
             // Families stay sorted by path, so a prior one is found by search.
             if self.item_slice(family.path()).is_some()
@@ -2825,6 +2892,10 @@ impl Registry {
         // A family merged across tables holds the items at its path
         // (`Self::merge_extensions`).
         #[cfg(feature = "rust-import")]
+        if let Some(items) = self.merged.get(path) {
+            return Some(items);
+        }
+        #[cfg(feature = "rust-import")]
         if self.superseded.contains(path) {
             return None;
         }
@@ -2835,6 +2906,14 @@ impl Registry {
     }
 
     fn owner_for_path(&self, path: &path::Path) -> Option<&facade::Dependency> {
+        // What another crate's impl for the owner type holds there is its
+        // table's (D1209.3).
+        #[cfg(feature = "rust-import")]
+        if self.item_slice(path).is_none()
+            && let Some([item, ..]) = self.extended(path)
+        {
+            return self.facade(item.path_ref().segments().first()?);
+        }
         let exact_facade_entry = self.has_module(path)
             // A module below a re-exported one is the one below the module
             // it names.
@@ -3577,14 +3656,18 @@ mod tests {
     #[test]
     fn another_tables_impl_of_a_type_is_found_at_the_types_paths() {
         let slot = [0x81; 32];
-        let from = |path: &str, item: u8| {
+        let input = |path: &str, item: u8, input: super::type_ref::Type| {
             let mut signature = super::signature::Builder::new();
-            signature.parameter(super::type_ref::Type::unit());
+            signature.parameter(input);
             super::item::Definition::associated_function(path, signature.finish())
                 .unwrap()
                 .imported(rawr_identity::Selector::AssociatedFunction {
                     item: rawr_identity::Definition::authenticated([item; 32]),
                 })
+        };
+        let from = |path: &str, item: u8| input(path, item, super::type_ref::Type::unit());
+        let make = |path: &str, item: u8, builtin| {
+            input(path, item, super::type_ref::Type::builtin(builtin))
         };
         let mut allocation = super::TestImportAllocation::default();
         let mut parts =
@@ -3603,6 +3686,9 @@ mod tests {
             .unwrap();
         parts.imported_item(from("Slot::from", 1)).unwrap();
         parts.imported_item(from("Slot::from", 2)).unwrap();
+        parts
+            .imported_item(make("Slot::make", 5, super::type_ref::Builtin::I64))
+            .unwrap();
         let (parts, families) = parts
             .finish_imported(Box::default(), &mut allocation)
             .unwrap();
@@ -3620,6 +3706,13 @@ mod tests {
         natives
             .imported_item(from("__rawr_impl_ab::label", 4))
             .unwrap();
+        natives
+            .imported_item(make(
+                "__rawr_impl_ab::make",
+                6,
+                super::type_ref::Builtin::Bool,
+            ))
+            .unwrap();
         let (natives, families) = natives
             .finish_imported(Box::default(), &mut allocation)
             .unwrap();
@@ -3635,7 +3728,10 @@ mod tests {
         let label = registry.item("parts::Slot::label").unwrap();
         assert_eq!(label.path().to_string(), "natives::__rawr_impl_ab::label");
         assert_eq!(registry.overloads("parts::Slot::label").unwrap().len(), 1);
-        assert_eq!(registry.members("parts::Slot").count(), 2);
+        // Members whose inputs differ stay ordinary overloads together.
+        assert!(registry.pending_family("parts::Slot::make").is_none());
+        assert_eq!(registry.overloads("parts::Slot::make").unwrap().len(), 2);
+        assert_eq!(registry.members("parts::Slot").count(), 4);
     }
 
     #[derive(Clone)]
