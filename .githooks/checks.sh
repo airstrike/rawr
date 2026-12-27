@@ -10,8 +10,11 @@ clippy_toolchain=${RAWR_CLIPPY_TOOLCHAIN:-nightly-2026-11-26}
 fmt_toolchain=${RAWR_FMT_TOOLCHAIN:-stable}
 
 # Advisories cargo audit may report without failing. Each needs a reason and
-# goes when its reason does. None at present.
-audit_ignore=""
+# goes when its reason does.
+# - RUSTSEC-2026-0724: zbus 5.12 comes through iced_winit's mundy, and the fix
+#   is zbus 6.9, a major version mundy doesn't take yet. It goes when iced
+#   moves mundy to a zbus that has the fix.
+audit_ignore="RUSTSEC-2026-0724"
 
 check_audit() {
     if ! cargo audit --version >/dev/null 2>&1; then
