@@ -716,7 +716,11 @@ fn moved(
         return Ok(());
     };
     let extends = *extends.as_bytes();
-    let segment = segment(implementation.identity().as_bytes(), &extends);
+    let segment = segment(
+        implementation.identity().as_bytes(),
+        &extends,
+        implementation.role(),
+    );
     for associated in implementation.associated() {
         if !extends_type(associated, &extends) {
             continue;
@@ -753,13 +757,25 @@ pub(crate) fn extends_type(associated: crate::classify::Outcome<'_>, extends: &[
     )
 }
 
-/// The segment a table holds an impl's items under, by the impl's
-/// identity and the type it extends (D1209.2).
+/// The segment a table holds an impl's items under, which extends the
+/// type `extends` in the role `role` (D1209.2). An impl's items for its
+/// self type are held once, under a segment keyed by the impl alone
+/// (D1210.2). Those for a type its trait's arguments name are keyed by
+/// the type too, as long as such filings hold items and not references
+/// to the impl's one home.
 #[must_use]
-pub fn segment(implementation: &[u8; 32], extends: &[u8; 32]) -> String {
+pub fn segment(
+    implementation: &[u8; 32],
+    extends: &[u8; 32],
+    role: rawr_import_vocabulary::surface::Role,
+) -> String {
     use std::fmt::Write as _;
     let mut segment = String::from(SEGMENT);
-    for byte in implementation[..12].iter().chain(&extends[..4]) {
+    let (bytes, argument) = match role {
+        rawr_import_vocabulary::surface::Role::SelfType => (&implementation[..16], &[][..]),
+        rawr_import_vocabulary::surface::Role::Argument => (&implementation[..12], &extends[..4]),
+    };
+    for byte in bytes.iter().chain(argument) {
         let _ = write!(segment, "{byte:02x}");
     }
     segment
@@ -1157,5 +1173,26 @@ mod tests {
                 ]
             );
         }
+    }
+
+    /// An impl's segment for its self type is keyed by the impl alone, so
+    /// one impl is held once whatever type reads it; a segment for a type
+    /// its trait's arguments name stays apart from it (D1210.2).
+    #[test]
+    fn an_impls_segment_for_its_self_type_is_keyed_by_the_impl_alone() {
+        use rawr_import_vocabulary::surface::Role;
+        let implementation = [0xab; 32];
+        let slot = super::segment(&implementation, &[0x01; 32], Role::SelfType);
+        assert_eq!(
+            slot,
+            super::segment(&implementation, &[0x02; 32], Role::SelfType)
+        );
+        assert_eq!(slot, format!("{}{}", super::SEGMENT, "ab".repeat(16)));
+        let pill = super::segment(&implementation, &[0x01; 32], Role::Argument);
+        assert_ne!(slot, pill);
+        assert_ne!(
+            pill,
+            super::segment(&implementation, &[0x02; 32], Role::Argument)
+        );
     }
 }

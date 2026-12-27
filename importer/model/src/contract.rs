@@ -591,6 +591,7 @@ impl Contract<Classified> {
             crate::surface::facade::segment(
                 implementation.identity().as_bytes(),
                 extends.as_bytes(),
+                implementation.role(),
             ),
         ))
     }

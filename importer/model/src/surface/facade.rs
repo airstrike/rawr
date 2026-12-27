@@ -31,8 +31,9 @@ pub use contribution::{segment, unnamed, Contributions, Owner, SEGMENT};
 /// crate's table under its own segment, which extends the type, and
 /// tables that resolve through each other are an error (D1209.2-4). 116:
 /// each extension holds the extended type's role in the impl, its self
-/// type or an argument (D1210.2).
-pub const SCHEMA: u32 = 116;
+/// type or an argument (D1210.2). 117: an impl's segment for its self
+/// type is keyed by the impl alone (D1210.2).
+pub const SCHEMA: u32 = 117;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.

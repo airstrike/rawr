@@ -45,7 +45,7 @@ mod written;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        606,
+        607,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 

@@ -3222,6 +3222,7 @@ fn imported_paths<'contract>(
                     && counted.insert(rawr_import_model::surface::facade::segment(
                         implementation.identity().as_bytes(),
                         extends.as_bytes(),
+                        implementation.role(),
                     ))
                 {
                     capacity = capacity
@@ -3396,6 +3397,7 @@ fn imported_paths<'contract>(
                 let segment = rawr_import_model::surface::facade::segment(
                     implementation.identity().as_bytes(),
                     extends.as_bytes(),
+                    implementation.role(),
                 );
                 if !held_segments.insert(segment.clone()) {
                     continue;
@@ -4094,6 +4096,7 @@ fn install(
         let segment = rawr_import_model::surface::facade::segment(
             implementation.identity().as_bytes(),
             &extends,
+            implementation.role(),
         );
         let index = match facades.binary_search_by(|facade| facade.root.cmp(root)) {
             Ok(index) => index,
