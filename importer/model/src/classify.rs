@@ -36,7 +36,7 @@ const CONTRACT_SCHEMA: u32 = 9;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps the generator's `VERSION` instead, and a
 /// bindings plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 389;
+const CLASSIFIER_VERSION: u32 = 390;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -247,6 +247,10 @@ pub(crate) struct ImplementationRecord {
     identity: rawr_import_vocabulary::surface::identity::Implementation,
     span: model::Span,
     associated: Box<[OutcomeRecord]>,
+    /// The stable crate id of the crate that writes the impl, when it is a
+    /// trait impl another crate than the export's writes: it lives in that
+    /// crate's table, never on the export's entry (D1209.1).
+    writer: Option<Box<str>>,
 }
 
 /// One Contract-borrowed implementation ledger nested under an exact export.
@@ -354,6 +358,8 @@ struct StoredImplementation {
     identity: rawr_import_vocabulary::surface::identity::Implementation,
     span: model::Span,
     associated: Box<[StoredOutcome]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    writer: Option<Box<str>>,
 }
 
 pub struct ClassifiedParts {
@@ -5150,6 +5156,14 @@ impl<'contract> ImplementationOutcome<'contract> {
         &self.record.span
     }
 
+    /// The stable crate id of the crate that writes the impl, when it is a
+    /// trait impl another crate than the export's writes: its items live in
+    /// that crate's table, under the impl's own segment (D1209.1-2).
+    #[must_use]
+    pub fn writer(&self) -> Option<&'contract str> {
+        self.record.writer.as_deref()
+    }
+
     /// Iterate every associated item outcome retained by this
     /// implementation, each read where the implementation is.
     pub fn associated(self) -> impl ExactSizeIterator<Item = Outcome<'contract>> + 'contract {
@@ -5198,7 +5212,8 @@ impl Serialize for Laid<'_, ImplementationRecord> {
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("ImplementationOutcome", 3)?;
+        let fields = 3 + usize::from(self.records.writer.is_some());
+        let mut state = serializer.serialize_struct("ImplementationOutcome", fields)?;
         state.serialize_field("identity", &self.records.identity)?;
         state.serialize_field("span", &self.records.span)?;
         state.serialize_field(
@@ -5208,6 +5223,9 @@ impl Serialize for Laid<'_, ImplementationRecord> {
                 implementations: self.implementations,
             },
         )?;
+        if let Some(writer) = &self.records.writer {
+            state.serialize_field("writer", writer)?;
+        }
         state.end()
     }
 }
@@ -5963,6 +5981,7 @@ impl StoredImplementation {
             identity: self.identity,
             span: self.span,
             associated: associated.into_boxed_slice(),
+            writer: self.writer,
         })
     }
 }
@@ -7541,10 +7560,26 @@ impl<'graph> Context<'graph> {
                 });
             }
             self.retain_span(implementation.span())?;
+            // A trait impl another crate than the type's writes is that
+            // crate's, held in its table, as rustc finds it in every
+            // linked crate (D1209.1). An inherent impl is always the
+            // type's crate's.
+            let writer = match implementation.trait_ref() {
+                model::Trait::Trait { .. }
+                    if implementation.id().unit().stable_crate_id()
+                        != target.unit().stable_crate_id() =>
+                {
+                    let writer = implementation.id().unit().stable_crate_id();
+                    self.retain_str(writer)?;
+                    Some(Box::from(writer))
+                }
+                _ => None,
+            };
             outcomes.push(ImplementationRecord {
                 identity,
                 span: implementation.span().clone(),
                 associated: associated.into_boxed_slice(),
+                writer,
             });
         }
         Ok(outcomes.into_boxed_slice())
@@ -7896,6 +7931,7 @@ impl<'graph> Context<'graph> {
                     ),
                     span: definition.span().clone(),
                     associated: outcomes.into_boxed_slice(),
+                    writer: None,
                 });
             }
         }
@@ -8098,6 +8134,7 @@ impl<'graph> Context<'graph> {
             ),
             span: definition.span().clone(),
             associated: outcomes.into_boxed_slice(),
+            writer: None,
         }])
     }
 
@@ -8278,6 +8315,7 @@ impl<'graph> Context<'graph> {
             ),
             span: definition.span().clone(),
             associated: outcomes.into_boxed_slice(),
+            writer: None,
         }])
     }
 
