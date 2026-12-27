@@ -2277,6 +2277,37 @@ fn moved_document_decodes_and_accounts_once_with_canonical_cardinality_and_order
 }
 
 #[test]
+fn a_shared_document_replayed_from_a_stored_api_decodes_its_handshakes_alone() {
+    let mut zeta = fragment("zeta 0.1.0 (path+zeta)", "zeta", Some("zeta"));
+    zeta["definitions"] = json!([struct_definition(
+        "zeta 0.1.0 (path+zeta)",
+        "zeta",
+        "22222222222222222222222222222222",
+        ["Zed"],
+        [],
+    )]);
+    let bytes = document(&[zeta]);
+    let limits = cargo::Limits::standard();
+    let decoded = |payload| {
+        decode_shared(
+            bytes.clone(),
+            payload,
+            &limits,
+            &mut Allocation::new(&limits),
+        )
+        .expect("the document decodes")
+    };
+    let read = decoded(Payload::Read);
+    let skipped = decoded(Payload::Skipped);
+    assert_eq!(read.fragments[0].definitions.len(), 1);
+    assert!(skipped.fragments[0].definitions.is_empty());
+    assert_eq!(
+        skipped.fragments[0].handshake.unit_key,
+        read.fragments[0].handshake.unit_key,
+    );
+}
+
+#[test]
 fn field_form_schema_and_unit_payload_proofs_fail_closed() {
     let limits = cargo::Limits::standard();
     let old_schema = format!(r#"{{"schema":{},"fragments":[]}}"#, protocol::SCHEMA - 1);

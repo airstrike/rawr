@@ -322,13 +322,55 @@ pub(crate) fn retain_from_owner_parts(
     })
 }
 
+/// What a shared run's API reads of each fragment of its sidecar document
+/// beyond the handshake.
+#[cfg(feature = "rustc-driver")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Payload {
+    /// Every definition, implementation and binding: the sidecars'
+    /// canonicalization reads them, and so does a reading an owner keeps
+    /// for its next save (#1776).
+    Read,
+    /// None: a stored API replayed is framed by the handshakes alone
+    /// (`Invocations`, `invocation`).
+    Skipped,
+}
+
+#[cfg(feature = "rustc-driver")]
+impl Payload {
+    /// What a graph built from `basis`, with `reading` kept or not, reads.
+    fn of(basis: &crate::api::retained::Basis<'_>, reading: Option<&Reading>) -> Self {
+        match (basis, reading) {
+            (crate::api::retained::Basis::Sidecars, _) | (_, Some(_)) => Self::Read,
+            _ => Self::Skipped,
+        }
+    }
+}
+
+/// The sidecar `document` of a shared run, decoded as far as `payload`
+/// reads. The bytes are dropped once decoded, before any graph is built of
+/// them: a large workspace's document is over a gigabyte, and its decoded
+/// payload some gigabytes more, which a stored API's replay never reads.
+#[cfg(feature = "rustc-driver")]
+fn decode_shared(
+    document: Vec<u8>,
+    payload: Payload,
+    limits: &cargo::Limits,
+    allocation: &mut Allocation,
+) -> Result<protocol::Document> {
+    match payload {
+        Payload::Read => protocol::decode_accounted(&document, limits, allocation),
+        Payload::Skipped => protocol::decode_handshakes(&document),
+    }
+}
+
 /// The API graph of a run that replayed shared bindings: the sidecar
 /// `document` it gave, with the external crates bound through this
 /// project's unit graph instead of a build (`crate::bindings`).
 #[cfg(feature = "rustc-driver")]
 pub(crate) fn materialize_shared(
     basis: crate::api::retained::Basis<'_>,
-    document: &[u8],
+    document: Vec<u8>,
     external: Vec<ExternalBinding>,
     context: &api::Context,
     policy: &Policy,
@@ -336,7 +378,8 @@ pub(crate) fn materialize_shared(
     reading: Option<&Reading>,
 ) -> Result<api::Graph> {
     let mut allocation = Allocation::new(limits);
-    let document = protocol::decode_accounted(document, limits, &mut allocation)?;
+    let payload = Payload::of(&basis, reading);
+    let document = decode_shared(document, payload, limits, &mut allocation)?;
     let invocations = Invocations::seal_document_with_allocation(&document, allocation)?
         .bind_external(external)?;
     materialize_document(

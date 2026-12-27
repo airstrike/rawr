@@ -2021,7 +2021,7 @@ impl SharedReady {
                 };
                 crate::extract::materialize_shared(
                     stored,
-                    &materials.document,
+                    materials.document,
                     materials.external,
                     &materials.context,
                     &rebuild.policy,
