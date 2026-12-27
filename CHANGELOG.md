@@ -32,6 +32,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A source edited while `rawr check` builds a resolution makes the run start again, where it failed with "invalid stored baseline: complete current input entries differ". (#2900)
 - `rawr check` no longer fails with `unresolved-compiler-unit` when a dependency re-exports another crate as a module, as rand's `pub use rand_core;`, and nothing of that crate's locked version is used. Stored dependency tables are extracted once again. (#2902)
 - A check of a workspace whose dependencies include a crate family, such as iced, iced_core and iced_widget, no longer fails with "API tables resolve types through each other": a type one crate re-exports from another resolves through the table of the crate that defines it. If such a loop does occur, the error names each table in it and the type it resolves through the next. (#2903)
+- A module of a crate that has its own root alias goes in that crate's API table, even when another crate's glob reaches it first, so `iced_core::window::settings::PlatformSpecific` is declared by iced_core's table, not iced's, and the loop between iced_core and iced is gone. (#2905; part of #2904)
 
 ## 0.5.27 (2026-12-23)
 
