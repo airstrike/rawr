@@ -538,3 +538,51 @@ fn one_truncated_bundle_does_not_refuse_the_store() {
     store.retire_fixture().unwrap();
     let _ = fs::remove_dir_all(root);
 }
+
+/// A resolution's stored baseline whose current input entries differ from
+/// the ones it recorded, as when a source is edited during `cargo check`,
+/// is stale: the run that built it starts again, and the next one misses
+/// and rebuilds it (D1043.2).
+#[test]
+fn a_baseline_whose_inputs_changed_during_its_build_is_a_miss() {
+    seam::clear_all();
+    let root = temporary("baseline-inputs-changed");
+    let context = prepare_fixture(&root);
+    let store = context.open_store().unwrap();
+    let recipe = context
+        .discover::<BundleValue>(b"baseline-inputs-changed")
+        .unwrap();
+    let edited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let evaluate = |counts: &Counts, edit: bool| {
+        let current = store.clone();
+        let changed = Arc::clone(&edited);
+        let check = move |value: &BundleValue| {
+            if changed.load(Ordering::SeqCst) {
+                return Err(Error::Transform(
+                    "invalid stored baseline: complete current input entries differ".into(),
+                ));
+            }
+            validate(value, &current)
+        };
+        let edited = Arc::clone(&edited);
+        Evaluator::new(&store, counts).discover_bundled(&recipe, check, move |attempt| {
+            let built = plain(attempt);
+            edited.store(edit, Ordering::SeqCst);
+            built
+        })
+    };
+    let counts = Counts::default();
+    let stale = evaluate(&counts, true)
+        .err()
+        .expect("an input changed during the build");
+    assert!(
+        matches!(stale, Error::StaleReadSet { .. }) && stale.is_stale(),
+        "{stale:?}"
+    );
+    let counts = Counts::default();
+    evaluate(&counts, false).expect("the next run rebuilds the stale baseline");
+    assert_eq!(counts.miss.load(Ordering::Relaxed), 1);
+    assert_eq!(counts.rejected.load(Ordering::Relaxed), 1);
+    store.retire_fixture().unwrap();
+    let _ = fs::remove_dir_all(root);
+}

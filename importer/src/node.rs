@@ -842,7 +842,8 @@ impl<'store> Evaluator<'store> {
                     self.metrics
                         .node(K::KIND.metric(), metrics::NodeEvent::Published);
                 }
-                self.replay_discovered_scoped_exact(recipe, &validate, action)?
+                self.replay_discovered_scoped_exact(recipe, &validate, action)
+                    .map_err(|error| changed_while_built(error, action))?
                     .ok_or(Error::State(
                         "published discoverable node was absent during exact revalidation",
                     ))
@@ -1017,7 +1018,8 @@ impl<'store> Evaluator<'store> {
                     self.metrics
                         .node(K::KIND.metric(), metrics::NodeEvent::Published);
                 }
-                self.replay_discovered_scoped_exact(recipe, &validate, action)?
+                self.replay_discovered_scoped_exact(recipe, &validate, action)
+                    .map_err(|error| changed_while_built(error, action))?
                     .ok_or(Error::State(
                         "published bundled node was absent during exact revalidation",
                     ))
@@ -1293,6 +1295,19 @@ impl<T> Check<T> {
 pub(crate) fn stale(error: &Error) -> bool {
     !matches!(error, Error::CandidateCorrupt(_) | Error::Corrupt { .. })
         && !terminal_replay_failure(error)
+}
+
+/// The failure of the exact revalidation that follows an entry's own
+/// publication. An input that changed while the entry was built, such as a
+/// source file or a manifest edited during `cargo check`, makes the entry
+/// stale, so the run starts again and rebuilds it (D1043.2, D683.7). Damage
+/// and failures that stop the build keep their error.
+fn changed_while_built(error: Error, action: ActionKey) -> Error {
+    if stale(&error) {
+        Error::StaleReadSet { action }
+    } else {
+        error
+    }
 }
 
 /// Whether a stored entry's replay failed because it is to be rebuilt:
