@@ -716,13 +716,7 @@ fn moved(
     let extends = *extends.as_bytes();
     let segment = segment(implementation.identity().as_bytes(), &extends);
     for associated in implementation.associated() {
-        // An impl that fixes some of its type's arguments is relevant to
-        // each type it names: only the type it is for extends.
-        if let Representability::Invocation(plan) = associated.representability()
-            && let Some(representability::convert::Type::Nominal { definition, .. }) =
-                plan.signature().instance()
-            && definition.as_bytes() != &extends
-        {
+        if !extends_type(associated, &extends) {
             continue;
         }
         let path = format!("{segment}::{}", associated.name());
@@ -738,6 +732,22 @@ fn moved(
         }
     }
     Ok(())
+}
+
+/// Whether `associated`, an item of an impl relevant to the type
+/// `extends`, is that type's: an impl that fixes some of its type's
+/// arguments is relevant to each type it names, and only the type it is
+/// for extends (D1209.2).
+pub(crate) fn extends_type(associated: crate::classify::Outcome<'_>, extends: &[u8; 32]) -> bool {
+    !matches!(
+        associated.representability(),
+        Representability::Invocation(plan)
+            if matches!(
+                plan.signature().instance(),
+                Some(representability::convert::Type::Nominal { definition, .. })
+                    if definition.as_bytes() != extends
+            )
+    )
 }
 
 /// The segment a table holds an impl's items under, by the impl's

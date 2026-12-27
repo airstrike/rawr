@@ -551,6 +551,47 @@ impl Contract<Classified> {
             })
     }
 
+    /// Where another crate's table holds `identity`, an item of a trait
+    /// impl that crate writes for another crate's type: the root alias of
+    /// that table and the impl's segment there (D1209.2). `None` for an
+    /// item its type's own entry holds.
+    pub(crate) fn moved(
+        &self,
+        identity: &rawr_import_vocabulary::surface::identity::Identity,
+    ) -> Option<(&str, String)> {
+        let bindings = self.bindings.get_or_init(|| self.index_bindings());
+        let (extends, implementation) = bindings
+            .candidates(identity)
+            .iter()
+            .filter_map(|index| self.item(*index))
+            .find_map(|outcome| {
+                let extends = outcome.identity().definition()?;
+                outcome
+                    .implementations()
+                    .find(|implementation| {
+                        implementation.associated().any(|associated| {
+                            binds(associated, identity)
+                                && crate::surface::facade::contribution::extends_type(
+                                    associated,
+                                    extends.as_bytes(),
+                                )
+                        })
+                    })
+                    .map(|implementation| (extends, implementation))
+            })?;
+        let writer = implementation.writer()?;
+        let root = crate::surface::facade::homes(&self.graph)
+            .get(writer)
+            .copied()?;
+        Some((
+            root,
+            crate::surface::facade::segment(
+                implementation.identity().as_bytes(),
+                extends.as_bytes(),
+            ),
+        ))
+    }
+
     /// The item at `index`, read at the first path that reads it.
     fn item(&self, index: u32) -> Option<crate::classify::Outcome<'_>> {
         crate::classify::item_outcome(&self.outcomes, &self.places, &self.definitions, index)
@@ -814,17 +855,24 @@ fn binding_outcome<'contract>(
     outcome: crate::classify::Outcome<'contract>,
     identity: &rawr_import_vocabulary::surface::identity::Identity,
 ) -> Option<crate::classify::Outcome<'contract>> {
-    if outcome.identity().same_binding(identity)
-        && outcome
-            .representability()
-            .contains_selector(outcome.identity().selector(), identity.selector())
-    {
+    if binds(outcome, identity) {
         return Some(outcome);
     }
     outcome
         .implementations()
         .flat_map(crate::classify::ImplementationOutcome::associated)
         .find_map(|associated| binding_outcome(associated, identity))
+}
+
+/// Whether `outcome` itself binds `identity`.
+fn binds(
+    outcome: crate::classify::Outcome<'_>,
+    identity: &rawr_import_vocabulary::surface::identity::Identity,
+) -> bool {
+    outcome.identity().same_binding(identity)
+        && outcome
+            .representability()
+            .contains_selector(outcome.identity().selector(), identity.selector())
 }
 
 #[cfg(test)]

@@ -33,6 +33,31 @@ pub struct Plan {
     /// isolated helper, in place of the ordinary method expression.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     application: Option<Box<rawr_import_vocabulary::surface::application::Invocation>>,
+    /// Where the table that holds the item is, when a trait impl another
+    /// crate than its type's writes it (D1209.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    moved: Option<Moved>,
+}
+
+/// The table of the crate that writes an item's trait impl for another
+/// crate's type: its root alias, and the impl's segment there, below which
+/// the item is at its name (D1209.2).
+#[derive(Deserialize, Serialize)]
+pub struct Moved {
+    root: Box<str>,
+    segment: Box<str>,
+}
+
+impl Moved {
+    /// The root alias of the writing crate's table.
+    pub fn root(&self) -> &str {
+        &self.root
+    }
+
+    /// The impl's segment in that table.
+    pub fn segment(&self) -> &str {
+        &self.segment
+    }
 }
 
 /// Stable private identity for one generated table entry.
@@ -297,6 +322,7 @@ impl Plan {
             },
             impls: Box::default(),
             application: None,
+            moved: None,
         })
     }
 
@@ -318,8 +344,12 @@ impl Plan {
         let Some(operation) = operation else {
             return Ok(None);
         };
+        let moved = contract.moved(selected).map_or(0, |(root, segment)| {
+            root.len().saturating_add(segment.len())
+        });
         Ok(mem::size_of::<Self>()
             .checked_add(export)
+            .and_then(|bytes| bytes.checked_add(moved))
             .and_then(|bytes| bytes.checked_add(outcome.name().len()))
             .and_then(|bytes| bytes.checked_add(origin.source().retained_bytes()))
             .and_then(|bytes| bytes.checked_add(origin.declaration().retained_bytes()))
@@ -350,6 +380,15 @@ impl Plan {
             )?,
             impls: selected.impls().into(),
             application: None,
+            moved: contract
+                .moved(selected)
+                .map(|(root, segment)| {
+                    Ok::<_, Error>(Moved {
+                        root: clone_str(root)?,
+                        segment: clone_str(&segment)?,
+                    })
+                })
+                .transpose()?,
         })
     }
 
@@ -378,6 +417,7 @@ impl Plan {
             },
             impls: Box::default(),
             application: Some(Box::new(invocation.clone())),
+            moved: None,
         }
     }
 
@@ -412,6 +452,12 @@ impl Plan {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Where another crate's table holds the item, when that crate's trait
+    /// impl for the item's type moved it there (D1209.2).
+    pub fn moved(&self) -> Option<&Moved> {
+        self.moved.as_ref()
     }
 
     pub const fn origin(&self) -> &representability::origin::Set {

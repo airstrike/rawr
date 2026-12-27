@@ -45,7 +45,7 @@ mod written;
 /// below them it is the request's value.
 pub const VERSION: rawr_import_model::generator::Version =
     rawr_import_model::generator::Version::new(
-        605,
+        606,
         include!(concat!(env!("OUT_DIR"), "/sources.rs")),
     );
 
@@ -11161,7 +11161,12 @@ fn render_rows(
     digests: &mut Vec<[u8; 32]>,
 ) -> Result<(), request::Error> {
     let selector = plan.selector().unwrap_or(&[0; 32]);
-    let root = plan.export().root_alias();
+    // An item another crate's trait impl moved binds in that crate's
+    // table (D1209.2).
+    let root = plan.moved().map_or(
+        plan.export().root_alias(),
+        rawr_import_model::surface::adapter::Moved::root,
+    );
     let flags = u8::from(plan.selector().is_some())
         | u8::from(plan.application_invocation().is_some()) << 1;
     let row = Row {
@@ -11305,8 +11310,14 @@ fn hidden_segments(source: &[u8]) -> std::collections::BTreeSet<String> {
 
 /// The path of the facade item the adapter is for, as the runtime's facade
 /// names it ([`rawr_import::bridge::facade_item_path`]), where a member of an opaque type
-/// this generation renders is that type's own.
+/// this generation renders is that type's own, and an item of another
+/// crate's trait impl is at the impl's segment of that crate's table.
 fn facade_item_path(plan: &Plan) -> String {
+    // An item of a trait impl another crate than its type's writes is that
+    // crate's table's, below the impl's segment (D1209.2).
+    if let Some(moved) = plan.moved() {
+        return format!("{}::{}::{}", moved.root(), moved.segment(), plan.name());
+    }
     // A member of an opaque type is the opaque type's own, as each of the
     // iterators iced's `Layout::iter` and `Layout::iter_mut` give has its
     // own `next`, which one selector names.
@@ -33063,6 +33074,10 @@ impl TypePaths {
                     ) && !item
                         .path()
                         .contains(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)
+                        // An impl's segment is no Rust path (D1209.2).
+                        && !item
+                            .path()
+                            .starts_with(rawr_import_model::surface::facade::SEGMENT)
                 }) {
                     paths
                         .entry(item.selector().fingerprint())
