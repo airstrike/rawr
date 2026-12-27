@@ -254,7 +254,7 @@ fn install_decoded(
             .map(|facade| facade.table())
             .collect::<Vec<_>>(),
     )
-    .map_err(rawr_import_model::surface::Error::Tables)?;
+    .map_err(|unresolved| rawr_import_model::surface::Error::Tables(Box::new(unresolved)))?;
     let mut built = vec![None; facades.len()];
     for &index in resolution.order() {
         let facade = facades[index];

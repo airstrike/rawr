@@ -4252,7 +4252,7 @@ fn install(
         )
         .collect::<Vec<_>>();
     let resolution = rawr_import_model::surface::facade::Resolution::new(&tables)
-        .map_err(rawr_import_model::surface::Error::Tables)?;
+        .map_err(|unresolved| rawr_import_model::surface::Error::Tables(Box::new(unresolved)))?;
     // What each facade's dependents resolve through it, whose exports are
     // read before the facade moves into the registry: a copy of each
     // facade kept for them copied every facade's whole body (#1755).

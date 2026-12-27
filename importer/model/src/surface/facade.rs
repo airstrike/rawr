@@ -42,7 +42,8 @@ pub use contribution::{segment, unnamed, Contributions, Owner, SEGMENT};
 /// segment; every table that holds a crate is the one table a type of it
 /// resolves through, and each moved impl is in its writer's table
 /// (D1211.1-2). 121: a table under a crate's segment carries the package
-/// that builds the crate, from its unit (D1211.3).
+/// that builds the crate, from its unit (D1211.3), and a table lists the
+/// types it declares of a crate no table holds, the sysroot's (D1211.6).
 pub const SCHEMA: u32 = 121;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
@@ -2099,7 +2100,7 @@ impl Plan {
             facade.foreign = foreign.into_boxed_slice();
         }
         let resolution = Resolution::new(&facades.iter().map(Facade::table).collect::<Vec<_>>())
-            .map_err(super::Error::Tables)?;
+            .map_err(|unresolved| super::Error::Tables(Box::new(unresolved)))?;
         for (index, facade) in facades.iter_mut().enumerate() {
             let declared = facade
                 .types

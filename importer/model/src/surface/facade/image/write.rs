@@ -53,7 +53,7 @@ pub(super) fn image(plan: &Plan) -> Result<Vec<u8>, crate::surface::Error> {
             .map(|facade| facade.table())
             .collect::<Vec<_>>(),
     )
-    .map_err(crate::surface::Error::Tables)?;
+    .map_err(|unresolved| crate::surface::Error::Tables(Box::new(unresolved)))?;
     let mut records = Vec::with_capacity(facades.len());
     for (index, facade) in facades.iter().enumerate() {
         records.push(writer.facade(facade, resolution.through(index))?);
