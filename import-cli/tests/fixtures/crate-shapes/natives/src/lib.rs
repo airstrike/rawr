@@ -2918,3 +2918,32 @@ pub mod series {
         points.iter().map(|(x, y)| x + y).sum()
     }
 }
+
+/// A crate that re-exports std's modules under a module of its own and
+/// spells its items' types through it, as nom's `lib::std` does.
+pub mod lib {
+    pub mod std {
+        pub use std::{collections, fmt, vec};
+        pub mod prelude {
+            pub use std::prelude as v1;
+        }
+    }
+}
+
+/// Items whose types are spelled through `crate::lib::std`, as nom's are.
+pub mod heaped {
+    use crate::lib::std::collections::{BTreeMap, BinaryHeap};
+    use crate::lib::std::vec::Vec;
+
+    pub fn heap(values: Vec<u8>) -> Vec<u8> {
+        BinaryHeap::from(values).into_sorted_vec()
+    }
+
+    pub fn counts(text: &str) -> usize {
+        let mut counts = BTreeMap::new();
+        for word in text.split_whitespace() {
+            *counts.entry(word).or_insert(0) += 1;
+        }
+        counts.len()
+    }
+}

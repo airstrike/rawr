@@ -718,6 +718,16 @@ fn a_provided_methods_opaque_output_whose_supertrait_binds_self() {
     runs_as_cargo_does("doubling", "6\n4\n8\n");
 }
 
+/// A crate that re-exports std's modules under a module of its own, as
+/// nom's `pub mod lib { pub mod std { pub use std::{collections, ..}; } }`
+/// does, and spells its items' types through it imports: its API table
+/// holds the re-export of each std module, never a module of the sysroot
+/// below it without its parent (D1211.6, #2904).
+#[test]
+fn a_crate_reexporting_std_modules_under_its_own_imports() {
+    runs_as_cargo_does("heaped", "[1, 2, 3]\n2\n2\n");
+}
+
 /// A crate's recursive enum, whose group holds `&'static [Self]`, is built
 /// from literals in a static and in a call and read by the crate's
 /// functions. A facade names another facade's type by its fingerprint,

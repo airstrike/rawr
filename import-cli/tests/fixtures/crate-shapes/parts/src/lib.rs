@@ -345,3 +345,19 @@ pub mod terminal {
         }
     }
 }
+
+/// std's modules re-exported under a module of the crate's own, as nom's
+/// `lib::std` is, beside another crate that re-exports them too.
+pub mod lib {
+    pub mod std {
+        pub use std::{collections, fmt, vec};
+        pub mod prelude {
+            pub use std::prelude as v1;
+        }
+    }
+}
+
+/// A function whose types are spelled through `crate::lib::std`.
+pub fn ordered(values: crate::lib::std::vec::Vec<u8>) -> usize {
+    crate::lib::std::collections::BTreeSet::from_iter(values).len()
+}

@@ -3637,6 +3637,53 @@ mod tests {
         assert!(registry.overloads(&format!("{OTHER}::select")).is_none());
     }
 
+    /// A module re-export declares the modules above it that no item of
+    /// the table is below, as nom's own `lib::std::prelude` above `pub use
+    /// std::prelude as v1;`, and one below a type is reached through the
+    /// type (#2904).
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn a_module_reexport_declares_the_modules_above_it() {
+        let mut builder = facade::Builder::new("parts", facade::Abi::new(1).unwrap()).unwrap();
+        let mut allocation = super::TestImportAllocation::default();
+        builder
+            .imported_type(
+                "Slot",
+                type_def::import::Identity::new([0x52; 32]),
+                &[],
+                Box::default(),
+                Box::default(),
+                type_def::Shape::Opaque.into(),
+                &mut allocation,
+            )
+            .unwrap();
+        builder
+            .imported_reexport(
+                "lib::std::prelude::v1",
+                "::natives::lib::std::prelude::v1",
+                &mut allocation,
+            )
+            .unwrap()
+            .imported_reexport("Slot::inner", "::natives::inner", &mut allocation)
+            .unwrap();
+        let definition = builder.finish().unwrap();
+        let modules = definition
+            .modules()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        assert!(
+            modules.contains(&"parts::lib::std::prelude".to_owned()),
+            "{modules:?}"
+        );
+        assert!(
+            !modules
+                .iter()
+                .any(|module| module.starts_with("parts::Slot")),
+            "{modules:?}"
+        );
+    }
+
     /// A table's `pub use` of another table's enum variant, as hyozu's
     /// `pub use crate::core::font::Weight::Black;` of iced_core's unit
     /// variant, is a re-export the other table answers for, beside its

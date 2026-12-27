@@ -1210,6 +1210,21 @@ impl Builder {
         target: &str,
         allocation: &mut A,
     ) -> Result<&mut Self, host::Error> {
+        // The modules above the path are the table's, as nom's own
+        // `lib::std::prelude` is above `pub use std::prelude as v1;`, though
+        // no item of the table is below them. A path below a type or a
+        // re-export is reached through that one, and is no module of its
+        // own (#2904).
+        for (end, _) in path.match_indices("::") {
+            match self.imported_module(&path[..end], allocation) {
+                Ok(_)
+                | Err(host::Error::DuplicateFacadeEntry {
+                    existing: "module", ..
+                }) => {}
+                Err(host::Error::DuplicateFacadeEntry { .. }) => return Ok(self),
+                Err(error) => return Err(error),
+            }
+        }
         match self.imported_module(path, allocation) {
             Ok(_)
             | Err(host::Error::DuplicateFacadeEntry {
