@@ -30,6 +30,7 @@ Each merge to main bumps the patch version. A minor version marks a milestone.
 - A crate is held once in the API table of its own root alias, and a trait impl another crate writes for a type is held once in that crate's table under the impl's segment, so tables follow Cargo's crate graph. Absence of a trait is proven only from the type's own list and the trait crate's implementors. (#2897; part of #2894)
 - Editing a workspace member during `rawr check` extracts that member again, with the members that depend on it and any crate whose table is missing or doesn't answer. Every other dependency is read from its table, where before all of them were extracted again. A source edited while an extraction runs starts the round again and keeps later extractions narrowed. (#2899; part of #1794)
 - A source edited while `rawr check` builds a resolution makes the run start again, where it failed with "invalid stored baseline: complete current input entries differ". (#2900)
+- `rawr check` no longer fails with `unresolved-compiler-unit` when a dependency re-exports another crate as a module, as rand's `pub use rand_core;`, and nothing of that crate's locked version is used. Stored dependency tables are extracted once again. (#2902)
 
 ## 0.5.27 (2026-12-23)
 

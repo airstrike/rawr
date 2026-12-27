@@ -36,7 +36,8 @@
         {"text":"A crate struct with a const parameter, as `Dial<3>`, can be made by a native call such as its derived `Default`, where the import refused the call.","issues":[2896]},
         {"text":"A crate is held once in the API table of its own root alias, and a trait impl another crate writes for a type is held once in that crate's table under the impl's segment, so tables follow Cargo's crate graph. Absence of a trait is proven only from the type's own list and the trait crate's implementors.","issues":[2897],"refs":[2894]},
         {"text":"Editing a workspace member during `rawr check` extracts that member again, with the members that depend on it and any crate whose table is missing or doesn't answer. Every other dependency is read from its table, where before all of them were extracted again. A source edited while an extraction runs starts the round again and keeps later extractions narrowed.","issues":[2899],"refs":[1794]},
-        {"text":"A source edited while `rawr check` builds a resolution makes the run start again, where it failed with \"invalid stored baseline: complete current input entries differ\".","issues":[2900]}
+        {"text":"A source edited while `rawr check` builds a resolution makes the run start again, where it failed with \"invalid stored baseline: complete current input entries differ\".","issues":[2900]},
+        {"text":"`rawr check` no longer fails with `unresolved-compiler-unit` when a dependency re-exports another crate as a module, as rand's `pub use rand_core;`, and nothing of that crate's locked version is used. Stored dependency tables are extracted once again.","issues":[2902]}
       ]
     },
     "releases": [
@@ -6939,7 +6940,8 @@
     {"issue":2898,"title":"Hold an impl item once when a type names it as a trait argument","state":"open","category":"Health"},
     {"issue":2899,"title":"An edited workspace member extracts only what it changes","state":"open","category":"Shared dependency cache (D607)"},
     {"issue":2900,"title":"A source edited during a build restarts the run instead of failing","state":"open","category":"Health"},
-    {"issue":2901,"title":"Eight node store tests fail on main","state":"open","category":"Health"}
+    {"issue":2901,"title":"Eight node store tests fail on main","state":"open","category":"Health"},
+    {"issue":2902,"title":"A re-exported crate module whose crate nothing else names is registered","state":"open","category":"Health"}
   ],
   "groups": [
     {
