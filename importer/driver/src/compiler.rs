@@ -168,8 +168,10 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // binding once, in the module it binds in, and the roots the walk started
 // from, with no path: a reader spells the paths (D1207.2). Schema 142
 // writes no defining path beside a binding: a reader spells a path's alias
-// hop from its target's own path (D1207.4).
-const PROTOCOL_SCHEMA: u32 = 142;
+// hop from its target's own path (D1207.4). Schema 143 walks the root of
+// each other crate a demanded walk reached, under its segment, so that
+// crate's own table holds what it defines (D1211.2; table schema 13).
+const PROTOCOL_SCHEMA: u32 = 143;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,

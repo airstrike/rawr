@@ -42,8 +42,10 @@ use model::{
 /// wrote each object of its answers in full wherever it occurred; one of
 /// 11 writes each distinct object once (`interned`). A table of 11 named
 /// a nested module without its crate, so a names-only walk's binding of
-/// another crate's module named a crate the walk never registered.
-pub(crate) const TABLE_SCHEMA: u32 = 12;
+/// another crate's module named a crate the walk never registered. A table
+/// of 12 lacks the segment and root module of each other crate a demanded
+/// walk reached, which the walk now reaches from its own root (D1211.2).
+pub(crate) const TABLE_SCHEMA: u32 = 13;
 
 /// The compiler kind of a derive macro's public path, as serde's
 /// `Serialize`: its export is unsupported with this kind, and the facade
@@ -1089,6 +1091,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 let only = unnamed.into_iter().map(|(_, key)| key).collect();
                 self.walk_roots(roots, Some(only))?;
             }
+            self.walk_other_crates()?;
         }
         // A definition whose impl tables a unit read, at `Selected` or the
         // middle level, has every trait impl of its own crate that names it
@@ -1683,6 +1686,37 @@ impl<'o, O: Oracle> Engine<'o, O> {
             path,
             module: hex(&module),
         });
+    }
+
+    /// Walk the root of each other crate the walk reached, under its
+    /// segment, naming what the extraction holds, so the crate's own table
+    /// holds each item it defines whatever crate's path reached it first,
+    /// as iced's `widget` reaches `iced_widget`'s modules (D1211.2). A
+    /// crate of the sysroot has no table of its own.
+    fn walk_other_crates(&mut self) -> Result<(), Fault> {
+        let own = self.root.krate.clone();
+        let segments = self
+            .crates
+            .iter()
+            .filter(|krate| !krate.sysroot && krate.stable_crate_id != own)
+            .map(|krate| krate.segment.clone())
+            .collect::<Vec<_>>();
+        for name in segments {
+            let Some(segment) = self.oracle.segment(&name)? else {
+                continue;
+            };
+            let module = hex(&segment.root);
+            let path = vec![name];
+            if !self
+                .roots
+                .iter()
+                .any(|root| root.module == module && root.path == path)
+            {
+                self.root(segment.root, path);
+            }
+            self.walk(segment.root, 1, true)?;
+        }
+        Ok(())
     }
 
     /// Walk each of `roots`, a crate's root under its segment, in segment
@@ -3269,5 +3303,108 @@ mod tests {
                 "a binding names the unregistered {crate_name} {stable_crate_id}"
             );
         }
+    }
+
+    /// A module of another crate the selected crate's walk reaches first,
+    /// as iced's `widget` globs `iced_widget`'s modules, is reached again
+    /// from that crate's root under its segment, so the crate's own table
+    /// holds what it defines (D1211.2).
+    #[test]
+    fn another_crates_module_a_walk_reaches_is_reached_from_its_own_root() {
+        let widget = super::Crate {
+            sysroot: false,
+            crate_name: "iced_widget".to_owned(),
+            stable_crate_id: "00000000000000a3".to_owned(),
+            segment: format!(
+                "{}iced_widget__0_14_0_00000000000000a3",
+                super::CRATE_SEGMENT
+            ),
+        };
+        let module = |name: &str, byte: u8| Child {
+            name: name.to_owned(),
+            landing: None,
+            export: Some(ChildExport {
+                binding: Binding::Nameable,
+                variant: None,
+                span: span(),
+                reexports: Vec::new(),
+                hops: Vec::new(),
+                target: ChildTarget::Definition {
+                    key: key(byte),
+                    id: Id {
+                        authority: Authority::Compiler {
+                            crate_name: widget.crate_name.clone(),
+                            stable_crate_id: widget.stable_crate_id.clone(),
+                        },
+                        def_path_hash: super::hex(&hash(byte)),
+                        namespace: Namespace::Type,
+                    },
+                    error: None,
+                    request: Box::new(Ok((
+                        Request {
+                            key: key(byte),
+                            owner: raw(r#"{"kind":"free"}"#),
+                            level: Level::Shape,
+                        },
+                        None,
+                    ))),
+                    module: Some(Nested {
+                        module: hash(byte),
+                        foreign: false,
+                        krate: Some(Box::new(widget.clone())),
+                    }),
+                },
+            }),
+        };
+        let mut fixture = Fixture::default();
+        exporting(&mut fixture);
+        fixture
+            .modules
+            .get_mut(&hash(0))
+            .unwrap()
+            .push(module("widget", 6));
+        fixture.modules.insert(hash(5), vec![module("button", 6)]);
+        fixture.segments.insert(
+            widget.segment.clone(),
+            super::Segment {
+                root: hash(5),
+                krate: widget.stable_crate_id.clone(),
+            },
+        );
+        fixture.units.insert(
+            Unit::Shape(key(1)),
+            vec![
+                definition(1),
+                Emission::Register {
+                    sysroot: false,
+                    crate_name: widget.crate_name.clone(),
+                    stable_crate_id: widget.stable_crate_id.clone(),
+                    segment: widget.segment.clone(),
+                },
+            ],
+        );
+        let demand = vec![selected(&["fixture", "One"])];
+        let extracted = Engine::new(
+            &mut fixture,
+            root(),
+            vec!["fixture".to_owned()],
+            String::new(),
+        )
+        .run(Seed::Paths(&demand))
+        .unwrap();
+        assert!(
+            extracted
+                .roots
+                .iter()
+                .any(|root| root.module == super::hex(&hash(5))
+                    && root.path == [widget.segment.clone()]),
+            "{:?}",
+            extracted.roots
+        );
+        assert!(extracted.bindings.iter().any(|bound| {
+            bound.module == super::hex(&hash(5))
+                && bound.name == "button"
+                && bound.opens.as_deref() == Some(super::hex(&hash(6)).as_str())
+        }));
     }
 }
