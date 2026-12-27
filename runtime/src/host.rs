@@ -264,6 +264,10 @@ pub struct Registry {
     /// Each other spelling of a type's path ([`Self::reexported`]).
     #[cfg(feature = "rust-import")]
     respellings: remembered::Remembered<path::Path, std::sync::Arc<[path::Path]>>,
+    /// Every path of each imported type in any facade, by its identity
+    /// ([`Self::imported_type_paths_anywhere`]).
+    #[cfg(feature = "rust-import")]
+    anywhere: remembered::Remembered<type_def::import::Identity, std::sync::Arc<[path::Path]>>,
     /// The structural rows of each selector, by their places in
     /// `structural` ([`Self::structural_route`]).
     #[cfg(feature = "rust-import")]
@@ -488,6 +492,8 @@ impl Registry {
             #[cfg(feature = "rust-import")]
             respellings: remembered::Remembered::new(),
             #[cfg(feature = "rust-import")]
+            anywhere: remembered::Remembered::new(),
+            #[cfg(feature = "rust-import")]
             selected: std::sync::OnceLock::new(),
             #[cfg(feature = "rust-import")]
             routes: remembered::Remembered::new(),
@@ -533,6 +539,7 @@ impl Registry {
         self.owner_members.forget();
         self.canonicals.forget();
         self.respellings.forget();
+        self.anywhere.forget();
         self.routes.forget();
     }
 
@@ -1722,6 +1729,15 @@ impl Registry {
     /// crate's hidden segment after its public paths, then path order.
     #[cfg(feature = "rust-import")]
     fn type_paths(&self, aliases: impl Iterator<Item = path::Path>) -> Vec<String> {
+        self.sorted_paths(aliases)
+            .iter()
+            .map(path::Path::to_string)
+            .collect()
+    }
+
+    /// [`Self::type_paths`], each as a path.
+    #[cfg(feature = "rust-import")]
+    fn sorted_paths(&self, aliases: impl Iterator<Item = path::Path>) -> Vec<path::Path> {
         let mut paths = Vec::new();
         for path in aliases {
             let reexported = self
@@ -1736,7 +1752,7 @@ impl Registry {
                 .any(|segment| path::is_hidden(segment))
         };
         paths.sort_by(|left, right| (hidden(left), left).cmp(&(hidden(right), right)));
-        paths.iter().map(path::Path::to_string).collect()
+        paths
     }
 
     /// Every path of the imported type `identity` in any facade: another
@@ -1758,6 +1774,29 @@ impl Registry {
                 )
             },
         );
+        let paths = self.paths_anywhere(identity);
+        (0..paths.len()).map(move |index| paths[index].to_string())
+    }
+
+    /// Every path of the imported type `identity` in any facade, as
+    /// [`Self::imported_type_paths_anywhere`] writes them. They are a
+    /// function of the installed facades, so each identity's are found
+    /// once and kept while the registry is unchanged.
+    #[cfg(feature = "rust-import")]
+    fn paths_anywhere(
+        &self,
+        identity: &type_def::import::Identity,
+    ) -> std::sync::Arc<[path::Path]> {
+        self.anywhere
+            .answer(identity, || self.paths_anywhere_unremembered(identity))
+    }
+
+    /// [`Self::paths_anywhere`], read again.
+    #[cfg(feature = "rust-import")]
+    fn paths_anywhere_unremembered(
+        &self,
+        identity: &type_def::import::Identity,
+    ) -> std::sync::Arc<[path::Path]> {
         let start = self
             .imported
             .partition_point(|candidate| candidate.identity < *identity);
@@ -1765,18 +1804,17 @@ impl Registry {
             .imported
             .partition_point(|candidate| candidate.identity <= *identity);
         let eager = &self.imported[start..end];
-        let identity = *identity;
         // In facade order: each facade's paths of the type, held or not.
         self.facades
             .iter()
             .enumerate()
-            .flat_map(move |(facade, dependency)| {
+            .flat_map(|(facade, dependency)| {
                 if let Some(held) = path::Path::parse(dependency.root())
                     .ok()
                     .and_then(|root| self.held(&root))
                 {
-                    return self.type_paths(
-                        held.identity_types(&identity)
+                    return self.sorted_paths(
+                        held.identity_types(identity)
                             .into_iter()
                             .map(|alias| held.type_path(alias)),
                     );
@@ -1785,7 +1823,7 @@ impl Registry {
                     .iter()
                     .filter(|imported| imported.facade == facade)
                     .flat_map(|imported| {
-                        self.type_paths(
+                        self.sorted_paths(
                             self.imported_aliases[imported.aliases.clone()]
                                 .iter()
                                 .map(|alias| self.types[*alias].path_ref().clone()),
@@ -1793,6 +1831,7 @@ impl Registry {
                     })
                     .collect()
             })
+            .collect()
     }
 
     /// Look up a registered static item by its canonical qualified path.
@@ -3000,8 +3039,8 @@ impl Registry {
             .imported()?;
         let member = path.name_owned();
         let holding = self.owner_members.answer(&(identity, member.clone()), || {
-            self.imported_type_paths_anywhere(&identity)
-                .filter_map(|other| path::Path::parse(other).ok())
+            self.paths_anywhere(&identity)
+                .iter()
                 .filter(|other| {
                     let candidate = other.child(&member);
                     self.item_slice(&candidate)
@@ -3009,6 +3048,7 @@ impl Registry {
                         || self.type_at(&candidate).is_some()
                         || self.type_alias_at(&candidate).is_some()
                 })
+                .cloned()
                 .collect()
         });
         holding
@@ -3831,6 +3871,64 @@ mod tests {
             assert_eq!(found[0].path(), "chain::core::deep::make", "{path}");
         }
         assert!(registry.overloads("chain::zeta::deep::make").is_none());
+    }
+
+    /// The paths of an imported type in every facade are read once per
+    /// identity, and a facade installed after the read adds its own: a
+    /// hidden path ranks after the public ones of its facade.
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn a_types_paths_anywhere_are_read_again_after_an_install() {
+        let identity = type_def::import::Identity::new([0x53; 32]);
+        let facade = |root: &str, paths: &[&str]| {
+            let mut builder = facade::Builder::new(root, facade::Abi::new(1).unwrap()).unwrap();
+            let mut allocation = super::TestImportAllocation::default();
+            for path in paths {
+                if let Some((module, _)) = path.rsplit_once("::") {
+                    builder.module(module).unwrap();
+                }
+                builder
+                    .imported_type(
+                        path,
+                        identity,
+                        &[],
+                        Box::default(),
+                        Box::default(),
+                        type_def::Shape::Opaque.into(),
+                        &mut allocation,
+                    )
+                    .unwrap();
+            }
+            builder.finish().unwrap()
+        };
+        let anywhere = |registry: &Registry| {
+            registry
+                .imported_type_paths_anywhere(&identity)
+                .collect::<Vec<_>>()
+        };
+        let mut registry = Registry::new();
+        registry
+            .install(facade(
+                "shapes",
+                &["__rawr_crate_shapes_0123456789abcdef::Size", "Size"],
+            ))
+            .unwrap();
+        assert_eq!(
+            anywhere(&registry),
+            [
+                "shapes::Size",
+                "shapes::__rawr_crate_shapes_0123456789abcdef::Size",
+            ]
+        );
+        registry.install(facade("layout", &["Size"])).unwrap();
+        assert_eq!(
+            anywhere(&registry),
+            [
+                "layout::Size",
+                "shapes::Size",
+                "shapes::__rawr_crate_shapes_0123456789abcdef::Size",
+            ]
+        );
     }
 
     /// A type a crate defines in a private module and re-exports at its
