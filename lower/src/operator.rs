@@ -969,11 +969,18 @@ impl<'a> Parser<'a> {
         // selects the impl. `y += angle` through its `impl
         // AddAssign<Radians> for f32` is the function that gives the
         // number back changed (`Radians::add_assign(f32, Radians) -> f32`).
+        // Another crate's such impl is found by the type's Argument keys,
+        // in the table of the crate that writes it (D1210.2).
         if matches!(host, Ty::Float(_) | Ty::Int(_) | Ty::Bool | Ty::Char)
             && let Some(rhs) = rhs.as_deref()
             && let Ty::Host { proof, .. } = self.inference.resolve(&rhs.ty)
         {
             let path = format!("{}::{member}", proof.definition.path());
+            #[cfg(feature = "rust-import")]
+            let path = match self.models.host.argument_path(&path) {
+                Some(held) if self.models.host_items(&path).is_none() => held,
+                _ => path,
+            };
             let operands = self
                 .models
                 .host_items(&path)

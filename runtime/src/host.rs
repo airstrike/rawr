@@ -1134,6 +1134,30 @@ impl Registry {
         found.next().is_none().then_some(items)
     }
 
+    /// The path of the items named as `path`'s last segment that the one
+    /// segment of another crate's impl naming `path`'s owner type as a
+    /// trait argument holds, as natives' `impl Mul<Radians> for f32` holds
+    /// `mul` when another crate than `Radians`'s writes it. An operator
+    /// reads it where the type's own entry holds none, and a method
+    /// lookup never does (D1210.2).
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub fn argument_path(&self, path: &str) -> Option<String> {
+        self.ask(
+            || path.to_owned(),
+            |registry, path| reads::digest(&registry.argument_path(path)),
+        );
+        let path = path::Path::parse(path).ok()?;
+        let owner = path.parent()?;
+        let name = path.name_owned();
+        let mut found = self
+            .extending(&owner, rawr_identity::Role::Argument)
+            .map(|extending| extending.segment.child(&name))
+            .filter(|held| self.item_slice(held).is_some());
+        let held = found.next()?;
+        found.next().is_none().then(|| held.to_string())
+    }
+
     /// Every path the registry holds a module, type, item, family or
     /// re-export at, which a held registry's lookups are tested at.
     #[cfg(all(any(test, feature = "test-fixtures"), feature = "rust-import"))]
@@ -3661,7 +3685,8 @@ mod tests {
     /// crate's table under its own segment: the type's path finds its
     /// members, its items and its family beside the type's own, each
     /// member keeping the path of its table (D1209.3). An impl that names
-    /// the type only as an argument gives it no member (D1210.2).
+    /// the type only as an argument gives it no member, and an operator
+    /// finds its items by the type's Argument keys (D1210.2).
     #[test]
     fn another_tables_impl_of_a_type_is_found_at_the_types_paths() {
         let slot = [0x81; 32];
@@ -3753,6 +3778,12 @@ mod tests {
         assert_eq!(registry.overloads("parts::Slot::make").unwrap().len(), 2);
         assert_eq!(registry.members("parts::Slot").count(), 4);
         assert!(registry.item("parts::Slot::eq").is_none());
+        // An operator reads it by the type's Argument keys.
+        assert_eq!(
+            registry.argument_path("parts::Slot::eq").as_deref(),
+            Some("natives::__rawr_impl_cd::eq")
+        );
+        assert!(registry.argument_path("parts::Slot::from").is_none());
     }
 
     #[derive(Clone)]
