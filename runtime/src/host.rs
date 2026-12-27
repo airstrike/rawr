@@ -1025,6 +1025,26 @@ impl Registry {
         paths
     }
 
+    /// Whether another crate than the crate type `ty`'s holds an impl of
+    /// the trait `trait_identity` for it with a member, in its own table
+    /// (D1209.3-4).
+    #[cfg(feature = "rust-import")]
+    pub fn implemented_elsewhere(&self, ty: &[u8; 32], trait_identity: &[u8; 32]) -> bool {
+        self.ask(
+            || (*ty, *trait_identity),
+            |registry, (ty, trait_identity)| {
+                reads::digest(&registry.implemented_elsewhere(ty, trait_identity))
+            },
+        );
+        self.extensions.get(ty).is_some_and(|segments| {
+            segments.iter().any(|(segment, _)| {
+                self.members_at(segment)
+                    .iter()
+                    .any(|member| member.trait_of() == Some(trait_identity))
+            })
+        })
+    }
+
     /// The segments of the trait impls other crates write for the type at
     /// `owner`, by its identity (D1209.3).
     #[cfg(feature = "rust-import")]
