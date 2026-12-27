@@ -89,12 +89,14 @@ pub(super) struct Installed {
 
 /// One install as its file holds it: what it charged, what it reported,
 /// each facade, encoded apart, in the order it was installed, and the
-/// root of the table that holds each crate type, by its identity.
+/// root of the table that holds each crate type, by its identity. A fresh
+/// install owns each facade's bytes. One read back borrows them from the
+/// bytes read, as a large workspace's file is gigabytes.
 #[derive(Debug, PartialEq)]
-struct File {
+struct File<Facade> {
     charged: (u64, u64),
     reports: Box<[Box<str>]>,
-    facades: Box<[Box<[u8]>]>,
+    facades: Box<[Facade]>,
     homes: Box<[([u8; 32], Box<str>)]>,
 }
 
@@ -123,7 +125,8 @@ impl Saved {
     ) -> Result<Installed, Error> {
         let key = Key::new(host, contract);
         self.reached.insert(key);
-        if let Some(file) = File::read(&self.directory.join(key.file_name()), key) {
+        let read = std::fs::read(self.directory.join(key.file_name())).ok();
+        if let Some(file) = read.as_deref().and_then(|bytes| File::decode(bytes, key)) {
             let mut loading = allocation.fork();
             if let Some(registry) = file.registry(host, &mut loading) {
                 allocation.join(loading)?;
@@ -207,37 +210,10 @@ impl Saved {
 /// file at once never write the same partial file.
 static PARTIALS: AtomicU64 = AtomicU64::new(0);
 
-impl File {
-    /// The bytes of the file at `key`.
-    fn encode(&self, key: Key) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(MAGIC);
-        bytes.extend_from_slice(&FORMAT.to_le_bytes());
-        bytes.extend_from_slice(&key.0);
-        bytes.extend_from_slice(&self.charged.0.to_le_bytes());
-        bytes.extend_from_slice(&self.charged.1.to_le_bytes());
-        bytes.extend_from_slice(&(self.reports.len() as u64).to_le_bytes());
-        for report in &self.reports {
-            bytes.extend_from_slice(&(report.len() as u64).to_le_bytes());
-            bytes.extend_from_slice(report.as_bytes());
-        }
-        bytes.extend_from_slice(&(self.facades.len() as u64).to_le_bytes());
-        for facade in &self.facades {
-            bytes.extend_from_slice(&(facade.len() as u64).to_le_bytes());
-            bytes.extend_from_slice(facade);
-        }
-        bytes.extend_from_slice(&(self.homes.len() as u64).to_le_bytes());
-        for (identity, root) in &self.homes {
-            bytes.extend_from_slice(identity);
-            bytes.extend_from_slice(&(root.len() as u64).to_le_bytes());
-            bytes.extend_from_slice(root.as_bytes());
-        }
-        bytes
-    }
-
+impl<'a> File<&'a [u8]> {
     /// What `bytes` hold, when they are a whole file of this format at
-    /// `key`.
-    fn decode(bytes: &[u8], key: Key) -> Option<Self> {
+    /// `key`, each facade borrowed from them.
+    fn decode(bytes: &'a [u8], key: Key) -> Option<Self> {
         let mut reader = Reader(bytes);
         if reader.take(MAGIC.len())? != MAGIC
             || reader.take(4)? != FORMAT.to_le_bytes()
@@ -251,7 +227,7 @@ impl File {
             .map(|_| Some(Box::from(std::str::from_utf8(reader.part()?).ok()?)))
             .collect::<Option<_>>()?;
         let facades = (0..count(&mut reader)?)
-            .map(|_| Some(Box::from(reader.part()?)))
+            .map(|_| reader.part())
             .collect::<Option<_>>()?;
         let homes = (0..count(&mut reader)?)
             .map(|_| {
@@ -267,11 +243,35 @@ impl File {
             homes,
         })
     }
+}
 
-    /// The file at `path`, when it is a whole file of this format at
-    /// `key`.
-    fn read(path: &Path, key: Key) -> Option<Self> {
-        Self::decode(&std::fs::read(path).ok()?, key)
+impl<Facade: AsRef<[u8]>> File<Facade> {
+    /// Write the bytes of the file at `key` to `out` part by part, never
+    /// the whole file at once beside the facades it holds.
+    fn encode(&self, key: Key, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        out.write_all(MAGIC)?;
+        out.write_all(&FORMAT.to_le_bytes())?;
+        out.write_all(&key.0)?;
+        out.write_all(&self.charged.0.to_le_bytes())?;
+        out.write_all(&self.charged.1.to_le_bytes())?;
+        out.write_all(&(self.reports.len() as u64).to_le_bytes())?;
+        for report in &self.reports {
+            out.write_all(&(report.len() as u64).to_le_bytes())?;
+            out.write_all(report.as_bytes())?;
+        }
+        out.write_all(&(self.facades.len() as u64).to_le_bytes())?;
+        for facade in &self.facades {
+            let facade = facade.as_ref();
+            out.write_all(&(facade.len() as u64).to_le_bytes())?;
+            out.write_all(facade)?;
+        }
+        out.write_all(&(self.homes.len() as u64).to_le_bytes())?;
+        for (identity, root) in &self.homes {
+            out.write_all(identity)?;
+            out.write_all(&(root.len() as u64).to_le_bytes())?;
+            out.write_all(root.as_bytes())?;
+        }
+        Ok(())
     }
 
     /// Write the file at `key` in `directory` whole: to a partial file
@@ -285,7 +285,11 @@ impl File {
             PARTIALS.fetch_add(1, Ordering::Relaxed)
         ));
         let written = std::fs::create_dir_all(directory)
-            .and_then(|()| std::fs::write(&partial, self.encode(key)))
+            .and_then(|()| {
+                let mut out = std::io::BufWriter::new(std::fs::File::create(&partial)?);
+                self.encode(key, &mut out)?;
+                std::io::Write::flush(&mut out)
+            })
             .and_then(|()| std::fs::rename(&partial, &path));
         if written.is_err() {
             let _ = std::fs::remove_file(&partial);
@@ -308,7 +312,7 @@ impl File {
         facades.try_reserve_exact(self.facades.len()).ok()?;
         for bytes in &self.facades {
             let stored = known
-                .within(|| rmp_serde::from_slice::<host::facade::Stored>(bytes))
+                .within(|| rmp_serde::from_slice::<host::facade::Stored>(bytes.as_ref()))
                 .ok()?;
             let (definition, families) = stored.into_definition().ok()?;
             known = known.with_facade(&host::facade::Dependency::new(
@@ -457,8 +461,9 @@ mod tests {
                 .expect("the fixture installs");
             assert_eq!(read(installed, &first), fresh);
             let key = Key::new(&host, &contract);
-            let file =
-                File::read(&directory.join(key.file_name()), key).expect("the install is kept");
+            let whole =
+                std::fs::read(directory.join(key.file_name())).expect("the install is kept");
+            let file = File::decode(&whole, key).expect("the install decodes");
             // Loaded straight from the file, never installed again.
             let mut loaded = allocation(&contract);
             let registry = file
@@ -484,6 +489,32 @@ mod tests {
         }
     }
 
+    /// A file written part by part reads back as the file it was, each
+    /// facade borrowed from the bytes read.
+    #[test]
+    fn a_written_file_reads_back_whole() {
+        let key = Key([7; 32]);
+        let file = File {
+            charged: (3, 40),
+            reports: Box::from([Box::from("installed")]),
+            facades: Box::from([Box::<[u8]>::from(&[1, 2, 3][..]), Box::from(&[][..])]),
+            homes: Box::from([([9; 32], Box::from("crate"))]),
+        };
+        let mut written = Vec::new();
+        file.encode(key, &mut written).expect("a file encodes");
+        let read = File::decode(&written, key).expect("the file decodes");
+        assert_eq!(read.charged, file.charged);
+        assert_eq!(read.reports, file.reports);
+        assert_eq!(read.homes, file.homes);
+        assert_eq!(
+            read.facades
+                .iter()
+                .map(|facade| facade.to_vec())
+                .collect::<Vec<_>>(),
+            [vec![1, 2, 3], vec![]],
+        );
+    }
+
     /// Another contract, or another registry to install over, is another
     /// key, and a file read at another key than its own is a miss.
     #[test]
@@ -502,9 +533,10 @@ mod tests {
             .installed(&host, &kept, &mut allocation(&kept))
             .expect("the fixture installs");
         let path = directory.join(key.file_name());
-        assert!(File::read(&path, key).is_some(), "the install is kept");
-        assert!(File::read(&path, Key::new(&host, &other)).is_none());
-        assert!(File::read(&path, Key::new(&over, &kept)).is_none());
+        let whole = std::fs::read(&path).expect("the install is kept");
+        assert!(File::decode(&whole, key).is_some(), "the install decodes");
+        assert!(File::decode(&whole, Key::new(&host, &other)).is_none());
+        assert!(File::decode(&whole, Key::new(&over, &kept)).is_none());
         let _ = std::fs::remove_dir_all(directory);
     }
 
@@ -526,7 +558,11 @@ mod tests {
         let file = File::decode(&whole, key).expect("the file decodes");
         // A facade's last byte changed: its content no longer reads back,
         // or reads back as another facade.
-        let mut changed = file.facades.to_vec();
+        let mut changed = file
+            .facades
+            .iter()
+            .map(|facade| Box::<[u8]>::from(*facade))
+            .collect::<Vec<_>>();
         let facade = changed
             .iter_mut()
             .max_by_key(|facade| facade.len())
@@ -534,10 +570,14 @@ mod tests {
         let last = facade.len() - 1;
         facade[last] ^= 0xff;
         let changed = File {
+            charged: file.charged,
+            reports: file.reports.clone(),
             facades: changed.into_boxed_slice(),
-            ..file
+            homes: file.homes.clone(),
         };
-        for bytes in [&whole[..whole.len() / 2], &changed.encode(key)[..]] {
+        let mut encoded = Vec::new();
+        changed.encode(key, &mut encoded).expect("a file encodes");
+        for bytes in [&whole[..whole.len() / 2], &encoded[..]] {
             std::fs::write(&path, bytes).unwrap();
             let mut allocation = allocation(&contract);
             let installed = Saved::new(directory.clone())
