@@ -172,6 +172,14 @@ pub(crate) fn spell(graph: &api::Graph) -> Spelled {
     Spelled { items, paths }
 }
 
+/// Whether `export` passes through a crate segment (`__rawr_crate_*`), at
+/// its root alias or below it: a path no program writes.
+fn through_segment(export: &identity::Export) -> bool {
+    std::iter::once(export.root_alias())
+        .chain(export.path())
+        .any(|segment| segment.starts_with(ledger::CRATE_SEGMENT))
+}
+
 /// A path the bindings spell, where the outcome of the item it reaches is
 /// read: the path, its binding's position, the item, the unit of the crate
 /// whose table holds the item (`ItemKey::owner`), and the items of it the
@@ -215,8 +223,13 @@ impl Places {
                 .items
                 .get(*item as usize)
                 .ok_or(Error::Cardinality)?;
+            // An item is read at its first public path that passes through
+            // no crate segment, as a program writes it, else at its first
+            // path (D1207.4, D1211.3).
             let slot = &mut first[*item as usize];
-            if *slot == u32::MAX {
+            if *slot == u32::MAX
+                || through_segment(&spelled.paths[*slot as usize].0) && !through_segment(export)
+            {
                 *slot = u32::try_from(position).map_err(|_| Error::IndexOverflow)?;
             }
             let rejected = if super::path_nameable(export) {

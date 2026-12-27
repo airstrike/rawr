@@ -225,9 +225,27 @@ impl<'a> Iterator for Segments<'a> {
 const HIDDEN_CRATE: &str = "__rawr_crate_";
 
 /// Whether `path` reaches its item through a crate's hidden segment
-/// (`iced::__rawr_crate_iced_core_83b4d3c3e0fc96fe::text::Span`).
+/// (`iced::__rawr_crate_iced_core_83b4d3c3e0fc96fe::text::Span`), or is
+/// in the table of a crate no root alias opens, which that segment names
+/// (D1211.1).
 pub fn is_hidden(path: &str) -> bool {
     path.contains(HIDDEN_CRATE)
+        && path
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(is_crate_segment)
+}
+
+/// Whether `segment` is a crate's hidden segment, `__rawr_crate_` and a
+/// crate's name, its version where the segment carries one, and 16 hex
+/// digits of its stable crate id: never a program module's name that
+/// shares the prefix (`naming::name`).
+fn is_crate_segment(segment: &str) -> bool {
+    segment
+        .strip_prefix(HIDDEN_CRATE)
+        .and_then(|rest| rest.rsplit_once('_'))
+        .is_some_and(|(name, id)| {
+            !name.is_empty() && id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
+        })
 }
 
 /// The root a crate module run from source reaches a dependency's items
@@ -245,12 +263,15 @@ pub fn through_source_dependency(path: &str) -> bool {
     path.starts_with(SOURCE_DEPENDENCY)
 }
 
-/// `path` with any crate's hidden segment left out, so
+/// `path` with any crate's hidden segment below its root left out, so
 /// `events::__rawr_crate_<..>::widgets::Row::boxed` is the item at
-/// `events::widgets::Row::boxed`.
+/// `events::widgets::Row::boxed`. A segment at the root is the table of a
+/// crate no root alias opens (D1211.1), and stays.
 pub(crate) fn visible(path: &str) -> String {
     segments(path)
-        .filter(|segment| !segment.starts_with(HIDDEN_CRATE))
+        .enumerate()
+        .filter(|(position, segment)| *position == 0 || !is_crate_segment(segment))
+        .map(|(_, segment)| segment)
         .collect::<Vec<_>>()
         .join("::")
 }
@@ -391,6 +412,35 @@ mod tests {
                 "iced::__rawr_crate_iced_core__0_15_0_dev_2dcfb0c592682c5c::widget::Text"
             ),
             "iced_core::widget::Text"
+        );
+    }
+
+    /// A crate's own table under its segment reads from the crate, and keeps
+    /// its root when the hidden segments below a root go, while a program
+    /// module whose name shares the segment's prefix is no segment
+    /// (D1211.1, D1211.4).
+    #[test]
+    fn a_segments_own_table_keeps_its_root() {
+        const TABLE: &str = "__rawr_crate_iced_widget__0_14_0_275a8d59b45cb72a";
+        assert_eq!(
+            super::public(&format!("{TABLE}::button::Button")),
+            "iced_widget::button::Button"
+        );
+        assert_eq!(
+            super::visible(&format!("{TABLE}::button::Button")),
+            format!("{TABLE}::button::Button")
+        );
+        assert_eq!(
+            super::visible(&format!("iced::{TABLE}::button::Button")),
+            "iced::button::Button"
+        );
+        assert!(super::is_hidden(&format!("{TABLE}::button::Button")));
+        assert!(!super::is_hidden(
+            "crate::__rawr_crate__events__tinted::Tint"
+        ));
+        assert_eq!(
+            super::visible("crate::__rawr_crate__events__tinted::Tint"),
+            "crate::__rawr_crate__events__tinted::Tint"
         );
     }
 }

@@ -2372,8 +2372,10 @@ pub enum Error {
     },
     #[error("cannot allocate canonical symbolic demand")]
     Allocation,
-    #[error("API tables resolve types through each other, which no crate graph gives: {0}")]
-    TableCycle(facade::Cycle),
+    #[error("{0}")]
+    Tables(facade::Unresolved),
+    #[error("no API table holds crate {0}, which a table's items name")]
+    TableHome(Box<str>),
     #[error("canonical demand index exceeds the versioned u32 schema")]
     IndexOverflow,
     #[error("cannot encode canonical symbolic demand")]

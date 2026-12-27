@@ -520,10 +520,11 @@ impl Index {
         };
         let mut module = &*root.id;
         // A macro's `$crate` names a crate the index does not hold: the
-        // driver resolves it on demand.
+        // driver resolves it on demand. Only a segment that names a crate
+        // counts, never a name that shares its prefix.
         if path
             .first()
-            .is_some_and(|segment| segment.starts_with(CRATE_SEGMENT))
+            .is_some_and(|segment| super::segment::named(segment).is_some())
         {
             return Lookup::ThroughCrate;
         }

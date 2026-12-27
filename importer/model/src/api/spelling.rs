@@ -192,9 +192,38 @@ pub struct Alias {
     pub to: Box<[Box<str>]>,
 }
 
+/// The crates `roots` open, each at the table that holds it, in order:
+/// each crate a root alias opens, at that alias, in graph order, then each
+/// other crate a root reaches under its segment (`__rawr_crate_*`), at
+/// the segment its unit names, in segment order (D1211.1-2). A crate of
+/// the sysroot is held by no table of its own.
+#[must_use]
+pub fn tables(roots: &[ledger::Root]) -> Vec<(String, &identity::Definition)> {
+    let mut tables = Vec::<(String, &identity::Definition)>::new();
+    let mut held = std::collections::HashSet::new();
+    for root in roots.iter().filter(|root| root.path().len() == 0) {
+        if held.insert(root.module().unit().stable_crate_id()) {
+            tables.push((root.root_alias().to_owned(), root.module()));
+        }
+    }
+    let mut segments = roots
+        .iter()
+        .filter(|root| root.path().len() != 0)
+        .map(ledger::Root::module)
+        .filter(|module| module.unit().authority().sysroot().is_none())
+        .filter(|module| !held.contains(module.unit().stable_crate_id()))
+        .map(|module| (module.unit().crate_segment(), module))
+        .collect::<Vec<_>>();
+    segments.sort_by(|(left, _), (right, _)| left.cmp(right));
+    segments.dedup_by(|(later, _), (first, _)| later == first);
+    tables.extend(segments);
+    tables
+}
+
 /// Where `bindings` are spelled from `roots`, each path its root alias
-/// first: each crate a root alias opens first, then the other roots, each
-/// in graph order.
+/// first: each crate's table first ([`tables`]), then the other roots, in
+/// graph order, each of which is an alias of the table that holds its
+/// module.
 #[must_use]
 pub fn spelled(roots: &[ledger::Root], bindings: &[ledger::Binding]) -> Spelled {
     let edges = bindings
@@ -211,23 +240,16 @@ pub fn spelled(roots: &[ledger::Root], bindings: &[ledger::Binding]) -> Spelled 
             krate: definition.unit().stable_crate_id(),
         }
     }
-    fn rooted(root: &ledger::Root) -> (Vec<String>, Module<'_>) {
+    let mut ordered = tables(roots)
+        .into_iter()
+        .map(|(table, root)| (vec![table], module(root)))
+        .collect::<Vec<_>>();
+    let crates = ordered.len();
+    ordered.extend(roots.iter().map(|root| {
         let mut path = vec![root.root_alias().to_owned()];
         path.extend(root.path().map(str::to_owned));
         (path, module(root.module()))
-    }
-    let mut ordered = roots
-        .iter()
-        .filter(|root| root.path().len() == 0)
-        .map(rooted)
-        .collect::<Vec<_>>();
-    let crates = ordered.len();
-    ordered.extend(
-        roots
-            .iter()
-            .filter(|root| root.path().len() != 0)
-            .map(rooted),
-    );
+    }));
     spell(&ordered, crates, &edges)
 }
 
@@ -509,6 +531,100 @@ mod tests {
                 path(&["iced", "window", "settings"]),
                 path(&["iced_core", "window", "settings"])
             )]
+        );
+    }
+
+    /// A crate no root alias opens, as `wgpu_types` behind `wgpu` and
+    /// `wgpu_hal`, has its own table under the segment its unit names,
+    /// though each sibling reaches it under that segment, `wgpu` re-exports
+    /// its root (`pub use wgt;`) and globs one of its modules first. Each
+    /// sibling's route is an alias of the segment's table, so neither
+    /// sibling declares its types (D1211.1-2).
+    #[test]
+    fn a_crate_with_no_root_alias_is_spelled_under_its_own_segment() {
+        use rawr_import_vocabulary::api::{identity, ledger, model};
+        fn module(krate: &str, id: &str, hash: &str) -> identity::Definition {
+            let unit = identity::Unit::new(
+                identity::Authority::Cargo(identity::Package::new(
+                    format!("registry+fixture#{krate}@27.0.1").into(),
+                    krate.into(),
+                    "27.0.1".into(),
+                    "registry+fixture".into(),
+                )),
+                "fixture-target".into(),
+                "lib".into(),
+                krate.into(),
+                identity::Compilation::Target,
+                Box::default(),
+                id.into(),
+            );
+            identity::Definition::new(unit, hash.into(), identity::Namespace::Type)
+        }
+        let types = |hash: &str| module("wgpu_types", "00000000000000a3", hash);
+        let hal = module("wgpu_hal", "00000000000000a1", "h");
+        let wgpu = module("wgpu", "00000000000000a2", "g");
+        let wgpu_util = module("wgpu", "00000000000000a2", "g.util");
+        let segment = types("t").unit().crate_segment();
+        let root = |alias: &str, path: &[&str], module: &identity::Definition| {
+            ledger::Root::new(
+                alias.into(),
+                0,
+                path.iter().map(|&segment| segment.into()).collect(),
+                module.clone(),
+            )
+        };
+        let roots = [
+            root("wgpu", &[], &wgpu),
+            root("wgpu_hal", &[], &hal),
+            root("wgpu", &[&segment], &types("t")),
+            root("wgpu_hal", &[&segment], &types("t")),
+        ];
+        let span = model::Span::new("fixture/lib.rs".into(), 0, 1, 1, 0, 1, 1);
+        let binding = |module: &identity::Definition,
+                       name: &str,
+                       target: identity::Definition,
+                       opens: bool| {
+            ledger::Binding::new(
+                module.clone(),
+                name.into(),
+                identity::Namespace::Type,
+                ledger::Bound::Definition(target.clone()),
+                ledger::Edge {
+                    opens: opens.then_some(target),
+                    ..ledger::Edge::default()
+                },
+                span.clone(),
+            )
+        };
+        let bindings = [
+            binding(&wgpu, "wgt", types("t"), true),
+            binding(&wgpu, "util", wgpu_util.clone(), true),
+            binding(&wgpu_util, "limits", types("t.limits"), true),
+            binding(&types("t"), "limits", types("t.limits"), true),
+            binding(
+                &types("t.limits"),
+                "Limits",
+                types("t.limits.Limits"),
+                false,
+            ),
+        ];
+        let spelled = super::spelled(&roots, &bindings);
+        let path = |segments: &[&str]| segments.iter().map(|&s| s.to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            spelled.bindings[4].as_ref().unwrap().0,
+            path(&[&segment, "limits", "Limits"])
+        );
+        assert_eq!(
+            spelled.aliases,
+            [
+                (path(&["wgpu", &segment]), path(&[&segment])),
+                (
+                    path(&["wgpu", "util", "limits"]),
+                    path(&[&segment, "limits"])
+                ),
+                (path(&["wgpu", "wgt"]), path(&[&segment])),
+                (path(&["wgpu_hal", &segment]), path(&[&segment])),
+            ]
         );
     }
 }

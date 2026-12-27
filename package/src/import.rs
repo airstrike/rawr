@@ -2724,6 +2724,10 @@ fn rust_miss(
         // index is no miss: its trait is missing (E0277).
         R::MissingCapability { owner, .. } => {
             let path = owner.split('<').next().unwrap_or(owner);
+            // A type of a crate's own table under its segment is demanded
+            // through a selected root that reaches it (D1211.1).
+            let path = contract.demand_path(path);
+            let path = path.as_ref();
             let crates = path.contains("::")
                 && matches!(
                     contract.rust_lookup(path),
@@ -2736,6 +2740,9 @@ fn rust_miss(
         }
         _ => return None,
     };
+    // A path into a crate's own table under its segment is demanded through
+    // a selected root that reaches it (D1211.1).
+    let path = contract.demand_path(&path).into_owned();
     // A member of a type not known yet, as a second pass past a miss may
     // ask for (`_::Image`), names no crate path to demand, and neither does
     // a member of a type no path names (`&[u8]::deref_mut`, `<f32 as
@@ -3206,7 +3213,7 @@ fn imported_paths<'contract>(
     contract: &'contract rawr_import_model::Contract<rawr_import_model::Classified>,
     allocation: &mut rawr_import_model::contract::Allocation,
 ) -> Result<ImportedPaths<'contract>, Error> {
-    let homes = rawr_import_model::surface::facade::homes(contract.raw_graph());
+    let homes = rawr_import_model::surface::facade::Homes::new(contract.raw_graph());
     // Each moved impl's segment, read once whatever paths read its type.
     let mut counted = std::collections::HashSet::new();
     let mut held_segments = std::collections::HashSet::new();
@@ -3216,9 +3223,7 @@ fn imported_paths<'contract>(
         // segment of that crate's table (D1209.2).
         if let Some(extends) = outcome.identity().definition() {
             for implementation in outcome.implementations() {
-                if implementation
-                    .writer()
-                    .is_some_and(|writer| homes.contains_key(writer))
+                if implementation.writer().is_some()
                     && counted.insert(rawr_import_model::surface::facade::segment(
                         implementation.identity().as_bytes(),
                         extends.as_bytes(),
@@ -3390,10 +3395,10 @@ fn imported_paths<'contract>(
         // (D1209.2).
         if let Some(extends) = definition {
             for implementation in outcome.implementations() {
-                let Some(root) = implementation.writer().and_then(|writer| homes.get(writer))
-                else {
+                let Some(writer) = implementation.writer() else {
                     continue;
                 };
+                let root = homes.of(writer)?;
                 let segment = rawr_import_model::surface::facade::segment(
                     implementation.identity().as_bytes(),
                     extends.as_bytes(),
@@ -4085,13 +4090,11 @@ fn install(
             }
         }
     }
-    // Each moved impl in the facade of the root alias that holds its
-    // writer, once whatever paths read its type (D1209.2, D1209.5).
-    let homes = rawr_import_model::surface::facade::homes(contract.raw_graph());
+    // Each moved impl in the facade of the table that holds its writer,
+    // once whatever paths read its type (D1209.2, D1209.5, D1211.2).
+    let homes = rawr_import_model::surface::facade::Homes::new(contract.raw_graph());
     for (writer, extends, implementation) in moved {
-        let Some(&root) = homes.get(writer) else {
-            continue;
-        };
+        let root = homes.of(writer)?;
         let extends = *extends.as_bytes();
         let segment = rawr_import_model::surface::facade::segment(
             implementation.identity().as_bytes(),
@@ -4230,16 +4233,19 @@ fn install(
                     .filter(|entry| {
                         homes
                             .get(entry.outcome.krate())
-                            .is_none_or(|home| *home != facade.root)
+                            .is_none_or(|home| home != facade.root)
                     })
                     .map(|entry| *entry.definition.as_bytes())
                     .collect(),
+                // An opaque type is no struct or enum, which alone the
+                // facade declares here.
+                opaque: std::collections::BTreeSet::new(),
                 named: facade_named(facade),
             },
         )
         .collect::<Vec<_>>();
     let resolution = rawr_import_model::surface::facade::Resolution::new(&tables)
-        .map_err(rawr_import_model::surface::Error::TableCycle)?;
+        .map_err(rawr_import_model::surface::Error::Tables)?;
     // What each facade's dependents resolve through it, whose exports are
     // read before the facade moves into the registry: a copy of each
     // facade kept for them copied every facade's whole body (#1755).

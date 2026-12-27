@@ -121,6 +121,9 @@ struct Memo {
     digests: reads::Digests,
     /// The outcome of each path the bindings spell (`spelling::exports`).
     exports: std::sync::OnceLock<Box<[ledger::Path]>>,
+    /// The table that holds each crate, by its stable crate id
+    /// (`Graph::homes`).
+    homes: std::sync::OnceLock<std::collections::HashMap<Box<str>, Box<str>>>,
 }
 
 /// Indexes of a graph's definitions and implementations keyed by rustc's
@@ -805,6 +808,42 @@ impl Graph {
     pub fn spelling(&self) -> spelling::Spelled {
         reads::ledger(reads::Ledger::Bindings);
         spelling::spelled(&self.roots, &self.bindings)
+    }
+
+    /// The API table that holds each crate, by its stable crate id
+    /// (D1211.1-2): the root alias that opens it, else the segment its unit
+    /// names (`Unit::crate_segment`), for every crate a definition or an
+    /// impl of the graph is of, whatever the order of the roots
+    /// (`spelling::tables`). A crate of the sysroot is held by the first
+    /// root that reaches it, as no table of its own holds it.
+    pub fn homes(&self) -> &std::collections::HashMap<Box<str>, Box<str>> {
+        self.lookup.homes.get_or_init(|| {
+            reads::ledger(reads::Ledger::Bindings);
+            let mut homes = std::collections::HashMap::<Box<str>, Box<str>>::new();
+            for (table, module) in spelling::tables(&self.roots) {
+                homes
+                    .entry(module.unit().stable_crate_id().into())
+                    .or_insert_with(|| table.into());
+            }
+            for root in self.roots.iter().filter(|root| root.path().len() != 0) {
+                homes
+                    .entry(root.module().unit().stable_crate_id().into())
+                    .or_insert_with(|| root.root_alias().into());
+            }
+            let units = self
+                .definitions
+                .iter()
+                .map(model::Definition::id)
+                .chain(self.implementations.iter().map(model::Implementation::id))
+                .map(identity::Definition::unit)
+                .filter(|unit| unit.authority().sysroot().is_none());
+            for unit in units {
+                homes
+                    .entry(unit.stable_crate_id().into())
+                    .or_insert_with(|| unit.crate_segment().into());
+            }
+            homes
+        })
     }
 
     /// Each other path that a module is reached at, beside the path it is

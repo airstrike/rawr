@@ -303,6 +303,16 @@ impl Contract<Classified> {
                 }
             }
         }
+        // A type of a crate no root alias opens, held in that crate's own
+        // table under its segment (D1211.1): under each root that reaches
+        // the segment.
+        if rawr_import_vocabulary::api::segment::named(root).is_some() {
+            for (alias, segment) in self.segments() {
+                if **segment == *root {
+                    hidden.push(format!("{alias}::{owner}"));
+                }
+            }
+        }
         // A crate no root is, named as rustc names it, as `tracing_core::
         // Level` is named where only one crate's `log` reaches tracing: under
         // each root whose table reaches that crate's segment, the type at
@@ -391,33 +401,58 @@ impl Contract<Classified> {
         reach
     }
 
-    /// Each path's root alias and first segment where that segment is a
-    /// crate's hidden one.
+    /// Each selected root alias with a crate's segment its walk reached
+    /// that crate's root under (`<alias>::<segment>`), as the roots record
+    /// it. Only a segment that names a crate counts (`segment::named`).
     fn segments(&self) -> &[Segment] {
         self.segments.get_or_init(|| {
-            self.graph
-                .exports()
-                .filter_map(|outcome| match outcome {
-                    rawr_import_vocabulary::api::ledger::Path::Imported(export) => {
-                        let key = export.key();
-                        let first = key.path().next()?;
-                        first
-                            .starts_with(rawr_import_vocabulary::api::ledger::CRATE_SEGMENT)
-                            .then(|| (Box::from(key.root_alias()), Box::from(first)))
-                    }
-                    _ => None,
+            let mut segments = self
+                .graph
+                .roots()
+                .filter_map(|root| {
+                    let mut path = root.path();
+                    let first = path.next().filter(|_| path.next().is_none())?;
+                    rawr_import_vocabulary::api::segment::named(first)?;
+                    Some((Box::from(root.root_alias()), Box::from(first)))
                 })
-                .collect()
+                .collect::<Vec<_>>();
+            segments.sort_unstable();
+            segments.dedup();
+            segments.into_boxed_slice()
         })
+    }
+
+    /// `path` as a demand names it: one whose root is a crate's own table
+    /// under its segment (D1211.1), as a type's path there is, is that
+    /// crate's root under the first selected root alias that reaches it
+    /// (`<alias>::<segment>::..`), which the alias's walk resolves; any
+    /// other path is itself.
+    #[must_use]
+    pub fn demand_path<'p>(&self, path: &'p str) -> std::borrow::Cow<'p, str> {
+        let root = path.split("::").next().unwrap_or_default();
+        if rawr_import_vocabulary::api::segment::named(root).is_none() {
+            return std::borrow::Cow::Borrowed(path);
+        }
+        self.segments()
+            .iter()
+            .find(|(_, segment)| **segment == *root)
+            .map_or(std::borrow::Cow::Borrowed(path), |(alias, _)| {
+                std::borrow::Cow::Owned(format!("{alias}::{path}"))
+            })
     }
 
     /// What the name index of the dependency `path` (`alias::a::b`)
     /// starts with says about it, or `None` when that dependency was extracted
-    /// whole (its exports are then complete) or is not a dependency.
+    /// whole (its exports are then complete) or is not a dependency. A path
+    /// whose root is a crate's segment, that crate's own table (D1211.1),
+    /// runs through a crate the index doesn't walk.
     #[must_use]
     pub fn rust_lookup(&self, path: &str) -> Option<rawr_import_vocabulary::api::ledger::Lookup> {
         let mut segments = path.split("::");
         let root = segments.next()?;
+        if rawr_import_vocabulary::api::segment::named(root).is_some() {
+            return Some(rawr_import_vocabulary::api::ledger::Lookup::ThroughCrate);
+        }
         let index = self
             .graph
             .name_index()
@@ -583,9 +618,7 @@ impl Contract<Classified> {
                     .map(|implementation| (extends, implementation))
             })?;
         let writer = implementation.writer()?;
-        let root = crate::surface::facade::homes(&self.graph)
-            .get(writer)
-            .copied()?;
+        let root = crate::surface::facade::Homes::new(&self.graph).get(writer)?;
         Some((
             root,
             crate::surface::facade::segment(
