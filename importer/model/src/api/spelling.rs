@@ -627,4 +627,40 @@ mod tests {
             ]
         );
     }
+
+    /// A crate's re-export of a type through another crate's whole-crate
+    /// module re-export, as harfrust's `pub use read_fonts::types::Tag`
+    /// where read_fonts' `types` is `pub use font_types as types`, is
+    /// spelled in harfrust's table, while the type itself is spelled in
+    /// its own crate's table under its segment, and read_fonts' `types`
+    /// is an alias of that table (D1207.1, D1211.2).
+    #[test]
+    fn a_reexport_through_a_whole_crate_module_leaves_the_type_in_its_own_crates_table() {
+        let edges = [
+            edge("harfrust", "Tag", None),
+            edge("read", "types", Some("font")),
+            edge("font", "Tag", None),
+        ];
+        let path = |segments: &[&str]| segments.iter().map(|&s| s.to_owned()).collect::<Vec<_>>();
+        let (read, font) = ("__rawr_crate_read_fonts", "__rawr_crate_font_types");
+        let roots = [
+            (path(&["harfrust"]), module("harfrust")),
+            (path(&[read]), module("read")),
+            (path(&[font]), module("font")),
+            (path(&["harfrust", read]), module("read")),
+            (path(&["harfrust", font]), module("font")),
+        ];
+        let spelled = spell(&roots, 3, &edges);
+        assert_eq!(
+            spelled.bindings[0].as_ref().unwrap().0,
+            path(&["harfrust", "Tag"])
+        );
+        assert_eq!(
+            spelled.bindings[2].as_ref().unwrap().0,
+            path(&[font, "Tag"])
+        );
+        assert!(spelled
+            .aliases
+            .contains(&(path(&[read, "types"]), path(&[font]))));
+    }
 }

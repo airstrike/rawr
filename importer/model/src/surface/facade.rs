@@ -5983,6 +5983,38 @@ mod resolution_tests {
         assert!(homes.of("ffffffffffffffff").is_err());
     }
 
+    /// A crate that re-exports another's type through a third crate's
+    /// whole-crate module re-export, as harfrust's `pub use
+    /// read_fonts::types::Tag` where read_fonts' `types` is `pub use
+    /// font_types as types`, declares the type at a path into the table of
+    /// the type's own crate, and so do the opaque outputs of its methods,
+    /// which each table that holds the type gives: the type resolves
+    /// through its own crate's table alone and the opaque types through
+    /// the first that declares them, never as a type two tables hold
+    /// (D1207.1, D1211.2).
+    #[test]
+    fn a_type_reexported_through_a_whole_crate_module_is_its_own_crates() {
+        let segment = "__rawr_crate_font_types__0_12_7_0123456789abcdef";
+        let mut harfrust = table("__rawr_source_harfrust", &[1, 5], &[1], &[1, 2, 5]);
+        harfrust.shared = set(&[5]);
+        let mut font_types = table(segment, &[1, 5], &[], &[1, 5]);
+        font_types.shared = set(&[5]);
+        let resolution = Resolution::new(&[
+            harfrust,
+            font_types,
+            table("__rawr_source_skrifa", &[2], &[], &[1, 2]),
+        ])
+        .unwrap();
+        assert_eq!(resolution.order(), [1, 2, 0]);
+        assert_eq!(resolution.through(2), [([1; 32], 1)]);
+        let mut unmarked = table("__rawr_source_harfrust", &[1, 5], &[1], &[1, 5]);
+        unmarked.shared = set(&[]);
+        assert!(matches!(
+            Resolution::new(&[unmarked, table(segment, &[1, 5], &[], &[1, 5])]).err(),
+            Some(super::Unresolved::Owners { .. })
+        ));
+    }
+
     /// A crate's segment names its table in a message as the crate's own
     /// name, as `host::path::public` writes it, never its id (D1211.4).
     #[test]

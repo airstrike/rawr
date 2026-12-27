@@ -4245,15 +4245,23 @@ fn install(
                     })
                     .map(|entry| *entry.definition.as_bytes())
                     .collect(),
-                // A type of a crate no table holds, the sysroot's, is any
-                // declaring facade's; an opaque type is no struct or enum,
-                // which alone the facade declares here.
+                // An opaque type each facade that gives it spells from its
+                // own root, as a re-exported type's method gives one at
+                // each path the type is (`opaque_types`), and a type of a
+                // crate no table holds, the sysroot's, are any declaring
+                // facade's (D1211.6).
                 shared: facade
                     .entries
                     .iter()
                     .filter(|entry| declared.contains(&entry.definition))
                     .filter(|entry| homes.get(entry.outcome.krate()).is_none())
                     .map(|entry| *entry.definition.as_bytes())
+                    .chain(
+                        declared
+                            .iter()
+                            .map(|definition| *definition.as_bytes())
+                            .filter(|identity| surface.opaque.contains(identity)),
+                    )
                     .collect(),
                 named: facade_named(facade),
             },
