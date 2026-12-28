@@ -349,16 +349,57 @@ pub(super) fn recall(
     {
         return None;
     }
-    for used in &memo.entries {
-        let witness = used.witness(current, witnessed)?;
-        if crate::extract::home::generation(&used.directory, &used.key).as_ref()
-            != Some(&used.generation)
-        {
-            return None;
-        }
-        memo.witnesses.push(witness);
-    }
-    Some(memo)
+    // Each file the entries' inputs share is observed once (#1846).
+    let mut observed = crate::input::bindings::Observed::default();
+    memo.witnesses = witnesses(&memo.entries, current, witnessed, &mut observed)?;
+    memo.entries
+        .iter()
+        .all(|used| {
+            crate::extract::home::generation(&used.directory, &used.key).as_ref()
+                == Some(&used.generation)
+        })
+        .then_some(memo)
+}
+
+/// The current proof of each of `entries`' inputs under `current`, or none
+/// when one doesn't validate. Every stamp a past validation is checked by
+/// is taken before any file is read again, and each file their inputs
+/// share is read once, into `observed`.
+fn witnesses(
+    entries: &[Used],
+    current: &crate::input::bindings::Current,
+    witnessed: &mut Witnessed,
+    observed: &mut crate::input::bindings::Observed,
+) -> Option<Vec<Proof>> {
+    let recalled = entries
+        .iter()
+        .map(|used| used.recalled(current, witnessed))
+        .collect::<Vec<_>>();
+    recalled
+        .into_iter()
+        .zip(entries)
+        .map(|(witness, used)| match witness {
+            Witness::Held(proof) => Some(proof),
+            Witness::Unread(unread) => used.validated(unread, current, witnessed, observed),
+        })
+        .collect()
+}
+
+/// An entry's validation as its last one answers it: that one's proof,
+/// while the stamps taken before it read its files all hold, or what the
+/// entry's validation reads again.
+enum Witness {
+    Held(Proof),
+    Unread(Box<Unread>),
+}
+
+/// An entry's validation still to read its files: its key among the
+/// validations `Witnessed` holds, the last one, and the stamps of every
+/// path that one read, taken now.
+struct Unread {
+    key: (PathBuf, String, String),
+    last: Option<Validation>,
+    watched: Option<super::super::watched::Watched>,
 }
 
 /// The last validation of each shared entry's inputs an owner made, by the
@@ -387,15 +428,14 @@ struct Validation {
 }
 
 impl Used {
-    /// The current proof of the files this entry's inputs name, or none when
-    /// they don't validate under `current`. While the stamps taken before the
-    /// last validation read them all hold, that validation's proof is the
-    /// answer, with no file read again.
-    fn witness(
+    /// This entry's validation under `current` as the last one answers it.
+    /// While the stamps taken before the last validation read them all hold,
+    /// that validation's proof is the answer, with no file read again.
+    fn recalled(
         &self,
         current: &crate::input::bindings::Current,
         witnessed: &mut Witnessed,
-    ) -> Option<Proof> {
+    ) -> Witness {
         let key = (
             self.directory.clone(),
             self.key.clone(),
@@ -415,13 +455,30 @@ impl Used {
             WITNESS_HITS.with(|hits| hits.set(hits.get() + 1));
             let proof = last.proof.clone();
             witnessed.remember(key, last);
-            return Some(proof);
+            return Witness::Held(proof);
         }
         // What the last validation read, stamped before it is read again.
         let watched = last
             .as_ref()
             .map(|last| super::super::watched::Watched::observe_entries(last.proof.entries()));
-        let proof = self.inputs.validate(current)?.into_filesystem();
+        Witness::Unread(Box::new(Unread { key, last, watched }))
+    }
+
+    /// The current proof of the files this entry's inputs name, or none when
+    /// they don't validate under `current`, each file read once into
+    /// `observed`.
+    fn validated(
+        &self,
+        unread: Box<Unread>,
+        current: &crate::input::bindings::Current,
+        witnessed: &mut Witnessed,
+        observed: &mut crate::input::bindings::Observed,
+    ) -> Option<Proof> {
+        let Unread { key, last, watched } = *unread;
+        let proof = self
+            .inputs
+            .validate_observed(current, observed)?
+            .into_filesystem();
         let watched = watched.filter(|_| {
             last.as_ref()
                 .is_some_and(|last| last.proof.entries() == proof.entries())
@@ -473,6 +530,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("rawr/shared")).unwrap();
         root.canonicalize().unwrap()
+    }
+
+    /// Two entries whose inputs share a file read it once, and a change to
+    /// it still makes both stale.
+    #[test]
+    fn entries_sharing_an_input_observe_it_once() {
+        let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
+            .join(format!("rawr-shared-observed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let shared = root.join("shared.txt");
+        std::fs::write(&shared, "first").unwrap();
+        let used = |key: &str| super::Used {
+            directory: root.join("bindings"),
+            key: key.to_owned(),
+            crate_name: key.to_owned(),
+            scripts: std::collections::BTreeMap::new(),
+            inputs: crate::input::bindings::Inputs::fixture_paths(
+                std::slice::from_ref(&shared),
+                &[],
+            ),
+            generation: "1".to_owned(),
+        };
+        let entries = [used("alpha"), used("beta")];
+        let current = crate::input::bindings::Current::fixture();
+        let mut witnessed = Witnessed::default();
+        let mut observed = crate::input::bindings::Observed::default();
+        let proofs = super::witnesses(&entries, &current, &mut witnessed, &mut observed)
+            .expect("both entries validate");
+        assert_eq!(proofs.len(), 2);
+        assert_eq!(observed.len(), 1);
+        std::fs::write(&shared, "second").unwrap();
+        let mut observed = crate::input::bindings::Observed::default();
+        assert!(super::witnesses(&entries, &current, &mut witnessed, &mut observed).is_none());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

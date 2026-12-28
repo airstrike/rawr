@@ -508,6 +508,12 @@ impl Observed {
         }
         paths.iter().map(|file| self.0[file].as_ref()).collect()
     }
+
+    /// How many paths this pass observed.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
 }
 
 /// Whether a capture's inputs may lie in the project.
@@ -558,6 +564,7 @@ impl File {
 }
 
 impl Inputs {
+    #[cfg(test)]
     pub(crate) fn validate<'inputs>(
         &'inputs self,
         current: &Current,
