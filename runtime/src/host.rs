@@ -261,9 +261,6 @@ pub struct Registry {
     /// Each path's canonical spelling ([`Self::canonical`]).
     #[cfg(feature = "rust-import")]
     canonicals: remembered::Remembered<path::Path, Option<path::Path>>,
-    /// Each other spelling of a type's path ([`Self::reexported`]).
-    #[cfg(feature = "rust-import")]
-    respellings: remembered::Remembered<path::Path, std::sync::Arc<[path::Path]>>,
     /// The paths each imported type is bound at in any facade's table, by
     /// its identity ([`Self::bound_paths`]).
     #[cfg(feature = "rust-import")]
@@ -315,6 +312,18 @@ struct ImportedIndex {
 #[cfg(feature = "rust-import")]
 pub(crate) const fn imported_index_bytes() -> usize {
     std::mem::size_of::<ImportedIndex>()
+}
+
+/// Which of an imported type's paths a read of them takes.
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Reach {
+    /// Those with no crate's hidden segment, which rank before the rest.
+    Public,
+    /// Every one: the public ones, then each with a hidden segment, which
+    /// are found only when a read goes past the public ones. A type
+    /// re-exported through many crates' hidden segments has millions.
+    Every,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -490,8 +499,6 @@ impl Registry {
             #[cfg(feature = "rust-import")]
             canonicals: remembered::Remembered::new(),
             #[cfg(feature = "rust-import")]
-            respellings: remembered::Remembered::new(),
-            #[cfg(feature = "rust-import")]
             bound: remembered::Remembered::new(),
             #[cfg(feature = "rust-import")]
             selected: std::sync::OnceLock::new(),
@@ -538,7 +545,6 @@ impl Registry {
     fn forget_paths(&self) {
         self.owner_members.forget();
         self.canonicals.forget();
-        self.respellings.forget();
         self.bound.forget();
         self.routes.forget();
     }
@@ -1677,13 +1683,14 @@ impl Registry {
         &'a self,
         identity: &type_def::import::Identity,
         owner: &facade::Dependency,
-    ) -> Option<impl ExactSizeIterator<Item = String> + 'a> {
+        reach: Reach,
+    ) -> Option<impl Iterator<Item = String> + 'a> {
         self.ask(
-            || (*identity, owner.clone()),
-            |registry, (identity, owner)| {
+            || (*identity, owner.clone(), reach),
+            |registry, (identity, owner, reach)| {
                 reads::digest(
                     &registry
-                        .imported_type_paths(identity, owner)
+                        .imported_type_paths(identity, owner, *reach)
                         .map(Iterator::collect::<Vec<_>>),
                 )
             },
@@ -1701,8 +1708,13 @@ impl Registry {
                 return None;
             }
             return Some(
-                self.type_paths(aliases.into_iter().map(|alias| held.type_path(alias)))
-                    .into_iter(),
+                self.type_paths(
+                    aliases
+                        .into_iter()
+                        .map(|alias| held.type_path(alias))
+                        .collect(),
+                    reach,
+                ),
             );
         }
         let imported = self
@@ -1718,26 +1730,47 @@ impl Registry {
             self.type_paths(
                 self.imported_aliases[self.imported[imported].aliases.clone()]
                     .iter()
-                    .map(|alias| self.types[*alias].path_ref().clone()),
-            )
-            .into_iter(),
+                    .map(|alias| self.types[*alias].path_ref().clone())
+                    .collect(),
+                reach,
+            ),
         )
     }
 
     /// The paths of the types at `aliases` and each other path a
-    /// re-exported module gives them, in the order a type's paths take: a
-    /// crate's hidden segment after its public paths, then path order.
+    /// re-exported module gives them, as far as `reach` reads, in the order
+    /// a type's paths take: a crate's hidden segment after its public
+    /// paths, then path order. The public ones are found first, by a search
+    /// that passes no hidden path where none leads back to a public one
+    /// ([`Self::reexported`]), and the hidden ones only once a read goes
+    /// past them. Nothing found is kept.
     #[cfg(feature = "rust-import")]
-    fn type_paths(&self, aliases: impl Iterator<Item = path::Path>) -> Vec<String> {
-        let mut paths = Vec::new();
-        for path in aliases {
-            let reexported = self
-                .respellings
-                .answer(&path, || self.reexported(&path).into());
-            paths.push(path);
-            paths.extend(reexported.iter().cloned());
+    fn type_paths<'a>(
+        &'a self,
+        aliases: Vec<path::Path>,
+        reach: Reach,
+    ) -> Box<dyn Iterator<Item = String> + 'a> {
+        let spelled = |aliases: &[path::Path], spelling: Spelling| {
+            let mut paths = aliases
+                .iter()
+                .filter(|alias| spelling.takes(alias))
+                .cloned()
+                .collect::<Vec<_>>();
+            for alias in aliases {
+                paths.extend(self.reexported(alias, spelling));
+            }
+            ranked(paths)
+                .iter()
+                .map(path::Path::to_string)
+                .collect::<Vec<_>>()
+        };
+        let public = spelled(&aliases, Spelling::Public);
+        match reach {
+            Reach::Public => Box::new(public.into_iter()),
+            Reach::Every => Box::new(public.into_iter().chain(
+                std::iter::once_with(move || spelled(&aliases, Spelling::Hidden)).flatten(),
+            )),
         }
-        ranked(paths).iter().map(path::Path::to_string).collect()
     }
 
     /// Every path of the imported type `identity` in any facade: another
@@ -1748,13 +1781,14 @@ impl Registry {
     pub fn imported_type_paths_anywhere<'a>(
         &'a self,
         identity: &type_def::import::Identity,
+        reach: Reach,
     ) -> impl Iterator<Item = String> + 'a {
         self.ask(
-            || *identity,
-            |registry, identity| {
+            || (*identity, reach),
+            |registry, (identity, reach)| {
                 reads::digest(
                     &registry
-                        .imported_type_paths_anywhere(identity)
+                        .imported_type_paths_anywhere(identity, *reach)
                         .collect::<Vec<_>>(),
                 )
             },
@@ -1768,10 +1802,8 @@ impl Registry {
         let eager = &self.imported[start..end];
         let identity = *identity;
         // In facade order: each facade's paths of the type, held or not.
-        self.facades
-            .iter()
-            .enumerate()
-            .flat_map(move |(facade, dependency)| {
+        self.facades.iter().enumerate().flat_map(
+            move |(facade, dependency)| -> Box<dyn Iterator<Item = String> + 'a> {
                 if let Some(held) = path::Path::parse(dependency.root())
                     .ok()
                     .and_then(|root| self.held(&root))
@@ -1779,21 +1811,27 @@ impl Registry {
                     return self.type_paths(
                         held.identity_types(&identity)
                             .into_iter()
-                            .map(|alias| held.type_path(alias)),
+                            .map(|alias| held.type_path(alias))
+                            .collect(),
+                        reach,
                     );
                 }
-                eager
-                    .iter()
-                    .filter(|imported| imported.facade == facade)
-                    .flat_map(|imported| {
-                        self.type_paths(
-                            self.imported_aliases[imported.aliases.clone()]
-                                .iter()
-                                .map(|alias| self.types[*alias].path_ref().clone()),
-                        )
-                    })
-                    .collect()
-            })
+                Box::new(
+                    eager
+                        .iter()
+                        .filter(move |imported| imported.facade == facade)
+                        .flat_map(move |imported| {
+                            self.type_paths(
+                                self.imported_aliases[imported.aliases.clone()]
+                                    .iter()
+                                    .map(|alias| self.types[*alias].path_ref().clone())
+                                    .collect(),
+                                reach,
+                            )
+                        }),
+                )
+            },
+        )
     }
 
     /// The paths the imported type `identity` is bound at in any facade's
@@ -1906,7 +1944,11 @@ impl Registry {
         functions.into_iter().flat_map(|item| {
             let path = item.path_ref();
             std::iter::once(path.to_string())
-                .chain(self.reexported(path).iter().map(path::Path::to_string))
+                .chain(
+                    self.reexported(path, Spelling::Every)
+                        .iter()
+                        .map(path::Path::to_string),
+                )
                 .collect::<Vec<_>>()
         })
     }
@@ -3146,8 +3188,20 @@ impl Registry {
     /// Each other path that names what `path` names through a re-exported
     /// module above it, as `iced_renderer::wgpu::Engine` names
     /// `iced_wgpu::Engine`: the paths the facade would hold had it held a
-    /// re-exported module's entries at each of its paths.
-    fn reexported(&self, path: &path::Path) -> Vec<path::Path> {
+    /// re-exported module's entries at each of its paths. Those `spelling`
+    /// takes. A re-export rewrites the module it names, which lies before
+    /// every hidden segment of the path when no module a re-export names
+    /// has one, so a hidden path then leads to hidden paths alone, and a
+    /// search for public ones passes none.
+    fn reexported(&self, path: &path::Path, spelling: Spelling) -> Vec<path::Path> {
+        let past = spelling == Spelling::Public
+            && !self
+                .reexported
+                .iter()
+                .any(|(target, _)| Spelling::Hidden.takes(target));
+        if past && Spelling::Hidden.takes(path) {
+            return Vec::new();
+        }
         let mut found = Vec::new();
         let mut next = 0;
         let mut current = path.clone();
@@ -3162,12 +3216,15 @@ impl Registry {
                     .iter()
                     .take_while(|(target, _)| target.segments() == module)
                 {
-                    if let Some(other) = current.rebase(target, alias) {
+                    if let Some(other) = current.rebase(target, alias)
+                        && !(past && Spelling::Hidden.takes(&other))
+                    {
                         found.push(other);
                     }
                 }
             }
             let Some(other) = found.get(next) else {
+                found.retain(|path| spelling.takes(path));
                 return found;
             };
             current = other.clone();
@@ -3463,6 +3520,34 @@ fn item_group<'a>(
     (start != end).then(|| facade::named(&items[start..end]))
 }
 
+/// Which spellings of a path a search for them takes, by whether one has a
+/// crate's hidden segment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Spelling {
+    /// Those with none.
+    Public,
+    /// Those with one.
+    Hidden,
+    /// All of them.
+    Every,
+}
+
+impl Spelling {
+    /// Whether this takes `path`.
+    fn takes(self, path: &path::Path) -> bool {
+        let hidden = || {
+            path.segments()
+                .iter()
+                .any(|segment| path::is_hidden(segment))
+        };
+        match self {
+            Self::Public => !hidden(),
+            Self::Hidden => hidden(),
+            Self::Every => true,
+        }
+    }
+}
+
 /// `paths` in the order a type's paths take: a crate's hidden segment
 /// after its public paths, then path order. Whether a path is hidden is
 /// read once for each.
@@ -3470,13 +3555,7 @@ fn item_group<'a>(
 fn ranked(paths: Vec<path::Path>) -> Vec<path::Path> {
     let mut ranked = paths
         .into_iter()
-        .map(|path| {
-            let hidden = path
-                .segments()
-                .iter()
-                .any(|segment| path::is_hidden(segment));
-            (hidden, path)
-        })
+        .map(|path| (Spelling::Hidden.takes(&path), path))
         .collect::<Vec<_>>();
     ranked.sort();
     ranked.into_iter().map(|(_, path)| path).collect()
@@ -3913,6 +3992,70 @@ mod tests {
         assert!(registry.overloads("chain::zeta::deep::make").is_none());
     }
 
+    /// A type's paths through module re-exports are read public first, by
+    /// a search that passes no hidden path, and the hidden ones after them,
+    /// as one list ranks them all: a crate's root re-exported under another
+    /// crate's hidden segment, and a module of it under a public name.
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn a_types_public_spellings_are_read_before_its_hidden_ones() {
+        let identity = type_def::import::Identity::new([0x55; 32]);
+        let abi = || facade::Abi::new(1).unwrap();
+        let mut allocation = super::TestImportAllocation::default();
+        let mut chain = facade::Builder::new("chain", abi()).unwrap();
+        for module in ["core", "widget"] {
+            chain.imported_module(module, &mut allocation).unwrap();
+        }
+        chain
+            .imported_type(
+                "core::Thing",
+                identity,
+                &[],
+                Box::default(),
+                Box::default(),
+                type_def::Shape::Opaque.into(),
+                &mut allocation,
+            )
+            .unwrap();
+        chain
+            .imported_reexport("widget::core", "core", &mut allocation)
+            .unwrap();
+        let mut app = facade::Builder::new("app", abi()).unwrap();
+        app.imported_reexport(
+            "__rawr_crate_chain_00000000000000ab",
+            "::chain",
+            &mut allocation,
+        )
+        .unwrap()
+        .imported_reexport("kit", "::chain::widget", &mut allocation)
+        .unwrap();
+        let mut registry = Registry::new();
+        registry.install(chain.finish().unwrap()).unwrap();
+        registry.install(app.finish().unwrap()).unwrap();
+        let read = |reach| {
+            registry
+                .imported_type_paths_anywhere(&identity, reach)
+                .collect::<Vec<_>>()
+        };
+        let public = [
+            "app::kit::core::Thing",
+            "chain::core::Thing",
+            "chain::widget::core::Thing",
+        ];
+        assert_eq!(read(super::Reach::Public), public);
+        assert_eq!(
+            read(super::Reach::Every),
+            [
+                &public[..],
+                &[
+                    "app::__rawr_crate_chain_00000000000000ab::core::Thing",
+                    "app::__rawr_crate_chain_00000000000000ab::widget::core::Thing",
+                ],
+            ]
+            .concat()
+        );
+    }
+
     /// A facade installed after a read of an imported type's paths in
     /// every facade adds its own, and a hidden path ranks after the
     /// public ones of its facade.
@@ -3943,7 +4086,7 @@ mod tests {
         };
         let anywhere = |registry: &Registry| {
             registry
-                .imported_type_paths_anywhere(&identity)
+                .imported_type_paths_anywhere(&identity, super::Reach::Every)
                 .collect::<Vec<_>>()
         };
         let mut registry = Registry::new();

@@ -214,7 +214,7 @@ fn a_path_through_a_reexported_module_finds_what_the_module_holds() {
     let identity = source.identity().imported().unwrap();
     assert_eq!(
         registry
-            .imported_type_paths(identity, owner)
+            .imported_type_paths(identity, owner, rawr_runtime::host::Reach::Every)
             .unwrap()
             .collect::<Vec<_>>(),
         [

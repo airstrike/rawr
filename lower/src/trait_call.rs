@@ -1161,19 +1161,23 @@ impl<'a> Parser<'a> {
                         .collect::<Box<[_]>>()
                 };
                 let spelled = format!("{}::{member}", proof.definition.path());
-                let others = proof
-                    .definition
-                    .identity()
-                    .imported()
-                    .map(|identity| {
-                        self.models
-                            .host
-                            .imported_type_paths_anywhere(identity)
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
+                // Read only as far as a path has the member: a type
+                // re-exported through many crates' hidden segments has
+                // millions of paths, found only when read.
+                let others =
+                    proof
+                        .definition
+                        .identity()
+                        .imported()
+                        .into_iter()
+                        .flat_map(|identity| {
+                            self.models.host.imported_type_paths_anywhere(
+                                identity,
+                                rawr_runtime::host::Reach::Every,
+                            )
+                        });
                 let (path, items) = std::iter::once(spelled.clone())
-                    .chain(others.iter().map(|other| format!("{other}::{member}")))
+                    .chain(others.map(|other| format!("{other}::{member}")))
                     .find_map(|path| {
                         // Several impls' members of the name with the same
                         // inputs wait in a family for a call's evidence: the

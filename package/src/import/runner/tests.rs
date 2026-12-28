@@ -130,7 +130,7 @@ fn same_lookups(built: &host::Registry, held: &host::Registry) {
     for identity in &types {
         let anywhere = |registry: &host::Registry| {
             registry
-                .imported_type_paths_anywhere(identity)
+                .imported_type_paths_anywhere(identity, rawr_runtime::host::Reach::Every)
                 .collect::<Vec<_>>()
         };
         assert_eq!(anywhere(built), anywhere(held));
@@ -153,7 +153,7 @@ fn same_lookups(built: &host::Registry, held: &host::Registry) {
             assert_eq!(found(built, &built_owner), found(held, &held_owner));
             let paths = |registry: &host::Registry, owner| {
                 registry
-                    .imported_type_paths(identity, owner)
+                    .imported_type_paths(identity, owner, rawr_runtime::host::Reach::Every)
                     .map(Iterator::collect::<Vec<_>>)
             };
             assert_eq!(paths(built, &built_owner), paths(held, &held_owner));

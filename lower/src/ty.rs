@@ -2266,21 +2266,33 @@ pub(super) fn host_type_name(proof: &HostTyProof, models: &Models) -> ImmutableS
                 path.clone(),
             )
         };
-        let shortest = || {
-            let owned = proof
+        // A hidden path ranks after every public one, so the least of
+        // the public paths is the least of all when there is one, and the
+        // hidden ones, which a type re-exported through many crates'
+        // hidden segments has millions of, are read only when there is
+        // none.
+        let owned = |reach| {
+            proof
                 .owner
                 .as_ref()
-                .and_then(|owner| models.host.imported_type_paths(identity, owner))
+                .and_then(|owner| models.host.imported_type_paths(identity, owner, reach))
                 .into_iter()
                 .flatten()
                 .filter(|path| !through_source_dependency(path))
-                .min_by_key(rank);
-            owned.or_else(|| {
-                models
-                    .host
-                    .imported_type_paths_anywhere(identity)
-                    .min_by_key(rank)
-            })
+                .min_by_key(rank)
+        };
+        let anywhere = |reach| {
+            models
+                .host
+                .imported_type_paths_anywhere(identity, reach)
+                .min_by_key(rank)
+        };
+        let shortest = || {
+            use rawr_runtime::host::Reach;
+            owned(Reach::Public)
+                .or_else(|| owned(Reach::Every))
+                .or_else(|| anywhere(Reach::Public))
+                .or_else(|| anywhere(Reach::Every))
         };
         if let Some(path) = imported.or_else(shortest) {
             return public(&path).as_ref().into();

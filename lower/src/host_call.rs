@@ -2659,7 +2659,7 @@ impl<'a> Parser<'a> {
         let paths = self
             .models
             .host
-            .imported_type_paths(identity, owner)?
+            .imported_type_paths(identity, owner, rawr_runtime::host::Reach::Every)?
             .collect::<Vec<_>>();
         let first = paths.first()?;
         // `Trait::method(value)` the trait answers over its `Self`
@@ -2763,7 +2763,7 @@ impl<'a> Parser<'a> {
         };
         self.models
             .host
-            .imported_type_paths(identity, owner)?
+            .imported_type_paths(identity, owner, rawr_runtime::host::Reach::Every)?
             .find(|path| {
                 self.models
                     .host_items(&format!("{path}::{member}"))
@@ -2793,7 +2793,7 @@ impl<'a> Parser<'a> {
         };
         self.models
             .host
-            .imported_type_paths_anywhere(identity)
+            .imported_type_paths_anywhere(identity, rawr_runtime::host::Reach::Every)
             .map(|owner| format!("{owner}::{member}"))
             .find(|other| self.models.host_items(other).is_some())
             .unwrap_or(path)
@@ -2812,7 +2812,7 @@ impl<'a> Parser<'a> {
         let (identity, _, _) = ty.imported_alias_context()?;
         self.models
             .host
-            .imported_type_paths_anywhere(identity)
+            .imported_type_paths_anywhere(identity, rawr_runtime::host::Reach::Every)
             .find(|path| {
                 self.models
                     .host_items(&format!("{path}::{member}"))
@@ -2827,22 +2827,25 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn imported_public_path(&self, ty: &Ty, member: &str) -> Option<ImmutableString> {
         let (identity, owner, _) = ty.imported_alias_context()?;
-        let paths = self
-            .models
-            .host
-            .imported_type_paths(identity, owner)?
-            .collect::<Vec<_>>();
-        if paths.iter().any(|path| {
+        // Each read takes the type's paths only as far as it needs them:
+        // the hidden ones are found only once a read goes past the public.
+        let paths = || {
+            self.models
+                .host
+                .imported_type_paths(identity, owner, rawr_runtime::host::Reach::Every)
+        };
+        if paths()?.any(|path| {
             self.models
                 .host_items(&format!("{path}::{member}"))
                 .is_some()
         }) {
             return None;
         }
+        let mut paths = paths()?.peekable();
+        let first = paths.peek().cloned();
         paths
-            .iter()
             .find(|path| !path.contains("::__rawr_crate_"))
-            .or(paths.first())
+            .or(first)
             .map(|path| path.as_str().into())
     }
 
@@ -3090,7 +3093,7 @@ impl<'a> Parser<'a> {
         };
         self.models
             .host
-            .imported_type_paths(identity, owner)?
+            .imported_type_paths(identity, owner, rawr_runtime::host::Reach::Every)?
             .filter_map(|path| self.models.host.type_(&path))
             .find(|definition| {
                 matches!(definition.shape(), rawr_runtime::host::type_def::Shape::Struct { fields, .. }
