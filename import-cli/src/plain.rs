@@ -732,6 +732,10 @@ struct Held {
     /// What the last round made of its program, which a round that loads
     /// the same program takes rather than making it again.
     program: Option<Program>,
+    /// What the last seed's scans found in each source's text, which a
+    /// round that loads another program takes for each source of the same
+    /// text.
+    scans: rawr_package::rust::Scans,
 }
 
 /// What a round makes of the program it loaded before it plans: its source
@@ -755,6 +759,7 @@ impl Program {
     fn of(
         graph: &rawr_package::Graph,
         limits: rawr_import_vocabulary::limits::Limits,
+        scans: &mut rawr_package::rust::Scans,
     ) -> Result<Self, crate::Error> {
         let source = std::sync::Arc::new(rawr_package::reload::source::Graph::from_package(graph));
         // Each round's check takes a clone, which shares the files.
@@ -768,7 +773,7 @@ impl Program {
             snapshot,
             expected,
             transport,
-            seed: graph.rust_demand_seed(),
+            seed: graph.rust_demand_seed_scanned(scans),
         })
     }
 
@@ -996,7 +1001,7 @@ fn prepare_round(
         Some(program) if program.is_of(&graph, limits) => program,
         stale => {
             drop(stale);
-            Program::of(&graph, limits)?
+            Program::of(&graph, limits, &mut held.scans)?
         }
     };
     let program = &*held.program.insert(program);

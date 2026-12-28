@@ -369,9 +369,21 @@ impl Graph {
     #[doc(hidden)]
     #[must_use]
     pub fn rust_demand_seed(&self) -> Vec<Demanded> {
+        self.rust_demand_seed_scanned(&mut Scans::default())
+    }
+
+    /// [`Self::rust_demand_seed`], taking from `scans` what an earlier
+    /// seed's scan found in each source of the same text, where a round
+    /// that loaded the program again tokenized every source again. The
+    /// graph's aliases and mounts route each scanned path as they are now.
+    /// `scans` keeps only this graph's sources after.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn rust_demand_seed_scanned(&self, scans: &mut Scans) -> Vec<Demanded> {
         if self.entry_package().rust.is_none() {
             return Vec::new();
         }
+        scans.generation = scans.generation.wrapping_add(1);
         let entry = self.entry_package();
         let app = entry.rust_crate();
         let declared = |path: &[&str]| path.len() >= 2 && self.rust_declares(path[0]);
@@ -386,17 +398,15 @@ impl Graph {
                 .filter(|module| rawr_runtime::naming::is_name(module));
             // The types a crate module's program module declares, read
             // once rather than per path.
-            let own = match opened {
-                Some(_) => declared_types(source.text()),
-                None => std::collections::BTreeSet::new(),
-            };
+            let scanned = scans.of(source, opened.is_some());
+            let own = &scanned.declared;
             // What a crate module's program module names, it names for its
             // prepared items, which need no more than the middle level.
             let level = match opened {
                 Some(_) => Level::Headers,
                 None => Level::Selected,
             };
-            for path in seed::paths(source.text()) {
+            for path in scanned.paths.iter() {
                 // A crate module's appended glob would demand every public
                 // item of its module. What it
                 // names below them is demanded instead, below.
@@ -417,7 +427,7 @@ impl Graph {
                                 })
                                 .collect::<Vec<_>>(),
                         ),
-                        None => crate_source_seed(entry, module, &path),
+                        None => crate_source_seed(entry, module, path),
                     };
                     if let Some(segments) = segments {
                         let segments = segments
@@ -432,7 +442,7 @@ impl Graph {
                 }
                 let segments = match app {
                     Some(app) if source.package() == entry.name() => {
-                        app_crate_path(entry, app, source.modules(), &path)
+                        app_crate_path(entry, app, source.modules(), path)
                             .unwrap_or_else(|| path.iter().map(String::as_str).collect())
                     }
                     _ => path.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -442,6 +452,7 @@ impl Graph {
                 }
             }
         }
+        scans.keep_current();
         // What each crate module's program module names below its globs,
         // read from its prepared form, so a module demands the same paths
         // whether it is prepared or runs from source (D1122.2).
@@ -723,6 +734,97 @@ impl CrateModuleDemand {
 /// program module declares its own (`struct Style`): the name after
 /// `struct`, `enum`, `trait`, `type` or `union` and one space, where the
 /// keyword starts a word.
+/// What the demand seed's scans found in each source's text, kept for a
+/// later seed of the same text ([`Graph::rust_demand_seed_scanned`]): a
+/// round that loads the program again after a refusal changes a few
+/// sources of thousands (#2904).
+#[derive(Default)]
+pub struct Scans {
+    /// Each source's scan, by its path and module path, with the text it
+    /// is of.
+    by_source: std::collections::HashMap<(PathBuf, Box<[rawr_runtime::ImmutableString]>), Scanned>,
+    /// The seed that last read the scans, which keeps only what it read.
+    generation: u64,
+}
+
+/// What one source's text gives the demand seed.
+struct Scanned {
+    /// The source's evidence, which holds the text scanned, and how long
+    /// its file's own text is.
+    evidence: rawr_runtime::diagnostic::Source,
+    file: usize,
+    /// The paths its text names (`seed::paths`).
+    paths: std::rc::Rc<[Vec<String>]>,
+    /// The types it declares, when its seed asked (`declared_types`).
+    declared: std::collections::BTreeSet<Box<str>>,
+    declares: bool,
+    generation: u64,
+}
+
+impl Scans {
+    /// The scan of `source`'s text, taken from the one kept for its path
+    /// when that was of the same text and read its declared types if
+    /// `declares` asks; else made, and kept.
+    fn of(&mut self, source: &super::source::Source, declares: bool) -> &Scanned {
+        let text = source.text();
+        let key = (source.path().to_path_buf(), Box::from(source.modules()));
+        let current = |scanned: &Scanned| {
+            let held = &scanned.evidence.text()[..scanned.file];
+            (std::ptr::eq(held, text) || held == text) && (scanned.declares || !declares)
+        };
+        let generation = self.generation;
+        let scanned = match self.by_source.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) if current(entry.get()) => {
+                entry.into_mut()
+            }
+            entry => {
+                let scanned = Scanned {
+                    evidence: source.diagnostic().clone(),
+                    file: text.len(),
+                    paths: seed::paths(text).into(),
+                    declared: if declares {
+                        declared_types(text).into_iter().map(Box::from).collect()
+                    } else {
+                        std::collections::BTreeSet::new()
+                    },
+                    declares,
+                    generation,
+                };
+                match entry {
+                    std::collections::hash_map::Entry::Occupied(mut entry) => {
+                        entry.insert(scanned);
+                        entry.into_mut()
+                    }
+                    std::collections::hash_map::Entry::Vacant(entry) => entry.insert(scanned),
+                }
+            }
+        };
+        scanned.generation = generation;
+        scanned
+    }
+
+    /// Let go of each scan the last seed didn't read: a source no longer
+    /// in the program, or one whose text changed.
+    fn keep_current(&mut self) {
+        let generation = self.generation;
+        self.by_source
+            .retain(|_, scanned| scanned.generation == generation);
+    }
+
+    /// The paths kept for the source at `path` and `modules`, when there
+    /// is a scan of it.
+    #[cfg(test)]
+    fn paths_of(
+        &self,
+        path: &Path,
+        modules: &[rawr_runtime::ImmutableString],
+    ) -> Option<&std::rc::Rc<[Vec<String>]>> {
+        self.by_source
+            .get(&(path.to_path_buf(), Box::from(modules)))
+            .map(|scanned| &scanned.paths)
+    }
+}
+
 fn declared_types(text: &str) -> std::collections::BTreeSet<&str> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut names = std::collections::BTreeSet::new();
@@ -2809,6 +2911,82 @@ mod tests {
             false,
         );
         assert_eq!(&*demand.members, ["crate::Vector::from", "Size::add"]);
+    }
+
+    /// A seed that takes an earlier seed's scans is the seed a fresh scan
+    /// gives, after one source changed and another kept its text: the
+    /// unchanged source's scan is the one kept, the changed one's is new.
+    #[test]
+    fn a_seed_from_kept_scans_is_the_fresh_seed_and_rescans_only_what_changed() {
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "rawr-seed-scans-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let write = |file: &str, text: &str| std::fs::write(root.join(file), text).unwrap();
+        write(
+            "Cargo.toml",
+            "[package]\nname = \"scans\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+        );
+        write("src/main.rs", "// rawr\nmod model;\nmod view;\nmod other;\n\npub fn main() -> i64 {\n    view::total()\n}\n");
+        write("src/model.rs", "pub struct Thing;\nimpl Thing {\n    pub fn new() -> Self { Thing }\n    pub fn other() -> Self { Thing }\n}\n");
+        write("src/view.rs", "// rawr\nuse crate::model::Thing;\n\npub fn total() -> i64 {\n    let _ = Thing::new();\n    1\n}\n");
+        write(
+            "src/other.rs",
+            "// rawr\npub fn more() -> i64 {\n    2\n}\n",
+        );
+        let load = || {
+            let mut answers = rawr_resolve::project::cargo::Answers::new();
+            let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
+            crate::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap()
+        };
+        let source = |graph: &crate::Graph, name: &str| {
+            let source = graph
+                .sources()
+                .iter()
+                .find(|source| source.path().ends_with(name))
+                .unwrap();
+            (
+                source.path().to_path_buf(),
+                Box::<[_]>::from(source.modules()),
+            )
+        };
+        let mut scans = super::Scans::default();
+        let graph = load();
+        assert_eq!(
+            graph.rust_demand_seed_scanned(&mut scans),
+            graph.rust_demand_seed()
+        );
+        assert!(!graph.rust_demand_seed().is_empty());
+        let (view, view_modules) = source(&graph, "src/view.rs");
+        let (other, other_modules) = source(&graph, "src/other.rs");
+        let view_paths = std::rc::Rc::clone(scans.paths_of(&view, &view_modules).unwrap());
+        let other_paths = std::rc::Rc::clone(scans.paths_of(&other, &other_modules).unwrap());
+
+        write("src/view.rs", "// rawr\nuse crate::model::Thing;\n\npub fn total() -> i64 {\n    let _ = Thing::other();\n    1\n}\n");
+        let graph = load();
+        assert_eq!(
+            graph.rust_demand_seed_scanned(&mut scans),
+            graph.rust_demand_seed()
+        );
+        assert!(std::rc::Rc::ptr_eq(
+            scans.paths_of(&other, &other_modules).unwrap(),
+            &other_paths
+        ));
+        assert!(!std::rc::Rc::ptr_eq(
+            scans.paths_of(&view, &view_modules).unwrap(),
+            &view_paths
+        ));
     }
 
     use crate::manifest::cargo::Cargo;

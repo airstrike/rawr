@@ -2387,7 +2387,7 @@ fn refusal(
         {
             Some(representability::reject::Kind::CallableProtocol.describe())
         }
-        _ if !names_declared(outcome, &paths.declared()) => Some(UNDECLARED),
+        _ if !names_declared(outcome, paths.declared()) => Some(UNDECLARED),
         _ => None,
     }
 }
@@ -3176,6 +3176,8 @@ struct ImportedPaths<'contract> {
     /// against the same contract.
     paths: std::sync::Arc<[Box<str>]>,
     outcomes: Vec<rawr_import_model::classify::Outcome<'contract>>,
+    /// The crate types its outcomes declare, once asked ([`Self::declared`]).
+    declared: std::cell::OnceCell<std::collections::BTreeSet<rawr_identity::Definition>>,
 }
 
 /// A contract's path index as a check's [`Kept`] keeps it for the next
@@ -3213,18 +3215,21 @@ impl<'contract> ImportedPaths<'contract> {
     /// The crate types a facade's items can name, as the facade build reads
     /// them: each struct and enum outcome's definition, in its own facade or
     /// in the one it resolves the type through.
-    fn declared(&self) -> std::collections::BTreeSet<rawr_identity::Definition> {
-        self.outcomes
-            .iter()
-            .filter(|outcome| outcome.variant().is_none())
-            .filter(|outcome| {
-                matches!(
-                    outcome.representability(),
-                    Representability::Struct(_) | Representability::Enum(_)
-                ) && undeclared(**outcome).is_none()
-            })
-            .filter_map(|outcome| outcome.identity().definition())
-            .collect()
+    /// Made once for the index, where each refusal's reason made it again.
+    fn declared(&self) -> &std::collections::BTreeSet<rawr_identity::Definition> {
+        self.declared.get_or_init(|| {
+            self.outcomes
+                .iter()
+                .filter(|outcome| outcome.variant().is_none())
+                .filter(|outcome| {
+                    matches!(
+                        outcome.representability(),
+                        Representability::Struct(_) | Representability::Enum(_)
+                    ) && undeclared(**outcome).is_none()
+                })
+                .filter_map(|outcome| outcome.identity().definition())
+                .collect()
+        })
     }
 }
 
@@ -3256,6 +3261,7 @@ fn imported_paths<'contract>(
             return Ok(ImportedPaths {
                 paths: std::sync::Arc::clone(&held.paths),
                 outcomes: held.walked.iter().map(|&at| walked[at]).collect(),
+                declared: std::cell::OnceCell::new(),
             });
         }
     }
@@ -3344,7 +3350,11 @@ fn imported_paths<'contract>(
             charged: (all_items - items, all_bytes - bytes),
         });
     }
-    Ok(ImportedPaths { paths, outcomes })
+    Ok(ImportedPaths {
+        paths,
+        outcomes,
+        declared: std::cell::OnceCell::new(),
+    })
 }
 
 /// Give `push` each path of `contract`'s index with its outcome, in the
