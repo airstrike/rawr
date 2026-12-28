@@ -13,6 +13,7 @@ use rawr_import_vocabulary::classify::{representability, std_binding};
 use crate::api;
 use crate::contract::{self, Classified, Contract};
 
+mod digested;
 pub mod instrumentation;
 mod items;
 mod layout;
@@ -5830,12 +5831,56 @@ impl ClassifiedParts {
     /// that `graph` or `policy` differs in, or [`Differing::Encoding`] when
     /// this classifier can't read them.
     pub fn decode(bytes: &[u8], graph: &api::Graph, policy: &Policy) -> Result<Self, Error> {
+        // Each equal case list shares one allocation, as the
+        // classification that wrote the bytes held them.
+        let stored = representability::cases::shared(|| serde_json::from_slice(bytes))
+            .map_err(|_| Error::Canonical);
+        Self::restore(
+            stored,
+            bytes.len(),
+            || Sha256::digest(bytes).into(),
+            graph,
+            policy,
+        )
+    }
+
+    /// [`decode`](Self::decode) of the canonical bytes `reader` gives, which
+    /// are never held whole: they are decoded as they are read, and their
+    /// length and fingerprint are those of every byte read. A reader that
+    /// fails, as one whose stored part is gone or altered, or that gives
+    /// more than the one encoding, is bytes this classifier can't read.
+    ///
+    /// # Errors
+    ///
+    /// As [`decode`](Self::decode).
+    pub fn decode_from(
+        reader: impl std::io::Read,
+        graph: &api::Graph,
+        policy: &Policy,
+    ) -> Result<Self, Error> {
+        let mut reader = digested::Reader::new(reader)?;
+        let stored = representability::cases::shared(|| serde_json::from_reader(&mut reader))
+            .map_err(|_| Error::Canonical);
+        // A decoding ends at the end of its input, so every byte is read
+        // by here; what a failed one left unread is never asked for.
+        let (length, digest) = match &stored {
+            Ok(_) => reader.finish().ok_or(Error::Canonical)?,
+            Err(_) => (0, [0; 32]),
+        };
+        Self::restore(stored, length, || digest, graph, policy)
+    }
+
+    /// The parts `stored` holds, for `graph`: the decoding of canonical
+    /// bytes `length` long, whose digest `digest` gives.
+    fn restore(
+        stored: Result<StoredCanonical, Error>,
+        length: usize,
+        digest: impl FnOnce() -> [u8; 32],
+        graph: &api::Graph,
+        policy: &Policy,
+    ) -> Result<Self, Error> {
         (|| {
-            // Each equal case list shares one allocation, as the
-            // classification that wrote the bytes held them.
-            let mut stored: StoredCanonical =
-                representability::cases::shared(|| serde_json::from_slice(bytes))
-                    .map_err(|_| Error::Canonical)?;
+            let mut stored = stored?;
             // The plans are stored in source order (`layout`) and kept in
             // digest order.
             stored.definitions.sort_unstable();
@@ -5896,21 +5941,15 @@ impl ClassifiedParts {
             let outcomes = outcomes.into_boxed_slice();
             let places = place::Places::new(graph, &spelled, &outcomes)?;
             let support = SupportLedger::decode(stored.support, graph)?;
-            let retained = recount_retained_usage(
-                graph,
-                &definitions,
-                &outcomes,
-                &keys,
-                &support,
-                bytes.len(),
-            )
-            .ok_or(Error::Cardinality)?;
+            let retained =
+                recount_retained_usage(graph, &definitions, &outcomes, &keys, &support, length)
+                    .ok_or(Error::Cardinality)?;
             let allocation = contract::Usage::classified(
                 graph,
                 &definitions,
                 &outcomes,
                 &support,
-                bytes.len(),
+                length,
                 retained,
                 usize::MAX,
                 usize::MAX,
@@ -5921,9 +5960,9 @@ impl ClassifiedParts {
                 keys: keys.into(),
                 places: places.into(),
                 support: support.into(),
-                canonical: bytes.len(),
+                canonical: length,
                 encoded: None,
-                fingerprint: contract::fingerprint::Fingerprint(Sha256::digest(bytes).into()),
+                fingerprint: contract::fingerprint::Fingerprint(digest()),
                 semantic_api: graph.semantic_fingerprint(),
                 allocation,
                 resolved: None,

@@ -201,7 +201,7 @@ pub(crate) struct Product {
     /// Where the store keeps the bytes of a product read back from it. Each
     /// replay reads them from there and drops them once decoded, so a large
     /// workspace's classification, gigabytes of JSON, is never held beside
-    /// the parts it decodes to (#2904).
+    /// the parts it decodes to (#2904), nor whole while it is decoded.
     stored: Option<Stored>,
     /// The parts a capture classified, for the API it classified: a replay
     /// of the same API shares them instead of decoding the bytes again.
@@ -219,6 +219,11 @@ impl Stored {
     /// The bytes the manifest names, read back from their parts.
     fn read(&self) -> Result<Box<[u8]>, node::Error> {
         crate::store::parts::read(&self.parts, &self.manifest)
+    }
+
+    /// The same bytes, given a run of parts at a time and never held whole.
+    fn reader(&self) -> Result<crate::store::parts::Reader<'_>, node::Error> {
+        crate::store::parts::Reader::open(&self.parts, &self.manifest)
     }
 }
 
@@ -304,14 +309,25 @@ impl Product {
                 captured.parts.share(captured.seed, graph.allocation())
             }
             _ => {
-                // A part that is gone or altered makes the entry one to
-                // classify afresh, as Cargo rebuilds what was deleted from
-                // its target.
-                let bytes = self
-                    .bytes()
-                    .map_err(|_| Error::Stale(Differing::Encoding))?
-                    .ok_or(Error::Canonical)?;
-                ClassifiedParts::decode(&bytes, graph, policy)
+                let held = self
+                    .canonical
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                match (held, &self.stored) {
+                    (Some(bytes), _) => ClassifiedParts::decode(&bytes, graph, policy),
+                    // The store's parts are decoded as they are read, a
+                    // run at a time. A part that is gone or altered makes
+                    // the entry one to classify afresh, as Cargo rebuilds
+                    // what was deleted from its target.
+                    (None, Some(stored)) => {
+                        let reader = stored
+                            .reader()
+                            .map_err(|_| Error::Stale(Differing::Encoding))?;
+                        ClassifiedParts::decode_from(reader, graph, policy)
+                    }
+                    (None, None) => Err(Error::Canonical),
+                }
             }
         }
     }
@@ -791,6 +807,75 @@ mod tests {
             stored.replay(&graph, &policy),
             Err(rawr_import_model::classify::Error::Stale(_))
         ));
+    }
+
+    /// A stored product decoded as its parts are read is the one its whole
+    /// bytes decode to, in runs of any length, and bytes that are altered,
+    /// cut short, grown, followed by more, or gone are a stale entry.
+    #[test]
+    fn a_stored_product_decoded_as_it_is_read_is_the_one_its_whole_bytes_decode_to() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
+        let policy = Policy::standard();
+        let graph = rawr_import_model::test_fixture::support_outcomes();
+        let captured = Product::capture(&graph, &policy, &limits).expect("classify the graph");
+        let bytes = captured.encode().expect("encode the product");
+        let whole = ClassifiedParts::decode(&bytes, &graph, &policy).expect("decode the bytes");
+        let parts = std::env::temp_dir().join(format!(
+            "rawr-generic-read-{}-{}",
+            std::process::id(),
+            TEST_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let stored = |bytes: &[u8]| {
+            let manifest = crate::store::parts::write(&parts, bytes).expect("the parts are kept");
+            Product::decode_parts(manifest, &parts).expect("the manifest decodes")
+        };
+        let product = stored(&bytes);
+        let same = |read: &ClassifiedParts| {
+            read.fingerprint() == whole.fingerprint()
+                && read.canonical_len() == whole.canonical_len()
+                && read.allocation() == whole.allocation()
+        };
+        assert!(same(&product.replay(&graph, &policy).expect("replay")));
+        // One part to a run, so the decoding crosses each part's end.
+        let reader = product.stored.as_ref().expect("stored").reader().unwrap();
+        let read = ClassifiedParts::decode_from(reader.in_runs_of(1), &graph, &policy);
+        assert!(same(&read.expect("decode a part at a time")));
+
+        let stale = |product: &Product| {
+            matches!(
+                product.replay(&graph, &policy),
+                Err(rawr_import_model::classify::Error::Stale(
+                    super::Differing::Encoding
+                ))
+            )
+        };
+        assert!(stale(&stored(&bytes[..bytes.len() - 1])));
+        assert!(stale(&stored(&[&bytes[..], b"{}"].concat())));
+        let victim = fs::read_dir(&parts)
+            .expect("list the parts")
+            .map(|entry| entry.expect("an entry").path())
+            .filter_map(|path| Some((fs::read(&path).ok()?, path)))
+            // The bytes cut short begin with a part of their own when the
+            // whole is one part.
+            .filter(|(part, _)| bytes.starts_with(part))
+            .max_by_key(|(part, _)| part.len())
+            .map(|(_, path)| path)
+            .expect("the first part");
+        let original = fs::read(&victim).expect("read the part");
+        fs::set_permissions(&victim, fs::Permissions::from_mode(0o644)).expect("unfreeze");
+        let mut flipped = original.clone();
+        flipped[0] ^= 1;
+        let grown = [&original[..], b" "].concat();
+        for altered in [&flipped[..], &original[..original.len() - 1], &grown[..]] {
+            fs::write(&victim, altered).expect("alter the part");
+            assert!(stale(&product));
+        }
+        fs::write(&victim, &original).expect("restore the part");
+        assert!(same(&product.replay(&graph, &policy).expect("replay")));
+        fs::remove_file(&victim).expect("retire the part");
+        assert!(stale(&product));
+        let _ = fs::remove_dir_all(&parts);
     }
 
     /// The store writes support edges by the span of the item that required

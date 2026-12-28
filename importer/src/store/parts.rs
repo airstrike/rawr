@@ -196,6 +196,102 @@ pub(crate) fn read(directory: &Path, manifest: &[u8]) -> Result<Box<[u8]>, node:
     Ok(bytes.into_boxed_slice())
 }
 
+/// How many bytes of parts a [`Reader`] reads and holds at once.
+const WINDOW: usize = 8 * 1024 * 1024;
+
+/// The bytes a manifest names, given in order and never held whole: a run
+/// of parts at a time ([`WINDOW`]), each read and verified across the cores
+/// as [`read`] does. A part that is gone or altered fails the read that
+/// reaches its run, with the first failing part's error.
+pub(crate) struct Reader<'a> {
+    directory: &'a Path,
+    manifest: &'a [u8],
+    /// How many of the manifest's entries are read.
+    entry: usize,
+    /// How many bytes of parts a run holds at most, past its first part.
+    run: usize,
+    window: Vec<u8>,
+    /// How much of the window is given.
+    given: usize,
+}
+
+impl<'a> Reader<'a> {
+    /// A reader of the bytes `manifest`, which is checked here, names.
+    pub(crate) fn open(directory: &'a Path, manifest: &'a [u8]) -> Result<Self, node::Error> {
+        check(manifest)?;
+        Ok(Self {
+            directory,
+            manifest,
+            entry: 0,
+            run: WINDOW,
+            window: Vec::new(),
+            given: 0,
+        })
+    }
+
+    /// The reader with runs of at most `run` bytes, so a small value is
+    /// read in several.
+    #[cfg(test)]
+    pub(crate) fn in_runs_of(mut self, run: usize) -> Self {
+        self.run = run;
+        self
+    }
+
+    /// Read the next run of parts into the window. `false` when every part
+    /// is read.
+    fn fill(&mut self) -> Result<bool, node::Error> {
+        let mut run = Vec::new();
+        let mut total = 0_usize;
+        for (length, digest) in entries(self.manifest).skip(self.entry) {
+            // `check` held each length to a part's.
+            let length = usize::try_from(length).map_err(|_| node::Error::Allocation)?;
+            if !run.is_empty() && total + length > self.run {
+                break;
+            }
+            total += length;
+            run.push((length, digest));
+        }
+        self.entry += run.len();
+        self.given = 0;
+        self.window.clear();
+        self.window
+            .try_reserve_exact(total)
+            .map_err(|_| node::Error::Allocation)?;
+        self.window.resize(total, 0);
+        let mut places = Vec::new();
+        let mut rest = self.window.as_mut_slice();
+        for (length, digest) in run {
+            let (place, after) = rest
+                .split_at_mut_checked(length)
+                .ok_or(node::Error::Codec("parts do not sum to their total"))?;
+            places.push((place, digest));
+            rest = after;
+        }
+        let directory = self.directory;
+        let (read, _) = rawr_import_model::parallel::map_owned_with_on(
+            rawr_import_model::parallel::workers(),
+            places,
+            || (),
+            |(), (place, digest)| part(directory, place, &digest),
+        );
+        read.into_iter().collect::<Result<(), _>>()?;
+        Ok(total != 0)
+    }
+}
+
+impl std::io::Read for Reader<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.given == self.window.len() && !self.fill().map_err(std::io::Error::other)? {
+            return Ok(0);
+        }
+        let rest = &self.window[self.given..];
+        let given = rest.len().min(buffer.len());
+        buffer[..given].copy_from_slice(&rest[..given]);
+        self.given += given;
+        Ok(given)
+    }
+}
+
 /// Read the part of `digest` kept in `directory` into `place`, which is as
 /// long as its manifest says the part is. A part of another length or
 /// another digest is refused.
