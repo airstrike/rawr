@@ -11,7 +11,7 @@ mod key;
 pub(crate) mod profile;
 pub mod request;
 
-#[cfg(feature = "test-fixtures")]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub use generator::fixture_generator;
 pub use generator::{Generator, Rendered, Rendering, Tabling};
 pub(crate) use key::request_schema;

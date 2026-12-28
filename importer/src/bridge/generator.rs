@@ -200,7 +200,7 @@ impl Rendered {
 /// per plan, and the smallest runner workspace, its lock, manifest, build
 /// script and a `main` that names whether it compiles the snapshot and its
 /// facade plan's digest. It renders nothing of the generator's.
-#[cfg(feature = "test-fixtures")]
+#[cfg(any(test, feature = "test-fixtures"))]
 #[must_use]
 pub const fn fixture_generator<B: rawr_import_model::surface::Runner>(
     version: rawr_import_model::generator::Version,
@@ -210,7 +210,7 @@ pub const fn fixture_generator<B: rawr_import_model::surface::Runner>(
 
 /// [`fixture_generator`]'s rows: each plan's, with no signature and no
 /// arguments.
-#[cfg(feature = "test-fixtures")]
+#[cfg(any(test, feature = "test-fixtures"))]
 fn fixture_entries<B: rawr_import_model::surface::Runner>(
     tabling: &Tabling<'_, B>,
 ) -> Result<Box<[rawr_import_model::runner::manifest::Entry]>, request::Error> {
@@ -225,7 +225,7 @@ fn fixture_entries<B: rawr_import_model::surface::Runner>(
 }
 
 /// [`fixture_generator`]'s workspace for `rendering`.
-#[cfg(feature = "test-fixtures")]
+#[cfg(any(test, feature = "test-fixtures"))]
 fn fixture_render<B: rawr_import_model::surface::Runner>(
     rendering: &Rendering<'_, B>,
 ) -> Result<Rendered, request::Error> {
