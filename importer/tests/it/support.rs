@@ -278,8 +278,8 @@ fn assert_field_forms(graph: &rawr_import_model::api::Graph) {
                 && variants[0].field_set().public_complete()
     ));
     // The private field is kept, with its type, in the shape (D1144.1).
-    let canonical =
-        std::str::from_utf8(graph.canonical_bytes()).expect("canonical API evidence is UTF-8 JSON");
+    let bytes = graph.canonical_bytes();
+    let canonical = std::str::from_utf8(&bytes).expect("canonical API evidence is UTF-8 JSON");
     assert!(canonical.contains("\"hidden\""));
 }
 

@@ -50,8 +50,8 @@ fn declared_build_inputs_and_default_fallback_publish_deterministically() {
         .expect("the repeated freshness graph publishes");
 
     assert_canonical_equal(
-        first.value().canonical_bytes(),
-        second.value().canonical_bytes(),
+        &first.value().canonical_bytes(),
+        &second.value().canonical_bytes(),
     );
     assert_eq!(first.value().fingerprint(), second.value().fingerprint());
     assert_eq!(
@@ -126,16 +126,16 @@ fn authoritative_build_captures_out_dir_semantics_once_and_never_reuses_sidecars
     assert_eq!(first.value().invocation_count(), 1);
     assert_eq!(second.value().invocation_count(), 1);
     assert_canonical_equal(
-        first.value().canonical_bytes(),
-        second.value().canonical_bytes(),
+        &first.value().canonical_bytes(),
+        &second.value().canonical_bytes(),
     );
     assert_eq!(first.value().fingerprint(), second.value().fingerprint());
     assert_eq!(
         first.freshness_fingerprint(),
         second.freshness_fingerprint()
     );
-    let canonical = std::str::from_utf8(first.value().canonical_bytes())
-        .expect("the canonical graph is UTF-8 JSON");
+    let bytes = first.value().canonical_bytes();
+    let canonical = std::str::from_utf8(&bytes).expect("the canonical graph is UTF-8 JSON");
     assert!(canonical.contains("IMPORT_OUT_DIR"));
     // The build ran in the nightly's shared build directory, so its OUT_DIR
     // is there; extraction read the copy under the authoritative target.

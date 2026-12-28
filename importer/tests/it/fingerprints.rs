@@ -12,7 +12,7 @@ fn real_extraction_and_contract_fingerprints_repeat_semantically() {
     let second = graphs.pop().expect("the repeated real graph exists");
     let first = graphs.pop().expect("the first real graph exists");
     let first_raw = first.fingerprint();
-    let first_bytes = first.canonical_bytes().to_owned();
+    let first_bytes = first.canonical_bytes().into_owned();
     let first = first
         .classify(&Policy::standard(), &limits)
         .expect("the first real graph classifies");
