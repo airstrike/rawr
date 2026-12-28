@@ -8196,6 +8196,81 @@ mod tests {
         );
     }
 
+    /// A crate module's program module in a native crate's package is
+    /// rawr's own, never the crate's native code: its `self::Map` is what
+    /// the module binds, as the native type its glob gives, where every
+    /// path of the package outside a marked module read as the native
+    /// crate's, `app::__rawr_crate__parts__shapes::Map`, which names
+    /// nothing, as Veere's planus bindings of `Box<self::Map>` did (#2904).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_program_modules_self_path_in_a_native_crate_is_its_own() {
+        use crate::crate_source::{keep_in, program_item, program_items, Cause};
+        use rawr_runtime::ImmutableString;
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("rawr-package is a member of rawr's workspace")
+            .join("target/graph-tests")
+            .join(format!("native-self-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paint = "// rawr\npub fn helper() -> i32 {\n    \
+                     let _ = parts::shapes::twice(1);\n    1\n}\n";
+        let files = [
+            (
+                "Cargo.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                 [dependencies]\nparts = { path = \"parts\" }\n\n[workspace]\n",
+            ),
+            (
+                "src/main.rs",
+                "mod paint;\n\nfn main() {\n    let _ = paint::helper();\n}\n",
+            ),
+            ("src/paint.rs", paint),
+            (
+                "parts/Cargo.toml",
+                "[package]\nname = \"parts\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            ("parts/src/lib.rs", "pub mod shapes;\n"),
+            (
+                "parts/src/shapes.rs",
+                "pub struct Map;\n\
+                 pub fn twice<T>(value: T) -> (T, self::Map) {\n    (value, Map)\n}\n",
+            ),
+        ];
+        for (path, text) in files {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let root = std::fs::canonicalize(root).unwrap();
+        let painted = root.join("src/paint.rs");
+        let rawr = rawr_location::rawr_directory_here(&root);
+        let helper = program_item(&painted, paint, paint.find("twice").unwrap()).unwrap();
+        let items = program_items([(painted.as_path(), paint)].into_iter());
+        let twice = (
+            ["parts", "shapes"].map(ImmutableString::from).into(),
+            "parts|shapes|twice".to_owned(),
+        );
+        assert!(keep_in(&rawr, &items, &Cause::Item(helper), &[twice]));
+        let mut engine = rawr_runtime::Engine::new();
+        let abi = rawr_runtime::host::facade::Abi::new(1).unwrap();
+        let mut parts = rawr_runtime::host::facade::Builder::new("parts", abi).unwrap();
+        parts.module("shapes").unwrap();
+        parts.type_::<()>("shapes::Map", &[], &[]).unwrap();
+        engine
+            .register_host_facade(parts.finish().unwrap())
+            .unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
+        let graph = crate::Graph::load(&engine, &target, &mut answers).unwrap();
+        let resolved = super::resolve(graph, engine.host_registry());
+        let _ = std::fs::remove_dir_all(&root);
+        if let Err(failure) = resolved {
+            panic!("{:?}", failure.error);
+        }
+    }
+
     /// A pass that goes on past a path keeps each binding of one unit
     /// whose signature names a type the module can't name, not the
     /// first alone, as each variant of planus's generated `Type` naming

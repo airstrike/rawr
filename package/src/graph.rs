@@ -1136,6 +1136,9 @@ impl Package {
     /// are native, unless a marked module holds the path more closely: a
     /// marked module's items are Rawr's at any depth, below a native module
     /// too (#1467), and those of the native modules it declares are native.
+    /// A crate module's program module (`rawr_runtime::naming::name`) is
+    /// Rawr's too, as `main` is: the native build has no module of its
+    /// name (#2904).
     pub(crate) fn is_native_path<S: AsRef<str>>(&self, path: &[S]) -> bool {
         let starts = |modules: &[ImmutableString]| {
             path.len() >= modules.len()
@@ -1146,7 +1149,9 @@ impl Package {
         };
         let root = self.native_root.as_ref().and_then(|_| {
             let first = path.first()?.as_ref();
-            let rawr = first == "main" || (first == super::island::MODULE && path.len() == 1);
+            let rawr = first == "main"
+                || (first == super::island::MODULE && path.len() == 1)
+                || rawr_runtime::naming::is_name(first);
             (!rawr).then_some(0)
         });
         let native = self
