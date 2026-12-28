@@ -761,42 +761,8 @@ impl Package {
         }
         // Each program module of the path's crate, at itself and each of
         // its ancestors the path goes through, with the declared child the
-        // path names next.
-        let deepest = self
-            .crate_source_roots
-            .iter()
-            .filter(|root| spelled.starts_with(&root.root))
-            .flat_map(|root| {
-                let below = &spelled[root.root.len()..];
-                root.ancestors
-                    .iter()
-                    .enumerate()
-                    .map(move |(depth, children)| (root, depth, &children[..]))
-                    .chain(std::iter::once((root, root.path.len(), &root.children[..])))
-                    .filter_map(move |(root, depth, children)| {
-                        let at = root.root.len() + depth;
-                        if depth + 1 >= below.len() || !below.starts_with(&root.path[..depth]) {
-                            return None;
-                        }
-                        let child = children
-                            .binary_search_by(|(child, _)| {
-                                child.as_str().cmp(below[depth].as_str())
-                            })
-                            .ok()?;
-                        Some((root, at, &children[child].1))
-                    })
-            })
-            .max_by_key(|(_, at, _)| *at);
-        match deepest {
-            Some((root, at, route)) => root
-                .root
-                .iter()
-                .chain(route.iter())
-                .chain(&spelled[at + 1..])
-                .cloned()
-                .collect(),
-            None => spelled,
-        }
+        // path names next, is read from the roots' index of them.
+        self.crate_source_roots.routed(&spelled).unwrap_or(spelled)
     }
 
     /// The program's name for the crate that the crate module whose

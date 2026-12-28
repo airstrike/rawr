@@ -32,6 +32,12 @@ pub(super) struct Roots {
     piece_paths: BTreeMap<Box<[ImmutableString]>, ImmutableString>,
     /// Each piece's module, in the order they joined.
     order: Vec<ImmutableString>,
+    /// Each child module a root, or an ancestor of its crate module,
+    /// declares, by the program's path to the module that declares it and
+    /// then by the child's name, with the program's path to the child's
+    /// items: the root's crate and the child's route ([`Self::routed`]).
+    /// Where two roots declare one child, the last opened gives its route.
+    routes: BTreeMap<Box<[ImmutableString]>, BTreeMap<ImmutableString, Box<[ImmutableString]>>>,
     /// What the lookups under way asked ([`Self::asking`]).
     asked: RefCell<Option<Asked>>,
 }
@@ -49,6 +55,39 @@ pub(crate) struct Asked {
 impl Roots {
     pub(super) fn push(&mut self, root: CrateSourceRoot) {
         let at = self.roots.len();
+        // The crate module's ancestors from the crate's root down, then
+        // the module itself.
+        let declaring = root
+            .ancestors
+            .iter()
+            .map(|children| &children[..])
+            .enumerate()
+            .chain(std::iter::once((root.path.len(), &root.children[..])));
+        for (depth, children) in declaring {
+            let Some(above) = root.path.get(..depth) else {
+                continue;
+            };
+            if children.is_empty() {
+                continue;
+            }
+            let parent: Box<[ImmutableString]> = root.root.iter().chain(above).cloned().collect();
+            let declared = self.routes.entry(parent).or_default();
+            for (child, _) in children {
+                // The route a search of the children by name finds.
+                let Ok(found) =
+                    children.binary_search_by(|(name, _)| name.as_str().cmp(child.as_str()))
+                else {
+                    continue;
+                };
+                let route = root
+                    .root
+                    .iter()
+                    .chain(&children[found].1)
+                    .cloned()
+                    .collect();
+                declared.insert(child.clone(), route);
+            }
+        }
         self.by_module.entry(root.module.clone()).or_insert(at);
         if !root.prepared {
             let own = root.root.iter().chain(&root.path).cloned().collect();
@@ -118,6 +157,59 @@ impl Roots {
         }
         self.order.push(root.module.clone());
         self.pieces.insert(root.module.clone(), root);
+    }
+
+    /// `spelled`, the program's path into a crate from the crate's root,
+    /// through the route of the deepest module on it that a root, or an
+    /// ancestor of a root's crate module, declares as a child, when the
+    /// path goes on past that child: the child's route, then the rest of
+    /// the path. `None` when the path goes through no declared child. The
+    /// routes are read by each of the path's prefixes, the longest first,
+    /// never by a walk over every opened module: a large workspace opens
+    /// some thousands, and routes a path for each of its bindings.
+    pub(super) fn routed(&self, spelled: &[ImmutableString]) -> Option<Vec<ImmutableString>> {
+        (0..spelled.len().saturating_sub(1)).rev().find_map(|at| {
+            let route = self.routes.get(&spelled[..at])?.get(&spelled[at])?;
+            Some(route.iter().chain(&spelled[at + 1..]).cloned().collect())
+        })
+    }
+
+    /// [`Self::routed`] by a walk over every root, which the routes are
+    /// an index of.
+    #[cfg(test)]
+    fn routed_by_walk(&self, spelled: &[ImmutableString]) -> Option<Vec<ImmutableString>> {
+        self.roots
+            .iter()
+            .filter(|root| spelled.starts_with(&root.root))
+            .flat_map(|root| {
+                let below = &spelled[root.root.len()..];
+                root.ancestors
+                    .iter()
+                    .enumerate()
+                    .map(move |(depth, children)| (root, depth, &children[..]))
+                    .chain(std::iter::once((root, root.path.len(), &root.children[..])))
+                    .filter_map(move |(root, depth, children)| {
+                        let at = root.root.len() + depth;
+                        if depth + 1 >= below.len() || !below.starts_with(&root.path[..depth]) {
+                            return None;
+                        }
+                        let child = children
+                            .binary_search_by(|(child, _)| {
+                                child.as_str().cmp(below[depth].as_str())
+                            })
+                            .ok()?;
+                        Some((root, at, &children[child].1))
+                    })
+            })
+            .max_by_key(|(_, at, _)| *at)
+            .map(|(root, at, route)| {
+                root.root
+                    .iter()
+                    .chain(route.iter())
+                    .chain(&spelled[at + 1..])
+                    .cloned()
+                    .collect()
+            })
     }
 
     /// What `look` gives, with what it asked of the roots.
@@ -257,6 +349,104 @@ mod tests {
         assert!(roots
             .module("inner")
             .is_some_and(|root| *root.path == *path("widget::tree")));
+    }
+
+    /// A path routed by the index of declared children is the path a walk
+    /// over every root routes: through an ancestor's child, through a
+    /// deeper module's child before a shallower one's, through the last
+    /// opened of two roots that declare one child, and through a module
+    /// opened after the others. A path that ends at the child, or goes
+    /// through none, has no route.
+    #[test]
+    fn a_path_routed_by_the_index_is_the_path_a_walk_over_every_root_routes() {
+        let children = |declared: &[(&str, &str)]| {
+            let mut children = declared
+                .iter()
+                .map(|(child, route)| (ImmutableString::from(*child), path(route)))
+                .collect::<Vec<_>>();
+            children.sort();
+            children
+        };
+        let declaring =
+            |module: &str, at: &str, own: &[(&str, &str)], above: &[&[(&str, &str)]]| {
+                CrateSourceRoot {
+                    children: children(own).into_boxed_slice(),
+                    ancestors: above.iter().map(|declared| children(declared)).collect(),
+                    ..root(module, "core", at, None)
+                }
+            };
+        let root_children: &[(&str, &str)] =
+            &[("abortable", "future::abortable"), ("stream", "stream")];
+        let mut roots = Roots::default();
+        // The root's private `abortable`, declared by an ancestor.
+        roots.push(declaring(
+            "stream",
+            "stream",
+            &[("iter", "stream::iter"), ("abortable", "stream::own")],
+            &[root_children],
+        ));
+        // The same children declared again, by a root opened later, with
+        // another route for one.
+        roots.push(declaring(
+            "stream_again",
+            "stream",
+            &[("iter", "exported::iter")],
+            &[root_children],
+        ));
+        let spelled = [
+            "core::abortable::Abortable",
+            "core::stream::iter::Iter",
+            "core::stream::abortable::Abortable",
+            "core::stream::abortable",
+            "core::stream::Stream",
+            "core::sink::Sink",
+            "other::abortable::Abortable",
+            "core::stream::iter::deep::Deeper",
+            "core",
+        ];
+        let agree = |roots: &Roots| {
+            spelled
+                .iter()
+                .map(|spelled| {
+                    let spelled = path(spelled);
+                    let routed = roots.routed(&spelled);
+                    assert_eq!(routed, roots.routed_by_walk(&spelled), "{spelled:?}");
+                    routed.map(|routed| {
+                        routed
+                            .iter()
+                            .map(ImmutableString::as_str)
+                            .collect::<Vec<_>>()
+                            .join("::")
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let routed = agree(&roots);
+        assert_eq!(
+            routed[0].as_deref(),
+            Some("core::future::abortable::Abortable")
+        );
+        assert_eq!(routed[1].as_deref(), Some("core::exported::iter::Iter"));
+        assert_eq!(routed[2].as_deref(), Some("core::stream::own::Abortable"));
+        // A path that ends at a child is routed through the module above.
+        assert_eq!(routed[3].as_deref(), Some("core::stream::abortable"));
+        assert_eq!(routed[4].as_deref(), Some("core::stream::Stream"));
+        assert_eq!(routed[5], None);
+        assert_eq!(routed[6], None);
+        assert_eq!(routed[8], None);
+        // A module opened later, deeper than the others.
+        roots.push(declaring(
+            "iter",
+            "stream::iter",
+            &[("deep", "stream::iter::hidden")],
+            &[root_children, &[("iter", "stream::iter")]],
+        ));
+        let routed = agree(&roots);
+        assert_eq!(
+            routed[7].as_deref(),
+            Some("core::stream::iter::hidden::Deeper")
+        );
+        assert_eq!(routed[1].as_deref(), Some("core::stream::iter::Iter"));
     }
 
     /// A module a piece joins changes only the answers of lookups that
