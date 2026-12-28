@@ -2233,11 +2233,11 @@ mod tests {
     fn spelled(extracted: &super::Extracted) -> (Vec<String>, Vec<(String, String)>) {
         // No root opens a crate at its own alias, so no module's crate is
         // read.
-        let module = |id| rawr_import_model::api::spelling::Module { id, krate: "" };
+        let module = |id| super::super::spelling::Module { id, krate: "" };
         let edges = extracted
             .bindings
             .iter()
-            .map(|bound| rawr_import_model::api::spelling::Edge {
+            .map(|bound| super::super::spelling::Edge {
                 module: &bound.module,
                 name: &bound.name,
                 opens: bound.opens.as_deref().map(module),
@@ -2248,7 +2248,7 @@ mod tests {
             .iter()
             .map(|root| (root.path.clone(), module(root.module.as_str())))
             .collect::<Vec<_>>();
-        let spelled = rawr_import_model::api::spelling::spell(&roots, 0, &edges);
+        let spelled = super::super::spelling::spell(&roots, 0, &edges);
         let mut paths = extracted
             .bindings
             .iter()

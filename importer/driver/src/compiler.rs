@@ -50,7 +50,7 @@ mod scope;
 mod sidecar;
 
 #[cfg(test)]
-#[path = "../../model/src/api/spelling.rs"]
+#[path = "../../model/src/api/spelling/spell.rs"]
 mod spelling;
 
 #[path = "compiler/slice.rs"]
