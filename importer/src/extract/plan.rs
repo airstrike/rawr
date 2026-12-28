@@ -731,8 +731,9 @@ impl Plan {
     /// replay are some that have no table, [`Unreplayed::Missing`] names
     /// them. Either way every other crate's replay is kept in `tables`.
     ///
-    /// The document is written to `path` a fragment at a time, never held
-    /// whole: a large workspace's is over a gigabyte. Once it is written,
+    /// The document is written where `staged` says a fragment at a time,
+    /// never held whole: a large workspace's is over a gigabyte. Its
+    /// handshakes are written beside it. Once it is written,
     /// `tables` keeps the replays only for an owner that keeps them for its
     /// next round (`keeping`); else each replay's body goes once its
     /// fragment is written.
@@ -742,7 +743,7 @@ impl Plan {
         metadata: &unit::Metadata,
         current: &crate::input::bindings::Current,
         tables: &mut replayed::Tables,
-        path: &Path,
+        staged: &document::Staged,
         keeping: replayed::Keeping,
     ) -> std::result::Result<SharedDocument, Unreplayed> {
         if self.entries.is_empty()
@@ -874,11 +875,12 @@ impl Plan {
         if keeping == replayed::Keeping::Round {
             tables.retain(&[]);
         }
-        let mut writer = document::Writer::create(path).map_err(|_| Unreplayed::Unanswered)?;
         let unwritten = |_| {
-            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(&staged.document);
+            let _ = fs::remove_file(&staged.handshakes);
             Unreplayed::Unanswered
         };
+        let mut writer = document::Writer::create(staged).map_err(|_| unwritten(()))?;
         let mut external = BTreeMap::new();
         let mut settled = Vec::new();
         let mut identity = Sha256::new();

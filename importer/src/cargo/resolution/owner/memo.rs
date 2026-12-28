@@ -30,6 +30,9 @@ const SCHEMA: u32 = 7;
 const FILE: &str = "shared/remembered.json";
 /// The sidecar document the tables replayed, beside it.
 const DOCUMENT: &str = "shared/document.json";
+/// The document's handshakes alone, beside it, which a stored API's replay
+/// reads in place of the whole document.
+const HANDSHAKES: &str = "shared/handshakes.json";
 
 /// One file a shared resolution read, as its proof names it: a harness copy
 /// or one of the request's inputs, with its length and digest, or none when
@@ -121,6 +124,9 @@ pub(super) struct Memo {
     witnesses: Vec<Proof>,
     /// The document's length and digest.
     document: (u64, String),
+    /// Its handshakes' length and digest, when they were written beside it.
+    #[serde(default)]
+    handshakes: Option<(u64, String)>,
     external: Vec<crate::extract::ExternalBinding>,
     context: rawr_import_model::api::Context,
 }
@@ -137,6 +143,7 @@ struct Written<'a> {
     entries: Vec<Used>,
     local_closures: &'a [Box<str>],
     document: (u64, String),
+    handshakes: (u64, String),
     external: &'a [crate::extract::ExternalBinding],
     context: &'a rawr_import_model::api::Context,
 }
@@ -200,12 +207,29 @@ impl Memo {
                 (crate::extract::Sidecar::Bytes(bytes), length, digest)
             }
         };
-        (length == self.document.0 && crate::extract::engine::hex(&digest) == self.document.1)
-            .then_some(super::Materials {
-                document,
-                external: self.external,
-                context: self.context,
-            })
+        if length != self.document.0 || crate::extract::engine::hex(&digest) != self.document.1 {
+            return None;
+        }
+        // The handshakes beside it, when the digests table gives the
+        // digest they were remembered with: else the replay reads the
+        // handshakes from the document.
+        let document = match (document, self.handshakes.as_ref()) {
+            (crate::extract::Sidecar::File(document), Some(remembered)) => {
+                match kept_file(&rawr.join(HANDSHAKES), remembered) {
+                    Some(handshakes) => crate::extract::Sidecar::Framed {
+                        document,
+                        handshakes,
+                    },
+                    None => crate::extract::Sidecar::File(document),
+                }
+            }
+            (document, _) => document,
+        };
+        Some(super::Materials {
+            document,
+            external: self.external,
+            context: self.context,
+        })
     }
 
     /// The tables the resolution read, settled once the runner builds.
@@ -239,11 +263,28 @@ pub(super) struct Resolution<'a> {
     pub(super) document: &'a crate::extract::plan::document::Written,
 }
 
-/// Where a resolution that replays the tables writes their document, beside
-/// the one remembered, before [`remember`] puts it in that one's place.
-pub(super) fn staged(rawr: &Path) -> PathBuf {
-    rawr.join(DOCUMENT)
-        .with_extension(format!("staged.{}", std::process::id()))
+/// The file at `path`, opened, when the digests table gives `remembered`'s
+/// length and digest for it as it is open.
+fn kept_file(path: &Path, remembered: &(u64, String)) -> Option<fs::File> {
+    let file = fs::File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    let digest = crate::file_digest::get(
+        crate::file_digest::Identity::of(&metadata),
+        crate::file_digest::Domain::Sha256,
+    )?;
+    (metadata.len() == remembered.0 && crate::extract::engine::hex(&digest) == remembered.1)
+        .then_some(file)
+}
+
+/// Where a resolution that replays the tables writes their document and its
+/// handshakes, beside the ones remembered, before [`remember`] puts them in
+/// those ones' places.
+pub(super) fn staged(rawr: &Path) -> crate::extract::plan::document::Staged {
+    let staged = format!("staged.{}", std::process::id());
+    crate::extract::plan::document::Staged {
+        document: rawr.join(DOCUMENT).with_extension(&staged),
+        handshakes: rawr.join(HANDSHAKES).with_extension(&staged),
+    }
 }
 
 /// Remember `resolution` under the project's Rawr directory, its staged
@@ -252,7 +293,8 @@ pub(super) fn staged(rawr: &Path) -> PathBuf {
 /// removed. A reader that opened it reads it all the same.
 pub(super) fn remember(rawr: &Path, resolution: &Resolution<'_>) {
     if keep(rawr, resolution).is_none() {
-        let _ = fs::remove_file(resolution.document.path());
+        let _ = fs::remove_file(resolution.document.document().path());
+        let _ = fs::remove_file(resolution.document.handshakes().path());
     }
 }
 
@@ -291,19 +333,22 @@ fn keep(rawr: &Path, resolution: &Resolution<'_>) -> Option<()> {
     }
     let hex = crate::extract::engine::hex;
     let materials = resolution.materials;
-    let document = resolution.document;
-    // The memo is written only after its document is in place, so it never
-    // names one that is not there. The document's digest is remembered for
-    // the file, opened before it is moved, so the metadata is of these
-    // bytes. The next run's `materials` finds it in the digests table, and
-    // an unchanged run appends nothing there (#1780).
-    let opened = fs::File::open(document.path()).ok()?;
-    fs::rename(document.path(), rawr.join(DOCUMENT)).ok()?;
-    crate::file_digest::insert(
-        crate::file_digest::Identity::of(&opened.metadata().ok()?),
-        crate::file_digest::Domain::Sha256,
-        *document.digest(),
-    );
+    let document = resolution.document.document();
+    let handshakes = resolution.document.handshakes();
+    // The memo is written only after its document and handshakes are in
+    // place, so it never names one that is not there. Each one's digest is
+    // remembered for the file, opened before it is moved, so the metadata
+    // is of these bytes. The next run's `materials` finds it in the digests
+    // table, and an unchanged run appends nothing there (#1780).
+    for (part, path) in [(document, DOCUMENT), (handshakes, HANDSHAKES)] {
+        let opened = fs::File::open(part.path()).ok()?;
+        fs::rename(part.path(), rawr.join(path)).ok()?;
+        crate::file_digest::insert(
+            crate::file_digest::Identity::of(&opened.metadata().ok()?),
+            crate::file_digest::Domain::Sha256,
+            *part.digest(),
+        );
+    }
     let memo = Written {
         schema: SCHEMA,
         request: hex(resolution.request),
@@ -314,6 +359,7 @@ fn keep(rawr: &Path, resolution: &Resolution<'_>) -> Option<()> {
         entries,
         local_closures: resolution.local_closures,
         document: (document.length(), hex(document.digest())),
+        handshakes: (handshakes.length(), hex(handshakes.digest())),
         external: &materials.external,
         context: &materials.context,
     };
@@ -645,6 +691,7 @@ mod tests {
                 document: &crate::extract::plan::document::Written::fixture(
                     &super::staged(&rawr),
                     b"{\"schema\":1}",
+                    b"{\"handshakes\":1}",
                 ),
             },
         );
@@ -688,12 +735,20 @@ mod tests {
         // no answer, so the resolution runs again rather than failing on
         // them (#484).
         let materials = memo.materials(&rawr).unwrap();
-        let crate::extract::Sidecar::File(mut file) = materials.document else {
-            panic!("the remembered document is read from its file");
+        // Its handshakes are read from their own file (#2904).
+        let crate::extract::Sidecar::Framed {
+            document: mut file,
+            handshakes: mut introduced,
+        } = materials.document
+        else {
+            panic!("the remembered document is read from its file, beside its handshakes");
         };
         let mut document = Vec::new();
         std::io::Read::read_to_end(&mut file, &mut document).unwrap();
         assert_eq!(document, b"{\"schema\":1}");
+        let mut handshakes = Vec::new();
+        std::io::Read::read_to_end(&mut introduced, &mut handshakes).unwrap();
+        assert_eq!(handshakes, b"{\"handshakes\":1}");
         std::fs::write(rawr.join(super::DOCUMENT), "{}").unwrap();
         assert!(recall(&rawr, &request, &attestation, &current, &mut witnessed).is_none());
         std::fs::remove_file(rawr.join(super::DOCUMENT)).unwrap();
@@ -752,12 +807,14 @@ mod tests {
                 document: &crate::extract::plan::document::Written::fixture(
                     &super::staged(&rawr),
                     b"old document",
+                    b"old handshakes",
                 ),
             },
         );
         assert!(!rawr.join(super::FILE).exists());
-        // Nor is its document kept.
-        assert!(!super::staged(&rawr).exists());
+        // Nor are its document and handshakes kept.
+        assert!(!super::staged(&rawr).document.exists());
+        assert!(!super::staged(&rawr).handshakes.exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

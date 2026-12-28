@@ -356,6 +356,13 @@ pub(crate) enum Sidecar {
     /// the digests table gave for the file as it is open (`owner::memo`):
     /// read only as far as the API reads it.
     File(std::fs::File),
+    /// The file it was written to, opened, beside the file of its
+    /// handshakes alone: a stored API's replay, which reads only the
+    /// handshakes, reads that one (`plan::document`).
+    Framed {
+        document: std::fs::File,
+        handshakes: std::fs::File,
+    },
 }
 
 #[cfg(feature = "rustc-driver")]
@@ -364,7 +371,10 @@ impl Sidecar {
     fn bytes(self) -> Result<Vec<u8>> {
         match self {
             Self::Bytes(bytes) => Ok(bytes),
-            Self::File(mut file) => {
+            Self::File(mut file)
+            | Self::Framed {
+                document: mut file, ..
+            } => {
                 let mut bytes = Vec::new();
                 std::io::Read::read_to_end(&mut file, &mut bytes).map_err(|error| {
                     Error::Extraction {
@@ -395,9 +405,13 @@ fn decode_shared(
             protocol::decode_accounted(&document.bytes()?, limits, allocation)
         }
         (Payload::Skipped, Sidecar::Bytes(bytes)) => protocol::decode_handshakes(&bytes),
-        (Payload::Skipped, Sidecar::File(file)) => {
-            protocol::decode_handshakes_from(std::io::BufReader::new(file))
-        }
+        (
+            Payload::Skipped,
+            Sidecar::File(file)
+            | Sidecar::Framed {
+                handshakes: file, ..
+            },
+        ) => protocol::decode_handshakes_from(std::io::BufReader::new(file)),
     }
 }
 

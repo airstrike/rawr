@@ -2346,14 +2346,22 @@ fn a_kept_shared_document_is_decoded_from_its_file_as_from_its_bytes() {
     bytes.extend_from_slice(b"]}");
     let path =
         std::env::temp_dir().join(format!("rawr-shared-document-{}.json", std::process::id()));
-    let mut writer = plan::document::Writer::create(&path).unwrap();
+    let staged = plan::document::Staged {
+        document: path.clone(),
+        handshakes: path.with_extension("handshakes"),
+    };
+    let mut writer = plan::document::Writer::create(&staged).unwrap();
     for (handshake, body) in &parts {
         writer.fragment(handshake, body).unwrap();
     }
     let written = writer.finish().unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    assert_eq!(written.length(), bytes.len() as u64);
-    assert_eq!(*written.digest(), <[u8; 32]>::from(Sha256::digest(&bytes)));
+    assert_eq!(written.document().length(), bytes.len() as u64);
+    assert_eq!(
+        *written.document().digest(),
+        <[u8; 32]>::from(Sha256::digest(&bytes))
+    );
+    std::fs::remove_file(&staged.handshakes).unwrap();
     let limits = cargo::Limits::standard();
     let decoded = |document, payload| {
         decode_shared(document, payload, &limits, &mut Allocation::new(&limits))
@@ -2375,6 +2383,74 @@ fn a_kept_shared_document_is_decoded_from_its_file_as_from_its_bytes() {
         );
     }
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_shared_documents_handshakes_are_read_from_their_own_file() {
+    let fragments = [("zeta", "Zed"), ("eta", "Eda")].map(|(name, ty)| {
+        let package = format!("{name} 0.1.0 (path+{name})");
+        let mut fragment = fragment(&package, name, Some(name));
+        fragment["definitions"] = json!([struct_definition(
+            &package,
+            name,
+            "22222222222222222222222222222222",
+            [ty],
+            [],
+        )]);
+        bound(&fragment)
+    });
+    let path = std::env::temp_dir().join(format!(
+        "rawr-shared-handshakes-{}.json",
+        std::process::id()
+    ));
+    let staged = plan::document::Staged {
+        document: path.clone(),
+        handshakes: path.with_extension("handshakes"),
+    };
+    let mut writer = plan::document::Writer::create(&staged).unwrap();
+    for fragment in &fragments {
+        let mut body = fragment.clone();
+        let handshake = body.as_object_mut().unwrap().remove("handshake").unwrap();
+        writer
+            .fragment(
+                &serde_json::to_vec(&handshake).unwrap(),
+                &serde_json::to_vec(&body).unwrap(),
+            )
+            .unwrap();
+    }
+    let written = writer.finish().unwrap();
+    // The handshakes are a small file of their own, digested as written.
+    let handshakes = std::fs::read(&staged.handshakes).unwrap();
+    assert!(handshakes.len() < std::fs::read(&path).unwrap().len());
+    assert_eq!(
+        *written.handshakes().digest(),
+        <[u8; 32]>::from(Sha256::digest(&handshakes))
+    );
+    let limits = cargo::Limits::standard();
+    let framed = || Sidecar::Framed {
+        document: std::fs::File::open(&staged.document).unwrap(),
+        handshakes: std::fs::File::open(&staged.handshakes).unwrap(),
+    };
+    let decoded = |document, payload| {
+        decode_shared(document, payload, &limits, &mut Allocation::new(&limits))
+            .expect("the document decodes")
+    };
+    // A stored API's replay reads the handshakes alone, as from the
+    // document; a canonicalization reads the document, payload and all.
+    let skipped = decoded(framed(), Payload::Skipped);
+    let whole = decoded(
+        Sidecar::File(written.document().open().unwrap()),
+        Payload::Skipped,
+    );
+    assert_eq!(skipped.fragments.len(), 2);
+    for (framed, whole) in skipped.fragments.iter().zip(&whole.fragments) {
+        assert_eq!(framed.handshake.unit_key, whole.handshake.unit_key);
+        assert!(framed.definitions.is_empty());
+    }
+    let read = decoded(framed(), Payload::Read);
+    assert_eq!(read.fragments[1].definitions.len(), 1);
+    std::fs::remove_file(&staged.document).unwrap();
+    std::fs::remove_file(&staged.handshakes).unwrap();
 }
 
 #[test]

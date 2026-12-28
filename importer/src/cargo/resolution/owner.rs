@@ -1708,7 +1708,8 @@ impl Evaluation {
         )?;
         let harnessed = self.harnessed(harness, shared, tables);
         if harnessed.is_none() {
-            let _ = std::fs::remove_file(&staged);
+            let _ = std::fs::remove_file(&staged.document);
+            let _ = std::fs::remove_file(&staged.handshakes);
         }
         harnessed.ok_or(Unreplayed::Unanswered)
     }
@@ -1785,7 +1786,10 @@ impl Evaluation {
             .semantic_identity();
         Some(Shared {
             materials: Materials {
-                document: crate::extract::Sidecar::File(shared.document.open().ok()?),
+                document: crate::extract::Sidecar::Framed {
+                    document: shared.document.document().open().ok()?,
+                    handshakes: shared.document.handshakes().open().ok()?,
+                },
                 external: shared.external,
                 context: crate::extract::shared_context(
                     harness.metadata,
