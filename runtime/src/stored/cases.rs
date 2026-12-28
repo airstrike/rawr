@@ -135,7 +135,7 @@ fn serialize<E: Serialize, S: Serializer>(
         None => cases.serialize(serializer),
         Some(Some(place)) => Written::<E>::Placed(place).serialize(serializer),
         Some(None) => {
-            let written = Written::Whole(&**cases).serialize(serializer)?;
+            let written = Written::Whole(cases).serialize(serializer)?;
             TABLE
                 .with_borrow_mut(|table| table.as_mut().map(|table| kind(table).keep(cases)))
                 .transpose()
