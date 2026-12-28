@@ -582,6 +582,7 @@ fn cold_and_retained_reject_the_same_sidecar_and_artifact_corruption() {
                 let native = process::Native::from_toolchain(proof);
                 let step = launch(layout, &native, files, 0);
                 let limits = cargo::Limits::standard();
+                let artifact = cold.artifacts[0].0.clone();
                 let cold_error = script(layout, vec![step])
                     .run(|| {
                         cold.run(&native.production(), &limits)?.validate_outputs(
@@ -607,14 +608,19 @@ fn cold_and_retained_reject_the_same_sidecar_and_artifact_corruption() {
                     .expect("retained validation runs no child")
                     .err()
                     .expect("the same retained corruption rejects");
-                // The cold snapshot now rejects artifact mutation before loaded-
-                // artifact joining; legacy retained validation still joins it.
-                let cold_expected = if case == "artifact" {
-                    "compiler-namespace"
+                // The cold snapshot finds the artifact changed after the
+                // namespace observed it, before loaded-artifact joining: a
+                // file another process changed where rustc searches, which
+                // is stale and starts the build again (D1043.2). Legacy
+                // retained validation still joins it.
+                if case == "artifact" {
+                    assert!(
+                        matches!(&cold_error, Error::Changed { path } if *path == artifact),
+                        "cold {case}: {cold_error:?}"
+                    );
                 } else {
-                    expected
-                };
-                assert_eq!(rejection(cold_error), cold_expected, "cold {case}");
+                    assert_eq!(rejection(cold_error), expected, "cold {case}");
+                }
                 assert_eq!(rejection(retained_error), expected, "retained {case}");
                 Ok(())
             })
