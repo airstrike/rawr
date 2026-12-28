@@ -88,6 +88,14 @@ pub struct Snapshot {
     /// snapshot holds its `cfg(feature = "..")`s under.
     #[cfg(feature = "rust-import")]
     features: rawr_runtime::features::Enabled,
+    /// The source graph the snapshot was taken of, when it was kept with
+    /// it ([`Self::of`]): a load of the same program is compared with it
+    /// in place, never snapshotted again ([`Self::is_of`]).
+    #[cfg(feature = "rust-import")]
+    source: Option<Arc<Graph>>,
+    /// The expansions' basis among the files, when there was one.
+    #[cfg(feature = "rust-import")]
+    basis: Option<PathBuf>,
 }
 
 /// Failure to revalidate one compiled source snapshot.
@@ -169,23 +177,8 @@ impl Graph {
                 source: graph.sources()[package.source().index()]
                     .path()
                     .to_path_buf(),
-                // A native root is a Rust input too, with its whole text;
-                // its Rawr source holds only its `mod` declarations. So is
-                // a native binary that runs the program, with its tree.
-                rust_modules: package
-                    .native_root()
-                    .into_iter()
-                    .chain(package.rust_modules())
-                    .chain(
-                        package
-                            .bin()
-                            .into_iter()
-                            .flat_map(|bin| std::iter::once(bin.root()).chain(bin.modules())),
-                    )
-                    .map(|module| (module.path().to_path_buf(), module.text().to_owned()))
-                    // A crate module whose generic items rawr runs is a
-                    // Rust input too: its source holds only those items.
-                    .chain(package.crate_sources().iter().cloned())
+                rust_modules: native_modules(package)
+                    .map(|(path, text)| (path.to_path_buf(), text.to_owned()))
                     .collect(),
                 crate_modules: package
                     .crate_sources()
@@ -221,6 +214,56 @@ impl Graph {
         }
     }
 
+    /// Whether `graph` is the parsed graph this one was retained from, or
+    /// one of the same packages and sources with the same texts: what a
+    /// snapshot of it holds, compared where it is without copying it.
+    #[must_use]
+    pub fn is_of(&self, graph: &crate::Graph) -> bool {
+        self.entry_package == graph.entry_package().id().index()
+            && self.entry_source == graph.entry_source().id().index()
+            && self.packages.len() == graph.packages().len()
+            && self.sources.len() == graph.sources().len()
+            && self
+                .packages
+                .iter()
+                .zip(graph.packages())
+                .all(|(held, package)| {
+                    let crate_modules = package
+                        .crate_sources()
+                        .iter()
+                        .map(|(path, _)| path)
+                        .collect::<BTreeSet<_>>();
+                    *held.name == *package.name()
+                        && held.root == package.root()
+                        && held.source == graph.sources()[package.source().index()].path()
+                        && held
+                            .rust_modules
+                            .iter()
+                            .map(|(path, text)| (path.as_path(), text.as_str()))
+                            .eq(native_modules(package))
+                        && held.crate_modules.iter().eq(crate_modules)
+                        && held
+                            .cargo
+                            .as_ref()
+                            .map(|(path, text)| (path.as_path(), text.as_str()))
+                            == package.cargo_manifest()
+                        && held.refused.as_ref() == package.crate_source_refused()
+                        && held.records.as_ref() == package.crate_source_records()
+                        && held.features == *package.features()
+                })
+            && self
+                .sources
+                .iter()
+                .zip(graph.sources())
+                .all(|(held, source)| {
+                    held.path == source.path()
+                        && *held.package == *source.package()
+                        && *held.modules == *source.modules()
+                        && held.file == source.text().len()
+                        && held.evidence == *source.diagnostic()
+                })
+    }
+
     /// Return packages in deterministic dependency-discovery order.
     #[must_use]
     pub const fn packages(&self) -> &[Package] {
@@ -244,6 +287,30 @@ impl Graph {
     pub fn entry_source(&self) -> &Source {
         &self.sources[self.entry_source]
     }
+}
+
+/// The Rust inputs of `package`, each with its whole text. A native root
+/// is one, though its Rawr source holds only its `mod` declarations; so is
+/// a native binary that runs the program, with its tree, and a crate module
+/// whose generic items rawr runs, though its source holds only those items.
+fn native_modules(package: &crate::graph::Package) -> impl Iterator<Item = (&Path, &str)> {
+    package
+        .native_root()
+        .into_iter()
+        .chain(package.rust_modules())
+        .chain(
+            package
+                .bin()
+                .into_iter()
+                .flat_map(|bin| std::iter::once(bin.root()).chain(bin.modules())),
+        )
+        .map(|module| (module.path(), module.text()))
+        .chain(
+            package
+                .crate_sources()
+                .iter()
+                .map(|(path, text)| (path.as_path(), text.as_str())),
+        )
 }
 
 impl Inputs {
@@ -562,15 +629,15 @@ impl Snapshot {
         // no source holds, as one holds a derive's, but it is the call's
         // text, which a source holds, expanded against the basis.
         #[cfg(feature = "rust-import")]
-        files.extend(
-            rawr_import_vocabulary::expand::kept::basis(graph.entry_package().root()).map(
-                |(path, contents)| File {
-                    path,
-                    contents: contents.into(),
-                    held: Held::Read,
-                },
-            ),
-        );
+        let basis = rawr_import_vocabulary::expand::kept::basis(graph.entry_package().root());
+        #[cfg(feature = "rust-import")]
+        let basis_path = basis.as_ref().map(|(path, _)| path.clone());
+        #[cfg(feature = "rust-import")]
+        files.extend(basis.map(|(path, contents)| File {
+            path,
+            contents: contents.into(),
+            held: Held::Read,
+        }));
         // The imported snapshot is keyed by path bytes, not path components:
         // `src/theme.rs` sorts after `src/theme/button.rs`.
         files.sort_by(|left, right| left.path.as_os_str().cmp(right.path.as_os_str()));
@@ -586,6 +653,69 @@ impl Snapshot {
             entry: graph.entry_source().path().to_path_buf(),
             #[cfg(feature = "rust-import")]
             features: graph.entry_package().features.clone(),
+            #[cfg(feature = "rust-import")]
+            source: None,
+            #[cfg(feature = "rust-import")]
+            basis: basis_path,
+        }
+    }
+
+    /// [`Self::from_graph`], keeping `source` with the snapshot, so a load
+    /// of the same program is found to be of it by comparing the two
+    /// where they are ([`Self::is_of`]).
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub fn of(source: Arc<Graph>) -> Self {
+        Self {
+            source: Some(Arc::clone(&source)),
+            ..Self::from_graph(&source)
+        }
+    }
+
+    /// This snapshot without the source graph kept with it, for one that
+    /// outlives the load: the graph holds every module's text again.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub fn without_source(self) -> Self {
+        Self {
+            source: None,
+            ..self
+        }
+    }
+
+    /// The source graph kept with the snapshot ([`Self::of`]).
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub fn source(&self) -> Option<&Arc<Graph>> {
+        self.source.as_ref()
+    }
+
+    /// Whether `graph`, a load of the program, is what this snapshot holds:
+    /// it is of the source graph kept with the snapshot, and the
+    /// expansions' basis is as the snapshot read it. `false` for a
+    /// snapshot kept without its source graph.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub fn is_of(&self, graph: &crate::Graph) -> bool {
+        let Some(source) = &self.source else {
+            return false;
+        };
+        if !source.is_of(graph) {
+            return false;
+        }
+        match (
+            rawr_import_vocabulary::expand::kept::basis(graph.entry_package().root()),
+            &self.basis,
+        ) {
+            (None, None) => true,
+            (Some((path, contents)), Some(held)) => {
+                path == *held
+                    && self
+                        .files
+                        .binary_search_by(|file| file.path.as_os_str().cmp(path.as_os_str()))
+                        .is_ok_and(|at| *self.files[at].contents == *contents)
+            }
+            _ => false,
         }
     }
 
@@ -642,6 +772,9 @@ impl Snapshot {
             files: files.into(),
             entry: self.entry.clone(),
             features: self.features.clone(),
+            // The files as they are now, which no load was taken of.
+            source: None,
+            basis: self.basis.clone(),
         })
     }
 
@@ -1241,6 +1374,57 @@ mod tests {
         assert_eq!(file.held, Held::Read);
     }
 
+    /// A snapshot that keeps its source graph is of a later load of the
+    /// same program, compared in place, and of no load after a source or
+    /// the expansions' basis changed; one kept without it is of none.
+    #[test]
+    fn a_snapshot_is_of_a_load_of_the_program_it_kept_the_graph_of() {
+        let root = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "rawr-snapshot-is-of-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        fs::write(root.join("Cargo.toml"), "[package]\nname = \"same\"\n").unwrap();
+        let main = root.join("src/main.rs");
+        let text = "// rawr\nmod child;\npub fn main() {}\n";
+        fs::write(&main, text).unwrap();
+        fs::write(
+            root.join("src/child.rs"),
+            "// rawr\npub fn one() -> i64 { 1 }\n",
+        )
+        .unwrap();
+        let load = || {
+            let mut answers = rawr_resolve::project::cargo::Answers::new();
+            let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
+            crate::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap()
+        };
+        let snapshot = Snapshot::of(Arc::new(super::Graph::from_package(&load())));
+        assert!(snapshot.is_of(&load()));
+        assert!(!snapshot.clone().without_source().is_of(&load()));
+
+        fs::write(&main, "// rawr\nmod child;\npub fn main() { }\n").unwrap();
+        assert!(!snapshot.is_of(&load()));
+        fs::write(&main, text).unwrap();
+        assert!(snapshot.is_of(&load()));
+
+        assert!(rawr_import_vocabulary::expand::kept::basis(&root).is_none());
+        let directory = rawr_import_vocabulary::expand::directory(&root);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("basis.identity"), "another build").unwrap();
+        assert!(rawr_import_vocabulary::expand::kept::basis(&root).is_some());
+        assert!(!snapshot.is_of(&load()));
+    }
+
     /// A crate module file the snapshot names is held by its digest and
     /// length alone, and a revalidation never reads it again: its readers
     /// read it and check the digest. The program's own file is still read.
@@ -1348,6 +1532,8 @@ mod tests {
             files: files.into(),
             entry,
             features: rawr_runtime::features::Enabled::default(),
+            source: None,
+            basis: None,
         };
 
         assert!(matches!(

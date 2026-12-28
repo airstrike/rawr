@@ -729,6 +729,59 @@ struct Held {
     checked: rawr_package::import::Kept,
     /// What each resolution leaves for the next.
     memos: rawr_import::cargo::resolution::Memos,
+    /// What the last round made of its program, which a round that loads
+    /// the same program takes rather than making it again.
+    program: Option<Program>,
+}
+
+/// What a round makes of the program it loaded before it plans: its source
+/// graph, the snapshot of it with its digest and transport, and the paths
+/// its sources name. A refusal, a recorded instance or a new expansion's
+/// basis may load the program again, unchanged: about 8 s of each round in
+/// a large workspace went to making these again (#2904).
+struct Program {
+    limits: rawr_import_vocabulary::limits::Limits,
+    /// The snapshot, which keeps the source graph it was taken of: a round
+    /// whose load is of it takes this program ([`Program::is_of`]), and
+    /// each check compares its own load with it in place.
+    snapshot: rawr_package::reload::source::Snapshot,
+    expected: rawr_import_model::surface::Snapshot,
+    transport: rawr_import_model::supervisor::snapshot::Bytes,
+    seed: Vec<Demanded>,
+}
+
+impl Program {
+    /// Make what a round needs of `graph` for `limits`.
+    fn of(
+        graph: &rawr_package::Graph,
+        limits: rawr_import_vocabulary::limits::Limits,
+    ) -> Result<Self, crate::Error> {
+        let source = std::sync::Arc::new(rawr_package::reload::source::Graph::from_package(graph));
+        // Each round's check takes a clone, which shares the files.
+        let snapshot = rawr_package::reload::source::Snapshot::of(source);
+        let expected = snapshot.imported(&limits).map_err(crate::Error::other)?;
+        let transport = snapshot
+            .imported_transport(expected, &limits)
+            .map_err(crate::Error::other)?;
+        Ok(Self {
+            limits,
+            snapshot,
+            expected,
+            transport,
+            seed: graph.rust_demand_seed(),
+        })
+    }
+
+    /// Whether `graph`, loaded for `limits`, is the program this was made
+    /// of: the same sources with the same texts, the same records carried
+    /// and the same expansions' basis.
+    fn is_of(
+        &self,
+        graph: &rawr_package::Graph,
+        limits: rawr_import_vocabulary::limits::Limits,
+    ) -> bool {
+        self.limits == limits && self.snapshot.is_of(graph)
+    }
 }
 
 /// What one round of a preparation ends with: its runner's request, or
@@ -937,13 +990,19 @@ fn prepare_round(
     }
     crate::superseded::phase("collecting imports")?;
     let limits = graph.rust_limits();
-    let source = rawr_package::reload::source::Graph::from_package(&graph);
-    // Each round's check takes a clone, which shares the files.
-    let snapshot = rawr_package::reload::source::Snapshot::from_graph(&source);
-    let expected = snapshot.imported(&limits).map_err(Error::other)?;
-    let transport = snapshot
-        .imported_transport(expected, &limits)
-        .map_err(Error::other)?;
+    // The last round's, when this round loaded the same program; else made
+    // of this one, after the last round's is let go.
+    let program = match held.program.take() {
+        Some(program) if program.is_of(&graph, limits) => program,
+        stale => {
+            drop(stale);
+            Program::of(&graph, limits)?
+        }
+    };
+    let program = &*held.program.insert(program);
+    let snapshot = &program.snapshot;
+    let expected = program.expected;
+    let seed = &program.seed;
     // After an install, the instances the last build's check recorded are
     // this check's first guess, which its build confirms or corrects, so
     // the install costs no second build (D869).
@@ -970,7 +1029,6 @@ fn prepare_round(
         rawr_import_model::crate_demand::join(&mut crate_demand);
     }
     let mut remembered = !crate_demand.is_empty();
-    let seed = graph.rust_demand_seed();
     if let Some(out) = std::env::var_os("RAWR_DEMAND_OUT") {
         let text = seed
             .iter()
@@ -987,16 +1045,16 @@ fn prepare_round(
     // another start built.
     let running = kept.as_deref().and_then(crate::Kept::runner);
     let mut last = crate::runner_demand::load_in(&rawr).filter(|last| {
-        resolve == Resolve::Last && last.resolves(&seed) && last.resolves(&crate_demand)
+        resolve == Resolve::Last && last.resolves(seed) && last.resolves(&crate_demand)
     });
     // The last round's paths, while this round's program names none they
     // don't cover.
-    let mut carrying = carried_paths(std::mem::take(carried), resolve, &seed, &crate_demand);
+    let mut carrying = carried_paths(std::mem::take(carried), resolve, seed, &crate_demand);
     // With no round before and no last runner, the paths the last start of
     // this same program resolved beyond its own, so this one reads the API
     // that one did and its keys find what that one kept.
     if resolve == Resolve::Last && last.is_none() && carrying.is_empty() {
-        let own = crate::runner_demand::own(&crate_demand, &seed);
+        let own = crate::runner_demand::own(&crate_demand, seed);
         carrying = crate::resolved_beyond::load(&rawr, &own);
     }
     // Proof-backed applications of imported calls whose candidate depends
@@ -1660,7 +1718,7 @@ fn prepare_round(
             // tables to be extracted again, is the last runner's still.
             if !last.kept().names(&request.build_request_key())
                 && !last.kept().serves(&request.meaning())
-                && resolved != crate::runner_demand::own(&crate_demand, &seed)
+                && resolved != crate::runner_demand::own(&crate_demand, seed)
             {
                 again("the last runner holds more than the program names");
                 return Ok(Round::Again(Resolve::Own));
@@ -1671,14 +1729,31 @@ fn prepare_round(
     };
     crate::resolved_beyond::keep(
         &rawr,
-        &crate::runner_demand::own(&crate_demand, &seed),
+        &crate::runner_demand::own(&crate_demand, seed),
         &resolved,
     );
     let native = crate::owner::resident::native_inputs(&project, request.watch());
-    let inputs = rawr_package::reload::source::Inputs::from_graph(&source).with_native(&native);
+    // The preparation ends with this round, so its program is the runner's.
+    let Program {
+        snapshot,
+        transport,
+        ..
+    } = held
+        .program
+        .take()
+        .ok_or_else(|| Error::other("the round's program was let go before it ended"))?;
+    let inputs = rawr_package::reload::source::Inputs::from_graph(
+        snapshot
+            .source()
+            .ok_or_else(|| Error::other("the round's snapshot kept no source graph"))?,
+    )
+    .with_native(&native);
     Ok(Round::Prepared(Box::new(
         crate::Prepared::new(request, transport, project, inputs, &graph, limits)
-            .with_base(crate::owner::resident::Base::new(snapshot, &graph))
+            .with_base(crate::owner::resident::Base::new(
+                snapshot.without_source(),
+                &graph,
+            ))
             .with_settlement(std::mem::take(settlement))
             .with_uses(uses)
             .with_demand(resolved.into_boxed_slice()),

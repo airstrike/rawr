@@ -278,13 +278,18 @@ impl super::Compiler<'_> {
             None => super::Graph::load(self.engine(), &target, answers)?,
         };
         let project = graph.entry_package().root().to_path_buf();
-        let current_source = crate::reload::source::Graph::from_package(&graph);
-        let current_snapshot = crate::reload::source::Snapshot::from_graph(&current_source);
-        if let Some(path) = snapshot.changed_in(&current_snapshot) {
-            return Err(super::Error::import(Error::SnapshotMismatch { path }));
-        }
-        if snapshot.carried_changed_in(&current_snapshot) {
-            return Err(super::Error::import(Error::RecordsChanged));
+        // A load of the program the snapshot kept its source graph of is
+        // compared with that graph where it is; any other is snapshotted
+        // again, to name the file that moved.
+        if !snapshot.is_of(&graph) {
+            let current_source = crate::reload::source::Graph::from_package(&graph);
+            let current_snapshot = crate::reload::source::Snapshot::from_graph(&current_source);
+            if let Some(path) = snapshot.changed_in(&current_snapshot) {
+                return Err(super::Error::import(Error::SnapshotMismatch { path }));
+            }
+            if snapshot.carried_changed_in(&current_snapshot) {
+                return Err(super::Error::import(Error::RecordsChanged));
+            }
         }
         took("loading");
         begin_step("checking › loading dependency APIs");
