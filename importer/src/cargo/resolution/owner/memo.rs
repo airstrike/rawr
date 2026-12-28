@@ -21,7 +21,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 
 use crate::bindings::{Script, Settled};
 use crate::input::proof::{Entry, Proof, Role};
@@ -236,11 +235,29 @@ pub(super) struct Resolution<'a> {
     pub(super) local_closures: &'a [Box<str>],
     pub(super) generations: &'a [(String, String)],
     pub(super) materials: &'a super::Materials,
+    /// The document the tables replayed, written where [`staged`] puts it.
+    pub(super) document: &'a crate::extract::plan::document::Written,
 }
 
-/// Remember `resolution` under the project's Rawr directory. Best effort:
-/// nothing remembered runs the resolution again.
+/// Where a resolution that replays the tables writes their document, beside
+/// the one remembered, before [`remember`] puts it in that one's place.
+pub(super) fn staged(rawr: &Path) -> PathBuf {
+    rawr.join(DOCUMENT)
+        .with_extension(format!("staged.{}", std::process::id()))
+}
+
+/// Remember `resolution` under the project's Rawr directory, its staged
+/// document moved in place of the one remembered. Best effort: nothing
+/// remembered runs the resolution again, and a document not remembered is
+/// removed. A reader that opened it reads it all the same.
 pub(super) fn remember(rawr: &Path, resolution: &Resolution<'_>) {
+    if keep(rawr, resolution).is_none() {
+        let _ = fs::remove_file(resolution.document.path());
+    }
+}
+
+/// [`remember`], `None` where it remembers nothing.
+fn keep(rawr: &Path, resolution: &Resolution<'_>) -> Option<()> {
     let mut entries = Vec::new();
     for settled in resolution.settled {
         let Settled::Read {
@@ -252,16 +269,16 @@ pub(super) fn remember(rawr: &Path, resolution: &Resolution<'_>) {
             ..
         } = settled
         else {
-            return;
+            return None;
         };
-        let Some((_, generation)) = resolution.generations.iter().find(|(used, _)| used == key)
-        else {
-            return;
-        };
+        let (_, generation) = resolution
+            .generations
+            .iter()
+            .find(|(used, _)| used == key)?;
         // Keep the generation actually replayed, never a later publication
         // observed while recording the memo. Replacement here is a miss.
         if crate::extract::home::generation(directory, key).as_ref() != Some(generation) {
-            return;
+            return None;
         }
         entries.push(Used {
             directory: directory.clone(),
@@ -274,23 +291,18 @@ pub(super) fn remember(rawr: &Path, resolution: &Resolution<'_>) {
     }
     let hex = crate::extract::engine::hex;
     let materials = resolution.materials;
-    // Only a resolution that replayed the tables has the document's bytes
-    // to remember; a remembered one's are on disk already.
-    let crate::extract::Sidecar::Bytes(bytes) = &materials.document else {
-        return;
-    };
-    let document: [u8; 32] = Sha256::digest(bytes).into();
-    // The memo is written only after its document, so it never names one
-    // that is not there. The document's digest is remembered for the file
-    // written. The next run's `materials` finds it in the digests table, and
+    let document = resolution.document;
+    // The memo is written only after its document is in place, so it never
+    // names one that is not there. The document's digest is remembered for
+    // the file, opened before it is moved, so the metadata is of these
+    // bytes. The next run's `materials` finds it in the digests table, and
     // an unchanged run appends nothing there (#1780).
-    let Some(written) = write(&rawr.join(DOCUMENT), bytes) else {
-        return;
-    };
+    let opened = fs::File::open(document.path()).ok()?;
+    fs::rename(document.path(), rawr.join(DOCUMENT)).ok()?;
     crate::file_digest::insert(
-        crate::file_digest::Identity::of(&written),
+        crate::file_digest::Identity::of(&opened.metadata().ok()?),
         crate::file_digest::Domain::Sha256,
-        document,
+        *document.digest(),
     );
     let memo = Written {
         schema: SCHEMA,
@@ -301,13 +313,14 @@ pub(super) fn remember(rawr: &Path, resolution: &Resolution<'_>) {
         files: resolution.files,
         entries,
         local_closures: resolution.local_closures,
-        document: (bytes.len() as u64, hex(&document)),
+        document: (document.length(), hex(document.digest())),
         external: &materials.external,
         context: &materials.context,
     };
     if let Ok(bytes) = serde_json::to_vec(&memo) {
         let _ = write(&rawr.join(FILE), &bytes);
     }
+    Some(())
 }
 
 /// Write `bytes` to `path` whole, through a temporary beside it, and give
@@ -629,6 +642,10 @@ mod tests {
                     external: Vec::new(),
                     context: rawr_import_model::api::Context::fixture(),
                 },
+                document: &crate::extract::plan::document::Written::fixture(
+                    &super::staged(&rawr),
+                    b"{\"schema\":1}",
+                ),
             },
         );
         // The written document's digest is remembered for the file as it
@@ -732,9 +749,15 @@ mod tests {
                     external: Vec::new(),
                     context: rawr_import_model::api::Context::fixture(),
                 },
+                document: &crate::extract::plan::document::Written::fixture(
+                    &super::staged(&rawr),
+                    b"old document",
+                ),
             },
         );
         assert!(!rawr.join(super::FILE).exists());
+        // Nor is its document kept.
+        assert!(!super::staged(&rawr).exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -22,6 +22,15 @@ use crate::extract::engine;
 #[derive(Clone, Default)]
 pub(crate) struct Tables(BTreeMap<Box<str>, Arc<Table>>);
 
+/// Who reads a document's replays once it is written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Keeping {
+    /// An owner, which takes them for its next round.
+    Owner,
+    /// No one: the round that wrote the document was their last reader.
+    Round,
+}
+
 impl Tables {
     /// The replay kept for `key` that answers `question`.
     pub(super) fn answer(&self, key: &str, question: &Question) -> Option<Arc<Table>> {

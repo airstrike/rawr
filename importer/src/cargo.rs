@@ -280,6 +280,10 @@ pub struct Request {
     /// taken only for the same table and demand.
     #[cfg(feature = "rustc-driver")]
     tables: crate::extract::plan::replayed::Tables,
+    /// Whether an owner takes the replays this request reads for its next
+    /// round, or they go once the document is written.
+    #[cfg(feature = "rustc-driver")]
+    keeping: crate::extract::plan::replayed::Keeping,
 }
 
 /// A currently validated semantic resolution owner ready for API publication.
@@ -1117,6 +1121,7 @@ impl Request {
     #[must_use]
     pub fn kept_tables(mut self, kept: &crate::api::retained::Kept) -> Self {
         self.tables = kept.tables().clone();
+        self.keeping = crate::extract::plan::replayed::Keeping::Owner;
         self
     }
 
@@ -1124,6 +1129,13 @@ impl Request {
     #[cfg(feature = "rustc-driver")]
     pub(crate) const fn tables(&self) -> &crate::extract::plan::replayed::Tables {
         &self.tables
+    }
+
+    /// Who reads the replays this request reads once its document is
+    /// written.
+    #[cfg(feature = "rustc-driver")]
+    pub(crate) const fn keeping(&self) -> crate::extract::plan::replayed::Keeping {
+        self.keeping
     }
 
     /// Prepare the complete semantic owner before extraction, reusing an
@@ -2796,6 +2808,8 @@ impl Builder {
             calls_missing: false,
             #[cfg(feature = "rustc-driver")]
             tables: crate::extract::plan::replayed::Tables::default(),
+            #[cfg(feature = "rustc-driver")]
+            keeping: crate::extract::plan::replayed::Keeping::Round,
         })
     }
 }

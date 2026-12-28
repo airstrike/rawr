@@ -1,6 +1,7 @@
 //! Sealed metadata-probe plan and deterministic protocol capture.
 
 mod candidate;
+pub(crate) mod document;
 pub(crate) mod namespace;
 pub(crate) mod replayed;
 mod reprobe;
@@ -64,7 +65,8 @@ pub(crate) struct Plan {
 
 /// The sidecar document shared bindings gave, with what binds it.
 pub(crate) struct SharedDocument {
-    pub(crate) document: Vec<u8>,
+    /// The document, written to its file.
+    pub(crate) document: document::Written,
     pub(crate) external: Vec<crate::extract::ExternalBinding>,
     pub(crate) settled: Vec<crate::bindings::Settled>,
     pub(crate) generations: Vec<(String, String)>,
@@ -179,8 +181,8 @@ enum Fresh {
 /// One selected crate replayed from its shared table, before the crates
 /// are bound together into a [`SharedDocument`].
 struct SharedReplay {
-    /// Its handshake around the body its table replays.
-    fragment: Vec<u8>,
+    /// Its handshake, which goes around the body its table replays.
+    handshake: Vec<u8>,
     /// Each external crate it names, by crate name and stable crate id,
     /// with its binding when its table records one.
     externals: Vec<((String, String), Option<ExternalBinding>)>,
@@ -728,12 +730,20 @@ impl Plan {
     /// crate a narrowed probe extracts; when the only crates that don't
     /// replay are some that have no table, [`Unreplayed::Missing`] names
     /// them. Either way every other crate's replay is kept in `tables`.
+    ///
+    /// The document is written to `path` a fragment at a time, never held
+    /// whole: a large workspace's is over a gigabyte. Once it is written,
+    /// `tables` keeps the replays only for an owner that keeps them for its
+    /// next round (`keeping`); else each replay's body goes once its
+    /// fragment is written.
     pub(crate) fn shared_document(
         &self,
         graph: &unit::BuildGraph,
         metadata: &unit::Metadata,
         current: &crate::input::bindings::Current,
         tables: &mut replayed::Tables,
+        path: &Path,
+        keeping: replayed::Keeping,
     ) -> std::result::Result<SharedDocument, Unreplayed> {
         if self.entries.is_empty()
             || self.sharing.keys.len() != self.entries.len()
@@ -859,7 +869,16 @@ impl Plan {
                 Unreplayed::Edited { changed, narrowed }
             });
         }
-        let mut fragments = Vec::new();
+        // No round after this one reads the replays, unless an owner keeps
+        // them: each body goes once its fragment is written.
+        if keeping == replayed::Keeping::Round {
+            tables.retain(&[]);
+        }
+        let mut writer = document::Writer::create(path).map_err(|_| Unreplayed::Unanswered)?;
+        let unwritten = |_| {
+            let _ = fs::remove_file(path);
+            Unreplayed::Unanswered
+        };
         let mut external = BTreeMap::new();
         let mut settled = Vec::new();
         let mut identity = Sha256::new();
@@ -867,17 +886,19 @@ impl Plan {
         let mut witnesses = Vec::new();
         let mut leases = Vec::new();
         for ((_, held), (replayed, _)) in held.into_iter().zip(replayed) {
-            let replayed = replayed.ok_or(Unreplayed::Unanswered)?;
+            let replayed = replayed.ok_or(()).map_err(unwritten)?;
             // The first crate that names an external crate binds it, as
             // each later one would through the same unit graph.
             for (crate_id, binding) in replayed.externals {
                 if external.contains_key(&crate_id) {
                     continue;
                 }
-                external.insert(crate_id, binding.ok_or(Unreplayed::Unanswered)?);
+                external.insert(crate_id, binding.ok_or(()).map_err(unwritten)?);
             }
             identity.update(&replayed.identity);
-            fragments.push(replayed.fragment);
+            writer
+                .fragment(&replayed.handshake, replayed.table.body())
+                .map_err(|_| unwritten(()))?;
             let Held {
                 shared,
                 bindings,
@@ -900,15 +921,7 @@ impl Plan {
             generations.push((shared.key.to_string(), opened.generation().to_owned()));
             leases.push(opened);
         }
-        let mut document =
-            format!("{{\"schema\":{},\"fragments\":[", protocol::SCHEMA).into_bytes();
-        for (index, fragment) in fragments.iter().enumerate() {
-            if index != 0 {
-                document.push(b',');
-            }
-            document.extend_from_slice(fragment);
-        }
-        document.extend_from_slice(b"]}");
+        let document = writer.finish().map_err(|_| unwritten(()))?;
         drop(leases);
         Ok(SharedDocument {
             document,
@@ -1223,17 +1236,19 @@ impl Plan {
             "loaded_crates": render(&loaded),
             "external_crates": render(&externals),
         });
-        let mut fragment = b"{\"handshake\":".to_vec();
-        fragment.extend(serde_json::to_vec(&handshake).ok()?);
-        fragment.push(b',');
-        fragment.extend_from_slice(table.body().get(1..)?);
+        // The body is an object, whose opening brace the handshake's key
+        // takes the place of in the document.
+        if table.body().first() != Some(&b'{') {
+            return None;
+        }
+        let handshake = serde_json::to_vec(&handshake).ok()?;
         let mut identity = shared.key.as_bytes().to_vec();
         identity.extend(held.identity);
         identity.extend(meta.scripts_identity()?);
         identity.extend(table.digest().as_bytes());
         identity.extend(table.body_digest());
         Some(SharedReplay {
-            fragment,
+            handshake,
             externals: bound,
             identity,
             table,

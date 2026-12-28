@@ -825,6 +825,7 @@ fn remembered(
             local_closures: &parts.local_closures,
             generations: &parts.generations,
             materials: &parts.materials,
+            document: &parts.document,
         },
     );
     Resolved::Shared(Box::new(SharedReady {
@@ -1671,6 +1672,8 @@ pub(crate) struct Shared {
     /// The tables' replays, for the next round of the owner that keeps
     /// them.
     tables: crate::extract::plan::replayed::Tables,
+    /// The document the tables replayed, staged until it is remembered.
+    document: crate::extract::plan::document::Written,
 }
 
 /// What the API is built from, when a consumer rebuilds it.
@@ -1694,12 +1697,20 @@ impl Evaluation {
         tables: &mut crate::extract::plan::replayed::Tables,
     ) -> Result<Shared, Unreplayed> {
         let current = self.current.as_ref().ok_or(Unreplayed::Unanswered)?;
-        let shared =
-            harness
-                .plan
-                .shared_document(harness.graph, harness.metadata, current, tables)?;
-        self.harnessed(harness, shared, tables)
-            .ok_or(Unreplayed::Unanswered)
+        let staged = memo::staged(self.cached.context.rawr());
+        let shared = harness.plan.shared_document(
+            harness.graph,
+            harness.metadata,
+            current,
+            tables,
+            &staged,
+            self.request.keeping(),
+        )?;
+        let harnessed = self.harnessed(harness, shared, tables);
+        if harnessed.is_none() {
+            let _ = std::fs::remove_file(&staged);
+        }
+        harnessed.ok_or(Unreplayed::Unanswered)
     }
 
     /// The shared bindings `shared` gave, with the harness they were read
@@ -1774,7 +1785,7 @@ impl Evaluation {
             .semantic_identity();
         Some(Shared {
             materials: Materials {
-                document: crate::extract::Sidecar::Bytes(shared.document),
+                document: crate::extract::Sidecar::File(shared.document.open().ok()?),
                 external: shared.external,
                 context: crate::extract::shared_context(
                     harness.metadata,
@@ -1800,6 +1811,7 @@ impl Evaluation {
             files,
             native,
             tables: std::mem::take(tables),
+            document: shared.document,
         })
     }
 }

@@ -2309,18 +2309,51 @@ fn a_shared_document_replayed_from_a_stored_api_decodes_its_handshakes_alone() {
 
 #[test]
 fn a_kept_shared_document_is_decoded_from_its_file_as_from_its_bytes() {
-    let mut zeta = fragment("zeta 0.1.0 (path+zeta)", "zeta", Some("zeta"));
-    zeta["definitions"] = json!([struct_definition(
-        "zeta 0.1.0 (path+zeta)",
-        "zeta",
-        "22222222222222222222222222222222",
-        ["Zed"],
-        [],
-    )]);
-    let bytes = document(&[zeta]);
+    let crate_fragment = |name: &str, id: &str, ty: &str| {
+        let package = format!("{name} 0.1.0 (path+{name})");
+        let mut fragment = fragment(&package, name, Some(name));
+        fragment["definitions"] = json!([struct_definition(&package, name, id, [ty], [])]);
+        bound(&fragment)
+    };
+    let fragments = [
+        crate_fragment("zeta", "22222222222222222222222222222222", "Zed"),
+        crate_fragment("eta", "33333333333333333333333333333333", "Eda"),
+    ];
+    // The document a shared resolution writes a fragment at a time: each
+    // handshake around the body its table replayed, byte for byte as when
+    // the fragments were joined in memory (#2904).
+    let parts = fragments
+        .iter()
+        .map(|fragment| {
+            let mut body = fragment.clone();
+            let handshake = body.as_object_mut().unwrap().remove("handshake").unwrap();
+            (
+                serde_json::to_vec(&handshake).unwrap(),
+                serde_json::to_vec(&body).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut bytes = format!("{{\"schema\":{},\"fragments\":[", protocol::SCHEMA).into_bytes();
+    for (index, (handshake, body)) in parts.iter().enumerate() {
+        if index != 0 {
+            bytes.push(b',');
+        }
+        bytes.extend_from_slice(b"{\"handshake\":");
+        bytes.extend_from_slice(handshake);
+        bytes.push(b',');
+        bytes.extend_from_slice(&body[1..]);
+    }
+    bytes.extend_from_slice(b"]}");
     let path =
         std::env::temp_dir().join(format!("rawr-shared-document-{}.json", std::process::id()));
-    std::fs::write(&path, &bytes).unwrap();
+    let mut writer = plan::document::Writer::create(&path).unwrap();
+    for (handshake, body) in &parts {
+        writer.fragment(handshake, body).unwrap();
+    }
+    let written = writer.finish().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(written.length(), bytes.len() as u64);
+    assert_eq!(*written.digest(), <[u8; 32]>::from(Sha256::digest(&bytes)));
     let limits = cargo::Limits::standard();
     let decoded = |document, payload| {
         decode_shared(document, payload, &limits, &mut Allocation::new(&limits))
@@ -2330,6 +2363,7 @@ fn a_kept_shared_document_is_decoded_from_its_file_as_from_its_bytes() {
     for payload in [Payload::Read, Payload::Skipped] {
         let kept = decoded(file(), payload);
         let given = decoded(Sidecar::Bytes(bytes.clone()), payload);
+        assert_eq!(kept.fragments.len(), 2);
         assert_eq!(kept.fragments.len(), given.fragments.len());
         assert_eq!(
             kept.fragments[0].handshake.unit_key,
