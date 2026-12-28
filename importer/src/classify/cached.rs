@@ -195,12 +195,31 @@ pub(crate) struct Product {
     /// The canonical bytes, while the store hasn't kept them. A product
     /// this process classified hands them to the store when it is published
     /// and replays from its parts after, so the contract's bytes are not
-    /// held while its facade is generated (#2698). A decoded product keeps
-    /// them, as it replays from them.
+    /// held while its facade is generated (#2698). A product decoded from
+    /// whole bytes keeps them, as it replays from them.
     canonical: std::sync::Mutex<Option<std::sync::Arc<Box<[u8]>>>>,
+    /// Where the store keeps the bytes of a product read back from it. Each
+    /// replay reads them from there and drops them once decoded, so a large
+    /// workspace's classification, gigabytes of JSON, is never held beside
+    /// the parts it decodes to (#2904).
+    stored: Option<Stored>,
     /// The parts a capture classified, for the API it classified: a replay
     /// of the same API shares them instead of decoding the bytes again.
     captured: Option<Captured>,
+}
+
+/// A stored product's manifest, and the directory its parts are kept in
+/// (`store::parts`).
+struct Stored {
+    manifest: Box<[u8]>,
+    parts: std::path::PathBuf,
+}
+
+impl Stored {
+    /// The bytes the manifest names, read back from their parts.
+    fn read(&self) -> Result<Box<[u8]>, node::Error> {
+        crate::store::parts::read(&self.parts, &self.manifest)
+    }
 }
 
 struct Captured {
@@ -240,6 +259,7 @@ impl Product {
         let canonical = parts.take_encoded().ok_or(Error::Canonical)?;
         Ok(Self {
             canonical: std::sync::Mutex::new(Some(std::sync::Arc::new(canonical))),
+            stored: None,
             captured: Some(Captured {
                 semantic: graph.semantic_fingerprint(),
                 seed,
@@ -284,18 +304,32 @@ impl Product {
                 captured.parts.share(captured.seed, graph.allocation())
             }
             _ => {
-                let bytes = self.bytes().ok_or(Error::Canonical)?;
+                // A part that is gone or altered makes the entry one to
+                // classify afresh, as Cargo rebuilds what was deleted from
+                // its target.
+                let bytes = self
+                    .bytes()
+                    .map_err(|_| Error::Stale(Differing::Encoding))?
+                    .ok_or(Error::Canonical)?;
                 ClassifiedParts::decode(&bytes, graph, policy)
             }
         }
     }
 
-    /// The canonical bytes, while the product holds them.
-    fn bytes(&self) -> Option<std::sync::Arc<Box<[u8]>>> {
-        self.canonical
+    /// The canonical bytes: those the product holds, or those the store
+    /// keeps for it, read back for this caller alone. `None` once a
+    /// captured product handed its bytes to the store.
+    fn bytes(&self) -> Result<Option<std::sync::Arc<Box<[u8]>>>, node::Error> {
+        let held = self
+            .canonical
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+            .clone();
+        match (held, &self.stored) {
+            (Some(held), _) => Ok(Some(held)),
+            (None, Some(stored)) => Ok(Some(std::sync::Arc::new(stored.read()?))),
+            (None, None) => Ok(None),
+        }
     }
 }
 
@@ -319,7 +353,7 @@ impl node::Value for Product {
     const PARTS: bool = true;
 
     fn encode(&self) -> Result<Box<[u8]>, node::Error> {
-        let bytes = self.bytes().ok_or(node::Error::Codec(
+        let bytes = self.bytes()?.ok_or(node::Error::Codec(
             "a published generic contract keeps no bytes",
         ))?;
         if bytes.is_empty() {
@@ -341,6 +375,10 @@ impl node::Value for Product {
     // A captured product's bytes go to the store, which drops them once
     // its parts are kept; its parts replay it after.
     fn payload(&self) -> Result<crate::store::Payload, node::Error> {
+        // A product read from the store is published again as its manifest.
+        if let Some(stored) = &self.stored {
+            return Ok(crate::store::Payload::Manifest(stored.manifest.clone()));
+        }
         let mut canonical = self
             .canonical
             .lock()
@@ -373,6 +411,22 @@ impl node::Value for Product {
         }
         Ok(Self {
             canonical: std::sync::Mutex::new(Some(std::sync::Arc::new(bytes))),
+            stored: None,
+            captured: None,
+        })
+    }
+
+    /// The manifest is checked here; its parts are read at each replay.
+    fn decode_parts(manifest: Box<[u8]>, parts: &std::path::Path) -> Result<Self, node::Error> {
+        if crate::store::parts::check(&manifest)? == 0 {
+            return Err(node::Error::Codec("cached generic contract is empty"));
+        }
+        Ok(Self {
+            canonical: std::sync::Mutex::new(None),
+            stored: Some(Stored {
+                manifest,
+                parts: parts.to_path_buf(),
+            }),
             captured: None,
         })
     }
@@ -567,7 +621,10 @@ mod tests {
         let extracted = rawr_import_model::test_fixture::support_outcomes();
         let captured_product = Product::capture(&captured, &policy, &limits).unwrap();
         let current_product = Product::capture(&extracted, &policy, &limits).unwrap();
-        assert_eq!(captured_product.bytes(), current_product.bytes());
+        assert_eq!(
+            captured_product.encode().unwrap(),
+            current_product.encode().unwrap()
+        );
         let parts = captured_product.replay(&captured, &policy).unwrap();
         let owned_facade =
             rawr_import_model::surface::facade::Plan::encode_parts(&captured, &parts).unwrap();
@@ -650,6 +707,7 @@ mod tests {
         let expected = Box::<[u8]>::from(parts.encoded().expect("a fresh encoding"));
         let product = Product {
             canonical: std::sync::Mutex::new(Some(std::sync::Arc::new(expected.clone()))),
+            stored: None,
             captured: None,
         };
         let bytes = product.encode().expect("the generic product encodes");
@@ -692,6 +750,47 @@ mod tests {
         assert_eq!(shared.canonical_len(), decoded.canonical_len());
         assert_eq!(shared.fingerprint(), decoded.fingerprint());
         assert_eq!(shared.allocation(), decoded.allocation());
+    }
+
+    /// A product read back from the store holds its manifest, never the
+    /// bytes its parts make: each replay reads them and drops them, and the
+    /// product is published again as its manifest.
+    #[test]
+    fn a_stored_product_replays_from_its_parts_and_holds_no_bytes() {
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
+        let policy = Policy::standard();
+        let graph = rawr_import_model::test_fixture::support_outcomes();
+        let captured = Product::capture(&graph, &policy, &limits).expect("classify the graph");
+        let bytes = captured.encode().expect("encode the product");
+        let parts = std::env::temp_dir().join(format!(
+            "rawr-generic-stored-{}-{}",
+            std::process::id(),
+            TEST_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let manifest = crate::store::parts::write(&parts, &bytes).expect("the parts are kept");
+        let stored = Product::decode_parts(manifest.clone(), &parts).expect("the manifest decodes");
+        let held = |product: &Product| product.canonical.lock().expect("unpoisoned").is_some();
+        assert!(!held(&stored));
+        let first = stored.replay(&graph, &policy).expect("replay the parts");
+        let second = stored.replay(&graph, &policy).expect("replay them again");
+        assert!(!held(&stored));
+        let whole = Product::decode(&bytes)
+            .expect("decode the product")
+            .replay(&graph, &policy)
+            .expect("replay the whole bytes");
+        assert_eq!(first.fingerprint(), whole.fingerprint());
+        assert_eq!(second.fingerprint(), whole.fingerprint());
+        assert_eq!(stored.encode().expect("the parts read back"), bytes);
+        let crate::store::Payload::Manifest(again) = stored.payload().expect("a payload") else {
+            panic!("a stored product is published as its manifest");
+        };
+        assert_eq!(again, manifest);
+        // A part gone since the lookup is a stale entry, classified afresh.
+        fs::remove_dir_all(&parts).expect("the parts retire");
+        assert!(matches!(
+            stored.replay(&graph, &policy),
+            Err(rawr_import_model::classify::Error::Stale(_))
+        ));
     }
 
     /// The store writes support edges by the span of the item that required
