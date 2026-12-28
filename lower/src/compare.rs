@@ -276,7 +276,7 @@ impl Comparison<'_, '_> {
         if identity != other {
             return Ok(None);
         }
-        let Some(nominal) = self.models.by_identity.get(&identity) else {
+        let Some(nominal) = self.models.identified(&identity) else {
             return Ok(None);
         };
         // A hand-written impl: `cmp` for `Ord`, `partial_cmp` for `<`, or
@@ -500,7 +500,7 @@ impl Comparison<'_, '_> {
         let Some(context) = self.context else {
             return Ok(None);
         };
-        let Some(nominal) = self.models.by_identity.get(identity) else {
+        let Some(nominal) = self.models.identified(identity) else {
             return Ok(None);
         };
         if self
@@ -1886,7 +1886,7 @@ pub(super) fn compare_value(
         // A derived `PartialOrd`: fields in declaration order; an enum's
         // variants by declaration order, then their payloads.
         (Union::Struct(lhs, ..), Union::Struct(rhs, ..)) if lhs.identity() == rhs.identity() => {
-            match models.by_identity.get(lhs.identity()) {
+            match models.identified(lhs.identity()) {
                 Some(Nominal::Struct { item, .. }) => typed_lexicographic(
                     lhs.fields(),
                     rhs.fields(),
@@ -1897,7 +1897,7 @@ pub(super) fn compare_value(
             }
         }
         (Union::Enum(lhs, ..), Union::Enum(rhs, ..)) if lhs.identity() == rhs.identity() => {
-            let Some(Nominal::Enum { item, .. }) = models.by_identity.get(lhs.identity()) else {
+            let Some(Nominal::Enum { item, .. }) = models.identified(lhs.identity()) else {
                 return None;
             };
             let index = |name: &str| {

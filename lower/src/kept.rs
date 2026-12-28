@@ -389,7 +389,7 @@ impl Read {
                 identity,
                 name,
                 found,
-            } => match models.by_identity.get(identity) {
+            } => match models.identified(identity) {
                 Some(Nominal::Struct { item, .. }) => {
                     item.fields.iter().any(|field| *field.name.text == **name) == *found
                 }
@@ -4204,10 +4204,9 @@ impl Models {
     /// The program's type `definition` names, by its key, as the program
     /// has it now.
     fn nominal(&self, definition: &rawr_runtime::type_def::Definition) -> Option<&Nominal> {
-        self.by_identity
-            .get(&rawr_runtime::type_def::Identity::Script(
-                definition.key().clone(),
-            ))
+        self.identified(&rawr_runtime::type_def::Identity::Script(
+            definition.key().clone(),
+        ))
     }
 
     /// The schema the program's type `identity` has now.
@@ -4215,13 +4214,7 @@ impl Models {
         &self,
         identity: &rawr_runtime::type_def::Identity,
     ) -> Option<rawr_runtime::program::schema::Fingerprint> {
-        Some(
-            self.by_identity
-                .get(identity)?
-                .definition()
-                .schema()
-                .clone(),
-        )
+        Some(self.identified(identity)?.definition().schema().clone())
     }
 }
 

@@ -1790,8 +1790,7 @@ impl PreludeOp {
                 let Union::Enum(value, ..) = &args[0].union() else {
                     return Err(invariant("an enum cast operand is not an enum at runtime"));
                 };
-                let Some(Nominal::Enum { item, .. }) = models.by_identity.get(value.identity())
-                else {
+                let Some(Nominal::Enum { item, .. }) = models.identified(value.identity()) else {
                     return Err(invariant("an enum cast operand has no enum model"));
                 };
                 let mut next: rawr_runtime::INT = 0;
@@ -1820,8 +1819,7 @@ impl PreludeOp {
                     .id_of(schema)
                     .or_else(|| {
                         models
-                            .by_identity
-                            .get(identity)
+                            .identified(identity)
                             .map(|nominal| nominal.definition().id())
                     })
                     .and_then(|id| rawr_runtime::INT::try_from(id.number()).ok())

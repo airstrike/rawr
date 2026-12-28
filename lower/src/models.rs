@@ -153,11 +153,16 @@ pub(super) struct Tables {
     /// in its source: rustc scopes a block's `use` to the block (#7).
     pub(super) block_scopes:
         BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Box<[Span]>>,
-    pub(super) by_name: BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Nominal>,
-    /// The types blocks declare or import, each with its block (#1631).
-    pub(super) block_nominals: Blocks<Nominal>,
-    /// The functions, constants and statics blocks declare or import.
-    pub(super) block_functions: Blocks<ScriptFunction>,
+    /// The type each source names, by its definition (`by_definition`): a
+    /// name a module's `use` or an alias gives a type is one more name for
+    /// the one declaration, never a copy of it.
+    by_name: BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), type_def::Id>,
+    /// The types blocks declare or import, each with its block (#1631), by
+    /// definition.
+    block_nominals: Blocks<type_def::Id>,
+    /// The functions, constants and statics blocks declare or import, each
+    /// by its key (`functions_by_key`).
+    block_functions: Blocks<rawr_runtime::item::Key>,
     /// Each written block static's site, by where its name is: what its key
     /// is after its file's identity (D862). The body that declares it and
     /// every item nested there read it by this key.
@@ -175,8 +180,12 @@ pub(super) struct Tables {
     /// and the variant's own name, which a renamed import keeps.
     pub(super) host_variants:
         BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), Box<[ImmutableString]>>,
+    /// Each script type's declaration, held once: every other table of
+    /// types names one by its definition.
     pub(super) by_definition: BTreeMap<type_def::Id, Nominal>,
-    pub(super) by_identity: BTreeMap<type_def::Identity, Nominal>,
+    /// The definition of each script type, by its identity
+    /// ([`Self::identified`]).
+    by_identity: BTreeMap<type_def::Identity, type_def::Id>,
     pub(super) qualified_functions:
         BTreeMap<(rawr_runtime::program::source::Id, Span), rawr_runtime::item::Key>,
     pub(super) qualified_owners:
@@ -277,8 +286,12 @@ pub(super) struct Tables {
     /// Every function's opaque outputs by name (D1109): type parameters
     /// no caller chooses, which every body knows by their bounds.
     pub(super) opaque_outputs: Shared<BTreeMap<resolved::Opaque, item::OpaqueOutput>>,
-    pub(super) functions:
-        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), ScriptFunction>,
+    /// The function each source names, by its key.
+    functions:
+        BTreeMap<(rawr_runtime::program::source::Id, ImmutableString), rawr_runtime::item::Key>,
+    /// Each function's declaration, held once: a name a `use` gives a
+    /// function is one more name for it, and a revealed output is written
+    /// to the one declaration every name reads.
     pub(super) functions_by_key: BTreeMap<rawr_runtime::item::Key, ScriptFunction>,
     /// The key of each function that holds a crate trait's provided method
     /// (`rawr_runtime::naming::provided`), found once per lowering: a method call
@@ -692,18 +705,16 @@ impl Models {
                 | item::Kind::Function(_) => continue,
             };
             let key = (shell.source, nominal.name().into());
+            let id = nominal.definition().id();
             match shell.scope() {
-                Some(block) => block_nominals
-                    .entry(key)
-                    .or_default()
-                    .push((block, nominal.clone())),
+                Some(block) => block_nominals.entry(key).or_default().push((block, id)),
                 None => {
-                    by_name.insert(key, nominal.clone());
+                    by_name.insert(key, id);
                 }
             }
-            declared_in.insert(nominal.definition().id(), shell.source);
-            by_definition.insert(nominal.definition().id(), nominal.clone());
-            by_identity.insert(nominal.identity(), nominal);
+            declared_in.insert(id, shell.source);
+            by_identity.insert(nominal.identity(), id);
+            by_definition.insert(id, nominal);
         }
 
         for shell in program.items().iter() {
@@ -723,9 +734,9 @@ impl Models {
                     Some(block) => block_functions
                         .entry(name)
                         .or_default()
-                        .push((block, script.clone())),
+                        .push((block, key.clone())),
                     None => {
-                        functions.insert(name, script.clone());
+                        functions.insert(name, key.clone());
                     }
                 }
                 functions_by_key.insert(key, script);
@@ -819,10 +830,9 @@ impl Models {
                 }
                 match &binding.target {
                     item::Import::ScriptType { identity, .. } => {
-                        let nominal = by_identity
+                        let nominal = *by_identity
                             .get(identity)
-                            .expect("resolved script imports retain nominal identity")
-                            .clone();
+                            .expect("resolved script imports retain nominal identity");
                         match item.header.scope {
                             Some(block) => block_nominals
                                 .entry(key)
@@ -834,10 +844,11 @@ impl Models {
                         }
                     }
                     item::Import::ScriptItem { key: item_key } => {
-                        let function = functions_by_key
-                            .get(item_key)
-                            .expect("resolved script item imports retain callable identity")
-                            .clone();
+                        assert!(
+                            functions_by_key.contains_key(item_key),
+                            "resolved script item imports retain callable identity"
+                        );
+                        let function = item_key.clone();
                         match item.header.scope {
                             Some(block) => block_functions
                                 .entry(key)
@@ -887,13 +898,13 @@ impl Models {
         // type of that name there leaves to a name no source can write.
         let mut variants = BTreeMap::new();
         for (source, name, identity) in imported_variants {
-            let nominal = by_identity
+            let nominal = *by_identity
                 .get(&identity)
-                .expect("resolved variant imports retain nominal identity")
-                .clone();
-            let own: ImmutableString = nominal.name().into();
+                .expect("resolved variant imports retain nominal identity");
+            let declared = &by_definition[&nominal];
+            let own: ImmutableString = declared.name().into();
             let owner = match by_name.get(&(source, own.clone())) {
-                Some(named) if named.identity() == nominal.identity() => own,
+                Some(named) if by_definition[named].identity() == declared.identity() => own,
                 Some(_) => {
                     let hidden: ImmutableString = format!("{own}\u{2}").into();
                     by_name.insert((source, hidden.clone()), nominal);
@@ -978,11 +989,11 @@ impl Models {
                 && let resolved::Type::Path(path) = &**target
                 && let resolved::Target::Script { definition, .. } = &path.target
                 && path.arguments.is_empty()
-                && let Some(nominal) = by_definition.get(definition)
+                && by_definition.contains_key(definition)
             {
                 by_name
                     .entry((*source, name.clone()))
-                    .or_insert_with(|| Nominal::clone(nominal));
+                    .or_insert(*definition);
             }
         }
         // A derive's expansion names what its item's source does (#593).
@@ -1340,11 +1351,12 @@ impl Models {
         if self.hidden(name) {
             return None;
         }
-        self.in_block(&self.block_nominals, name).or_else(|| {
+        let id = self.in_block(&self.block_nominals, name).or_else(|| {
             self.by_name
                 .get(&(self.context, name.into()))
                 .filter(|_| self.in_scope(name, self.at))
-        })
+        })?;
+        self.by_definition.get(id)
     }
 
     /// Whether the instance's type parameter `name` hides the items and
@@ -1425,7 +1437,7 @@ impl Models {
 
     pub(super) fn qualified_owner(&self, span: Span) -> Option<&Nominal> {
         let identity = self.qualified_owners.get(&(self.context, span))?;
-        self.by_identity.get(identity)
+        self.identified(identity)
     }
 
     /// The app-crate spelling of a qualified path into a `.rs` module.
@@ -1445,7 +1457,7 @@ impl Models {
             .qualified_pattern_owners
             .get(&key)
             .or_else(|| self.qualified_owners.get(&key))?;
-        self.by_identity.get(identity)
+        self.identified(identity)
     }
 
     /// Whether the source being lowered declares the script type `id`.
@@ -1456,7 +1468,30 @@ impl Models {
     pub(super) fn definition(&self, id: type_def::Id) -> &Nominal {
         &self.by_definition[&id]
     }
+}
 
+impl Tables {
+    /// Each name a source gives a function, with the function.
+    pub(super) fn named_functions(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &(rawr_runtime::program::source::Id, ImmutableString),
+            &ScriptFunction,
+        ),
+    > {
+        self.functions
+            .iter()
+            .filter_map(|(name, key)| Some((name, self.functions_by_key.get(key)?)))
+    }
+
+    /// The script type whose identity is `identity`.
+    pub(super) fn identified(&self, identity: &type_def::Identity) -> Option<&Nominal> {
+        self.by_definition.get(self.by_identity.get(identity)?)
+    }
+}
+
+impl Models {
     /// What the runner holds the script type `id`'s values as where a
     /// crate's generic takes one: the mirror rawr's copy of a native root's
     /// crate declares for a marked type native code sees, whose values
@@ -2067,11 +2102,12 @@ impl Models {
     }
 
     pub(super) fn function(&self, name: &str) -> Option<&ScriptFunction> {
-        self.in_block(&self.block_functions, name).or_else(|| {
+        let key = self.in_block(&self.block_functions, name).or_else(|| {
             self.functions
                 .get(&(self.context, name.into()))
                 .filter(|_| self.in_scope(name, self.at))
-        })
+        })?;
+        self.functions_by_key.get(key)
     }
 
     /// The site of the written block static whose name starts at `name`:
@@ -2322,8 +2358,7 @@ impl Models {
                     continue;
                 }
                 let schema = self
-                    .by_identity
-                    .get(identity)
+                    .identified(identity)
                     .map(|model| model.definition().schema());
                 reached.insert(identity.clone(), schema);
                 pending.extend(schema);
@@ -2534,13 +2569,13 @@ impl Tables {
                 // `Models::new` names it.
                 match &binding.target {
                     item::Import::ScriptType { identity, .. } => {
-                        if let Some(nominal) = self.by_identity.get(identity).cloned() {
+                        if let Some(nominal) = self.by_identity.get(identity).copied() {
                             self.by_name.insert(key, nominal);
                         }
                     }
                     item::Import::ScriptItem { key: item_key } => {
-                        if let Some(function) = self.functions_by_key.get(item_key).cloned() {
-                            self.functions.insert(key, function);
+                        if self.functions_by_key.contains_key(item_key) {
+                            self.functions.insert(key, item_key.clone());
                         }
                     }
                     _ => {}
@@ -2824,14 +2859,14 @@ impl Tables {
                         .block_nominals
                         .entry(key)
                         .or_default()
-                        .push((block, nominal.clone())),
+                        .push((block, id)),
                     None => {
-                        self.by_name.insert(key, nominal.clone());
+                        self.by_name.insert(key, id);
                     }
                 }
                 self.declared_in.insert(id, shell.source);
-                self.by_definition.insert(id, nominal.clone());
-                self.by_identity.insert(nominal.identity(), nominal);
+                self.by_identity.insert(nominal.identity(), id);
+                self.by_definition.insert(id, nominal);
             }
         }
         let mut joined = Vec::new();
@@ -3056,9 +3091,9 @@ impl Tables {
                     .block_functions
                     .entry(name.clone())
                     .or_default()
-                    .push((block, script.clone())),
+                    .push((block, key.clone())),
                 None => {
-                    self.functions.insert(name.clone(), script.clone());
+                    self.functions.insert(name.clone(), key.clone());
                 }
             }
             // A derive's expansion names what its item's source does, as
@@ -3230,17 +3265,13 @@ impl Tables {
         if functions.is_empty() {
             return;
         }
-        let renew = |script: &mut ScriptFunction| {
-            if let Some(definition) = functions.get(&script.key) {
+        // Each function is held once, so every name of it, a module's or a
+        // block's, reads what is written here.
+        for (key, definition) in &functions {
+            if let Some(script) = self.functions_by_key.get_mut(key) {
                 script.definition = (*definition).clone();
             }
-        };
-        self.functions.values_mut().for_each(renew);
-        self.functions_by_key.values_mut().for_each(renew);
-        self.block_functions
-            .values_mut()
-            .flatten()
-            .for_each(|(_, script)| renew(script));
+        }
         self.native_projected = Shared::new(native_projected(program.items().iter(), &self.host));
     }
 }
@@ -3334,11 +3365,11 @@ impl Tables {
         let mut line = |name: &str, value: String| {
             let _ = writeln!(written, "{name}: {value}");
         };
-        let nominals = |map: &BTreeMap<_, Nominal>| -> Vec<String> {
+        let nominals = |map: &BTreeMap<_, type_def::Id>| -> Vec<String> {
             map.iter()
                 .map(
                     |(key, nominal): (&(rawr_runtime::program::source::Id, ImmutableString), _)| {
-                        format!("{key:?}={:?}", nominal.identity())
+                        format!("{key:?}={:?}", self.by_definition[nominal].identity())
                     },
                 )
                 .collect()
@@ -3355,7 +3386,10 @@ impl Tables {
                         key,
                         bound
                             .iter()
-                            .map(|(block, nominal)| (*block, nominal.identity()))
+                            .map(|(block, nominal)| (
+                                *block,
+                                self.by_definition[nominal].identity()
+                            ))
                             .collect::<Vec<_>>()
                     ))
                     .collect::<Vec<_>>()
@@ -3432,6 +3466,7 @@ impl Tables {
                 // that inherits its module's names needs none of them.
                 self.functions
                     .iter()
+                    .map(|(key, function)| (key, &self.functions_by_key[function]))
                     .filter(|((source, name), function)| {
                         *source == function.source || !name.contains('#')
                     })
@@ -4087,5 +4122,110 @@ fn beside_module(
             Ok((binding.clone(), previous))
         }
         previous => Err(previous),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Models, Nominal};
+    use rawr_resolve::item;
+    use rawr_runtime::Shared;
+
+    /// A function and a type are each held once: the name that declares
+    /// it, a module's alias and a block's alias read the one declaration,
+    /// so a function whose output is revealed reads as revealed by every
+    /// name.
+    #[test]
+    fn every_name_of_a_function_and_a_type_reads_the_one_declaration() {
+        let text = |output: &str| {
+            format!(
+                "struct Square {{ side: i64 }}\n\
+                 type Boxed = Square;\n\
+                 fn pick<T>(value: T, other: i64) -> {output} {{ value }}\n\
+                 fn main() {{\n    fn local() {{}}\n}}\n"
+            )
+        };
+        let engine = rawr_runtime::Engine::new();
+        let resolved = |output: &str| {
+            rawr_resolve::resolve(
+                engine.parse_unit(&text(output)).unwrap(),
+                engine.host_registry(),
+            )
+            .unwrap()
+        };
+        let program = resolved("T");
+        let runtime =
+            rawr_resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
+        let mut models = Models::new(
+            &program,
+            &Default::default(),
+            runtime,
+            engine.host_registry().share(),
+            &engine,
+        );
+        let source = models.context;
+        let block = models.block_functions[&(source, "local".into())][0].0;
+        // One unit resolves no `use` of its own items, so each alias is
+        // bound as `Models::new` binds an import's name: a module's
+        // `use pick as choose;`, and a block's `use pick as inner;` and
+        // `use Square as Inner;`. The alias `Boxed` is the unit's own.
+        {
+            let tables = Shared::get_mut(&mut models.tables).expect("the test holds the tables");
+            let pick = tables.functions[&(source, "pick".into())].clone();
+            let square = tables.by_name[&(source, "Square".into())];
+            tables
+                .functions
+                .insert((source, "choose".into()), pick.clone());
+            tables
+                .block_functions
+                .insert((source, "inner".into()), vec![(block, pick)]);
+            tables
+                .block_nominals
+                .insert((source, "Inner".into()), vec![(block, square)]);
+        }
+        let declared = |models: &Models, name: &str| {
+            let function = models.function(name).expect("the name is a function");
+            (function.key.clone(), function.definition.clone())
+        };
+        let names = |models: &Models| {
+            let outside = ["pick", "choose"].map(|name| declared(models, name));
+            let mut inside = models.clone();
+            inside.at = block.start();
+            let [inner] = ["inner"].map(|name| declared(&inside, name));
+            let square = ["Square", "Boxed"].map(|name| {
+                let nominal = models.get(name).expect("the name is a type");
+                std::ptr::from_ref::<Nominal>(nominal)
+            });
+            let boxed = std::ptr::from_ref::<Nominal>(inside.get("Inner").expect("a type"));
+            assert!(square[0] == square[1] && square[0] == boxed);
+            let [pick, choose] = outside;
+            assert!(pick == choose && pick == inner);
+            pick
+        };
+        let (key, before) = names(&models);
+        assert_eq!(models.functions_by_key.len(), 3);
+
+        // The program names the function's output anew.
+        let renamed = resolved("i64");
+        let (index, after) = renamed
+            .items()
+            .iter()
+            .enumerate()
+            .find_map(|(index, shell)| match &shell.kind {
+                item::Kind::Function(function) if function.name.text == "pick" => {
+                    Some((index, function.clone()))
+                }
+                _ => None,
+            })
+            .expect("the function");
+        assert!(before != after);
+        Shared::get_mut(&mut models.tables)
+            .expect("the test alone holds the tables")
+            .reveal(
+                &renamed,
+                &[rawr_resolve::instantiation::Member::Function(index)],
+            );
+        assert!(names(&models) == (key.clone(), after.clone()));
+        assert!(models.functions_by_key[&key].definition == after);
     }
 }

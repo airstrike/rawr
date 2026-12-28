@@ -513,8 +513,7 @@ pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSp
     }
     match &value.union() {
         Union::Struct(value, ..) => {
-            let Some(Nominal::Struct { item, .. }) = models.by_identity.get(value.identity())
-            else {
+            let Some(Nominal::Struct { item, .. }) = models.identified(value.identity()) else {
                 return value.to_string();
             };
             // `S` of `struct S;`, as Rust's `debug_struct` without fields.
@@ -549,7 +548,7 @@ pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSp
             output
         }
         Union::Enum(value, ..) => {
-            let Some(Nominal::Enum { item, .. }) = models.by_identity.get(value.identity()) else {
+            let Some(Nominal::Enum { item, .. }) = models.identified(value.identity()) else {
                 return value.to_string();
             };
             let Some(variant) = item

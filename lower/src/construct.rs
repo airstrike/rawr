@@ -312,7 +312,7 @@ impl<'a> Parser<'a> {
         }) = item
             .key()
             .owner()
-            .and_then(|owner| self.models.by_identity.get(owner))
+            .and_then(|owner| self.models.identified(owner))
             .cloned()
         else {
             return None;

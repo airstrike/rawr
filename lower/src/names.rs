@@ -85,8 +85,7 @@ impl<'a> Parser<'a> {
         };
         let functions = self
             .models
-            .functions
-            .iter()
+            .named_functions()
             .filter(|((_, named), _)| {
                 matches!(wanted, Wanted::Value | Wanted::Call) && named == name
             })

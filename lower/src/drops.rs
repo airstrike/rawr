@@ -183,7 +183,7 @@ fn each_part(
     each: &mut dyn FnMut(&Dynamic, Dynamic),
 ) {
     let declared = |identity: &type_def::Identity, variant: Option<&str>| {
-        let types: Vec<&resolved::Type> = match models.by_identity.get(identity) {
+        let types: Vec<&resolved::Type> = match models.identified(identity) {
             Some(Nominal::Struct { item, .. }) => {
                 item.fields.iter().map(|field| &field.ty).collect()
             }
@@ -324,7 +324,7 @@ fn holds(value: &Dynamic, models: &Models) -> bool {
         _ => return false,
     };
     if own
-        .and_then(|identity| models.by_identity.get(identity))
+        .and_then(|identity| models.identified(identity))
         .is_some_and(|nominal| models.has_drop(nominal.definition().id()))
     {
         return true;
