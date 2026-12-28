@@ -202,6 +202,17 @@ fn binding_of<'a>(
     }
 }
 
+/// Whether `item`, of the unit `context`, is a function that binds a
+/// crate-source module's concrete item (`crate_source::bound`).
+fn binds(context: &Context, item: &rawr_runtime::item::Parsed) -> bool {
+    #[cfg(feature = "rust-import")]
+    if let rawr_runtime::item::Parsed::Function(function) = item {
+        return rawr_runtime::naming::is_binding(context.namespace.modules(), &function.name.text);
+    }
+    let _ = (context, item);
+    false
+}
+
 /// `binding` with no receiver, parameters or output: a binding that takes
 /// and gives nothing, whose body no longer lowers, so it binds nothing.
 #[cfg(feature = "rust-import")]
@@ -4093,7 +4104,13 @@ impl<'a> Resolver<'a> {
     }
 
     /// The types the `paths` among the qualified paths of `parsed_items`'
-    /// headers name, into `types` by how they are written.
+    /// headers name, into `types` by how they are written. A path a
+    /// binding of a prepared item writes that names nothing is gone past
+    /// as a path, when the pass goes on past it ([`resolve_tolerating`]):
+    /// the binding binds nothing, and one check finds every binding of
+    /// the unit that misses so, as each variant of planus's generated
+    /// `Type` naming `self::Map`, `self::Duration` and the rest where its
+    /// module names none of them (D1120.4, #2904).
     fn resolve_qualified_header_types<'p>(
         &self,
         context: &Context,
@@ -4104,13 +4121,19 @@ impl<'a> Resolver<'a> {
         let mut written_paths = Vec::new();
         // Where each impl's trait is written, which names a trait.
         let mut traits = BTreeSet::new();
+        // Where each binding's paths are written.
+        let mut bound = BTreeSet::new();
         for item in parsed_items {
             if let rawr_runtime::item::Parsed::Impl(item) = item
                 && let Some(path) = &item.trait_
             {
                 traits.insert(path.span);
             }
+            let first = written_paths.len();
             collect_item_type_paths(item, &mut written_paths);
+            if binds(context, item) {
+                bound.extend(written_paths[first..].iter().map(|path| path.span));
+            }
         }
         for path in written_paths {
             let written = path_segments(path);
@@ -4160,7 +4183,15 @@ impl<'a> Resolver<'a> {
                             .flatten()
                     };
                     self.missing_segment(context, segments, segment_span, failure)
-                })?;
+                });
+            let target = match target {
+                Ok(target) => target,
+                Err(failure) if bound.contains(&path.span) => {
+                    self.go_past(failure, Passing::Path)?;
+                    continue;
+                }
+                Err(failure) => return Err(failure),
+            };
             // An impl's trait path that names another item: rustc's E0404. A
             // trait of std or of a Rust crate, native code's included, is a
             // module of its host (`use rand::Rng;`), so a module is another
@@ -8161,6 +8192,58 @@ mod tests {
             missed.iter().any(|path| path.ends_with("Gone"))
                 && missed.iter().any(|path| path.ends_with("Missing")),
             "{missed:?} {:?}",
+            first.error
+        );
+    }
+
+    /// A pass that goes on past a path keeps each binding of one unit
+    /// whose signature names a type the module can't name, not the
+    /// first alone, as each variant of planus's generated `Type` naming
+    /// `self::Map` and `self::Duration`, one check round a variant
+    /// (#2904).
+    #[test]
+    fn a_tolerating_pass_keeps_each_bindings_header_miss() {
+        let engine = rawr_runtime::Engine::new();
+        let graph = pair_graph(
+            &engine,
+            &[
+                (
+                    "/pair/src/main.rs",
+                    "// rawr\nmod __rawr_crate____flatbuf;\n\nfn main() {}\n",
+                ),
+                (
+                    "/pair/src/__rawr_crate____flatbuf.rs",
+                    "// rawr\npub enum Type {\n    Map,\n    Duration,\n}\n\
+                     fn __rawr_bind_1(map: Box<self::Map>) -> Type {\n    Type::Map\n}\n\
+                     fn __rawr_bind_2(duration: Box<self::Duration>) -> Type {\n    \
+                     Type::Duration\n}\n",
+                ),
+            ],
+        );
+        let others = RefCell::new(Vec::new());
+        let tolerated = |_: super::source::Id, _: &super::Error, passing: super::Passing| {
+            passing == super::Passing::Path
+        };
+        let Err(first) = super::resolve_tolerating(
+            graph,
+            engine.host_registry(),
+            None,
+            &tolerated,
+            (&others, None),
+        ) else {
+            panic!("both bindings miss");
+        };
+        let missed = std::iter::once(&first)
+            .chain(others.borrow().iter())
+            .filter_map(|failure| match &failure.error {
+                super::Error::UnknownImport { path, .. } => Some(path.to_string()),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            missed,
+            ["self::Duration", "self::Map"].map(String::from).into(),
+            "{:?}",
             first.error
         );
     }
