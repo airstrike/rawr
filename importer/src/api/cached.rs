@@ -287,19 +287,14 @@ impl Product {
         &self,
         context: &rawr_import_model::api::Context,
         invocations: Vec<rawr_import_model::api::Invocation>,
-        limits: &rawr_import_vocabulary::limits::Limits,
+        _limits: &rawr_import_vocabulary::limits::Limits,
         allocation: &mut crate::extract::Allocation,
     ) -> crate::Result<Graph> {
         let stored = self.stored().map_err(|source| crate::Error::Node {
             operation: "replay stored API",
             source: Box::new(source),
         })?;
-        // The scan folds the targets it crossed into this canonical
-        // transaction on every exit, including a scan that then fails.
-        let decode = super::stored::preflight(stored, limits)?;
         allocation.admit_decode()?;
-        allocation.items(decode.items)?;
-        allocation.bytes(decode.bytes)?;
         let home = crate::store::api_home();
         allocation.lend(|account| {
             Graph::replay(
@@ -449,9 +444,9 @@ mod tests {
         )
     }
 
-    /// A stored selected ledger that fails to scan charges nothing.
+    /// A stored graph that fails to read charges nothing.
     #[test]
-    fn scan_failure_charges_nothing() {
+    fn a_malformed_stored_graph_charges_nothing() {
         let limits = Limits::standard();
         for selected in [
             &br#"[[],["ab","\"#[..],
@@ -468,20 +463,10 @@ mod tests {
                 },
             };
             let mut allocation = Allocation::new(&limits);
-            let error = product
+            product
                 .replay(&Context::fixture(), Vec::new(), &limits, &mut allocation)
                 .err()
                 .expect("malformed input fails");
-            assert!(
-                matches!(
-                    error,
-                    crate::Error::Extraction {
-                        code: "sidecar-schema",
-                        ..
-                    }
-                ),
-                "{error:?}"
-            );
             assert_eq!(allocation.usage(), (0, 0));
             assert!(!allocation.is_refused());
         }
@@ -564,12 +549,6 @@ mod tests {
             text.matches("\"cargo_id\"").count(),
             1,
             "both definitions name their unit by key"
-        );
-        let stored = product.stored().unwrap();
-        let decode = crate::api::stored::preflight(stored, &limits).unwrap();
-        assert!(
-            decode.items >= stored.usage().items && decode.bytes >= stored.usage().bytes,
-            "a unit both definitions share is charged once, as its table holds it once"
         );
         let replayed = replay(&read(&bytes), &limits).unwrap();
         let read: Vec<_> = replayed.definitions().cloned().collect();
@@ -655,12 +634,6 @@ mod tests {
             1,
             "both exports name the hop by key"
         );
-        let stored = product.stored().unwrap();
-        let decode = crate::api::stored::preflight(stored, &limits).unwrap();
-        assert!(
-            decode.items >= stored.usage().items && decode.bytes >= stored.usage().bytes,
-            "a hop both exports share is charged once, as its table holds it once"
-        );
         let replayed = replay(&read(&bytes), &limits).unwrap();
         let read: Vec<_> = replayed.exports().cloned().collect();
         assert_eq!(read, exports);
@@ -687,6 +660,51 @@ mod tests {
         assert_eq!(actual.canonical_bytes(), expected.canonical_bytes());
         assert_eq!(actual.transaction(), expected.transaction());
         assert_eq!(actual.allocation(), expected.allocation());
+    }
+
+    /// A graph replayed from the store holds this build's head before the
+    /// stored body, never an encoding of its own, and is the graph an
+    /// encoding of the whole gives: its bytes, both fingerprints and what
+    /// another build frames of it.
+    #[test]
+    fn a_replayed_graph_shares_the_stored_body_and_frames_as_a_captured_one() {
+        let limits = Limits::standard();
+        let captured = rawr_import_model::test_fixture::captured_support_outcomes();
+        let product = capture(rawr_import_model::test_fixture::captured_support_outcomes());
+        let replayed = replay(
+            &read(&product.encode().expect("the product encodes")),
+            &limits,
+        )
+        .expect("the stored graph replays");
+        assert!(
+            matches!(replayed.canonical_bytes(), std::borrow::Cow::Owned(_)),
+            "the replay holds a head before the stored body"
+        );
+        assert_eq!(replayed.canonical_bytes(), captured.canonical_bytes());
+        assert_eq!(replayed.fingerprint(), captured.fingerprint());
+        assert_eq!(
+            replayed.semantic_fingerprint(),
+            captured.semantic_fingerprint()
+        );
+        let framed = |graph: &Graph| {
+            graph
+                .framed(
+                    &Context::fixture(),
+                    Vec::new(),
+                    &rawr_import_model::api::semantic::Home::none(),
+                    &mut rawr_import_model::api::Account::new(),
+                )
+                .expect("framing fits")
+                .expect("the same API frames")
+        };
+        let (shared, copied) = (framed(&replayed), framed(&captured));
+        assert!(matches!(
+            shared.canonical_bytes(),
+            std::borrow::Cow::Owned(_)
+        ));
+        assert_eq!(shared.canonical_bytes(), copied.canonical_bytes());
+        assert_eq!(shared.fingerprint(), copied.fingerprint());
+        assert_eq!(shared.semantic_fingerprint(), copied.semantic_fingerprint());
     }
 
     /// A read-back API is viewed in place, not copied, and re-encodes
@@ -761,7 +779,7 @@ mod tests {
                 )
                 .into_bytes()
         };
-        let raw = add_rejected(source.canonical_bytes());
+        let raw = add_rejected(&source.canonical_bytes());
         let semantic = add_rejected(stored.canonical());
         allocation.items(2).expect("raw buffers fit");
         allocation
@@ -844,15 +862,9 @@ mod tests {
     }
 
     #[test]
-    fn replay_preflight_ignores_understated_ownership_and_honors_prior_spending() {
+    fn replay_refuses_understated_ownership_and_an_ill_typed_ledger() {
         let limits = Limits::standard();
         let mut product = capture(rawr_import_model::test_fixture::captured_support_outcomes());
-        let decode = crate::api::stored::preflight(product.stored().unwrap(), &limits).unwrap();
-        assert!(decode.items >= product.stored().unwrap().usage().items);
-        assert!(decode.bytes >= product.stored().unwrap().usage().bytes);
-        eprintln!("API_DECODE_FIXTURE support retained_items={} retained_bytes={} decode_items={} decode_bytes={}",
-            product.stored().unwrap().usage().items, product.stored().unwrap().usage().bytes,
-            decode.items, decode.bytes);
         let understated = product.stored().unwrap();
         let understated = rawr_import_model::api::StoredGraph::fixture(
             understated.canonical().to_vec(),
@@ -876,12 +888,11 @@ mod tests {
                 ..
             })
         ));
-        assert!(admitted.usage().0 >= decode.items && admitted.usage().1 >= decode.bytes);
         let Form::Captured { stored, .. } = product.form else {
             panic!("the fixture product is captured")
         };
-        // A syntactically valid but ill-typed ledger reaches serde only after
-        // the independent debit, irrespective of its zero ownership header.
+        // A syntactically valid but ill-typed ledger is refused as it is
+        // read, irrespective of its zero ownership header.
         let malformed = Product {
             form: Form::Captured {
                 stored: rawr_import_model::api::StoredGraph::fixture(
@@ -891,7 +902,6 @@ mod tests {
                 ),
             },
         };
-        let decode = crate::api::stored::preflight(malformed.stored().unwrap(), &limits).unwrap();
         let mut allocation = Allocation::new(&limits);
         let error = malformed
             .replay(&Context::fixture(), Vec::new(), &limits, &mut allocation)
@@ -904,11 +914,10 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(allocation.usage(), (decode.items, decode.bytes));
     }
 
     #[test]
-    fn selected_preflight_covers_nested_boxes_and_concrete_array_storage() {
+    fn a_stored_graph_replays_nested_boxes_and_concrete_array_storage() {
         use rawr_import_vocabulary::api::model;
 
         let limits = Limits::standard();
@@ -958,16 +967,6 @@ mod tests {
         )
         .unwrap();
         let product = capture(graph);
-        let decode = crate::api::stored::preflight(product.stored().unwrap(), &limits).unwrap();
-        assert!(decode.items >= product.stored().unwrap().usage().items);
-        assert!(decode.bytes >= product.stored().unwrap().usage().bytes);
-        eprintln!("API_DECODE_FIXTURE nested retained_items={} retained_bytes={} decode_items={} decode_bytes={}",
-            product.stored().unwrap().usage().items, product.stored().unwrap().usage().bytes,
-            decode.items, decode.bytes);
         replay(&product, &limits).unwrap();
-        let unknown =
-            crate::extract::protocol::selected_preflight(br#"{"unclassified":[null]}"#, &limits)
-                .unwrap();
-        assert!(unknown.bytes >= rawr_import_model::api::decode::Shape::widest());
     }
 }

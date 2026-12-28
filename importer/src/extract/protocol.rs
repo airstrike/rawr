@@ -1197,42 +1197,6 @@ enum Frame {
     Array { elements: usize, width: usize },
 }
 
-pub(crate) struct Preflight {
-    pub(crate) items: usize,
-    pub(crate) bytes: usize,
-}
-
-/// Reuse the fixed-stack scanner for the closed selected-API allocation sites.
-#[cfg(test)]
-pub(crate) fn selected_preflight(bytes: &[u8], limits: &cargo::Limits) -> Result<Preflight> {
-    preflight(bytes, limits, true)
-}
-
-/// The selected-API scan for a canonical transaction.
-#[cfg_attr(
-    not(feature = "rustc-driver"),
-    allow(dead_code, reason = "stored API replay is driver-only")
-)]
-pub(crate) fn selected_preflight_accounted(
-    bytes: &[u8],
-    limits: &cargo::Limits,
-) -> Result<Preflight> {
-    let scanned = scan(bytes, limits, true)?;
-    Ok(Preflight {
-        items: scanned.items,
-        bytes: scanned.bytes,
-    })
-}
-
-#[cfg(test)]
-fn preflight(bytes: &[u8], limits: &cargo::Limits, selected: bool) -> Result<Preflight> {
-    let scanned = scan(bytes, limits, selected)?;
-    Ok(Preflight {
-        items: scanned.items,
-        bytes: scanned.bytes,
-    })
-}
-
 struct Scanned {
     items: usize,
     bytes: usize,

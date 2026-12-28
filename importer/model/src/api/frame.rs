@@ -8,13 +8,10 @@
 //! and only the head is this build's. Framing the kept graph with the new
 //! head copies the body once and decodes nothing (#1786).
 
-use serde::Serialize;
 #[cfg(not(target_arch = "wasm32"))]
-use sha2::{Digest as _, Sha256};
-
-#[cfg(not(target_arch = "wasm32"))]
-use super::{selected, semantic, Account, Fingerprint, Graph, Raw};
+use super::{selected, semantic, Account, Graph, Raw};
 use super::{Context, Error, Invocation, Result};
+use serde::Serialize;
 
 /// Where a canonical encoding's body begins, and the schema its head names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,6 +70,44 @@ fn encode(
     head.pop();
     head.push(b',');
     Ok(head)
+}
+
+/// The current encoding of the stored semantic `body`, whose sections are
+/// `sections`, under `context` and `invocations`, with its head: this
+/// build's head before the stored body, shared and never copied, when the
+/// current encoding is exactly that, as it is of every body a capture
+/// wrote; else the sections encoded again.
+///
+/// # Errors
+///
+/// [`Error::Extraction`] when the stored head names another context or
+/// other invocations, or what `account` or the allocator refuses.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn replayed(
+    body: &super::Shared,
+    sections: &semantic::Sections<'_>,
+    context: &Context,
+    invocations: &[Invocation],
+    account: &mut Account,
+) -> Result<(super::canonical::Canonical, Option<Head>)> {
+    let schema = sections.schema();
+    let stored = encode(
+        schema,
+        semantic::Context(context),
+        semantic::Invocations(invocations),
+    )?;
+    let head = encode(schema, context, invocations)?;
+    if let Some(fields) = body.strip_prefix(stored.as_slice())
+        && semantic::is_current(sections, context, invocations, [&head, fields])?
+    {
+        semantic::admit(head.len() + fields.len(), account)?;
+        let length = head.len();
+        let canonical = super::canonical::Canonical::framed(head, body.after(stored.len()));
+        return Ok((canonical, Some(Head::new(schema, length))));
+    }
+    let (canonical, schema) = semantic::current(sections, context, invocations, account)?;
+    let head = Head::of(&canonical, schema, context, invocations);
+    Ok((canonical.into(), head))
 }
 
 /// The schema the head of a captured graph's encodings names.
@@ -199,26 +234,20 @@ impl Graph {
         if context.resolution_universe() != self.universe {
             return Ok(None);
         }
-        let body = &self.canonical[head.length..];
+        let [body, rest] = self.canonical.after(head.length);
         let semantic_head = encode(
             head.schema,
             semantic::Context(context),
             semantic::Invocations(&invocations),
         )?;
-        let meaning = home.fingerprint([semantic_head.as_slice(), body]);
+        let meaning = home.fingerprint([semantic_head.as_slice(), body, rest]);
         if meaning != self.semantic_fingerprint {
             return Ok(None);
         }
         let current = encode(head.schema, context, &invocations)?;
-        let mut canonical = Vec::new();
-        canonical
-            .try_reserve_exact(current.len() + body.len())
-            .map_err(|source| Error::Allocation {
-                operation: "framed canonical graph",
-                source,
-            })?;
-        canonical.extend_from_slice(&current);
-        canonical.extend_from_slice(body);
+        let length = current.len();
+        // A stored body is shared with this graph, never copied.
+        let canonical = self.canonical.reframed(head.length, current)?;
         account.items(1)?;
         account.bytes(canonical.len())?;
         let mut graph = Self {
@@ -232,10 +261,10 @@ impl Graph {
             roots: std::sync::Arc::clone(&self.roots),
             rejections: std::sync::Arc::clone(&self.rejections),
             exclusions: std::sync::Arc::clone(&self.exclusions),
-            fingerprint: Fingerprint(Sha256::digest(&canonical).into()),
-            canonical: canonical.into(),
+            fingerprint: canonical.fingerprint(),
+            canonical,
             semantic_fingerprint: self.semantic_fingerprint,
-            head: Some(Head::new(head.schema, current.len())),
+            head: Some(Head::new(head.schema, length)),
             stored: None,
             universe: self.universe,
             transaction: self.transaction,

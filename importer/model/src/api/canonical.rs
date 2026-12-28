@@ -1,0 +1,128 @@
+//! A graph's canonical encoding: whole, or a head before the body its
+//! stored form holds.
+//!
+//! A graph replayed from the store differs from its stored bytes in its
+//! head alone (`frame`), so it holds its own head and the stored buffer's
+//! body, never a second encoding of the body: a large workspace's is
+//! hundreds of megabytes.
+
+// A browser build replays no stored graph.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use sha2::{Digest as _, Sha256};
+
+use super::{Error, Fingerprint, Result, Shared};
+
+/// A graph's canonical encoding.
+pub(super) enum Canonical {
+    /// The encoding in one buffer, as a capture writes it.
+    Whole(Arc<[u8]>),
+    /// `head`, then `body`, a range of a stored graph's buffer.
+    Framed { head: Arc<[u8]>, body: Shared },
+}
+
+impl From<Vec<u8>> for Canonical {
+    fn from(whole: Vec<u8>) -> Self {
+        Self::Whole(whole.into())
+    }
+}
+
+impl Shared {
+    /// This range from `offset` on, of the same buffer.
+    pub(super) fn after(&self, offset: usize) -> Self {
+        let start = self.range.start.saturating_add(offset).min(self.range.end);
+        Self {
+            buffer: Arc::clone(&self.buffer),
+            range: start..self.range.end,
+        }
+    }
+}
+
+impl Canonical {
+    /// `head` before `body`.
+    pub(super) fn framed(head: Vec<u8>, body: Shared) -> Self {
+        Self::Framed {
+            head: head.into(),
+            body,
+        }
+    }
+
+    /// The encoding's two runs of bytes, in order.
+    fn parts(&self) -> [&[u8]; 2] {
+        match self {
+            Self::Whole(whole) => [whole, &[]],
+            Self::Framed { head, body } => [head, body],
+        }
+    }
+
+    /// The encoding from `offset` on, as runs of bytes in order.
+    pub(super) fn after(&self, offset: usize) -> [&[u8]; 2] {
+        let [first, second] = self.parts();
+        let within = offset.min(first.len());
+        let past = (offset - within).min(second.len());
+        [&first[within..], &second[past..]]
+    }
+
+    pub(super) fn len(&self) -> usize {
+        let [first, second] = self.parts();
+        first.len() + second.len()
+    }
+
+    /// The SHA-256 of the encoding.
+    pub(super) fn fingerprint(&self) -> Fingerprint {
+        let mut digest = Sha256::new();
+        for part in self.parts() {
+            digest.update(part);
+        }
+        Fingerprint(digest.finalize().into())
+    }
+
+    /// The encoding's bytes: lent when it is whole, joined when it is not.
+    pub(super) fn bytes(&self) -> Cow<'_, [u8]> {
+        match self {
+            Self::Whole(whole) => Cow::Borrowed(whole),
+            Self::Framed { head, body } => Cow::Owned([&head[..], &body[..]].concat()),
+        }
+    }
+
+    /// This encoding again, sharing its buffers.
+    pub(super) fn share(&self) -> Self {
+        match self {
+            Self::Whole(whole) => Self::Whole(Arc::clone(whole)),
+            Self::Framed { head, body } => Self::Framed {
+                head: Arc::clone(head),
+                body: body.duplicate(),
+            },
+        }
+    }
+
+    /// `head` before this encoding's body, which begins `length` bytes in:
+    /// a stored body is shared, and a whole encoding's is copied once.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Allocation`] when the copy can't be allocated.
+    pub(super) fn reframed(&self, length: usize, head: Vec<u8>) -> Result<Self> {
+        match self {
+            Self::Framed { head: own, body } if own.len() == length => {
+                Ok(Self::framed(head, body.duplicate()))
+            }
+            _ => {
+                let body = self.after(length);
+                let mut whole = head;
+                whole
+                    .try_reserve_exact(body[0].len() + body[1].len())
+                    .map_err(|source| Error::Allocation {
+                        operation: "framed canonical graph",
+                        source,
+                    })?;
+                whole.extend_from_slice(body[0]);
+                whole.extend_from_slice(body[1]);
+                Ok(whole.into())
+            }
+        }
+    }
+}

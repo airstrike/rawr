@@ -225,6 +225,11 @@ impl<'body> Sections<'body> {
         })
     }
 
+    /// The schema the body's head names.
+    pub(super) const fn schema(&self) -> Option<u32> {
+        self.schema
+    }
+
     /// The body's definitions, as written.
     #[must_use]
     pub const fn definitions(&self) -> &'body RawValue {
@@ -274,6 +279,66 @@ pub(super) fn current(
         account,
     )?;
     Ok((current, schema))
+}
+
+/// Whether the current encoding of the stored semantic `sections` under
+/// `context` and `invocations` ([`current`]) is exactly `expected`'s runs
+/// of bytes, in order: compared as it is written, and held nowhere.
+///
+/// # Errors
+///
+/// [`Error::Extraction`] when the stored head names another context or
+/// other invocations, as [`current`] gives.
+pub(super) fn is_current(
+    sections: &Sections<'_>,
+    context: &super::Context,
+    invocations: &[super::Invocation],
+    expected: [&[u8]; 2],
+) -> Result<bool> {
+    require(sections.context.get().as_bytes(), &Context(context))?;
+    require(
+        sections.invocations.get().as_bytes(),
+        &Invocations(invocations),
+    )?;
+    let mut exact = Exact {
+        expected,
+        matches: true,
+    };
+    let written = serde_json::to_writer(
+        &mut exact,
+        &Current {
+            sections,
+            context,
+            invocations,
+        },
+    );
+    Ok(written.is_ok() && exact.matches && exact.expected.iter().all(|run| run.is_empty()))
+}
+
+/// What is left of the runs of bytes an encoding must write, in order.
+struct Exact<'expected> {
+    expected: [&'expected [u8]; 2],
+    matches: bool,
+}
+
+impl std::io::Write for Exact<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let mut written = bytes;
+        for run in &mut self.expected {
+            let length = written.len().min(run.len());
+            let (wanted, rest) = run.split_at(length);
+            let (given, after) = written.split_at(length);
+            self.matches &= wanted == given;
+            *run = rest;
+            written = after;
+        }
+        self.matches &= written.is_empty();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 fn require(expected: &[u8], value: &impl Serialize) -> Result<()> {

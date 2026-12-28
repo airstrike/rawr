@@ -8,6 +8,7 @@ use sha2::{Digest as _, Sha256};
 use rawr_import_vocabulary::api::{identity, ledger, model, Retained, RetainedCategory, Usage};
 
 mod account;
+mod canonical;
 pub mod context;
 pub mod decode;
 mod error;
@@ -92,7 +93,7 @@ pub struct Graph {
     /// The configuration's exclusions, each resolved to the bindings its
     /// path reaches (D1208.2): no stored record holds them.
     exclusions: Arc<exclusion::Exclusions>,
-    canonical: Arc<[u8]>,
+    canonical: canonical::Canonical,
     fingerprint: Fingerprint,
     semantic_fingerprint: Fingerprint,
     /// Where `canonical`'s body begins after its context and invocations,
@@ -911,9 +912,12 @@ impl Graph {
         bytes
     }
 
-    /// Borrow the exact current canonical encoding.
-    pub fn canonical_bytes(&self) -> &[u8] {
-        &self.canonical
+    /// The exact current canonical encoding: lent by a graph that holds
+    /// it whole, and joined for one that holds its head before a stored
+    /// body.
+    #[must_use]
+    pub fn canonical_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
+        self.canonical.bytes()
     }
 
     pub const fn allocation(&self) -> Usage {
@@ -1055,7 +1059,7 @@ impl Graph {
             roots: Arc::clone(&self.roots),
             rejections: Arc::clone(&self.rejections),
             exclusions: Arc::clone(&self.exclusions),
-            canonical: Arc::clone(&self.canonical),
+            canonical: self.canonical.share(),
             fingerprint: self.fingerprint,
             semantic_fingerprint: self.semantic_fingerprint,
             head: self.head,
@@ -1125,8 +1129,8 @@ impl Graph {
             }
             .into());
         }
-        let (canonical, schema) = semantic::current(&sections, context, &invocations, account)?;
-        let head = frame::Head::of(&canonical, schema, context, &invocations);
+        let (canonical, head) =
+            frame::replayed(&stored.canonical, &sections, context, &invocations, account)?;
         let graph = Self::seal_canonical(
             invocations,
             ledgers,
@@ -1288,7 +1292,7 @@ impl Graph {
     fn seal_canonical(
         invocations: Vec<Invocation>,
         ledgers: Ledgers,
-        canonical: Vec<u8>,
+        canonical: impl Into<canonical::Canonical>,
         semantic: Semantic,
         universe: Option<[u8; 32]>,
         head: Option<frame::Head>,
@@ -1301,7 +1305,8 @@ impl Graph {
             } => home.fingerprint([bytes.as_slice()]),
             Semantic::Replayed(fingerprint) => *fingerprint,
         };
-        let fingerprint = Fingerprint(Sha256::digest(&canonical).into());
+        let canonical = canonical.into();
+        let fingerprint = canonical.fingerprint();
         let Ledgers {
             definitions,
             implementations,
@@ -1324,7 +1329,7 @@ impl Graph {
             roots,
             rejections,
             exclusions,
-            canonical: canonical.into(),
+            canonical,
             fingerprint,
             semantic_fingerprint,
             head,
@@ -2175,7 +2180,10 @@ mod tests {
             &graph.invocations,
             &shared.invocations
         ));
-        assert!(std::sync::Arc::ptr_eq(&graph.canonical, &shared.canonical));
+        assert!(std::ptr::eq(
+            graph.canonical_bytes().as_ptr(),
+            shared.canonical_bytes().as_ptr()
+        ));
         assert!(std::sync::Arc::ptr_eq(&graph.lookup, &shared.lookup));
         assert_eq!(shared.fingerprint(), graph.fingerprint());
     }

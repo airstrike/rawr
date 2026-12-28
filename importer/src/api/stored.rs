@@ -1,6 +1,5 @@
-//! A stored API's selected ledger read back: the scan that bounds the
-//! decoding, and the decoding, which a replay hands the model
-//! ([`rawr_import_model::api::Graph::replay`]).
+//! A stored API's selected ledger read back: the decoding a replay hands
+//! the model ([`rawr_import_model::api::Graph::replay`]).
 //!
 //! The selected ledger names the definitions and implementations it keeps
 //! as runs of their places in the canonical body (`selected`). Its values
@@ -16,8 +15,8 @@ use std::ops::Range;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::extract::{protocol, sidecar};
-use rawr_import_model::api::{semantic, Ledgers, StoredGraph};
+use crate::extract::sidecar;
+use rawr_import_model::api::{semantic, Ledgers};
 use rawr_import_vocabulary::api::{keyed, ledger, model};
 
 /// The stored selected ledger, its ledgers read only once its unit table is.
@@ -44,21 +43,6 @@ struct Stored<'bytes> {
     reexports: &'bytes RawValue,
     #[serde(borrow)]
     units: &'bytes RawValue,
-}
-
-/// The most decoding the selected ledgers of `stored` allocate, from a scan
-/// of both documents they are read from: the selected ledger and the
-/// canonical body whose entries it keeps.
-pub(crate) fn preflight(
-    stored: &StoredGraph,
-    limits: &rawr_import_vocabulary::limits::Limits,
-) -> crate::Result<protocol::Preflight> {
-    let selected = protocol::selected_preflight_accounted(stored.selected(), limits)?;
-    let body = protocol::selected_preflight_accounted(stored.canonical(), limits)?;
-    Ok(protocol::Preflight {
-        items: selected.items.saturating_add(body.items),
-        bytes: selected.bytes.saturating_add(body.bytes),
-    })
 }
 
 /// Read the stored selected ledger `selected` with the canonical `body` it
