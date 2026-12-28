@@ -110,6 +110,7 @@ pub enum Error {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct File {
     path: PathBuf,
+    /// What the snapshot carries of the file: none of a named one.
     contents: Box<[u8]>,
     held: Held,
 }
@@ -120,9 +121,10 @@ enum Held {
     /// Its contents, which a save changes: the file must still hold them
     /// when the generation is admitted.
     Read,
-    /// Its contents' SHA-256, instead of carrying them: a crate module
-    /// file, which is on disk where its readers read it.
-    Named([u8; 32]),
+    /// Its contents' SHA-256 and length, instead of carrying them: a crate
+    /// module file, which is on disk where its readers read it and check
+    /// it against the digest.
+    Named { digest: [u8; 32], length: usize },
     /// Its contents as an input no save changes: the records of what runs
     /// from source the check read (D1140), which a runner's round may grow
     /// while a save is prepared. The generation is of these contents,
@@ -131,10 +133,24 @@ enum Held {
 }
 
 impl File {
+    /// `text` at `path`, named by its digest and length and not carried.
+    fn named_by_digest(path: &Path, text: &str) -> Self {
+        use sha2::Digest as _;
+        Self {
+            path: path.to_path_buf(),
+            contents: Box::default(),
+            held: Held::Named {
+                digest: sha2::Sha256::digest(text.as_bytes()).into(),
+                length: text.len(),
+            },
+        }
+    }
+
+    /// The digest and length of a file the snapshot names.
     #[cfg(feature = "rust-import")]
-    const fn named(&self) -> Option<&[u8; 32]> {
+    const fn named(&self) -> Option<(&[u8; 32], usize)> {
         match &self.held {
-            Held::Named(digest) => Some(digest),
+            Held::Named { digest, length } => Some((digest, *length)),
             Held::Read | Held::Carried => None,
         }
     }
@@ -505,27 +521,26 @@ impl Snapshot {
                     .rust_modules
                     .iter()
                     .chain(&package.cargo)
-                    .map(|(path, text)| File {
-                        path: path.clone(),
-                        contents: text.as_bytes().into(),
-                        held: if package.crate_modules.contains(path) {
-                            use sha2::Digest as _;
-                            Held::Named(sha2::Sha256::digest(text.as_bytes()).into())
+                    .map(|(path, text)| {
+                        if package.crate_modules.contains(path) {
+                            File::named_by_digest(path, text)
                         } else {
-                            Held::Read
-                        },
+                            File {
+                                path: path.clone(),
+                                contents: text.as_bytes().into(),
+                                held: Held::Read,
+                            }
+                        }
                     })
                     // The check's refusals decide which crate items it binds
                     // (D1120.4), so a check of other refusals is another
                     // check: the store replays one only at the same text.
-                    .chain(package.refused.iter().map(|(path, text)| File {
-                        path: path.clone(),
-                        contents: text.as_bytes().into(),
-                        held: {
-                            use sha2::Digest as _;
-                            Held::Named(sha2::Sha256::digest(text.as_bytes()).into())
-                        },
-                    }))
+                    .chain(
+                        package
+                            .refused
+                            .iter()
+                            .map(|(path, text)| File::named_by_digest(path, text)),
+                    )
                     // The records the check read decide what runs from
                     // source, and a later round may change the file.
                     .chain(package.records.iter().map(|(path, text)| File {
@@ -595,7 +610,7 @@ impl Snapshot {
         };
         let mut files = Vec::with_capacity(self.files.len());
         for file in self.files.iter() {
-            if matches!(file.held, Held::Named(_)) {
+            if matches!(file.held, Held::Named { .. }) {
                 files.push(file.clone());
                 continue;
             }
@@ -723,13 +738,13 @@ impl Snapshot {
     #[cfg(feature = "rust-import")]
     fn named(&self) -> impl Iterator<Item = Option<rawr_import_model::surface::Named<'_>>> {
         self.files.iter().filter_map(|file| {
-            let digest = file.named()?;
+            let (digest, length) = file.named()?;
             Some(
                 file.path
                     .to_str()
                     .map(|path| rawr_import_model::surface::Named {
                         path,
-                        length: file.contents.len(),
+                        length,
                         digest,
                     }),
             )
@@ -782,12 +797,14 @@ impl Snapshot {
     }
 
     /// Re-read every exact source and manifest and reject any content
-    /// drift. A carried file is the snapshot's whatever it holds now.
+    /// drift. A carried file is the snapshot's whatever it holds now, and
+    /// a named one is read by its readers, who check it against its
+    /// digest, so neither is read here.
     ///
     /// This authority-free check is also used by initial native bootstrap
     /// after its watcher has registered the compiled graph.
     pub fn revalidate(&self) -> Result<(), Error> {
-        for file in self.files.iter().filter(|file| file.held != Held::Carried) {
+        for file in self.files.iter().filter(|file| file.held == Held::Read) {
             let contents = fs::read(&file.path).map_err(|source| Error::Read {
                 path: file.path.clone(),
                 source,
@@ -1222,6 +1239,55 @@ mod tests {
             .find(|file| file.path == native)
             .unwrap();
         assert_eq!(file.held, Held::Read);
+    }
+
+    /// A crate module file the snapshot names is held by its digest and
+    /// length alone, and a revalidation never reads it again: its readers
+    /// read it and check the digest. The program's own file is still read.
+    #[test]
+    fn a_named_file_is_held_by_its_digest_and_never_read_again() {
+        let root = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "rawr-named-by-digest-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        fs::write(root.join("Cargo.toml"), "[package]\nname = \"digest\"\n").unwrap();
+        fs::write(root.join("src/main.rs"), "// rawr\npub fn main() {}\n").unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
+        let graph =
+            crate::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
+        let mut source = super::Graph::from_package(&graph);
+        let module = root.join("crate.rs");
+        let text = "pub fn mounted() {}\n";
+        fs::write(&module, text).unwrap();
+        source.packages[0].rust_modules = Box::from([(module.clone(), text.to_owned())]);
+        source.packages[0].crate_modules = [module.clone()].into();
+        let snapshot = Snapshot::from_graph(&source);
+        let file = snapshot
+            .files
+            .iter()
+            .find(|file| file.path == module)
+            .unwrap();
+        assert!(file.contents.is_empty());
+        let (digest, length) = file.named().unwrap();
+        use sha2::Digest as _;
+        assert_eq!(*digest, <[u8; 32]>::from(sha2::Sha256::digest(text)));
+        assert_eq!(length, text.len());
+        fs::remove_file(&module).unwrap();
+        snapshot.revalidate().unwrap();
+        fs::write(root.join("src/main.rs"), "// rawr\npub fn main() { }\n").unwrap();
+        assert!(snapshot.revalidate().is_err());
     }
 
     /// A save that changes a source's text alone is the last snapshot with
