@@ -129,18 +129,24 @@ impl Saved {
     ) -> Result<Installed, Error> {
         let key = Key::new(host, contract);
         self.reached.insert(key);
+        // Why the file kept for this key is not loaded: none when no file
+        // is kept, as before the first install.
+        let mut missed = None;
         if let Ok(file) = std::fs::File::open(self.directory.join(key.file_name())) {
             let mut loading = allocation.fork();
             let kept = Kept::open(std::io::BufReader::new(file), key)
                 .and_then(|kept| kept.installed(host, &mut loading));
-            if let Some(installed) = kept {
-                allocation.join(loading)?;
-                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
-                    eprintln!(
-                        "rawr: the dependency APIs are loaded as an earlier check installed them"
-                    );
+            match kept {
+                Ok(installed) => {
+                    allocation.join(loading)?;
+                    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                        eprintln!(
+                            "rawr: the dependency APIs are loaded as an earlier check installed them"
+                        );
+                    }
+                    return Ok(installed);
                 }
-                return Ok(installed);
+                Err(miss) => missed = Some(miss),
             }
         }
         let mut registry =
@@ -186,6 +192,12 @@ impl Saved {
             file.write(&self.directory, key);
             self.retire();
         }
+        // The install's own lines are kept; why the kept one was passed
+        // over is this check's to say, after them.
+        let reports = match missed {
+            Some(miss) => reports.into_iter().chain([miss.report()]).collect(),
+            None => reports,
+        };
         Ok(Installed { registry, reports })
     }
 
@@ -266,6 +278,39 @@ impl File {
     }
 }
 
+/// Why a kept install is not loaded, so the check installs afresh.
+#[derive(Debug, thiserror::Error)]
+enum Miss {
+    /// Another format of file, or the file of another contract, API,
+    /// registry or build of rawr.
+    #[error("it is of another format or key")]
+    Foreign,
+    /// The file ends before its parts do, or holds more after them.
+    #[error("it is cut short or holds more than its parts")]
+    Length,
+    /// A facade's bytes are not a facade, or its contents give another
+    /// digest than the one stored with them.
+    #[error("its facade {index} doesn't read back: {reason}")]
+    Facade { index: usize, reason: Box<str> },
+    /// The registry refuses a facade, the facades' homes or the charge.
+    #[error("the registry refuses it: {reason}")]
+    Refused { reason: Box<str> },
+}
+
+impl Miss {
+    fn refused(error: impl std::fmt::Display) -> Self {
+        Self::Refused {
+            reason: error.to_string().into_boxed_str(),
+        }
+    }
+
+    /// The line an install made in the file's place reports.
+    fn report(&self) -> Box<str> {
+        format!("rawr: the dependency APIs an earlier check installed are installed afresh: {self}")
+            .into_boxed_str()
+    }
+}
+
 /// A kept install being read from its file, a part at a time, past what
 /// it charged and reported: its facades come next. A large workspace's
 /// file is hundreds of megabytes, so no more than one facade's bytes are
@@ -281,20 +326,22 @@ struct Kept<R> {
 impl<R: std::io::Read> Kept<R> {
     /// The install `input` holds, when it opens as a file of this format
     /// at `key`.
-    fn open(input: R, key: Key) -> Option<Self> {
+    fn open(input: R, key: Key) -> Result<Self, Miss> {
         let mut input = Parts(input);
-        if input.array()? != *MAGIC
-            || input.array()? != FORMAT.to_le_bytes()
-            || input.array()? != key.0
-        {
-            return None;
+        let header = (|| Some((input.array()?, input.array()?, input.array()?)))();
+        let (magic, format, held): ([u8; 4], [u8; 4], [u8; 32]) = header.ok_or(Miss::Length)?;
+        if magic != *MAGIC || format != FORMAT.to_le_bytes() || held != key.0 {
+            return Err(Miss::Foreign);
         }
-        let charged = (input.number()?, input.number()?);
-        let reports = (0..input.count()?)
-            .map(|_| input.text())
-            .collect::<Option<_>>()?;
-        let facades = input.count()?;
-        Some(Self {
+        let head = (|| {
+            let charged = (input.number()?, input.number()?);
+            let reports = (0..input.count()?)
+                .map(|_| input.text())
+                .collect::<Option<_>>()?;
+            Some((charged, reports, input.count()?))
+        })();
+        let (charged, reports, facades) = head.ok_or(Miss::Length)?;
+        Ok(Self {
             input,
             charged,
             reports,
@@ -305,50 +352,61 @@ impl<R: std::io::Read> Kept<R> {
     /// The registry the install made over `host`, and what it reported:
     /// each facade read, built again and installed in the order it was,
     /// its bytes dropped before the next is read, then all linked by their
-    /// homes and charged to `allocation` as the install was. `None` when
-    /// the file is cut short or holds more, a facade doesn't decode or
-    /// its contents give another digest, or the registry refuses it.
+    /// homes and charged to `allocation` as the install was. A [`Miss`]
+    /// says why not: the file is cut short or holds more, a facade doesn't
+    /// decode or its contents give another digest, or the registry refuses
+    /// it.
     fn installed(
         mut self,
         host: &Shared<host::Registry>,
         allocation: &mut Allocation,
-    ) -> Option<Installed> {
+    ) -> Result<Installed, Miss> {
         // A facade names the facades installed before it, and the case
         // lists they wrote, so each decodes knowing those.
         let mut known = stored::Known::new(host.linked(), host.facades(), None);
         let mut lists = stored::cases::Table::default();
         let mut registry = host
             .clone_for_import(&mut runner::account::Contract::new(allocation))
-            .ok()?;
+            .map_err(Miss::refused)?;
         let mut families = Vec::new();
         let mut bytes = Vec::new();
-        for _ in 0..self.facades {
-            self.input.part(&mut bytes)?;
+        for index in 0..self.facades {
+            let unread = |error: &dyn std::fmt::Display| Miss::Facade {
+                index,
+                reason: error.to_string().into_boxed_str(),
+            };
+            self.input.part(&mut bytes).ok_or(Miss::Length)?;
             let stored = lists
                 .within(|| known.within(|| rmp_serde::from_slice::<host::facade::Stored>(&bytes)))
-                .ok()?;
-            let (definition, pending) = stored.into_definition().ok()?;
+                .map_err(|error| unread(&error))?;
+            let (definition, pending) = stored.into_definition().map_err(|error| unread(&error))?;
             known = known.with_facade(&host::facade::Dependency::new(
                 definition.root_path(),
                 definition.fingerprint().clone(),
             ));
-            registry.install(definition).ok()?;
+            registry.install(definition).map_err(Miss::refused)?;
             families.extend(pending);
         }
         drop(bytes);
-        let homes = (0..self.input.count()?)
-            .map(|_| {
-                let identity = host::type_def::import::Identity::new(self.input.array()?);
-                let root = rawr_runtime::ImmutableString::from(&*self.input.text()?);
-                Some((identity, root))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        self.input.ended()?;
-        registry.link_imported(homes, families).ok()?;
-        let items = usize::try_from(self.charged.0).ok()?;
-        let bytes = usize::try_from(self.charged.1).ok()?;
-        allocation.retain(items, bytes).ok()?;
-        Some(Installed {
+        let homes = (|| {
+            let homes = (0..self.input.count()?)
+                .map(|_| {
+                    let identity = host::type_def::import::Identity::new(self.input.array()?);
+                    let root = rawr_runtime::ImmutableString::from(&*self.input.text()?);
+                    Some((identity, root))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            self.input.ended()?;
+            Some(homes)
+        })();
+        registry
+            .link_imported(homes.ok_or(Miss::Length)?, families)
+            .map_err(Miss::refused)?;
+        let charge = |amount: u64| usize::try_from(amount).map_err(Miss::refused);
+        allocation
+            .retain(charge(self.charged.0)?, charge(self.charged.1)?)
+            .map_err(Miss::refused)?;
+        Ok(Installed {
             registry,
             reports: self.reports,
         })
@@ -512,7 +570,7 @@ mod tests {
     /// The file `bytes` hold, when they are a whole file of this format
     /// at `key`.
     fn file(bytes: &[u8], key: Key) -> Option<File> {
-        let mut kept = Kept::open(bytes, key)?;
+        let mut kept = Kept::open(bytes, key).ok()?;
         let facades = (0..kept.facades)
             .map(|_| {
                 let mut facade = Vec::new();
@@ -570,16 +628,21 @@ mod tests {
             .expect("the fixture installs");
         let path = directory.join(key.file_name());
         let whole = std::fs::read(&path).expect("the install is kept");
-        assert!(Kept::open(&whole[..], key).is_some(), "the install opens");
-        assert!(Kept::open(&whole[..], Key::new(&host, &other)).is_none());
-        assert!(Kept::open(&whole[..], Key::new(&over, &kept)).is_none());
+        assert!(Kept::open(&whole[..], key).is_ok(), "the install opens");
+        for other in [Key::new(&host, &other), Key::new(&over, &kept)] {
+            assert!(matches!(
+                Kept::open(&whole[..], other),
+                Err(super::Miss::Foreign)
+            ));
+        }
         let _ = std::fs::remove_dir_all(directory);
     }
 
-    /// A kept install cut short, or one whose facade no longer seals its
-    /// digest, is installed afresh and kept again whole.
+    /// A kept install cut short, or one whose facade's contents changed,
+    /// is installed afresh and kept again whole, and the install reports
+    /// why the kept one was passed over, after its own lines.
     #[test]
-    fn a_corrupt_file_installs_afresh() {
+    fn a_corrupt_file_installs_afresh_and_says_why() {
         let directory = scratch("corrupt");
         let contract = contract(test_fixture::captured_support_outcomes());
         let host = Shared::new(host::Registry::default());
@@ -609,13 +672,25 @@ mod tests {
         };
         let mut encoded = Vec::new();
         changed.encode(key, &mut encoded).expect("a file encodes");
-        for bytes in [&whole[..whole.len() / 2], &encoded[..]] {
+        for (bytes, why) in [
+            (&whole[..whole.len() / 2], "it is cut short"),
+            (&encoded[..], "doesn't read back"),
+        ] {
             std::fs::write(&path, bytes).unwrap();
             let mut allocation = allocation(&contract);
             let installed = Saved::new(directory.clone())
                 .installed(&host, &contract, &mut allocation)
                 .expect("a corrupt file installs afresh");
-            assert_eq!(read(installed, &allocation), fresh);
+            let mut installed = read(installed, &allocation);
+            let mut reports = std::mem::take(&mut installed.reports).into_vec();
+            let said = reports.pop().expect("the install says why");
+            assert!(
+                said.starts_with("rawr: the dependency APIs an earlier check installed")
+                    && said.contains(why),
+                "{said}"
+            );
+            installed.reports = reports.into_boxed_slice();
+            assert_eq!(installed, fresh);
             assert_eq!(std::fs::read(&path).unwrap(), whole, "kept again whole");
         }
         let _ = std::fs::remove_dir_all(directory);
