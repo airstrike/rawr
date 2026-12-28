@@ -73,6 +73,8 @@ pub(crate) struct Fragment {
 struct Written {
     #[serde(default)]
     ids: super::sidecar::Opened,
+    #[serde(default)]
+    files: super::sidecar::Files,
     #[cfg(feature = "rustc-driver")]
     #[serde(default)]
     inventory: Option<super::engine::model::Inventory>,
@@ -119,6 +121,7 @@ pub(crate) struct RootModule {
 impl From<Written> for Fragment {
     fn from(written: Written) -> Self {
         written.ids.close();
+        written.files.close();
         Self {
             #[cfg(feature = "rustc-driver")]
             inventory: written.inventory,
@@ -787,7 +790,10 @@ pub(crate) enum Trait {
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Span {
-    pub(crate) file: String,
+    /// The file's path, which the spans of one fragment that name the file
+    /// share (`sidecar::file`).
+    #[serde(deserialize_with = "super::sidecar::file")]
+    pub(crate) file: std::sync::Arc<str>,
     pub(crate) byte_start: u32,
     pub(crate) byte_end: u32,
     pub(crate) line_start: u32,
@@ -1137,6 +1143,8 @@ struct Introduced {
     handshake: Handshake,
     #[serde(default)]
     ids: serde::de::IgnoredAny,
+    #[serde(default)]
+    files: serde::de::IgnoredAny,
     bindings: serde::de::IgnoredAny,
     roots: serde::de::IgnoredAny,
     definitions: serde::de::IgnoredAny,

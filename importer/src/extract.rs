@@ -9,6 +9,10 @@ use crate::cargo;
 use crate::{Error, Result};
 use rawr_import_model::api;
 use rawr_import_vocabulary::api::{identity, ledger, model};
+// The walk that spells a module graph's paths, which the engine's tests
+// reach as `super::super::spelling` here and in the driver alike.
+#[cfg(test)]
+use rawr_import_model::api::spelling;
 
 const CANONICAL_EVIDENCE_ITEMS: usize = 25_000_000;
 const CANONICAL_EVIDENCE_BYTES: usize = 2 * 1024 * 1024 * 1024;
@@ -6522,8 +6526,9 @@ fn span(raw: protocol::Span, allocation: &mut Allocation) -> Result<model::Span>
     validate_span(&raw)?;
     allocation.items(1)?;
     allocation.string(&raw.file)?;
-    Ok(model::Span::new(
-        raw.file.into_boxed_str(),
+    // The spans of one file share its path, as the document's do.
+    Ok(model::Span::shared(
+        raw.file,
         raw.byte_start,
         raw.byte_end,
         raw.line_start,

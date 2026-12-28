@@ -174,7 +174,9 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // Schema 144 reads whether the importer narrowed the plan to some of its
 // crates, whose probe retires no other crate's table from the reuse
 // directory.
-const PROTOCOL_SCHEMA: u32 = 144;
+// Schema 145 writes each file's path once in a body, after its ids, and
+// names it by index in the body's spans.
+const PROTOCOL_SCHEMA: u32 = 145;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,

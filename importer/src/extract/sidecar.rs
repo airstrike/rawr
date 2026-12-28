@@ -9,12 +9,20 @@
 //! ids, so the publication and the shared document splice fragments as
 //! they did.
 //!
+//! A body names the same files over and over too: every span spells its
+//! file's path, some two million spans over some eight thousand files in
+//! a large workspace. So after its ids a body writes `"files"`, each
+//! distinct path once in the order the body first names it, and a span
+//! names its file by its index there (protocol 145). The spans read from
+//! one body share each path's one allocation.
+//!
 //! Depth is rustc's: a long combinator type nests as deep as its source
 //! does. serde_json's default recursion limit of 128 is no bound of the
 //! protocol, so a document reads with no limit on a stack that grows.
 
 use std::cell::RefCell;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use serde::de::{self, DeserializeOwned, Deserializer, MapAccess, Visitor};
 use serde::Deserialize;
@@ -24,24 +32,52 @@ std::thread_local! {
     /// The ids of the fragment being read: a fragment's `ids` sets them,
     /// and its end clears them.
     static IDS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+    /// The files of the fragment being read, as its ids are.
+    static FILES: RefCell<Vec<Arc<str>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// An id object, as `model::Id` serializes: the only object whose first key
 /// is `authority`.
 const ID: &[u8] = b"{\"authority\":";
 
-/// Rewrite a serialized body so it leads with its ids and names each id by
-/// its index in them. The meaning is the body's: reading an index gives the
-/// id written there.
+/// The key a span's file is written under, as `model::Span` serializes,
+/// and the key that follows the file, which no other object's `file` has.
+const FILE: &[u8] = b"\"file\":";
+const AFTER_FILE: &[u8] = b",\"byte_start\":";
+
+/// Rewrite a serialized body so it leads with its ids and its files and
+/// names each id and each span's file by its index in them. The meaning is
+/// the body's: reading an index gives the id or the path written there.
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 pub(crate) fn intern(body: &[u8]) -> Vec<u8> {
     let mut ids = Vec::<&[u8]>::new();
     let mut indices = std::collections::HashMap::<&[u8], usize>::new();
+    let mut files = Vec::<&[u8]>::new();
+    let mut file_indices = std::collections::HashMap::<&[u8], usize>::new();
     let mut fields = Vec::with_capacity(body.len());
     let mut copied = 0;
     let mut cursor = 0;
     while cursor < body.len() {
         match body[cursor] {
+            // A span's file: the path, as it is written, quotes and all.
+            b'"' if body[cursor..].starts_with(FILE)
+                && body.get(cursor + FILE.len()) == Some(&b'"') =>
+            {
+                let start = cursor + FILE.len();
+                let end = string_end(body, start);
+                if body[end.min(body.len())..].starts_with(AFTER_FILE) {
+                    let file = &body[start..end];
+                    let next = files.len();
+                    let index = *file_indices.entry(file).or_insert_with(|| {
+                        files.push(file);
+                        next
+                    });
+                    fields.extend_from_slice(&body[copied..start]);
+                    fields.extend_from_slice(index.to_string().as_bytes());
+                    copied = end;
+                }
+                cursor = end;
+            }
             b'"' => cursor = string_end(body, cursor),
             b'{' if body[cursor..].starts_with(ID) => {
                 let end = object_end(body, cursor);
@@ -62,9 +98,10 @@ pub(crate) fn intern(body: &[u8]) -> Vec<u8> {
     fields.extend_from_slice(&body[copied..]);
     let written = ids
         .iter()
-        .map(|id| id.len().saturating_add(1))
+        .chain(&files)
+        .map(|entry| entry.len().saturating_add(1))
         .sum::<usize>();
-    let mut interned = Vec::with_capacity(fields.len().saturating_add(written).saturating_add(9));
+    let mut interned = Vec::with_capacity(fields.len().saturating_add(written).saturating_add(20));
     interned.extend_from_slice(b"{\"ids\":[");
     for (index, id) in ids.iter().enumerate() {
         if index != 0 {
@@ -73,6 +110,17 @@ pub(crate) fn intern(body: &[u8]) -> Vec<u8> {
         interned.extend_from_slice(id);
     }
     interned.push(b']');
+    // A body with no span writes no files.
+    if !files.is_empty() {
+        interned.extend_from_slice(b",\"files\":[");
+        for (index, file) in files.iter().enumerate() {
+            if index != 0 {
+                interned.push(b',');
+            }
+            interned.extend_from_slice(file);
+        }
+        interned.push(b']');
+    }
     // The body's own fields, after its opening brace.
     let rest = fields.get(1..).unwrap_or(b"}");
     if rest != b"}" {
@@ -122,10 +170,16 @@ fn object_end(bytes: &[u8], start: usize) -> usize {
 /// Read a document of fragments whose ids are written once. No fragment's
 /// ids outlive the read, whatever it returns.
 pub(crate) fn read_fragments<T: DeserializeOwned>(bytes: &[u8]) -> serde_json::Result<T> {
-    IDS.with(|ids| ids.borrow_mut().clear());
+    forget();
     let read = read(bytes);
-    IDS.with(|ids| ids.borrow_mut().clear());
+    forget();
     read
+}
+
+/// Clear the ids and the files of the fragment being read.
+fn forget() {
+    IDS.with(|ids| ids.borrow_mut().clear());
+    FILES.with(|files| files.borrow_mut().clear());
 }
 
 /// [`read_fragments`] of a document read from `reader` as it reads, so no
@@ -134,9 +188,9 @@ pub(crate) fn read_fragments<T: DeserializeOwned>(bytes: &[u8]) -> serde_json::R
 pub(crate) fn read_fragments_from<T: DeserializeOwned>(
     reader: impl std::io::Read,
 ) -> serde_json::Result<T> {
-    IDS.with(|ids| ids.borrow_mut().clear());
+    forget();
     let read = read_seeded_from(reader, PhantomData::<T>);
-    IDS.with(|ids| ids.borrow_mut().clear());
+    forget();
     read
 }
 
@@ -201,6 +255,62 @@ impl<'de> Deserialize<'de> for Opened {
         let ids = written.len();
         IDS.with(|current| *current.borrow_mut() = written);
         Ok(Self { ids })
+    }
+}
+
+/// A fragment's files, now the ones its spans name: written after its ids
+/// and before its body's fields. `close` ends them.
+#[derive(Debug, Default)]
+pub(crate) struct Files;
+
+impl Files {
+    /// End the fragment's files, so the next fragment names none of them.
+    pub(crate) fn close(self) {
+        FILES.with(|files| files.borrow_mut().clear());
+    }
+}
+
+impl<'de> Deserialize<'de> for Files {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let written = Vec::<Box<str>>::deserialize(deserializer)?;
+        FILES.with(|current| *current.borrow_mut() = written.into_iter().map(Arc::from).collect());
+        Ok(Self)
+    }
+}
+
+/// Read a span's file written in full, or by its index in its fragment's
+/// files: the path, which every span that names the index shares.
+pub(crate) fn file<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Arc<str>, D::Error> {
+    deserializer.deserialize_any(WrittenFile)
+}
+
+/// [`file`], owned.
+pub(crate) fn file_owned<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    file(deserializer).map(|file| String::from(&*file))
+}
+
+struct WrittenFile;
+
+impl Visitor<'_> for WrittenFile {
+    type Value = Arc<str>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a file's path, or its index in its fragment's files")
+    }
+
+    fn visit_u64<E: de::Error>(self, index: u64) -> Result<Arc<str>, E> {
+        FILES.with(|files| {
+            usize::try_from(index)
+                .ok()
+                .and_then(|index| files.borrow().get(index).cloned())
+                .ok_or_else(|| {
+                    E::custom(format!("file {index} names none of its fragment's files"))
+                })
+        })
+    }
+
+    fn visit_str<E: de::Error>(self, path: &str) -> Result<Arc<str>, E> {
+        Ok(Arc::from(path))
     }
 }
 
@@ -310,6 +420,66 @@ mod tests {
     /// The types a document of one fragment holds.
     fn types(bytes: &[u8]) -> Vec<Type> {
         read_fragments::<Fragment>(bytes).unwrap().types
+    }
+
+    /// A body's spans name their files by index in the files it writes
+    /// once, and read as they did: two spans of one file share the one
+    /// path, and a `file` that is no span's stays as it is written.
+    #[test]
+    fn a_file_is_written_once_and_the_spans_that_name_it_share_its_path() {
+        use std::sync::Arc;
+
+        #[derive(Debug, Deserialize, PartialEq)]
+        #[serde(deny_unknown_fields)]
+        struct Span {
+            #[serde(deserialize_with = "super::file")]
+            file: Arc<str>,
+            byte_start: u32,
+        }
+
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Part {
+            #[serde(default)]
+            ids: Opened,
+            #[serde(default)]
+            files: super::Files,
+            spans: Vec<Span>,
+            file: String,
+        }
+
+        let read = |bytes: &[u8]| {
+            let part = read_fragments::<Part>(bytes).unwrap();
+            part.ids.close();
+            part.files.close();
+            (part.spans, part.file)
+        };
+        let lib = "/work/src/lib.rs";
+        let quoted = r#"/work/src/a \"b\".rs"#;
+        let span = |file: &str, at: u32| format!(r#"{{"file":"{file}","byte_start":{at}}}"#);
+        let body = format!(
+            r#"{{"spans":[{},{},{}],"file":"{lib}"}}"#,
+            span(lib, 1),
+            span(quoted, 2),
+            span(lib, 3)
+        );
+        let interned = intern(body.as_bytes());
+        let text = std::str::from_utf8(&interned).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                r#"{{"ids":[],"files":["{lib}","{quoted}"],"spans":[{{"file":0,"byte_start":1}},{{"file":1,"byte_start":2}},{{"file":0,"byte_start":3}}],"file":"{lib}"}}"#
+            )
+        );
+        let (spans, plain) = read(&interned);
+        assert_eq!(
+            (&spans, &plain),
+            (&read(body.as_bytes()).0, &lib.to_owned())
+        );
+        assert_eq!(&*spans[1].file, r#"/work/src/a "b".rs"#);
+        assert!(Arc::ptr_eq(&spans[0].file, &spans[2].file));
+        // The files end with their fragment.
+        assert!(read_fragments::<Span>(br#"{"file":0,"byte_start":1}"#).is_err());
     }
 
     /// A repeated id is written once, and the body reads as it did.

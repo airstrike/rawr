@@ -129,6 +129,9 @@ pub(crate) struct Alias {
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Span {
+    /// A body writes each file's path once and names it by index in its
+    /// spans (`sidecar::intern`), so it reads in either form.
+    #[serde(deserialize_with = "super::super::sidecar::file_owned")]
     pub(crate) file: String,
     pub(crate) byte_start: u32,
     pub(crate) byte_end: u32,

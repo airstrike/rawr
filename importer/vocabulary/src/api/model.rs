@@ -8,7 +8,11 @@ use super::usage::{Retained, RetainedCategory};
 /// A bounded byte- and line-positioned source range.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 pub struct Span {
-    file: Box<str>,
+    /// The file's path, which spans of one file share: a large workspace's
+    /// graph holds some two million spans over some eight thousand files.
+    /// Spans compare by the path's text.
+    #[serde(deserialize_with = "shared_path")]
+    file: std::sync::Arc<str>,
     byte_start: u32,
     byte_end: u32,
     line_start: u32,
@@ -1328,6 +1332,37 @@ fn retain_default_const(value: &Default<Const>, retained: &mut Retained) -> Opti
     }
 }
 
+/// A span's path as it is read: the last path read on this thread, shared,
+/// when it is that path again, as the spans of one file follow one another
+/// in a graph's ledgers.
+fn shared_path<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<std::sync::Arc<str>, D::Error> {
+    std::thread_local! {
+        static LAST: std::cell::RefCell<Option<std::sync::Arc<str>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    /// Reads a path as text, borrowed or not.
+    struct Path;
+
+    impl serde::de::Visitor<'_> for Path {
+        type Value = std::sync::Arc<str>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a file's path")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, path: &str) -> Result<Self::Value, E> {
+            Ok(LAST.with_borrow_mut(|last| match last {
+                Some(last) if **last == *path => std::sync::Arc::clone(last),
+                _ => std::sync::Arc::clone(last.insert(std::sync::Arc::from(path))),
+            }))
+        }
+    }
+
+    deserializer.deserialize_str(Path)
+}
+
 impl Span {
     pub fn retained_bytes(&self) -> usize {
         self.file.len()
@@ -1335,6 +1370,27 @@ impl Span {
 
     pub fn new(
         file: Box<str>,
+        byte_start: u32,
+        byte_end: u32,
+        line_start: u32,
+        column_start: u32,
+        line_end: u32,
+        column_end: u32,
+    ) -> Self {
+        Self::shared(
+            file.into(),
+            byte_start,
+            byte_end,
+            line_start,
+            column_start,
+            line_end,
+            column_end,
+        )
+    }
+
+    /// [`Self::new`] of a path other spans of the file share.
+    pub fn shared(
+        file: std::sync::Arc<str>,
         byte_start: u32,
         byte_end: u32,
         line_start: u32,
