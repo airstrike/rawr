@@ -75,7 +75,15 @@ impl Outlived {
 pub struct Relation {
     parameter: ImmutableString,
     arguments: Box<[Pattern]>,
-    /// Shared by every relation whose source names an equal list.
+    /// Shared by every relation whose source names an equal list, and
+    /// written once in a file of stored values (`stored::cases`).
+    #[cfg_attr(
+        feature = "rust-import",
+        serde(
+            serialize_with = "crate::stored::cases::serialize_relation",
+            deserialize_with = "crate::stored::cases::deserialize_relation"
+        )
+    )]
     cases: Shared<[Case]>,
     /// The bound's trait, by its definition identity, whose impl headers
     /// fix what no case does (D604).
@@ -110,7 +118,15 @@ pub struct Case {
 pub struct Projection {
     pub(crate) ty: Pattern,
     pub(crate) value: Pattern,
-    /// Shared by every projection whose source names an equal list.
+    /// Shared by every projection whose source names an equal list, and
+    /// written once in a file of stored values (`stored::cases`).
+    #[cfg_attr(
+        feature = "rust-import",
+        serde(
+            serialize_with = "crate::stored::cases::serialize_projection",
+            deserialize_with = "crate::stored::cases::deserialize_projection"
+        )
+    )]
     pub(crate) cases: Shared<[(Pattern, Pattern)]>,
     /// The associated type the bound names, by its trait's definition
     /// identity and its name, where an opaque type that is `ty` gives it

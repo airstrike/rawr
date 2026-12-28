@@ -8,8 +8,11 @@
 //! and its file is named for their digest (`Key`). The file holds each
 //! facade as it was installed, in order, with the digest its proof seals
 //! (`host::facade::Stored`), the table that holds each crate type, what
-//! installing them charged the check, and what the install reported. A
-//! load builds each facade again from what the file holds, installs it as
+//! installing them charged the check, and what the install reported. The
+//! facades name each relation's and projection's case list by its place
+//! among those the file wrote whole (`stored::cases`), so a list every
+//! signature of a trait shares is written once and read as one allocation.
+//! A load reads one facade at a time, builds it again, installs it as
 //! the install did and links them by the same homes (D1212.2), so the
 //! registry is the one the install made. A file that is missing, of another format or
 //! key, cut short or whose facade seals another digest is a miss, and the
@@ -20,6 +23,7 @@
 //! read or wrote, so the last process's installs are the ones kept.
 
 use std::collections::BTreeSet;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -33,7 +37,7 @@ use super::{runner, Error};
 const MAGIC: &[u8; 4] = b"RINS";
 
 /// Bumped when what a file holds changes in a way the build doesn't show.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 const EXTENSION: &str = "install";
 
@@ -89,14 +93,14 @@ pub(super) struct Installed {
 
 /// One install as its file holds it: what it charged, what it reported,
 /// each facade, encoded apart, in the order it was installed, and the
-/// root of the table that holds each crate type, by its identity. A fresh
-/// install owns each facade's bytes. One read back borrows them from the
-/// bytes read, as a large workspace's file is gigabytes.
+/// root of the table that holds each crate type, by its identity. A facade
+/// names the case lists the facades before it wrote, so each is read in
+/// that order.
 #[derive(Debug, PartialEq)]
-struct File<Facade> {
+struct File {
     charged: (u64, u64),
     reports: Box<[Box<str>]>,
-    facades: Box<[Facade]>,
+    facades: Box<[Box<[u8]>]>,
     homes: Box<[([u8; 32], Box<str>)]>,
 }
 
@@ -125,20 +129,18 @@ impl Saved {
     ) -> Result<Installed, Error> {
         let key = Key::new(host, contract);
         self.reached.insert(key);
-        let read = std::fs::read(self.directory.join(key.file_name())).ok();
-        if let Some(file) = read.as_deref().and_then(|bytes| File::decode(bytes, key)) {
+        if let Ok(file) = std::fs::File::open(self.directory.join(key.file_name())) {
             let mut loading = allocation.fork();
-            if let Some(registry) = file.registry(host, &mut loading) {
+            let kept = Kept::open(std::io::BufReader::new(file), key)
+                .and_then(|kept| kept.installed(host, &mut loading));
+            if let Some(installed) = kept {
                 allocation.join(loading)?;
                 if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
                     eprintln!(
                         "rawr: the dependency APIs are loaded as an earlier check installed them"
                     );
                 }
-                return Ok(Installed {
-                    registry,
-                    reports: file.reports,
-                });
+                return Ok(installed);
             }
         }
         let mut registry =
@@ -147,6 +149,9 @@ impl Saved {
         // Each facade is encoded before it moves into the registry, which
         // a copy kept for the write would make copy it whole.
         let known = stored::Known::new(host.linked(), std::iter::empty(), None);
+        // One table for the file: a facade names the lists the facades
+        // before it wrote.
+        let mut lists = stored::cases::Table::default();
         let mut facades = Some(Vec::new());
         let reports = super::install(
             contract,
@@ -156,8 +161,8 @@ impl Saved {
             &mut |facade| {
                 let encoded = facades.as_mut().and_then(|facades| {
                     let storing = facade.storing()?;
-                    let bytes = known
-                        .within(|| written::whole(|| rmp_serde::to_vec(&storing)))
+                    let bytes = lists
+                        .within(|| known.within(|| written::whole(|| rmp_serde::to_vec(&storing))))
                         .ok()?;
                     facades.push(bytes.into_boxed_slice());
                     Some(())
@@ -210,42 +215,7 @@ impl Saved {
 /// file at once never write the same partial file.
 static PARTIALS: AtomicU64 = AtomicU64::new(0);
 
-impl<'a> File<&'a [u8]> {
-    /// What `bytes` hold, when they are a whole file of this format at
-    /// `key`, each facade borrowed from them.
-    fn decode(bytes: &'a [u8], key: Key) -> Option<Self> {
-        let mut reader = Reader(bytes);
-        if reader.take(MAGIC.len())? != MAGIC
-            || reader.take(4)? != FORMAT.to_le_bytes()
-            || reader.take(32)? != key.0
-        {
-            return None;
-        }
-        let charged = (reader.number()?, reader.number()?);
-        let count = |reader: &mut Reader<'_>| usize::try_from(reader.number()?).ok();
-        let reports = (0..count(&mut reader)?)
-            .map(|_| Some(Box::from(std::str::from_utf8(reader.part()?).ok()?)))
-            .collect::<Option<_>>()?;
-        let facades = (0..count(&mut reader)?)
-            .map(|_| reader.part())
-            .collect::<Option<_>>()?;
-        let homes = (0..count(&mut reader)?)
-            .map(|_| {
-                let identity = reader.take(32)?.try_into().ok()?;
-                let root = Box::from(std::str::from_utf8(reader.part()?).ok()?);
-                Some((identity, root))
-            })
-            .collect::<Option<_>>()?;
-        reader.0.is_empty().then_some(Self {
-            charged,
-            reports,
-            facades,
-            homes,
-        })
-    }
-}
-
-impl<Facade: AsRef<[u8]>> File<Facade> {
+impl File {
     /// Write the bytes of the file at `key` to `out` part by part, never
     /// the whole file at once beside the facades it holds.
     fn encode(&self, key: Key, out: &mut impl std::io::Write) -> std::io::Result<()> {
@@ -261,7 +231,6 @@ impl<Facade: AsRef<[u8]>> File<Facade> {
         }
         out.write_all(&(self.facades.len() as u64).to_le_bytes())?;
         for facade in &self.facades {
-            let facade = facade.as_ref();
             out.write_all(&(facade.len() as u64).to_le_bytes())?;
             out.write_all(facade)?;
         }
@@ -295,82 +264,142 @@ impl<Facade: AsRef<[u8]>> File<Facade> {
             let _ = std::fs::remove_file(&partial);
         }
     }
+}
 
-    /// The registry the install made over `host`: each facade built again,
-    /// installed in the order it was and linked by its homes, charged to
-    /// `allocation` as the install was. `None` when a facade doesn't decode or seals another
-    /// digest, or the registry refuses it.
-    fn registry(
-        &self,
+/// A kept install being read from its file, a part at a time, past what
+/// it charged and reported: its facades come next. A large workspace's
+/// file is hundreds of megabytes, so no more than one facade's bytes are
+/// held at once.
+struct Kept<R> {
+    input: Parts<R>,
+    charged: (u64, u64),
+    reports: Box<[Box<str>]>,
+    /// How many facades the file holds.
+    facades: usize,
+}
+
+impl<R: std::io::Read> Kept<R> {
+    /// The install `input` holds, when it opens as a file of this format
+    /// at `key`.
+    fn open(input: R, key: Key) -> Option<Self> {
+        let mut input = Parts(input);
+        if input.array()? != *MAGIC
+            || input.array()? != FORMAT.to_le_bytes()
+            || input.array()? != key.0
+        {
+            return None;
+        }
+        let charged = (input.number()?, input.number()?);
+        let reports = (0..input.count()?)
+            .map(|_| input.text())
+            .collect::<Option<_>>()?;
+        let facades = input.count()?;
+        Some(Self {
+            input,
+            charged,
+            reports,
+            facades,
+        })
+    }
+
+    /// The registry the install made over `host`, and what it reported:
+    /// each facade read, built again and installed in the order it was,
+    /// its bytes dropped before the next is read, then all linked by their
+    /// homes and charged to `allocation` as the install was. `None` when
+    /// the file is cut short or holds more, a facade doesn't decode or
+    /// its contents give another digest, or the registry refuses it.
+    fn installed(
+        mut self,
         host: &Shared<host::Registry>,
         allocation: &mut Allocation,
-    ) -> Option<host::Registry> {
-        // A facade names the facades installed before it, so each decodes
-        // knowing those.
+    ) -> Option<Installed> {
+        // A facade names the facades installed before it, and the case
+        // lists they wrote, so each decodes knowing those.
         let mut known = stored::Known::new(host.linked(), host.facades(), None);
-        let mut facades = Vec::new();
-        facades.try_reserve_exact(self.facades.len()).ok()?;
-        for bytes in &self.facades {
-            let stored = known
-                .within(|| rmp_serde::from_slice::<host::facade::Stored>(bytes.as_ref()))
-                .ok()?;
-            let (definition, families) = stored.into_definition().ok()?;
-            known = known.with_facade(&host::facade::Dependency::new(
-                definition.root_path(),
-                definition.fingerprint().clone(),
-            ));
-            facades.push((definition, families));
-        }
+        let mut lists = stored::cases::Table::default();
         let mut registry = host
             .clone_for_import(&mut runner::account::Contract::new(allocation))
             .ok()?;
         let mut families = Vec::new();
-        for (definition, pending) in facades {
+        let mut bytes = Vec::new();
+        for _ in 0..self.facades {
+            self.input.part(&mut bytes)?;
+            let stored = lists
+                .within(|| known.within(|| rmp_serde::from_slice::<host::facade::Stored>(&bytes)))
+                .ok()?;
+            let (definition, pending) = stored.into_definition().ok()?;
+            known = known.with_facade(&host::facade::Dependency::new(
+                definition.root_path(),
+                definition.fingerprint().clone(),
+            ));
             registry.install(definition).ok()?;
             families.extend(pending);
         }
-        registry
-            .link_imported(
-                self.homes.iter().map(|(identity, root)| {
-                    (
-                        host::type_def::import::Identity::new(*identity),
-                        rawr_runtime::ImmutableString::from(&**root),
-                    )
-                }),
-                families,
-            )
-            .ok()?;
+        drop(bytes);
+        let homes = (0..self.input.count()?)
+            .map(|_| {
+                let identity = host::type_def::import::Identity::new(self.input.array()?);
+                let root = rawr_runtime::ImmutableString::from(&*self.input.text()?);
+                Some((identity, root))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        self.input.ended()?;
+        registry.link_imported(homes, families).ok()?;
         let items = usize::try_from(self.charged.0).ok()?;
         let bytes = usize::try_from(self.charged.1).ok()?;
         allocation.retain(items, bytes).ok()?;
-        Some(registry)
+        Some(Installed {
+            registry,
+            reports: self.reports,
+        })
     }
 }
 
-/// What is left of a file's bytes to read.
-struct Reader<'a>(&'a [u8]);
+/// A file's parts, read in order.
+struct Parts<R>(R);
 
-impl<'a> Reader<'a> {
-    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
-        let (taken, rest) = self.0.split_at_checked(count)?;
-        self.0 = rest;
-        Some(taken)
+impl<R: std::io::Read> Parts<R> {
+    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let mut bytes = [0; N];
+        self.0.read_exact(&mut bytes).ok()?;
+        Some(bytes)
     }
 
     fn number(&mut self) -> Option<u64> {
-        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+        Some(u64::from_le_bytes(self.array()?))
     }
 
-    /// The next part, its length first.
-    fn part(&mut self) -> Option<&'a [u8]> {
-        let length = usize::try_from(self.number()?).ok()?;
-        self.take(length)
+    fn count(&mut self) -> Option<usize> {
+        usize::try_from(self.number()?).ok()
+    }
+
+    /// The next part read into `bytes` in place of what it held, its
+    /// length first. A length the file doesn't hold reads what is left
+    /// and is `None`, so a corrupt length reserves nothing.
+    fn part(&mut self, bytes: &mut Vec<u8>) -> Option<()> {
+        let length = self.number()?;
+        bytes.clear();
+        let read = self.0.by_ref().take(length).read_to_end(bytes).ok()?;
+        (u64::try_from(read).ok()? == length).then_some(())
+    }
+
+    /// The next part, a text.
+    fn text(&mut self) -> Option<Box<str>> {
+        let mut bytes = Vec::new();
+        self.part(&mut bytes)?;
+        Some(String::from_utf8(bytes).ok()?.into_boxed_str())
+    }
+
+    /// `Some` when nothing is left to read.
+    fn ended(&mut self) -> Option<()> {
+        let mut next = [0];
+        (self.0.read(&mut next).ok()? == 0).then_some(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{File, Installed, Key, Saved};
+    use super::{File, Installed, Kept, Key, Saved};
     use rawr_import_model::test_fixture;
     use rawr_runtime::{host, Shared};
     use std::path::PathBuf;
@@ -463,22 +492,13 @@ mod tests {
             let key = Key::new(&host, &contract);
             let whole =
                 std::fs::read(directory.join(key.file_name())).expect("the install is kept");
-            let file = File::decode(&whole, key).expect("the install decodes");
             // Loaded straight from the file, never installed again.
             let mut loaded = allocation(&contract);
-            let registry = file
-                .registry(&host, &mut loaded)
+            let installed = Kept::open(&whole[..], key)
+                .expect("the install opens")
+                .installed(&host, &mut loaded)
                 .expect("the kept install loads");
-            assert_eq!(
-                read(
-                    Installed {
-                        registry,
-                        reports: file.reports.clone(),
-                    },
-                    &loaded
-                ),
-                fresh
-            );
+            assert_eq!(read(installed, &loaded), fresh);
             // And as a later process's check takes it.
             let mut later = allocation(&contract);
             let installed = Saved::new(directory.clone())
@@ -489,8 +509,31 @@ mod tests {
         }
     }
 
-    /// A file written part by part reads back as the file it was, each
-    /// facade borrowed from the bytes read.
+    /// The file `bytes` hold, when they are a whole file of this format
+    /// at `key`.
+    fn file(bytes: &[u8], key: Key) -> Option<File> {
+        let mut kept = Kept::open(bytes, key)?;
+        let facades = (0..kept.facades)
+            .map(|_| {
+                let mut facade = Vec::new();
+                kept.input.part(&mut facade)?;
+                Some(facade.into_boxed_slice())
+            })
+            .collect::<Option<_>>()?;
+        let homes = (0..kept.input.count()?)
+            .map(|_| Some((kept.input.array()?, kept.input.text()?)))
+            .collect::<Option<_>>()?;
+        kept.input.ended()?;
+        Some(File {
+            charged: kept.charged,
+            reports: kept.reports,
+            facades,
+            homes,
+        })
+    }
+
+    /// A file written part by part reads back, part by part, as the file
+    /// it was, and one cut short or holding more is no file.
     #[test]
     fn a_written_file_reads_back_whole() {
         let key = Key([7; 32]);
@@ -502,17 +545,10 @@ mod tests {
         };
         let mut written = Vec::new();
         file.encode(key, &mut written).expect("a file encodes");
-        let read = File::decode(&written, key).expect("the file decodes");
-        assert_eq!(read.charged, file.charged);
-        assert_eq!(read.reports, file.reports);
-        assert_eq!(read.homes, file.homes);
-        assert_eq!(
-            read.facades
-                .iter()
-                .map(|facade| facade.to_vec())
-                .collect::<Vec<_>>(),
-            [vec![1, 2, 3], vec![]],
-        );
+        assert_eq!(self::file(&written, key), Some(file));
+        assert_eq!(self::file(&written[..written.len() - 1], key), None);
+        written.push(0);
+        assert_eq!(self::file(&written, key), None);
     }
 
     /// Another contract, or another registry to install over, is another
@@ -534,9 +570,9 @@ mod tests {
             .expect("the fixture installs");
         let path = directory.join(key.file_name());
         let whole = std::fs::read(&path).expect("the install is kept");
-        assert!(File::decode(&whole, key).is_some(), "the install decodes");
-        assert!(File::decode(&whole, Key::new(&host, &other)).is_none());
-        assert!(File::decode(&whole, Key::new(&over, &kept)).is_none());
+        assert!(Kept::open(&whole[..], key).is_some(), "the install opens");
+        assert!(Kept::open(&whole[..], Key::new(&host, &other)).is_none());
+        assert!(Kept::open(&whole[..], Key::new(&over, &kept)).is_none());
         let _ = std::fs::remove_dir_all(directory);
     }
 
@@ -555,14 +591,10 @@ mod tests {
         let key = Key::new(&host, &contract);
         let path = directory.join(key.file_name());
         let whole = std::fs::read(&path).expect("the install is kept");
-        let file = File::decode(&whole, key).expect("the file decodes");
+        let file = file(&whole, key).expect("the file decodes");
         // A facade's last byte changed: its content no longer reads back,
         // or reads back as another facade.
-        let mut changed = file
-            .facades
-            .iter()
-            .map(|facade| Box::<[u8]>::from(*facade))
-            .collect::<Vec<_>>();
+        let mut changed = file.facades.to_vec();
         let facade = changed
             .iter_mut()
             .max_by_key(|facade| facade.len())

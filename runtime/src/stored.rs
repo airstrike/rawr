@@ -4,6 +4,7 @@
 //! runs.
 
 pub(crate) mod carrier;
+pub mod cases;
 pub(crate) mod fingerprint;
 pub(crate) mod identifier;
 pub mod text;
