@@ -2539,8 +2539,10 @@ impl Bound<'_> {
                 // instance, private fields and all, which its crate may
                 // write (D1197.2): a concrete one's with every field public
                 // and named is `literal`'s.
+                // One the check refused, keyed by the type and an empty
+                // member, binds no more, as any refused member (#2904).
                 if only == Some("") {
-                    if fields.iter().all(|field| usable(&field.ty)) {
+                    if !refused.contains(&"") && fields.iter().all(|field| usable(&field.ty)) {
                         let parameters = fields
                             .iter()
                             .enumerate()
@@ -3817,6 +3819,28 @@ mod tests {
         ] {
             assert!(!written.contains(unbound), "{unbound}\n{written}");
         }
+    }
+
+    /// A struct's literal a body of its crate writes, which the check
+    /// refused as the type's `.` row, binds no more, as polars_arrow's
+    /// `Record` that every round refused again (#2904).
+    #[test]
+    fn a_refused_literal_binds_no_more() {
+        let text = "pub struct Record {\n    columns: u8,\n    fields: u16,\n}\n";
+        let mut instances = super::Instances::new();
+        instances
+            .entry(format!("{}Record", super::TOUCH))
+            .or_default()
+            .insert(vec![(super::MEMBER.to_owned(), String::new())]);
+        let literal = "Record { columns: __a0, fields: __a1 }";
+        let written = super::functions(text, &[], &|_| true, &instances);
+        assert!(written.contains(literal), "{written}");
+        instances
+            .entry(format!("{}Record", super::REFUSED))
+            .or_default()
+            .insert(vec![(String::new(), String::new())]);
+        let written = super::functions(text, &[], &|_| true, &instances);
+        assert!(!written.contains(literal), "{written}");
     }
 
     /// A module binds its own type's derives only for a type the direct
