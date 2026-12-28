@@ -9,10 +9,12 @@
 //! its list as its place in a table the caller writes once beside the
 //! encoding; inside [`Lists::read`], it reads that place, and every
 //! signature of one list shares one allocation. Outside both, a list is
-//! written and read whole, as the canonical contract writes it.
+//! written and read whole, as the canonical contract writes it. Inside
+//! [`shared`], a list is read whole and every equal list read shares one
+//! allocation, as the classification that wrote the contract held them.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use serde::de::{self, Error as _};
@@ -36,6 +38,20 @@ enum Table {
     },
     /// The lists of the encoding being read, by place.
     Reading(Lists),
+    /// Each distinct list read whole so far.
+    Sharing {
+        relations: BTreeSet<Arc<[Case]>>,
+        projections: BTreeSet<Arc<[Pair]>>,
+    },
+}
+
+/// The list in `held` equal to `list`, held there first when none is.
+fn held<T: Ord>(held: &mut BTreeSet<Arc<[T]>>, list: Arc<[T]>) -> Arc<[T]> {
+    if let Some(equal) = held.get(&*list) {
+        return Arc::clone(equal);
+    }
+    held.insert(Arc::clone(&list));
+    list
 }
 
 /// The places one kind of list took, as it is written. A list is found by
@@ -175,6 +191,20 @@ pub fn write<T>(encode: impl FnOnce() -> T) -> serde_json::Result<(T, Written)> 
     ))
 }
 
+/// Run `decode`, which deserializes an encoding that wrote each list
+/// whole, with every equal list it reads sharing one allocation: a large
+/// workspace's contract names a few hundred distinct lists some thousands
+/// of times each.
+pub fn shared<T>(decode: impl FnOnce() -> T) -> T {
+    let scope = Scope::enter(Table::Sharing {
+        relations: BTreeSet::new(),
+        projections: BTreeSet::new(),
+    });
+    let decoded = decode();
+    drop(scope);
+    decoded
+}
+
 impl Lists {
     /// Run `decode`, which deserializes an encoding [`write`] made, with
     /// each list read as its place in these lists.
@@ -253,7 +283,13 @@ pub(super) fn deserialize_relation<'de, D: Deserializer<'de>>(
 ) -> Result<Arc<[Case]>, D::Error> {
     let reading = TABLE.with(|current| matches!(&*current.borrow(), Some(Table::Reading(_))));
     if !reading {
-        return Arc::<[Case]>::deserialize(deserializer);
+        // No borrow of the table is held while a list is read: its own
+        // cases' lists are looked for in it meanwhile.
+        let list = Arc::<[Case]>::deserialize(deserializer)?;
+        return Ok(TABLE.with(|current| match &mut *current.borrow_mut() {
+            Some(Table::Sharing { relations, .. }) => held(relations, list),
+            _ => list,
+        }));
     }
     let place = u32::deserialize(deserializer)?;
     TABLE
@@ -285,7 +321,13 @@ pub(super) fn deserialize_projection<'de, D: Deserializer<'de>>(
 ) -> Result<Arc<[Pair]>, D::Error> {
     let reading = TABLE.with(|current| matches!(&*current.borrow(), Some(Table::Reading(_))));
     if !reading {
-        return Arc::<[Pair]>::deserialize(deserializer);
+        // No borrow of the table is held while a list is read: its own
+        // cases' lists are looked for in it meanwhile.
+        let list = Arc::<[Pair]>::deserialize(deserializer)?;
+        return Ok(TABLE.with(|current| match &mut *current.borrow_mut() {
+            Some(Table::Sharing { projections, .. }) => held(projections, list),
+            _ => list,
+        }));
     }
     let place = u32::deserialize(deserializer)?;
     TABLE
@@ -343,5 +385,23 @@ mod tests {
         assert_eq!(whole.matches("\"Never\"").count(), 6);
         let read: Vec<Relation> = serde_json::from_str(&whole).unwrap();
         assert_eq!(read, relations);
+    }
+
+    /// Two items naming one list, each written whole as the canonical
+    /// contract writes it, decode to one allocation inside `shared`, the
+    /// cases' and their projection's, and to one each outside it.
+    #[test]
+    fn equal_lists_read_whole_share_one_allocation() {
+        let relations = [relation(0), relation(2)];
+        let whole = serde_json::to_string(&relations).unwrap();
+        let read: Vec<Relation> = super::shared(|| serde_json::from_str(&whole)).unwrap();
+        assert_eq!(read, relations);
+        assert!(std::ptr::eq(read[0].cases(), read[1].cases()));
+        let projection =
+            |relation: &Relation| relation.cases()[1].projections()[0].cases().as_ptr();
+        assert_eq!(projection(&read[0]), projection(&read[1]));
+        assert_eq!(serde_json::to_string(&read).unwrap(), whole);
+        let apart: Vec<Relation> = serde_json::from_str(&whole).unwrap();
+        assert!(!std::ptr::eq(apart[0].cases(), apart[1].cases()));
     }
 }

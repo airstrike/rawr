@@ -5831,8 +5831,11 @@ impl ClassifiedParts {
     /// this classifier can't read them.
     pub fn decode(bytes: &[u8], graph: &api::Graph, policy: &Policy) -> Result<Self, Error> {
         (|| {
+            // Each equal case list shares one allocation, as the
+            // classification that wrote the bytes held them.
             let mut stored: StoredCanonical =
-                serde_json::from_slice(bytes).map_err(|_| Error::Canonical)?;
+                representability::cases::shared(|| serde_json::from_slice(bytes))
+                    .map_err(|_| Error::Canonical)?;
             // The plans are stored in source order (`layout`) and kept in
             // digest order.
             stored.definitions.sort_unstable();
