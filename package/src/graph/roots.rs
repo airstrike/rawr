@@ -37,10 +37,14 @@ pub(super) struct Roots {
     /// then by the child's name, with the program's path to the child's
     /// items: the root's crate and the child's route ([`Self::routed`]).
     /// Where two roots declare one child, the last opened gives its route.
-    routes: BTreeMap<Box<[ImmutableString]>, BTreeMap<ImmutableString, Box<[ImmutableString]>>>,
+    routes: BTreeMap<Box<[ImmutableString]>, Children>,
     /// What the lookups under way asked ([`Self::asking`]).
     asked: RefCell<Option<Asked>>,
 }
+
+/// The children one module declares, by name, with the program's path to
+/// each child's items.
+type Children = BTreeMap<ImmutableString, Box<[ImmutableString]>>;
 
 /// What lookups asked of the roots: a module that joins later changes
 /// their answers only where it is one of these, or on one of them.
