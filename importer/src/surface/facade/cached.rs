@@ -105,6 +105,13 @@ impl Cached {
         &self.product.value().bytes
     }
 
+    /// The canonical facade plan in the node's own buffer, shared: a
+    /// check that holds the plan copies none of it.
+    #[must_use]
+    pub fn shared(&self) -> std::sync::Arc<Box<[u8]>> {
+        std::sync::Arc::clone(&self.product.value().bytes)
+    }
+
     /// Borrow the current facade node for downstream checked-demand joins.
     #[doc(hidden)]
     #[must_use]

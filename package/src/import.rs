@@ -45,7 +45,8 @@ pub mod resident;
 /// let _: rawr_package::import::Brand = Default::default();
 /// ```
 pub struct Brand {
-    facade: Box<[u8]>,
+    /// The facade plan's bytes, in the one buffer its store node holds.
+    facade: std::sync::Arc<Box<[u8]>>,
 }
 
 struct CompiledImported {
@@ -53,21 +54,19 @@ struct CompiledImported {
 }
 
 impl Brand {
-    fn mint(facade: Box<[u8]>) -> Self {
+    fn mint(facade: std::sync::Arc<Box<[u8]>>) -> Self {
         Self { facade }
     }
 
     /// Reconstruct the Rawr ownership brand from the bytes of a validated
     /// facade plan, as a check does when it replays a cached facade node
-    /// instead of compiling it again.
+    /// instead of compiling it again. The brand shares the node's buffer:
+    /// a large workspace's plan is hundreds of megabytes, and no copy of it
+    /// is made.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn replay(facade: &[u8]) -> Result<Self, Error> {
-        let mut retained = Vec::new();
-        retained
-            .try_reserve_exact(facade.len())
-            .map_err(|_| Error::Allocation)?;
-        retained.extend_from_slice(facade);
-        Ok(Self::mint(retained.into_boxed_slice()))
+    #[must_use]
+    pub fn replay(facade: std::sync::Arc<Box<[u8]>>) -> Self {
+        Self::mint(facade)
     }
 }
 
@@ -77,7 +76,7 @@ impl rawr_import_model::surface::Runner for Brand {
     }
 
     fn facade_plan(&self) -> Option<&[u8]> {
-        Some(&self.facade)
+        Some(&self.facade[..])
     }
 }
 
@@ -210,8 +209,9 @@ impl super::Compiler<'_> {
     /// Compile against a contract with the proof-backed applications its
     /// program's imported calls need (D650). Each was proved locally from
     /// intrinsic facts; a call none answers fails with the call to prove.
-    /// `facade` is the plan of the contract's cached facade node, which the
-    /// check reads instead of generating it a second time, and the program is
+    /// `facade` is the plan of the contract's cached facade node, in the
+    /// node's own buffer, which the check shares instead of copying it or
+    /// generating it a second time, and the program is
     /// loaded through `cells`, so a check that remembers its parses parses
     /// each source once across its rounds (#1618). A check against the API
     /// the check `kept` installed shares its registry (#1755). What Cargo
@@ -221,7 +221,7 @@ impl super::Compiler<'_> {
     pub fn compile_imported_with_applications(
         &self,
         contract: &rawr_import_model::Contract<rawr_import_model::Classified>,
-        facade: &[u8],
+        facade: std::sync::Arc<Box<[u8]>>,
         snapshot: crate::reload::source::Snapshot,
         applications: &[rawr_import_vocabulary::surface::application::Application],
         cells: &super::Cells,
@@ -249,7 +249,7 @@ impl super::Compiler<'_> {
         snapshot: crate::reload::source::Snapshot,
         limits: &rawr_import_vocabulary::limits::Limits,
         applications: &[rawr_import_vocabulary::surface::application::Application],
-        facade: Option<&[u8]>,
+        facade: Option<std::sync::Arc<Box<[u8]>>>,
         cells: Option<&super::Cells>,
         mut kept: Option<&mut Kept>,
         answers: &mut rawr_resolve::project::cargo::Answers,
@@ -302,17 +302,12 @@ impl super::Compiler<'_> {
             .map_err(Error::from)
             .map_err(super::Error::import)?;
         let facade = match facade {
-            Some(facade) => {
-                let mut retained = Vec::new();
-                retained
-                    .try_reserve_exact(facade.len())
-                    .map_err(|_| super::Error::import(Error::Allocation))?;
-                retained.extend_from_slice(facade);
-                retained.into_boxed_slice()
-            }
-            None => rawr_import_model::surface::facade::Plan::encode(contract)
-                .map_err(Error::from)
-                .map_err(super::Error::import)?,
+            Some(facade) => facade,
+            None => std::sync::Arc::new(
+                rawr_import_model::surface::facade::Plan::encode(contract)
+                    .map_err(Error::from)
+                    .map_err(super::Error::import)?,
+            ),
         };
         allocation
             .retain(1, facade.len())
@@ -7686,6 +7681,18 @@ fn lower_imported<A: host::ImportAllocation>(
 #[cfg(test)]
 mod tests {
     use super::Error;
+
+    /// A replayed brand holds the facade plan in the buffer it was given,
+    /// the facade node's own, never a copy of it.
+    #[test]
+    fn a_replayed_brand_shares_the_plans_buffer() {
+        use rawr_import_model::surface::Runner as _;
+        let plan = std::sync::Arc::new(Box::<[u8]>::from(&b"plan"[..]));
+        let brand = super::Brand::replay(std::sync::Arc::clone(&plan));
+        let held = brand.facade_plan().expect("a brand holds its plan");
+        assert!(std::ptr::eq(held, &plan[..]));
+        assert_eq!(std::sync::Arc::strong_count(&plan), 2);
+    }
 
     /// What a program meets here speaks about its files and the crate items
     /// it names, never about rawr's snapshots, selectors or ledgers (#523).
