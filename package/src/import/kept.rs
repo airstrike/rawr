@@ -31,6 +31,9 @@ pub struct Kept {
     /// check and the next check reuse while what it reads is as it was
     /// (#1876, #2736).
     resolutions: crate::resolution::Resolutions,
+    /// The path index its last check built of its contract, which a check
+    /// against the same contract shares (#2904).
+    paths: Option<super::KeptPaths>,
 }
 
 /// One registry with a contract's facades installed.
@@ -88,6 +91,20 @@ impl Kept {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn runner(&self) -> Option<&std::sync::Arc<rawr_import_model::surface::Kept>> {
         self.runner.as_ref()
+    }
+
+    /// The path index kept for the contract `fingerprint` names.
+    pub(super) fn paths(
+        &self,
+        fingerprint: rawr_import_model::contract::fingerprint::Fingerprint,
+    ) -> Option<&super::KeptPaths> {
+        self.paths.as_ref().filter(|paths| paths.of(fingerprint))
+    }
+
+    /// Keep `paths`, the index of the contract a check just built it of,
+    /// in place of any other.
+    pub(super) fn keep_paths(&mut self, paths: super::KeptPaths) {
+        self.paths = Some(paths);
     }
 
     /// What finds the directory the crates' indexes are kept in.

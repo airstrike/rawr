@@ -318,7 +318,8 @@ impl super::Compiler<'_> {
             .retain(1, facade.len())
             .map_err(Error::from)
             .map_err(super::Error::import)?;
-        let paths = imported_paths(contract, &mut allocation).map_err(super::Error::import)?;
+        let paths = imported_paths(contract, &mut allocation, kept.as_deref_mut())
+            .map_err(super::Error::import)?;
         // Every lowering below shares this one copy.
         let registry = self
             .installed(contract, applications, &mut allocation, kept.as_deref_mut())
@@ -3168,13 +3169,35 @@ fn diagnostic_outcomes<'contract>(
     Ok(outcomes)
 }
 
+/// Each path a program may name in a contract's crates, sorted, with the
+/// outcome it reads at the same place.
 struct ImportedPaths<'contract> {
-    entries: Vec<ImportedPath<'contract>>,
+    /// The paths, which the check's [`Kept`] keeps for the next check
+    /// against the same contract.
+    paths: std::sync::Arc<[Box<str>]>,
+    outcomes: Vec<rawr_import_model::classify::Outcome<'contract>>,
 }
 
-struct ImportedPath<'contract> {
-    path: Box<str>,
-    outcome: rawr_import_model::classify::Outcome<'contract>,
+/// A contract's path index as a check's [`Kept`] keeps it for the next
+/// check against the same contract: the sorted paths, where the walk of
+/// the contract reaches each path's outcome, and what building the paths
+/// charged the check's allocation, which each check that shares them
+/// charges again.
+pub(super) struct KeptPaths {
+    contract: rawr_import_model::contract::fingerprint::Fingerprint,
+    paths: std::sync::Arc<[Box<str>]>,
+    walked: Box<[usize]>,
+    charged: (usize, usize),
+}
+
+impl KeptPaths {
+    /// Whether these are the paths of the contract `fingerprint` names.
+    pub(super) fn of(
+        &self,
+        fingerprint: rawr_import_model::contract::fingerprint::Fingerprint,
+    ) -> bool {
+        self.contract == fingerprint
+    }
 }
 
 impl<'contract> ImportedPaths<'contract> {
@@ -3182,41 +3205,63 @@ impl<'contract> ImportedPaths<'contract> {
         &self,
         path: &str,
     ) -> impl ExactSizeIterator<Item = rawr_import_model::classify::Outcome<'contract>> + '_ {
-        let start = self
-            .entries
-            .partition_point(|entry| entry.path.as_ref() < path);
-        let end = self
-            .entries
-            .partition_point(|entry| entry.path.as_ref() <= path);
-        self.entries[start..end].iter().map(|entry| entry.outcome)
+        let start = self.paths.partition_point(|entry| entry.as_ref() < path);
+        let end = self.paths.partition_point(|entry| entry.as_ref() <= path);
+        self.outcomes[start..end].iter().copied()
     }
 
     /// The crate types a facade's items can name, as the facade build reads
     /// them: each struct and enum outcome's definition, in its own facade or
     /// in the one it resolves the type through.
     fn declared(&self) -> std::collections::BTreeSet<rawr_identity::Definition> {
-        self.entries
+        self.outcomes
             .iter()
-            .filter(|entry| entry.outcome.variant().is_none())
-            .filter(|entry| {
+            .filter(|outcome| outcome.variant().is_none())
+            .filter(|outcome| {
                 matches!(
-                    entry.outcome.representability(),
+                    outcome.representability(),
                     Representability::Struct(_) | Representability::Enum(_)
-                ) && undeclared(entry.outcome).is_none()
+                ) && undeclared(**outcome).is_none()
             })
-            .filter_map(|entry| entry.outcome.identity().definition())
+            .filter_map(|outcome| outcome.identity().definition())
             .collect()
     }
 }
 
+/// The path index of `contract`. The one `kept` keeps for the same
+/// contract is shared, its paths charged again and their outcomes found by
+/// walking the contract without spelling a path; any other is built, and
+/// kept. A check's rounds against one API spelled and sorted every path of
+/// its contract again, each round (#2904).
 fn imported_paths<'contract>(
     contract: &'contract rawr_import_model::Contract<rawr_import_model::Classified>,
     allocation: &mut rawr_import_model::contract::Allocation,
+    kept: Option<&mut Kept>,
 ) -> Result<ImportedPaths<'contract>, Error> {
     let homes = rawr_import_model::surface::facade::Homes::new(contract.raw_graph());
+    if let Some(held) = kept
+        .as_deref()
+        .and_then(|kept| kept.paths(contract.fingerprint()))
+    {
+        let mut walked = Vec::new();
+        walked
+            .try_reserve_exact(held.walked.len())
+            .map_err(|_| Error::Allocation)?;
+        walk_paths(contract, &homes, None, &mut |_, outcome| {
+            walked.push(outcome);
+            Ok(())
+        })?;
+        if walked.len() == held.walked.len() {
+            allocation.retain(held.charged.0, held.charged.1)?;
+            return Ok(ImportedPaths {
+                paths: std::sync::Arc::clone(&held.paths),
+                outcomes: held.walked.iter().map(|&at| walked[at]).collect(),
+            });
+        }
+    }
+    let (items, bytes) = allocation.retained_usage();
     // Each moved impl's segment, read once whatever paths read its type.
     let mut counted = std::collections::HashSet::new();
-    let mut held_segments = std::collections::HashSet::new();
     let mut capacity = contract.outcomes().len();
     for outcome in contract.outcomes() {
         // Each item of a trait impl another crate writes, again at its
@@ -3256,21 +3301,101 @@ fn imported_paths<'contract>(
     }
     allocation.retain_checked(
         Some(capacity),
-        capacity.checked_mul(std::mem::size_of::<ImportedPath<'_>>()),
+        capacity.checked_mul(std::mem::size_of::<(
+            Box<str>,
+            rawr_import_model::classify::Outcome<'_>,
+            usize,
+        )>()),
     )?;
     let mut entries = Vec::new();
     entries
         .try_reserve_exact(capacity)
         .map_err(|_| Error::Allocation)?;
+    walk_paths(contract, &homes, Some(allocation), &mut |path, outcome| {
+        let at = entries.len();
+        entries.push((path.unwrap_or_default(), outcome, at));
+        Ok(())
+    })?;
+    assert_eq!(
+        entries.len(),
+        capacity,
+        "the path index holds each item and each associated item once"
+    );
+    entries.sort_unstable_by(|left, right| {
+        left.0
+            .cmp(&right.0)
+            .then_with(|| left.1.identity().cmp(&right.1.identity()))
+    });
+    let (all_items, all_bytes) = allocation.retained_usage();
+    let mut paths = Vec::with_capacity(entries.len());
+    let mut outcomes = Vec::with_capacity(entries.len());
+    let mut walked = Vec::with_capacity(entries.len());
+    for (path, outcome, at) in entries {
+        paths.push(path);
+        outcomes.push(outcome);
+        walked.push(at);
+    }
+    let paths = std::sync::Arc::<[Box<str>]>::from(paths);
+    if let Some(kept) = kept {
+        kept.keep_paths(KeptPaths {
+            contract: contract.fingerprint(),
+            paths: std::sync::Arc::clone(&paths),
+            walked: walked.into_boxed_slice(),
+            charged: (all_items - items, all_bytes - bytes),
+        });
+    }
+    Ok(ImportedPaths { paths, outcomes })
+}
+
+/// Give `push` each path of `contract`'s index with its outcome, in the
+/// order of the contract's outcomes. With `allocation`, each path is
+/// spelled and charged to it; without, none is spelled, and `push` gets no
+/// path, only the outcome at its place in the walk.
+fn walk_paths<'contract>(
+    contract: &'contract rawr_import_model::Contract<rawr_import_model::Classified>,
+    homes: &rawr_import_model::surface::facade::Homes<'_>,
+    mut allocation: Option<&mut rawr_import_model::contract::Allocation>,
+    push: &mut dyn FnMut(
+        Option<Box<str>>,
+        rawr_import_model::classify::Outcome<'contract>,
+    ) -> Result<(), Error>,
+) -> Result<(), Error> {
+    /// Give `push` `outcome` and, with `allocation`, the path `spell`
+    /// spells, charged to it.
+    fn emit<'contract>(
+        allocation: Option<&mut rawr_import_model::contract::Allocation>,
+        push: &mut dyn FnMut(
+            Option<Box<str>>,
+            rawr_import_model::classify::Outcome<'contract>,
+        ) -> Result<(), Error>,
+        outcome: rawr_import_model::classify::Outcome<'contract>,
+        spell: impl FnOnce() -> Result<String, Error>,
+    ) -> Result<(), Error> {
+        let path = match allocation {
+            Some(allocation) => {
+                let path = spell()?;
+                allocation.retain(1, path.len())?;
+                Some(path.into_boxed_str())
+            }
+            None => None,
+        };
+        push(path, outcome)
+    }
+    let spelled = allocation.is_some();
+    let mut held_segments = std::collections::HashSet::new();
     for outcome in contract.outcomes() {
-        let path = import_path(outcome.export(), allocation)?;
+        let path = match allocation.as_deref_mut() {
+            Some(allocation) => import_path(outcome.export(), allocation)?,
+            None => String::new(),
+        };
         // A function's members are those of the opaque type it gives.
-        let owner = if matches!(
-            outcome.representability(),
-            Representability::Function(_)
-                | Representability::FunctionItem(_)
-                | Representability::Invocation(_)
-        ) {
+        let owner = if spelled
+            && matches!(
+                outcome.representability(),
+                Representability::Function(_)
+                    | Representability::FunctionItem(_)
+                    | Representability::Invocation(_)
+            ) {
             rawr_import_vocabulary::surface::opaque::path(&path, 0)
         } else {
             path.clone()
@@ -3292,37 +3417,38 @@ fn imported_paths<'contract>(
             if definition.is_some_and(|definition| {
                 rawr_import_vocabulary::surface::member::is_members(implementation, &definition)
             }) {
-                let associated_path =
-                    rawr_import_vocabulary::surface::member::path(&path, associated.name());
-                let owner = rawr_import_vocabulary::surface::opaque::path(&associated_path, 0);
+                let associated_path = if spelled {
+                    rawr_import_vocabulary::surface::member::path(&path, associated.name())
+                } else {
+                    String::new()
+                };
+                let owner = if spelled {
+                    rawr_import_vocabulary::surface::opaque::path(&associated_path, 0)
+                } else {
+                    String::new()
+                };
                 for member in associated
                     .implementations()
                     .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
                 {
-                    let member_path = format!("{owner}::{}", member.name());
-                    allocation.retain(1, member_path.len())?;
-                    entries.push(ImportedPath {
-                        path: member_path.into_boxed_str(),
-                        outcome: member,
-                    });
+                    emit(allocation.as_deref_mut(), push, member, || {
+                        Ok(format!("{owner}::{}", member.name()))
+                    })?;
                 }
-                allocation.retain(1, associated_path.len())?;
-                entries.push(ImportedPath {
-                    path: associated_path.into_boxed_str(),
-                    outcome: associated,
-                });
+                emit(allocation.as_deref_mut(), push, associated, || {
+                    Ok(associated_path)
+                })?;
                 continue;
             }
             // A method of a trait's impl for `&str` is reached beside the
             // trait (`surface::text`).
             if rawr_import_vocabulary::surface::text::is_member(associated.representability()) {
-                let associated_path =
-                    rawr_import_vocabulary::surface::text::path(&path, associated.name());
-                allocation.retain(1, associated_path.len())?;
-                entries.push(ImportedPath {
-                    path: associated_path.into_boxed_str(),
-                    outcome: associated,
-                });
+                emit(allocation.as_deref_mut(), push, associated, || {
+                    Ok(rawr_import_vocabulary::surface::text::path(
+                        &path,
+                        associated.name(),
+                    ))
+                })?;
                 continue;
             }
             // A member of a trait's impl for a number, `bool` or `char`,
@@ -3344,53 +3470,49 @@ fn imported_paths<'contract>(
                         })
                 });
             if let Some(associated_path) = beside {
-                allocation.retain(1, associated_path.len())?;
-                entries.push(ImportedPath {
-                    path: associated_path.into_boxed_str(),
-                    outcome: associated,
-                });
+                emit(allocation.as_deref_mut(), push, associated, || {
+                    Ok(associated_path)
+                })?;
                 continue;
             }
             // The members of the opaque type an inherent method gives,
             // declared in its owner's module (`opaque_types`), each impl's
             // apart (`opaque::inherent_owner`).
-            let opaque = rawr_import_vocabulary::surface::opaque::path(
-                &rawr_import_vocabulary::surface::opaque::inherent_owner(
-                    &owner,
-                    associated.name(),
-                    sibling,
-                ),
-                0,
-            );
+            let opaque = if spelled {
+                rawr_import_vocabulary::surface::opaque::path(
+                    &rawr_import_vocabulary::surface::opaque::inherent_owner(
+                        &owner,
+                        associated.name(),
+                        sibling,
+                    ),
+                    0,
+                )
+            } else {
+                String::new()
+            };
             for member in associated
                 .implementations()
                 .flat_map(rawr_import_model::classify::ImplementationOutcome::associated)
             {
-                let member_path = format!("{opaque}::{}", member.name());
-                allocation.retain(1, member_path.len())?;
-                entries.push(ImportedPath {
-                    path: member_path.into_boxed_str(),
-                    outcome: member,
-                });
+                emit(allocation.as_deref_mut(), push, member, || {
+                    Ok(format!("{opaque}::{}", member.name()))
+                })?;
             }
-            let path = &owner;
-            let associated_bytes = path
-                .len()
-                .checked_add(2)
-                .and_then(|bytes| bytes.checked_add(associated.name().len()))
-                .ok_or(Error::Allocation)?;
-            allocation.retain(1, associated_bytes)?;
-            let mut associated_path = String::new();
-            associated_path
-                .try_reserve_exact(associated_bytes)
-                .map_err(|_| Error::Allocation)?;
-            associated_path.push_str(path);
-            associated_path.push_str("::");
-            associated_path.push_str(associated.name());
-            entries.push(ImportedPath {
-                path: associated_path.into_boxed_str(),
-                outcome: associated,
-            });
+            emit(allocation.as_deref_mut(), push, associated, || {
+                let bytes = owner
+                    .len()
+                    .checked_add(2)
+                    .and_then(|bytes| bytes.checked_add(associated.name().len()))
+                    .ok_or(Error::Allocation)?;
+                let mut associated_path = String::new();
+                associated_path
+                    .try_reserve_exact(bytes)
+                    .map_err(|_| Error::Allocation)?;
+                associated_path.push_str(&owner);
+                associated_path.push_str("::");
+                associated_path.push_str(associated.name());
+                Ok(associated_path)
+            })?;
         }
         // A trait impl another crate writes for the type is also read at
         // its segment of that crate's table, where its items are held
@@ -3413,31 +3535,15 @@ fn imported_paths<'contract>(
                     continue;
                 }
                 for associated in implementation.associated() {
-                    let held = format!("{root}::{segment}::{}", associated.name());
-                    allocation.retain(1, held.len())?;
-                    entries.push(ImportedPath {
-                        path: held.into_boxed_str(),
-                        outcome: associated,
-                    });
+                    emit(allocation.as_deref_mut(), push, associated, || {
+                        Ok(format!("{root}::{segment}::{}", associated.name()))
+                    })?;
                 }
             }
         }
-        entries.push(ImportedPath {
-            path: path.into_boxed_str(),
-            outcome,
-        });
+        emit(allocation.as_deref_mut(), push, outcome, || Ok(path))?;
     }
-    assert_eq!(
-        entries.len(),
-        capacity,
-        "the path index holds each item and each associated item once"
-    );
-    entries.sort_unstable_by(|left, right| {
-        left.path
-            .cmp(&right.path)
-            .then_with(|| left.outcome.identity().cmp(&right.outcome.identity()))
-    });
-    Ok(ImportedPaths { entries })
+    Ok(())
 }
 
 fn import_path(
@@ -7697,6 +7803,58 @@ mod tests {
         let held = brand.facade_plan().expect("a brand holds its plan");
         assert!(std::ptr::eq(held, &plan[..]));
         assert_eq!(std::sync::Arc::strong_count(&plan), 2);
+    }
+
+    /// A check against the contract an earlier check built the path index
+    /// of shares that index: each path reads the outcomes a fresh index
+    /// gives it, and the check is charged as much.
+    #[test]
+    fn a_kept_path_index_is_the_index_a_fresh_build_makes() {
+        use rawr_import_model::test_fixture;
+        let limits = rawr_import_vocabulary::limits::Limits::standard();
+        for graph in [
+            test_fixture::graph(),
+            test_fixture::support_outcomes(),
+            test_fixture::captured_support_outcomes(),
+            test_fixture::classification_implementation_outcomes(),
+        ] {
+            let contract = graph
+                .classify(&rawr_import_model::classify::Policy::standard(), &limits)
+                .expect("the fixture classifies");
+            let read = |paths: &super::ImportedPaths<'_>| {
+                paths
+                    .paths
+                    .iter()
+                    .map(|path| {
+                        let identities = paths
+                            .outcomes(path)
+                            .map(|outcome| format!("{:?}", outcome.identity()))
+                            .collect::<Vec<_>>();
+                        (path.clone(), identities)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let mut fresh_allocation = contract.allocation(&limits).unwrap();
+            let fresh = super::imported_paths(&contract, &mut fresh_allocation, None).unwrap();
+            let mut kept = super::Kept::default();
+            let mut first_allocation = contract.allocation(&limits).unwrap();
+            super::imported_paths(&contract, &mut first_allocation, Some(&mut kept)).unwrap();
+            assert!(kept.paths(contract.fingerprint()).is_some());
+            let mut shared_allocation = contract.allocation(&limits).unwrap();
+            let shared =
+                super::imported_paths(&contract, &mut shared_allocation, Some(&mut kept)).unwrap();
+            assert!(std::sync::Arc::ptr_eq(
+                &shared.paths,
+                &kept.paths(contract.fingerprint()).unwrap().paths
+            ));
+            assert!(!shared.paths.is_empty());
+            assert_eq!(read(&shared), read(&fresh));
+            assert_eq!(shared.declared(), fresh.declared());
+            assert_eq!(
+                shared_allocation.retained_usage(),
+                fresh_allocation.retained_usage()
+            );
+        }
     }
 
     /// What a program meets here speaks about its files and the crate items
