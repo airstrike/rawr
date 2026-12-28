@@ -163,29 +163,66 @@ pub(crate) fn check(manifest: &[u8]) -> Result<usize, node::Error> {
     Ok(total)
 }
 
-/// Read back the bytes a manifest names, each part verified.
+/// Read back the bytes a manifest names, each part verified. The parts
+/// are read and hashed across the cores, each into its own place in the
+/// one buffer: a large value is many thousands of small files, some
+/// gigabytes in all. A failure is the first part's that fails, in the
+/// manifest's order.
 pub(crate) fn read(directory: &Path, manifest: &[u8]) -> Result<Box<[u8]>, node::Error> {
     let total = check(manifest)?;
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(total)
         .map_err(|_| node::Error::Allocation)?;
+    bytes.resize(total, 0);
+    let mut places = Vec::new();
+    let mut rest = bytes.as_mut_slice();
     for (length, digest) in entries(manifest) {
-        let path = directory.join(name(&digest));
-        let part = fs::read(&path).map_err(|source| node::Error::Io {
-            operation: "read a part",
-            path: path.clone(),
-            source,
-        })?;
-        if part.len() as u64 != length || <[u8; 32]>::from(Sha256::digest(&part)) != digest {
-            return Err(node::Error::Corrupt {
-                path,
-                reason: "part differs from its manifest",
-            });
-        }
-        bytes.extend_from_slice(&part);
+        // `check` summed the lengths to `total`.
+        let length = usize::try_from(length).map_err(|_| node::Error::Allocation)?;
+        let (place, after) = rest
+            .split_at_mut_checked(length)
+            .ok_or(node::Error::Codec("parts do not sum to their total"))?;
+        places.push((place, digest));
+        rest = after;
     }
+    let (read, _) = rawr_import_model::parallel::map_owned_with_on(
+        rawr_import_model::parallel::workers(),
+        places,
+        || (),
+        |(), (place, digest)| part(directory, place, &digest),
+    );
+    read.into_iter().collect::<Result<(), _>>()?;
     Ok(bytes.into_boxed_slice())
+}
+
+/// Read the part of `digest` kept in `directory` into `place`, which is as
+/// long as its manifest says the part is. A part of another length or
+/// another digest is refused.
+fn part(directory: &Path, place: &mut [u8], digest: &[u8; 32]) -> Result<(), node::Error> {
+    use std::io::Read as _;
+    let path = directory.join(name(digest));
+    let failed = |source| node::Error::Io {
+        operation: "read a part",
+        path: path.clone(),
+        source,
+    };
+    let differs = || node::Error::Corrupt {
+        path: path.clone(),
+        reason: "part differs from its manifest",
+    };
+    let mut file = fs::File::open(&path).map_err(failed)?;
+    match file.read_exact(place) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Err(differs()),
+        Err(error) => return Err(failed(error)),
+    }
+    // A longer part than its manifest names is another part.
+    let longer = file.read(&mut [0]).map_err(failed)? != 0;
+    if longer || <[u8; 32]>::from(Sha256::digest(&*place)) != *digest {
+        return Err(differs());
+    }
+    Ok(())
 }
 
 /// Whether every part a checked manifest names is kept.

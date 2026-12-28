@@ -135,3 +135,45 @@ fn an_entry_added_among_entries_that_repeat_a_long_field_rewrites_only_its_neigh
     assert_ne!(manifest, edited);
     fs::remove_dir_all(directory).unwrap();
 }
+
+/// A value read across the cores is the bytes it was written from, a part
+/// its manifest names many times read into each of its places, and a part
+/// altered at its own length, cut short, grown or gone refuses the value.
+#[test]
+fn parts_read_across_the_cores_are_the_value_and_an_altered_part_is_refused() {
+    let directory = std::env::temp_dir().join(format!("rawr-parts-read-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    let run = bytes(11, 512 * 1024);
+    let value = [&run[..], &bytes(13, 300 * 1024), &run[..], &run[..]].concat();
+    let manifest = super::write(&directory, &value).unwrap();
+    assert_eq!(&*super::read(&directory, &manifest).unwrap(), &value[..]);
+    let kept = parts(&directory);
+    assert!(
+        kept.len() < super::entries(&manifest).count(),
+        "the repeated run's parts are kept once"
+    );
+    let (victim, _) = &kept[kept.len() / 2];
+    let original = fs::read(victim).unwrap();
+    let mut permissions = fs::metadata(victim).unwrap().permissions();
+    let mode = std::os::unix::fs::PermissionsExt::mode(&permissions) | 0o200;
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, mode);
+    fs::set_permissions(victim, permissions).unwrap();
+    let mut flipped = original.clone();
+    flipped[0] ^= 1;
+    let grown = [&original[..], b"more"].concat();
+    for altered in [&flipped[..], &original[..original.len() - 1], &grown[..]] {
+        fs::write(victim, altered).unwrap();
+        assert!(matches!(
+            super::read(&directory, &manifest),
+            Err(crate::node::Error::Corrupt { path, .. }) if path == *victim
+        ));
+    }
+    fs::write(victim, &original).unwrap();
+    assert_eq!(&*super::read(&directory, &manifest).unwrap(), &value[..]);
+    fs::remove_file(victim).unwrap();
+    assert!(matches!(
+        super::read(&directory, &manifest),
+        Err(crate::node::Error::Io { path, .. }) if path == *victim
+    ));
+    fs::remove_dir_all(directory).unwrap();
+}
