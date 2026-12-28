@@ -2553,6 +2553,54 @@ pub fn outline(circle: &Circle) -> f64 {
         );
     }
 
+    /// A native crate's program, whose root rawr reads only for its `mod`
+    /// declarations, keeps each unit's resolution for its next compile, as
+    /// a marked program does: Veere's check resolved every unit again in
+    /// each round (#2904).
+    #[test]
+    fn a_native_roots_units_are_kept_for_the_next_compile() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("rawr-package is a member of rawr's workspace")
+            .join("target/graph-tests")
+            .join(format!("native-root-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let files = [
+            (
+                "Cargo.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+            ),
+            (
+                "src/main.rs",
+                "mod paint;\n\nfn main() {\n    let _ = paint::helper();\n}\n",
+            ),
+            (
+                "src/paint.rs",
+                "// rawr\npub struct Tone(pub u8);\n\npub fn helper() -> Tone {\n    Tone(1)\n}\n",
+            ),
+        ];
+        for (path, text) in files {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let engine = Engine::new();
+        let resolve = |kept: &mut Resolutions| {
+            let mut answers = rawr_resolve::project::cargo::Answers::new();
+            let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
+            let graph = crate::Graph::load(&engine, &target, &mut answers).unwrap();
+            resolution::resolve_kept(graph, engine.host_registry(), None, kept)
+                .unwrap_or_else(|failure| panic!("resolution: {:?}", failure.error));
+            kept.made()
+        };
+        let mut kept = Resolutions::new();
+        let first = resolve(&mut kept);
+        let again = resolve(&mut kept);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(first > 0, "the first compile resolves each unit");
+        assert_eq!(again, 0, "the next compile reuses each unit's resolution");
+    }
+
     #[test]
     fn a_reused_resolution_is_the_fresh_one_after_each_edit() {
         let engine = Engine::new();

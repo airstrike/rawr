@@ -712,6 +712,25 @@ fn prepare(
     )
 }
 
+/// What the rounds of a preparation with no owner keep for each other.
+/// A check's rounds read one API again and again: refused prepared items
+/// and recorded instances change the program, rarely its API. Made fresh
+/// each round, the API graph was built from the store, the facades
+/// installed and every unit resolved again, about 80 s of a 230 s round
+/// in a large workspace, and no unit resolution was ever reused (#2904).
+#[derive(Default)]
+struct Held {
+    /// The API graph the last round read, and its classification.
+    api: rawr_import::api::retained::Kept,
+    /// The compiler that checks the program.
+    checker: Option<rawr_runtime::Engine>,
+    /// The registry its last check installed the facades in, and each
+    /// unit's resolution.
+    checked: rawr_package::import::Kept,
+    /// What each resolution leaves for the next.
+    memos: rawr_import::cargo::resolution::Memos,
+}
+
 /// What one round of a preparation ends with: its runner's request, or
 /// the round to prepare again from the program loaded again.
 enum Round {
@@ -722,9 +741,13 @@ enum Round {
 
 /// [`prepare`], resolving the API `resolve` says, round after round.
 ///
-/// Each round ends before the next starts: a round's program, API and
-/// check are dropped first, so a start's rounds hold one round's at a
-/// time, not each round's until the last returns.
+/// Each round ends before the next starts: a round's program is dropped
+/// first, so a start's rounds hold one round's at a time, not each
+/// round's until the last returns. With no owner, the rounds share one
+/// [`Held`]: the API graph, the compiler with its installed facades and
+/// unit resolutions, the classification and the resolution's memos, as an
+/// owner's saves share them. Each is replaced, not added to, when a round
+/// reads another API.
 #[allow(
     clippy::too_many_arguments,
     reason = "a preparation's target, attempt and owner's loans, with what it resolves"
@@ -747,6 +770,9 @@ fn prepare_resolving(
     // staged by the rounds after it, and only the round that extracted it
     // can publish it to rawr's home (D609.4).
     let mut settlement = rawr_import::bindings::Settlement::default();
+    // What each round leaves the next when no owner keeps it: a round
+    // after a refusal or a recorded instance checks against the same API.
+    let mut held = Held::default();
     loop {
         let round = prepare_round(
             build,
@@ -757,6 +783,7 @@ fn prepare_resolving(
             resolve,
             cargo,
             kept.as_deref_mut(),
+            &mut held,
             &mut carried,
             &mut settlement,
         )?;
@@ -845,6 +872,7 @@ fn prepare_round(
     resolve: Resolve,
     cargo: &mut rawr_import::cargo::Lane,
     mut kept: Option<&mut crate::Kept>,
+    held: &mut Held,
     carried: &mut Vec<Demanded>,
     settlement: &mut rawr_import::bindings::Settlement,
 ) -> Result<Round, crate::Error> {
@@ -990,17 +1018,6 @@ fn prepare_round(
     // Why the call a check stopped at has no application, when the check
     // tried to prove it in place.
     let mut unproved = None;
-    // The compiler that checks the program when no owner keeps one, and
-    // what its last check kept for the next round's.
-    let mut own_checker = None;
-    let mut own_checked = rawr_package::import::Kept::default();
-    // What the last round's classification found of each item, when no
-    // owner keeps it: a round classifies only the items its demand
-    // changed (#1618).
-    let mut own_classification = rawr_import::classify::kept::Kept::default();
-    // What each round's resolution leaves for the next, when no owner
-    // keeps it: a demand round carries its build's probe (#1618).
-    let mut own_memos = rawr_import::cargo::resolution::Memos::default();
     // A cache entry that goes stale while this run uses it is `Error::Stale`,
     // and `Plain::prepare` starts the run again, whose lookup rebuilds it.
     // Whether the round the top of this one began is the loop's first.
@@ -1120,7 +1137,7 @@ fn prepare_round(
         };
         let memos = match kept.as_deref_mut() {
             Some(kept) => kept.memos(),
-            None => &mut own_memos,
+            None => &mut held.memos,
         };
         let mut prepared = match request.prepare_cached_in(&limits, scope, cargo, memos) {
             Ok(prepared) => prepared,
@@ -1261,21 +1278,22 @@ fn prepare_round(
             }
             Err(api) => {
                 // The graph the owner kept or is building for this API,
-                // shared, and kept for the next save (#1822).
+                // shared, and kept for the next save (#1822); else the one
+                // this preparation's rounds hold (`Held`).
                 // The compiler the owner keeps checks the program, so a
                 // save lowers again only the sources it changed; else this
-                // preparation's own, so a round lowers again only the
-                // sources a proof or a demand changed.
+                // preparation's own, held across its rounds, so a round
+                // lowers again only the sources a proof or a demand
+                // changed, and reuses each unit's resolution.
                 let (kept_api, (checker, checked, answers), copies) = match kept.as_deref_mut() {
-                    Some(kept) => {
-                        let (api, check, copies) = kept.split(build);
-                        (Some(api), check, copies)
-                    }
+                    Some(kept) => kept.split(build),
                     None => (
-                        None,
+                        &mut held.api,
                         (
-                            &*own_checker.get_or_insert_with(|| rawr_cli::base::engine(build)),
-                            &mut own_checked,
+                            &*held
+                                .checker
+                                .get_or_insert_with(|| rawr_cli::base::engine(build)),
+                            &mut held.checked,
                             &mut own_answers,
                         ),
                         &mut own_copies,
@@ -1303,13 +1321,8 @@ fn prepare_round(
                 // A crate generic use the session's runner doesn't hold
                 // runs from source rather than building another (D1120.2).
                 checked.hold_runner(running.clone());
-                let (api, classification) = match kept_api {
-                    Some(kept) => (
-                        kept.graph(api).map_err(Error::cache)?,
-                        kept.classification(),
-                    ),
-                    None => (api, &mut own_classification),
-                };
+                let api = kept_api.graph(api).map_err(Error::cache)?;
+                let classification = kept_api.classification();
                 // A crate's items another round, run or project classified
                 // are taken from where its records are kept (#271).
                 classification.share(settlement.classification());
