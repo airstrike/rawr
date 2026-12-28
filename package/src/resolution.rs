@@ -459,10 +459,18 @@ pub(crate) fn resolve_tolerating(
         *kept = cell.into_inner();
         kept.said();
         // What a pass that resolved the program kept, for a check in a
-        // later process (#2736).
+        // later process (#2736); of one that failed, what it resolved
+        // cleanly, so that check resolves only the rest again (#2904).
         #[cfg(feature = "rust-import")]
-        if resolved.is_ok() {
-            kept.save(host);
+        match &resolved {
+            Ok(_) => kept.save(host),
+            Err(failure) => {
+                let failed = std::iter::once(failure)
+                    .chain(others.borrow().iter())
+                    .flat_map(|failure| std::iter::once(failure.primary).chain(failure.secondary))
+                    .collect::<Vec<_>>();
+                kept.save_clean(host, &failed);
+            }
         }
     }
     resolved
@@ -7931,6 +7939,74 @@ mod tests {
         let (found, afresh, _) = launch("another build", edited);
         assert_eq!(found, checked_pair(&engine, None, edited));
         assert_eq!(afresh, 3, "another build reads nothing");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A check whose pass fails keeps in the project each unit it resolved
+    /// cleanly, and a check in a later process resolves only the rest
+    /// again: the unit that failed and the entry, which reads it. Both
+    /// fail as the first did (#2904).
+    #[test]
+    fn a_failed_checks_clean_units_are_reused_by_a_later_check() {
+        let directory =
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
+                .join(format!("rawr-failed-resolutions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let engine = rawr_runtime::Engine::new();
+        let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let files = vec![
+            ("/pair/Cargo.toml".into(), manifest.into()),
+            (
+                "/pair/src/main.rs".into(),
+                "// rawr\nmod left;\nmod right;\n\nfn main() {\n    left::left();\n    right::right();\n}\n".into(),
+            ),
+            (
+                "/pair/src/left.rs".into(),
+                "// rawr\npub fn left() {}\nlet left = 1;\n".into(),
+            ),
+            (
+                "/pair/src/right.rs".into(),
+                "// rawr\npub fn right() -> i64 {\n    2\n}\n".into(),
+            ),
+        ];
+        let snapshot = crate::snapshot::Snapshot::new("/pair/src/main.rs".into(), files).unwrap();
+        // One check in its own process: a compiler that reads what the
+        // project keeps, and the pass's failure, whose `left` it goes past.
+        let check = || {
+            let graph = crate::Graph::load_snapshot(
+                &engine,
+                &snapshot,
+                &mut rawr_resolve::project::cargo::Answers::new(),
+            )
+            .unwrap();
+            let left = graph
+                .sources()
+                .iter()
+                .position(|source| source.path().ends_with("left.rs"))
+                .expect("the pair has a left module");
+            let mut kept = super::Resolutions::new();
+            kept.store_in(rawr_lower::Disk::new(directory.clone(), "a build"));
+            let others = RefCell::new(Vec::new());
+            let Err(failure) = super::resolve_tolerating(
+                graph,
+                engine.host_registry(),
+                Some(&mut kept),
+                &|source, _, _| source.index() == left,
+                (&others, None),
+            ) else {
+                panic!("the left module fails");
+            };
+            (
+                failure.primary.index(),
+                format!("{:?}", failure.error),
+                kept.afresh(),
+            )
+        };
+        let (left, error, afresh) = check();
+        assert_eq!(afresh, 3, "nothing kept yet");
+        let (again, same, afresh) = check();
+        assert_eq!((again, same), (left, error), "it fails as it did");
+        assert_eq!(afresh, 2, "the failed unit and the entry, which reads it");
         let _ = std::fs::remove_dir_all(&directory);
     }
 

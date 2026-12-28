@@ -146,10 +146,52 @@ struct Store {
 struct Storing<'a> {
     packages: &'a [Box<str>],
     every: &'a Every,
-    units: &'a BTreeMap<ImmutableString, Unit>,
-    globs: &'a BTreeMap<Glob, Memo<Option<Vec<ImmutableString>>>>,
-    exports: &'a BTreeMap<Address, Memo<Export>>,
+    units: Without<'a, ImmutableString, Unit>,
+    globs: Without<'a, Glob, Memo<Option<Vec<ImmutableString>>>>,
+    exports: Without<'a, Address, Memo<Export>>,
     declarations: &'a declared::Kept,
+}
+
+/// A kept map as a file keeps it: without each entry `left_out` names.
+#[cfg(feature = "rust-import")]
+struct Without<'a, K, V> {
+    map: &'a BTreeMap<K, V>,
+    left_out: &'a dyn Fn(&K, &V) -> bool,
+}
+
+#[cfg(feature = "rust-import")]
+impl<K: serde::Serialize, V: serde::Serialize> serde::Serialize for Without<'_, K, V> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(
+            self.map
+                .iter()
+                .filter(|(key, value)| !(self.left_out)(key, value)),
+        )
+    }
+}
+
+/// The units a failed pass failed in, by their sources' identities, and
+/// their modules, by package and module path: a file keeps no resolution
+/// of them, nor one that read them.
+#[cfg(feature = "rust-import")]
+#[derive(Default)]
+struct Failed {
+    identities: std::collections::BTreeSet<ImmutableString>,
+    modules: Vec<(ImmutableString, Box<[ImmutableString]>)>,
+}
+
+#[cfg(feature = "rust-import")]
+impl Failed {
+    fn is_empty(&self) -> bool {
+        self.identities.is_empty()
+    }
+
+    /// Whether `reads` read anything of a module that failed.
+    fn reached(&self, reads: &Reads) -> bool {
+        self.modules
+            .iter()
+            .any(|(package, modules)| reads.reaches(package, modules))
+    }
 }
 
 /// [`Storing`], read back.
@@ -468,27 +510,91 @@ impl Resolutions {
     }
 
     /// Write what this compile kept to the file, against `host`, when it
-    /// resolved a unit afresh or the file wasn't written yet: a check that
-    /// records misses against native code, which a runner's compile is,
-    /// writes nothing.
+    /// resolved a unit afresh or the file wasn't written whole yet: a check
+    /// that records misses against native code, which a runner's compile
+    /// is, writes nothing.
     #[cfg(feature = "rust-import")]
     pub(crate) fn save(&mut self, host: &rawr_runtime::host::Registry) {
+        self.write(host, &Failed::default());
+    }
+
+    /// [`Self::save`] after a pass that failed in each of `failed`, the
+    /// sources of its failures, those it went on past included: each unit
+    /// it resolved cleanly is kept for a check in a later process, which
+    /// resolves only the rest again (#2904). A unit that failed is left
+    /// out, as its kept resolution may hold what the pass went past, and
+    /// so is each one whose resolutions read anything of a unit that
+    /// failed, as are the globs and re-exports that did. One that is kept
+    /// is valid by its reads, as any kept unit is (D1167.2). A failure
+    /// before the compile named its sources keeps nothing.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn save_clean(
+        &mut self,
+        host: &rawr_runtime::host::Registry,
+        failed: &[source::Id],
+    ) {
+        let Some(identities) = self.identities.as_ref() else {
+            return;
+        };
+        let mut kept = Failed::default();
+        for source in failed {
+            let identity = identities.identity(*source);
+            if let Some(unit) = self.units.get(&identity) {
+                let namespace = &unit.context.namespace;
+                kept.modules
+                    .push((namespace.package().clone(), Box::from(namespace.modules())));
+                kept.identities.insert(identity);
+            }
+        }
+        if kept.is_empty() {
+            return;
+        }
+        self.write(host, &kept);
+    }
+
+    /// Write what this compile kept to the file, without what `failed`
+    /// leaves out: a file written whole once is written again only when a
+    /// compile resolved a unit afresh.
+    #[cfg(feature = "rust-import")]
+    fn write(&mut self, host: &rawr_runtime::host::Registry, failed: &Failed) {
         let (Some(store), Some(every)) = (self.stored.as_mut(), self.every.as_ref()) else {
             return;
         };
-        if every.native || (store.written && self.fresh.is_empty()) {
+        if every.native || (failed.is_empty() && store.written && self.fresh.is_empty()) {
             return;
         }
-        store.written = true;
+        // Only a file written whole stands for every unit this compiler
+        // kept.
+        store.written = failed.is_empty();
+        let unit = |identity: &ImmutableString, unit: &Unit| {
+            failed.identities.contains(identity) || unit.reads().any(|reads| failed.reached(reads))
+        };
+        let glob = |(identity, ..): &Glob, memo: &Memo<Option<Vec<ImmutableString>>>| {
+            failed.identities.contains(identity) || failed.reached(&memo.trace.reads)
+        };
+        let export = |address: &Address, memo: &Memo<Export>| {
+            failed.modules.iter().any(|(package, modules)| {
+                address.package == *package && address.modules == *modules
+            }) || failed.reached(&memo.trace.reads)
+        };
         store.disk.write_named(
             host,
             STORED,
             &Storing {
                 packages: &store.packages,
                 every,
-                units: &self.units,
-                globs: &self.globs,
-                exports: &self.exports,
+                units: Without {
+                    map: &self.units,
+                    left_out: &unit,
+                },
+                globs: Without {
+                    map: &self.globs,
+                    left_out: &glob,
+                },
+                exports: Without {
+                    map: &self.exports,
+                    left_out: &export,
+                },
                 declarations: &self.declarations,
             },
         );
@@ -940,6 +1046,15 @@ impl Unit {
 
     pub(super) fn resolved(&mut self) -> &mut Option<Memo<Resolved>> {
         &mut self.resolved
+    }
+
+    /// What each of its kept resolutions read.
+    #[cfg(feature = "rust-import")]
+    fn reads(&self) -> impl Iterator<Item = &Reads> {
+        let calls = self.calls.as_ref().map(|memo| &memo.trace.reads);
+        let owners = self.owners.as_ref().map(|memo| &memo.trace.reads);
+        let resolved = self.resolved.as_ref().map(|memo| &memo.trace.reads);
+        [calls, owners, resolved].into_iter().flatten()
     }
 }
 

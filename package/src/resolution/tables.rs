@@ -410,6 +410,30 @@ impl Export {
     }
 }
 
+impl Reads {
+    /// Whether one of these reads something of the module `modules` of
+    /// `package`: a name it declares or imports, or the names it lists.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn reaches(&self, package: &str, modules: &[ImmutableString]) -> bool {
+        self.0.keys().any(|read| match read {
+            Read::Declaration(address)
+            | Read::Export(address)
+            | Read::Alias(address)
+            | Read::OtherAlias(address)
+            | Read::Glob(address)
+            | Read::BesideGlob(address) => {
+                address.package.as_str() == package && *address.modules == *modules
+            }
+            Read::Declared(at_package, at)
+            | Read::DeclaredNames(at_package, at)
+            | Read::BoundNames(_, at_package, at) => {
+                at_package.as_str() == package && **at == *modules
+            }
+            _ => false,
+        })
+    }
+}
+
 #[cfg(test)]
 impl Reads {
     /// Whether one of these reads the name `name` of the entry package's
