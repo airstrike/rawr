@@ -2046,6 +2046,60 @@ fn a_type_nested_past_128_levels_decodes_with_its_ids_written_once() {
     assert_eq!(once, spelled);
 }
 
+/// The span the engine writes is the one whose file a body writes once:
+/// `sidecar::intern` finds a span's file in the body's text by the key
+/// that follows it, as it finds an id by its first key, since a body is
+/// joined from values the tables recorded as text. The engine's span and
+/// the document's both read the body it gives.
+#[cfg(feature = "rustc-driver")]
+#[test]
+fn the_span_the_engine_writes_is_the_one_whose_file_a_body_writes_once() {
+    #[derive(serde::Serialize)]
+    struct Body<'a> {
+        spans: &'a [engine::model::Span],
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Read<S> {
+        ids: sidecar::Opened,
+        files: sidecar::Files,
+        spans: Vec<S>,
+    }
+    fn read<S: serde::de::DeserializeOwned>(body: &[u8]) -> Vec<S> {
+        let read = sidecar::read_fragments::<Read<S>>(body).expect("the body reads");
+        read.ids.close();
+        read.files.close();
+        read.spans
+    }
+    let span = |file: &str, at: u32| engine::model::Span {
+        file: file.to_owned(),
+        byte_start: at,
+        byte_end: at + 1,
+        line_start: 1,
+        column_start: at,
+        line_end: 1,
+        column_end: at + 1,
+    };
+    let (lib, main) = ("/work/src/lib.rs", "/work/src/main.rs");
+    let spans = [span(lib, 1), span(main, 2), span(lib, 3)];
+    let body = sidecar::intern(&serde_json::to_vec(&Body { spans: &spans }).unwrap());
+    let text = std::str::from_utf8(&body).unwrap();
+    assert!(
+        text.starts_with(&format!(
+            r#"{{"ids":[],"files":["{lib}","{main}"],"spans":[{{"file":0,"byte_start":1,"#
+        )),
+        "{text}"
+    );
+    assert_eq!(text.matches(lib).count(), 1);
+    assert_eq!(read::<engine::model::Span>(&body), spans);
+    let document = read::<protocol::Span>(&body);
+    assert_eq!(
+        document.iter().map(|span| &*span.file).collect::<Vec<_>>(),
+        [lib, main, lib]
+    );
+    assert!(std::sync::Arc::ptr_eq(&document[0].file, &document[2].file));
+}
+
 #[test]
 fn unknown_top_level_key_is_a_schema_failure_after_the_scan() {
     let bytes = format!(
