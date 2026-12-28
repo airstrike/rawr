@@ -179,6 +179,10 @@ struct CrateModule {
     /// The program's path to the module when it names its crate by no
     /// dependency of its own: through its hidden dependency, `root`.
     hidden: Option<Box<[ImmutableString]>>,
+    /// The program's path to the module through a public glob of a
+    /// privately declared ancestor, where alone the program names it
+    /// (`crate_source::located::Located::route`).
+    route: Option<Box<[ImmutableString]>>,
     /// The path the module is named by through re-exports
     /// ([`CrateSourceRoot::spelled`]).
     spelled: Option<Box<[ImmutableString]>>,
@@ -2799,7 +2803,9 @@ impl<'a> Builder<'a> {
                 imported: &imported,
                 instances: &instances,
                 bindings,
-                path: nameable.then_some(&*path),
+                // A module the program names through a glob of a private
+                // ancestor is globbed there (#2904).
+                path: nameable.then(|| found.route.as_deref().unwrap_or(&path)),
                 reexported: &found.reexported,
                 children: &children,
                 own: &path,
@@ -2932,39 +2938,52 @@ impl<'a> Builder<'a> {
         // A crate the path dependency names by a dependency of its own is
         // in its extern prelude too, as `events` names `parts`.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let (mount, nameable, children, ancestors, (externs, extern_dependencies), reexported) =
-            self.packages[package.0]
-                .cargo
-                .as_ref()
-                .and_then(|cargo| {
-                    let located = super::crate_source::located::locate(&cargo.path, path)?;
-                    let externs =
-                        super::crate_source::located::externs(&cargo.path, &located.package.id);
-                    Some((located, externs))
-                })
-                .map_or(
+        let (
+            (mount, route),
+            nameable,
+            children,
+            ancestors,
+            (externs, extern_dependencies),
+            reexported,
+        ) = self.packages[package.0]
+            .cargo
+            .as_ref()
+            .and_then(|cargo| {
+                let located = super::crate_source::located::locate(&cargo.path, path)?;
+                let externs =
+                    super::crate_source::located::externs(&cargo.path, &located.package.id);
+                Some((located, externs))
+            })
+            .map_or(
+                (
+                    (None, None),
+                    true,
+                    Vec::new(),
+                    Vec::new(),
+                    Default::default(),
+                    Vec::new(),
+                ),
+                |(located, externs)| {
                     (
-                        None,
-                        true,
-                        Vec::new(),
-                        Vec::new(),
-                        Default::default(),
-                        Vec::new(),
-                    ),
-                    |(located, externs)| {
-                        (
-                            located.mount.clone(),
-                            located.nameable,
-                            located.children.clone(),
-                            located.ancestors.clone(),
-                            externs,
-                            located.reexported.clone(),
-                        )
-                    },
-                );
+                        (located.mount.clone(), located.route.clone()),
+                        located.nameable,
+                        located.children.clone(),
+                        located.ancestors.clone(),
+                        externs,
+                        located.reexported.clone(),
+                    )
+                },
+            );
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-        let (mount, nameable, children, ancestors, (externs, extern_dependencies), reexported) = (
-            None,
+        let (
+            (mount, route),
+            nameable,
+            children,
+            ancestors,
+            (externs, extern_dependencies),
+            reexported,
+        ) = (
+            (None, None),
             true,
             Vec::new(),
             Vec::new(),
@@ -2982,6 +3001,7 @@ impl<'a> Builder<'a> {
             extern_dependencies: extern_dependencies.clone(),
             mount: mount.clone(),
             hidden: None,
+            route: route.clone(),
             inline: None,
             spelled: None,
             nameable,
@@ -3018,6 +3038,7 @@ impl<'a> Builder<'a> {
         // `__rawr_source_iced_widget` for `iced_widget::helpers` where the
         // program has no dependency of its own on `iced_widget`.
         let mount = located.mounted(first);
+        let route = located.routed(first);
         let spelled = Some(
             std::iter::once(located.linked(first))
                 .chain(rest.iter().cloned())
@@ -3036,6 +3057,7 @@ impl<'a> Builder<'a> {
             extern_dependencies,
             mount,
             hidden,
+            route,
             spelled,
             inline: located.inline.clone(),
             nameable: located.nameable,

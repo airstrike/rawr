@@ -54,10 +54,19 @@ pub(crate) struct Located {
     /// declares as `mod helpers; pub use helpers::*;`. The program names
     /// its items only there.
     pub(crate) mount: Option<Box<[ImmutableString]>>,
-    /// Whether the program can name the module at its path, as rustc lets
-    /// another crate: each segment a `pub` module or a public re-export of
-    /// one. iced's `mod error;` it can't, so a program module of it has no
-    /// glob of the native module's items.
+    /// The program's path to the module through a public glob of a
+    /// privately declared ancestor, when the program can name it there
+    /// alone ([`Graph::route`]): `generated::org::flatbuf` for
+    /// `generated::root::org::flatbuf`, where a public `generated`
+    /// declares `mod root { pub mod org { .. } }` and re-exports it by
+    /// `pub use root::*;`, as planus's generated code does. Its program
+    /// module globs the native module there.
+    pub(crate) route: Option<Box<[ImmutableString]>>,
+    /// Whether the program can name the module, as rustc lets another
+    /// crate: at its path, each segment a `pub` module or a public
+    /// re-export of one, or at its [`Located::route`]. iced's `mod error;`
+    /// it can't, so a program module of it has no glob of the native
+    /// module's items.
     pub(crate) nameable: bool,
     /// Whether the program names the module's crate by a dependency of its
     /// own. One it reaches only through others, as `iced_core` behind
@@ -437,6 +446,17 @@ impl Graph {
         // may be private too, as arboard's `mod platform;` holding `mod osx;
         // pub use osx::*;` is.
         let nameable = self.nameable(mount.as_deref().unwrap_or(path));
+        // A module below a privately declared module that an ancestor
+        // globs publicly is named through that glob, as rustc lets
+        // another crate (#2904).
+        let route = (!nameable && mount.is_none())
+            .then(|| self.route(&module))
+            .flatten()
+            .and_then(|route| {
+                let first = path.first()?;
+                Some(std::iter::once(first.clone()).chain(route).collect())
+            });
+        let nameable = nameable || route.is_some();
         let reexported = if nameable {
             Vec::new()
         } else {
@@ -448,6 +468,7 @@ impl Graph {
             features: self.features(module.package).to_vec(),
             nameable,
             mount,
+            route,
             named,
             direct,
             // Only an inline module's text starts past its file's start.
@@ -859,6 +880,19 @@ impl Located {
         Some(
             std::iter::once(self.linked(first))
                 .chain(mount.iter().skip(1).cloned())
+                .collect(),
+        )
+    }
+
+    /// The program's path to a module the program names through a public
+    /// glob of a privately declared ancestor ([`Located::route`]), from
+    /// `first`, the first segment of the program's path to it, as the
+    /// program's build links it.
+    pub(crate) fn routed(&self, first: &ImmutableString) -> Option<Box<[ImmutableString]>> {
+        let route = self.route.as_deref()?;
+        Some(
+            std::iter::once(self.linked(first))
+                .chain(route.iter().skip(1).cloned())
                 .collect(),
         )
     }
@@ -1470,21 +1504,34 @@ impl Graph {
     }
 
     /// The path from its crate's root by which another crate reaches the
-    /// items of `module`: its own when it can name it, its parent's when
-    /// the parent globs it publicly, else none.
+    /// items of `module`: its own when it can name it, its parent's route
+    /// when the parent globs it publicly, and its parent's route and its
+    /// name when the parent declares it `pub` and is reached so, else
+    /// none.
     fn route(&self, module: &Module) -> Option<Vec<ImmutableString>> {
         if self.named(module) {
             return Some(module.path.clone());
         }
-        if self.globbed_privately(module)
-            && let Some(parent) = self.parent(module)
-            && self.named(&parent)
-        {
+        let (name, parent) = (module.path.last()?, self.parent(module)?);
+        if self.globbed_privately(module) {
             // Its items are its parent's, as `mod helpers; pub use
             // helpers::*;` gives them.
-            return Some(parent.path);
+            return self.route(&parent);
         }
-        None
+        // A `pub mod` of a module reached through a glob is reached there,
+        // as `mod root { pub mod org { .. } }` beside `pub use root::*;`
+        // gives `org` (#2904).
+        let exported = self
+            .parsed(&parent)
+            .modules
+            .iter()
+            .any(|item| item.name == name.as_str() && item.exported);
+        if !exported {
+            return None;
+        }
+        let mut route = self.route(&parent)?;
+        route.push(name.clone());
+        Some(route)
     }
 
     /// Each module `module` declares, by name, sorted, with the path from
@@ -2077,6 +2124,58 @@ mod tests {
             reexported(&["outer", "mouse", "button"]),
             [("Button".to_owned(), "outer::mouse::Button".to_owned())]
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A module below a privately declared module its parent globs
+    /// publicly is named through the glob, as rustc lets another crate:
+    /// planus's generated `root::org::apache::arrow::flatbuf` beside `pub
+    /// use root::*;` is `org::apache::arrow::flatbuf`, and its program
+    /// module globs the native module there, where its bindings name its
+    /// types (#2904).
+    #[test]
+    fn a_module_below_a_privately_globbed_module_is_named_through_the_glob() {
+        let root = std::env::temp_dir().join(format!("rawr-routed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |path: &str, text: &str| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let package = |name: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+        };
+        write(
+            "Cargo.toml",
+            &format!(
+                "{}[dependencies]\ndeep = {{ path = \"deep\" }}\n[workspace]\n",
+                package("program")
+            ),
+        );
+        write("src/main.rs", "fn main() {}\n");
+        write("deep/Cargo.toml", &package("deep"));
+        write(
+            "deep/src/lib.rs",
+            "pub use root::*;\nmod root {\n    pub mod outer {\n        pub mod inner {\n            \
+             pub struct Thing;\n        }\n    }\n    mod hidden {\n        pub struct Kept;\n    \
+             }\n}\n",
+        );
+        let graph = super::Graph::read(&root.join("Cargo.toml")).unwrap();
+        let located = |path: &[&str]| {
+            let path = path
+                .iter()
+                .map(|segment| super::ImmutableString::from(*segment))
+                .collect::<Vec<_>>();
+            graph.located(&path).unwrap()
+        };
+        let route =
+            |located: &super::Located| located.route.as_deref().map(|route| route.join("::"));
+        let inner = located(&["deep", "root", "outer", "inner"]);
+        assert!(inner.nameable);
+        assert_eq!(route(&inner).as_deref(), Some("deep::outer::inner"));
+        let hidden = located(&["deep", "root", "hidden"]);
+        assert!(!hidden.nameable);
+        assert_eq!(route(&hidden), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
