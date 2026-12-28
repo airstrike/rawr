@@ -143,23 +143,44 @@ impl Registry {
     /// What `read` gives, with each query it made of a registry on this
     /// thread. Its reads are part of any recording under way around it.
     pub fn recording<T>(read: impl FnOnce() -> T) -> (T, Reads) {
-        /// Ends the recording, as `read` ends or unwinds.
-        struct Ending;
+        /// Ends the recording, as `read` ends or unwinds: the recordings
+        /// under way are those there were when it began, the first of
+        /// them `self.0`. A recording that unwinds leaves its frame, and
+        /// what it read before it did is the read of the recording around
+        /// it, which goes on when the panic is caught inside it.
+        struct Ending(usize);
 
         impl Drop for Ending {
             fn drop(&mut self) {
                 DEPTH.set(DEPTH.get() - 1);
+                // A panic never unwinds out of a borrow of the frames.
+                FRAMES.with(|frames| {
+                    let Ok(mut frames) = frames.try_borrow_mut() else {
+                        return;
+                    };
+                    let began = self.0.min(frames.len());
+                    let left = frames.split_off(began);
+                    if let Some(outer) = frames.last_mut() {
+                        for frame in left {
+                            outer.queries.extend(frame.queries);
+                            outer.nested.extend(frame.nested);
+                        }
+                    }
+                });
             }
         }
 
-        FRAMES.with_borrow_mut(|frames| frames.push(Frame::default()));
+        let began = FRAMES.with_borrow_mut(|frames| {
+            frames.push(Frame::default());
+            frames.len() - 1
+        });
         DEPTH.set(DEPTH.get() + 1);
-        let ending = Ending;
+        let ending = Ending(began);
         let found = read();
-        drop(ending);
         let frame = FRAMES
             .with_borrow_mut(Vec::pop)
             .expect("a recording ends the frame it began");
+        drop(ending);
         let reads = Reads(Arc::new(Node {
             queries: frame.queries.into(),
             nested: frame.nested.into(),
@@ -209,7 +230,39 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
-    use super::Registry;
+    use super::{Registry, DEPTH, FRAMES};
+
+    /// A recording that unwinds ends its frame, as one that returns does:
+    /// the recording around it, which caught the panic, goes on as the
+    /// innermost, holds what it read before and what the inner one read,
+    /// and no frame is left when it ends.
+    #[test]
+    fn a_recording_that_unwinds_leaves_the_one_around_it_as_it_was() {
+        struct Square;
+        let registry = Registry::new();
+        let ((), outer) = Registry::recording(|| {
+            let _ = registry.type_("shapes::Square");
+            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                Registry::recording(|| {
+                    let _ = registry.type_("shapes::Circle");
+                    panic!("the inner read fails");
+                })
+            }));
+            assert!(caught.is_err());
+            assert_eq!(FRAMES.with_borrow(Vec::len), 1);
+            let _ = registry.type_("shapes::Line");
+        });
+        assert_eq!(FRAMES.with_borrow(Vec::len), 0);
+        assert_eq!(DEPTH.get(), 0);
+        assert_eq!(format!("{outer:?}"), "Reads(3, 0 nested)");
+        assert!(registry.answers_same(&Registry::new(), &outer));
+        // The query the outer recording made before the panic is held.
+        let mut changed = Registry::new();
+        changed
+            .register_type::<Square>("shapes::Square")
+            .expect("the type registers");
+        assert!(!registry.answers_same(&changed, &outer));
+    }
 
     #[test]
     fn a_recording_holds_each_query_and_its_outer_one_holds_the_inner_ones() {
