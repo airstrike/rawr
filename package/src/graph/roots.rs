@@ -103,6 +103,7 @@ impl Roots {
         self.roots.push(root);
     }
 
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(super) fn iter(&self) -> std::slice::Iter<'_, CrateSourceRoot> {
         self.roots.iter()
     }
