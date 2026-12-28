@@ -91,15 +91,49 @@ impl Known {
     }
 
     /// What `f` gives, writing and reading what these know.
+    /// What was known before is known again as `f` ends or unwinds.
     pub fn within<R>(&self, f: impl FnOnce() -> R) -> R {
-        let earlier = KNOWN.replace(Some(self.clone()));
-        let made = f();
-        KNOWN.set(earlier);
-        made
+        /// Puts back what was known before.
+        struct Restore(Option<Known>);
+
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                KNOWN.set(self.0.take());
+            }
+        }
+
+        let _restore = Restore(KNOWN.replace(Some(self.clone())));
+        f()
     }
 }
 
 /// What `find` finds among what the write or read under way knows.
 fn known<T>(find: impl FnOnce(&Known) -> Option<T>) -> Option<T> {
     KNOWN.with_borrow(|known| find(known.as_ref()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{known, Known};
+
+    /// What is known inside a `within` that unwinds is known no more once
+    /// the unwind is caught: what was known before is, and nothing is
+    /// after the outermost ends.
+    #[test]
+    fn what_was_known_before_is_known_again_after_an_unwind() {
+        let carrier = || known(|known| known.carrier);
+        let knowing =
+            |carrier: u8| Known::new(std::iter::empty(), std::iter::empty(), Some([carrier; 32]));
+        knowing(1).within(|| {
+            let unwound = std::panic::catch_unwind(|| {
+                knowing(2).within(|| {
+                    assert_eq!(carrier(), Some([2; 32]));
+                    std::panic::resume_unwind(Box::new("unwound"));
+                })
+            });
+            assert!(unwound.is_err());
+            assert_eq!(carrier(), Some([1; 32]));
+        });
+        assert_eq!(carrier(), None);
+    }
 }
