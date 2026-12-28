@@ -87,7 +87,10 @@ impl File {
             (Ok((bytes, digest)), Some((length, expected))) => {
                 bytes == *length as u64 && crate::extract::engine::hex(&digest) == *expected
             }
-            (Err(_), None) => true,
+            // Only a file known to be absent is as absent as it was: one
+            // that may be there and can't be read, as behind a directory
+            // that denies the search, is not known to be as it was.
+            (Err(error), None) => error.kind() == std::io::ErrorKind::NotFound,
             _ => false,
         }
     }
@@ -592,6 +595,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("rawr/shared")).unwrap();
         root.canonicalize().unwrap()
+    }
+
+    /// A file the resolution found absent is as it was while it is absent,
+    /// and not while it can't be read for another reason, as one behind a
+    /// directory that denies the search: it may be there.
+    #[cfg(unix)]
+    #[test]
+    fn an_absent_file_is_current_only_while_it_is_known_absent() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory =
+            std::env::temp_dir().join(format!("rawr-remembered-absent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("Cargo.lock");
+        let absent = File::new(Role::Authority, path.to_str().unwrap(), None);
+        assert!(absent.current());
+        std::fs::write(&path, b"lock").unwrap();
+        assert!(!absent.current());
+        let mode =
+            |mode| std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(mode));
+        mode(0o000).unwrap();
+        let denied = std::fs::metadata(&path).err().map(|error| error.kind());
+        let current = absent.current();
+        mode(0o755).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        // A user the directory's mode doesn't bind, as root, reads through it.
+        if denied == Some(std::io::ErrorKind::PermissionDenied) {
+            assert!(!current);
+        }
+        assert!(absent.current());
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     /// Two entries whose inputs share a file read it once, and a change to
