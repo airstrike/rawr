@@ -7528,23 +7528,26 @@ fn generic_scope(
         });
     }
     // `trait Add<Rhs = Self>`: a default may name `Self` and the earlier
-    // parameters.
-    let mut default_scope = scope.clone();
-    default_scope
-        .entry("Self".into())
-        .or_insert(resolved::Target::Parameter);
-    for (generic, default) in resolved.iter_mut().zip(defaults) {
-        generic.default = default
-            .map(|ty| {
-                type_ref::resolve(
-                    ty,
-                    &default_scope,
-                    host,
-                    #[cfg(feature = "rust-import")]
-                    native,
-                )
-            })
-            .transpose()?;
+    // parameters. Their scope is made only for parameters that have one:
+    // most have none, and the scope is every type the module names.
+    if defaults.iter().any(Option::is_some) {
+        let mut default_scope = scope.clone();
+        default_scope
+            .entry("Self".into())
+            .or_insert(resolved::Target::Parameter);
+        for (generic, default) in resolved.iter_mut().zip(defaults) {
+            generic.default = default
+                .map(|ty| {
+                    type_ref::resolve(
+                        ty,
+                        &default_scope,
+                        host,
+                        #[cfg(feature = "rust-import")]
+                        native,
+                    )
+                })
+                .transpose()?;
+        }
     }
     // `T: Convert<U>`: each generic trait's arguments, with every parameter
     // in scope.
@@ -8910,6 +8913,47 @@ mod tests {
         ] {
             assert!(rendered.contains(expected), "{expected}: {rendered}");
         }
+    }
+
+    /// A parameter's default names `Self` and the earlier parameters, and
+    /// parameters with no default, whose items make no scope for one,
+    /// resolve as they did.
+    #[test]
+    fn a_default_names_self_and_parameters_with_none_resolve_without_its_scope() {
+        let engine = Engine::new();
+        let unit = engine
+            .parse_unit(
+                "fn pick<T, U>(first: T, second: U) -> T { first }\n\
+                 trait Add<Rhs = Self> { fn add(self, rhs: Rhs) -> Self; }\n\
+                 trait Mix<A, B = A> { fn mix(self, a: A, b: B) -> B; }",
+            )
+            .unwrap();
+        let program = resolve(unit, &host::Registry::new()).unwrap();
+        let Kind::Function(pick) = &program.items()[0].kind else {
+            panic!("expected a resolved function");
+        };
+        let (Kind::Trait(add), Kind::Trait(mix)) =
+            (&program.items()[1].kind, &program.items()[2].kind)
+        else {
+            panic!("expected resolved traits");
+        };
+        let named = |generics: &[super::item::Generic]| {
+            generics
+                .iter()
+                .map(|generic| generic.name.text.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(named(&pick.generics), ["T", "U"]);
+        assert!(pick
+            .generics
+            .iter()
+            .all(|generic| generic.default.is_none()));
+        let parameter = |default: &Option<Type>| matches!(default, Some(Type::Path(path)) if matches!(path.target, Target::Parameter));
+        assert_eq!(named(&add.generics), ["Rhs"]);
+        assert!(parameter(&add.generics[0].default), "`Rhs = Self`");
+        assert_eq!(named(&mix.generics), ["A", "B"]);
+        assert!(mix.generics[0].default.is_none());
+        assert!(parameter(&mix.generics[1].default), "`B = A`");
     }
 
     #[test]
