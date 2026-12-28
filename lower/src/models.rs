@@ -2573,10 +2573,10 @@ impl Tables {
                             self.by_name.insert(key, nominal);
                         }
                     }
-                    item::Import::ScriptItem { key: item_key } => {
-                        if self.functions_by_key.contains_key(item_key) {
-                            self.functions.insert(key, item_key.clone());
-                        }
+                    item::Import::ScriptItem { key: item_key }
+                        if self.functions_by_key.contains_key(item_key) =>
+                    {
+                        self.functions.insert(key, item_key.clone());
                     }
                     _ => {}
                 }
@@ -4148,7 +4148,7 @@ mod tests {
         let engine = rawr_runtime::Engine::new();
         let resolved = |output: &str| {
             rawr_resolve::resolve(
-                engine.parse_unit(&text(output)).unwrap(),
+                engine.parse_unit(text(output)).unwrap(),
                 engine.host_registry(),
             )
             .unwrap()
