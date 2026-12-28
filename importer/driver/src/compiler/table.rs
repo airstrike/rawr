@@ -26,6 +26,10 @@ pub(super) struct Tables {
     directory: PathBuf,
     /// Shared keys by unit correlation, as the importer named them.
     shared: BTreeMap<String, Shared>,
+    /// Whether the probe extracts every crate of its plan, rather than the
+    /// few the importer narrowed it to: only then does it retire the
+    /// tables it did not ask for ([`Self::prune`]).
+    whole: bool,
 }
 
 /// A crate's key as the importer named it (`extract::shared`).
@@ -80,7 +84,9 @@ const SERVED: &str = "served";
 const KEYS: &str = "keys.json";
 
 impl Tables {
-    pub(super) fn open(directory: &Path) -> Result<Self, String> {
+    /// The tables in `directory`, for a probe of the whole plan when
+    /// `whole`, else of some of its crates.
+    pub(super) fn open(directory: &Path, whole: bool) -> Result<Self, String> {
         fs::create_dir_all(directory)
             .map_err(|error| format!("failed to create the extraction table directory: {error}"))?;
         let shared = fs::read(directory.join(KEYS))
@@ -90,6 +96,7 @@ impl Tables {
         Ok(Self {
             directory: directory.to_path_buf(),
             shared,
+            whole,
         })
     }
 
@@ -264,8 +271,14 @@ impl Tables {
     }
 
     /// Retire tables this run did not ask for, so the directory holds one
-    /// probe's worth.
+    /// probe's worth. A probe narrowed to some of its plan's crates retires
+    /// none: the others' tables are the ones the importer's staged entries
+    /// name, and retiring them left those crates with no table, probed
+    /// again on their own, which retired the first ones' in turn.
     pub(super) fn prune(&self, used: &[String]) {
+        if !self.whole {
+            return;
+        }
         let Ok(entries) = fs::read_dir(&self.directory) else {
             return;
         };
@@ -316,11 +329,45 @@ mod tests {
         }
     }
 
+    /// A probe narrowed to some of its plan's crates keeps every other
+    /// crate's table in the reuse directory, as the importer's staged
+    /// entries name them; a probe of the whole plan retires each table it
+    /// did not ask for, with what it records beside it.
+    #[test]
+    fn a_narrowed_probe_keeps_other_crates_tables_and_a_whole_one_retires_them() {
+        let directory = std::env::temp_dir().join(format!("rawr-pruned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let used = "a".repeat(64);
+        let other = "b".repeat(64);
+        let files = [
+            used.clone(),
+            other.clone(),
+            format!("{other}.{SERVED}"),
+            format!("{other}.scripts"),
+        ];
+        let narrowed = Tables::open(&directory, false).unwrap();
+        for file in &files {
+            std::fs::write(directory.join(file), "{}").unwrap();
+        }
+        narrowed.prune(std::slice::from_ref(&used));
+        for file in &files {
+            assert!(directory.join(file).exists(), "{file} is kept");
+        }
+        Tables::open(&directory, true)
+            .unwrap()
+            .prune(std::slice::from_ref(&used));
+        assert!(directory.join(&used).exists());
+        for file in &files[1..] {
+            assert!(!directory.join(file).exists(), "{file} is retired");
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
     #[test]
     fn a_grown_demand_of_one_session_outgrows_its_table_and_nothing_else_does() {
         let directory = std::env::temp_dir().join(format!("rawr-served-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
-        let tables = Tables::open(&directory).unwrap();
+        let tables = Tables::open(&directory, true).unwrap();
         let key = "a".repeat(64);
         let root = Root {
             module: [0; 16],
@@ -337,7 +384,7 @@ mod tests {
             Some(Served::new("s", &first, &memo)),
         );
         drop(tables);
-        let tables = Tables::open(&directory).unwrap();
+        let tables = Tables::open(&directory, true).unwrap();
         let mut used = Vec::new();
         assert!(tables.outgrown(&key, "s", &grown, &mut used));
         assert_eq!(used, std::slice::from_ref(&key));
@@ -349,7 +396,7 @@ mod tests {
         // A table with no record, as one read from rawr's home, is read.
         tables.store(&key, &root, "hash", &memo, None);
         drop(tables);
-        let tables = Tables::open(&directory).unwrap();
+        let tables = Tables::open(&directory, true).unwrap();
         assert!(!directory.join(format!("{key}.{SERVED}")).exists());
         assert!(!tables.outgrown(&key, "s", &grown, &mut used));
         // Records of two sessions do not merge.
@@ -364,7 +411,7 @@ mod tests {
             std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tests"))
                 .join(format!("rawr-artifact-table-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
-        let tables = Tables::open(&directory).unwrap();
+        let tables = Tables::open(&directory, true).unwrap();
         let root = Root {
             module: [1; 16],
             krate: "same-crate".to_owned(),
@@ -433,7 +480,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let tables = Tables::open(&directory).unwrap();
+        let tables = Tables::open(&directory, true).unwrap();
         let root = Root {
             module: [2; 16],
             krate: "crate".to_owned(),
@@ -477,9 +524,13 @@ mod tests {
             memo.segments.insert(segment.to_owned(), None);
             memo
         };
-        Tables::open(&settled)
-            .unwrap()
-            .store(&key, &root, "hash", &answered("settled"), None);
+        Tables::open(&settled, true).unwrap().store(
+            &key,
+            &root,
+            "hash",
+            &answered("settled"),
+            None,
+        );
         std::fs::create_dir_all(&extraction).unwrap();
         std::fs::write(
             extraction.join(super::KEYS),
@@ -489,7 +540,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let tables = Tables::open(&extraction).unwrap();
+        let tables = Tables::open(&extraction, true).unwrap();
         let mut used = Vec::new();
         let segments = |memo: Memo| memo.segments.into_keys().collect::<Vec<_>>();
         assert_eq!(

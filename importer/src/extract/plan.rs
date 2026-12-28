@@ -61,6 +61,9 @@ pub(crate) struct Plan {
     /// only this flag, so a parallel fan-out can share it; the owner lends
     /// the graph's budget when it binds the probe.
     owned: bool,
+    /// Whether [`Self::narrow`] left some of its crates out: the driver
+    /// then retires no other crate's table from the reuse directory.
+    narrowed: bool,
 }
 
 /// The sidecar document shared bindings gave, with what binds it.
@@ -400,6 +403,10 @@ struct Document<'a> {
     /// when empty so every undemanded plan keeps its exact bytes.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     demand: &'a [cargo::DemandPath],
+    /// Whether the plan is narrowed to some of its crates, whose probe
+    /// retires no other crate's table. Omitted for a whole plan.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    narrowed: bool,
 }
 
 impl Plan {
@@ -480,6 +487,7 @@ impl Plan {
             sharing: Sharing::default(),
             allocation,
             owned: false,
+            narrowed: false,
         })
     }
 
@@ -653,6 +661,7 @@ impl Plan {
             sharing: Sharing::default(),
             allocation,
             owned: false,
+            narrowed: false,
         })
     }
 
@@ -676,7 +685,9 @@ impl Plan {
     /// its shared key, so the tables of the others stay staged (D1153.1).
     pub(crate) fn narrow(&mut self, correlations: &[Box<str>]) {
         let mut entries = std::mem::take(&mut self.entries).into_vec();
+        let all = entries.len();
         entries.retain(|entry| correlations.contains(&entry.unit_correlation));
+        self.narrowed |= entries.len() < all;
         self.entries = entries.into_boxed_slice();
     }
 
@@ -1356,6 +1367,7 @@ impl Plan {
             },
             allocation: Allocation::new(limits),
             owned: false,
+            narrowed: false,
         }
     }
 
@@ -1485,6 +1497,7 @@ impl Plan {
             entries: &entries,
             dependency_directories: &dependency_directories,
             demand: &self.demand,
+            narrowed: self.narrowed,
         };
         let mut measured = CountedBytes { bytes: 0 };
         serde_json::to_writer(&mut measured, &document).map_err(|error| Error::Extraction {

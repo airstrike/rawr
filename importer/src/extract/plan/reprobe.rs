@@ -183,6 +183,9 @@ impl Reprobe {
             if entries.is_empty() {
                 return Err(invalid("the plan names none of the crates".into()));
             }
+            // The driver retires no other crate's table, which the staged
+            // entries of the crates left out name.
+            fields.insert("narrowed".into(), serde_json::Value::Bool(true));
         }
         serde_json::to_vec(&plan).map_err(|error| invalid(error.to_string()))
     }

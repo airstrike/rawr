@@ -171,7 +171,10 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // hop from its target's own path (D1207.4). Schema 143 walks the root of
 // each other crate a demanded walk reached, under its segment, so that
 // crate's own table holds what it defines (D1211.2; table schema 13).
-const PROTOCOL_SCHEMA: u32 = 143;
+// Schema 144 reads whether the importer narrowed the plan to some of its
+// crates, whose probe retires no other crate's table from the reuse
+// directory.
+const PROTOCOL_SCHEMA: u32 = 144;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -248,9 +251,16 @@ pub(super) enum Root {
     Selected { aliases: Vec<String> },
 }
 
+/// Where a probe keeps and reuses unchanged crates' extraction tables, and
+/// whether it extracts every crate of its plan.
+pub(super) struct Reuse {
+    pub(super) directory: PathBuf,
+    pub(super) whole: bool,
+}
+
 struct Extractor {
     invocations: Option<Vec<Invocation>>,
-    reuse: Option<PathBuf>,
+    reuse: Option<Reuse>,
     arguments_digest: String,
     budget: Option<Budget>,
     diagnostic_measurement: bool,
@@ -1000,7 +1010,7 @@ pub(super) fn run(
     invocations: Vec<Invocation>,
     mut budget: Budget,
     diagnose_recursion: bool,
-    reuse: Option<PathBuf>,
+    reuse: Option<Reuse>,
 ) -> Result<ExitCode, String> {
     let arguments_digest = arguments_digest(&arguments, &mut budget)?;
     let completion = completion::Prepared::bind(
@@ -1068,7 +1078,7 @@ impl Callbacks for Extractor {
         self.result = Some(extract_all(
             tcx,
             invocations,
-            self.reuse.as_deref(),
+            self.reuse.as_ref(),
             &self.arguments_digest,
             budget,
             self.diagnostic_measurement,
@@ -1081,7 +1091,7 @@ impl Callbacks for Extractor {
 fn extract_all(
     tcx: TyCtxt<'_>,
     invocations: Vec<Invocation>,
-    reuse: Option<&Path>,
+    reuse: Option<&Reuse>,
     arguments_digest: &str,
     budget: Budget,
     diagnostic_measurement: bool,
@@ -1093,7 +1103,9 @@ fn extract_all(
     let mut publication_budget = diagnostic_measurement.then(Budget::standard);
     // A diagnostic traversal always extracts, and records nothing.
     let tables = match reuse {
-        Some(directory) if !diagnostic_measurement => Some(table::Tables::open(directory)?),
+        Some(reuse) if !diagnostic_measurement => {
+            Some(table::Tables::open(&reuse.directory, reuse.whole)?)
+        }
         _ => None,
     };
     let mut used = Vec::new();
@@ -6936,7 +6948,10 @@ mod tests {
             vec![row],
             Budget::standard(),
             false,
-            Some(cache.clone()),
+            Some(super::Reuse {
+                directory: cache.clone(),
+                whole: true,
+            }),
         );
         std::env::set_current_dir(previous_directory).unwrap();
         assert_eq!(result.unwrap(), std::process::ExitCode::SUCCESS);
@@ -7096,7 +7111,10 @@ mod tests {
             vec![row],
             Budget::standard(),
             false,
-            Some(cache.clone()),
+            Some(super::Reuse {
+                directory: cache.clone(),
+                whole: true,
+            }),
         );
         std::env::set_current_dir(previous_directory).unwrap();
         assert_eq!(result.unwrap(), std::process::ExitCode::SUCCESS);

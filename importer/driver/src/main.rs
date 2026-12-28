@@ -87,7 +87,7 @@ const PLAN_SCHEMA: u32 = 11;
 // One number in four places: `compiler.rs`, the importer's
 // `src/cargo/toolchain.rs` (`SUPPORTED_PROBE_PROTOCOL`) and
 // `src/extract.rs` (`PROTOCOL`) move with it.
-const PROTOCOL_SCHEMA: u32 = 143;
+const PROTOCOL_SCHEMA: u32 = 144;
 /// The commit of the nightly this driver was built with, which it reads
 /// metadata of and names in its version.
 const COMPILER_COMMIT: &str = env!("RAWR_RUSTC_COMMIT");
@@ -115,6 +115,10 @@ struct Plan {
     /// at its level.
     #[serde(default)]
     demand: Vec<compiler::engine::Demanded>,
+    /// Whether the importer narrowed the plan to some of its crates: the
+    /// probe then retires no other crate's table from the reuse directory.
+    #[serde(default)]
+    narrowed: bool,
 }
 
 #[derive(Deserialize)]
@@ -237,6 +241,10 @@ fn execute() -> Result<ExitCode, String> {
         .transpose()?;
     let plan = read_plan(&plan_path, &mut budget)?;
     validate_plan(&plan, &mut budget)?;
+    let reuse = reuse.map(|directory| compiler::Reuse {
+        directory,
+        whole: !plan.narrowed,
+    });
 
     let sysroot = rustc
         .parent()
