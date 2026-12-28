@@ -22,8 +22,9 @@ pub struct Package {
     /// Native modules of a marked crate: Rust inputs, never Rawr sources.
     rust_modules: Box<[(PathBuf, String)]>,
     /// Which of `rust_modules` are crate module files the program mounts,
-    /// which a snapshot names by digest instead of carrying their text.
-    crate_modules: Box<[PathBuf]>,
+    /// which a snapshot names by digest instead of carrying their text. A
+    /// set: a snapshot asks it of each of thousands of modules.
+    crate_modules: BTreeSet<PathBuf>,
     /// The root `Cargo.toml` of a package app: a Rust input.
     cargo: Option<(PathBuf, String)>,
     /// The file that keeps the prepared items the configuration's check
@@ -1168,6 +1169,59 @@ mod tests {
         }
         assert_ne!(without, digests[0]);
         assert_ne!(digests[0], digests[1]);
+    }
+
+    /// A snapshot names by digest each crate module file the program
+    /// mounts, found in the package's set of them, and carries the text of
+    /// every other native module.
+    #[test]
+    fn a_snapshot_names_the_crate_modules_in_its_set_and_reads_the_rest() {
+        let root = std::env::temp_dir().join(format!(
+            "rawr-crate-modules-snapshot-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        fs::write(root.join("Cargo.toml"), "[package]\nname = \"mounted\"\n").unwrap();
+        fs::write(root.join("src/main.rs"), "// rawr\npub fn main() {}\n").unwrap();
+        let mut answers = rawr_resolve::project::cargo::Answers::new();
+        let target = rawr_resolve::project::Target::discover(&root, &mut answers).unwrap();
+        let graph =
+            crate::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
+        let mut source = super::Graph::from_package(&graph);
+        let crates = (0..3)
+            .map(|index| PathBuf::from(format!("/crate/src/m{index}.rs")))
+            .collect::<Vec<_>>();
+        let native = PathBuf::from("/crate/src/native.rs");
+        let package = &mut source.packages[0];
+        package.rust_modules = crates
+            .iter()
+            .chain([&native])
+            .map(|path| (path.clone(), format!("// {}\n", path.display())))
+            .collect();
+        package.crate_modules = crates.iter().cloned().collect();
+        let snapshot = Snapshot::from_graph(&source);
+        for path in &crates {
+            let file = snapshot
+                .files
+                .iter()
+                .find(|file| file.path == *path)
+                .unwrap();
+            assert!(file.named().is_some(), "{}", path.display());
+        }
+        let file = snapshot
+            .files
+            .iter()
+            .find(|file| file.path == native)
+            .unwrap();
+        assert_eq!(file.held, Held::Read);
     }
 
     /// A save that changes a source's text alone is the last snapshot with
