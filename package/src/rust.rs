@@ -2114,55 +2114,91 @@ mod seed {
         Other,
     }
 
+    /// What is not code at `index` of `bytes`, as the tokens skip it: a
+    /// comment, `None` after it, or a string or character literal, `Some`
+    /// after it. Each gives the index after it; `None` when code starts at
+    /// `index`.
+    fn skipped(bytes: &[u8], mut index: usize) -> Option<(usize, bool)> {
+        let byte = bytes[index];
+        match byte {
+            b'/' if bytes.get(index + 1) == Some(&b'/') => {
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+                Some((index, false))
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                let mut depth = 0_usize;
+                while index < bytes.len() {
+                    if bytes[index..].starts_with(b"/*") {
+                        depth += 1;
+                        index += 2;
+                    } else if bytes[index..].starts_with(b"*/") {
+                        depth -= 1;
+                        index += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        index += 1;
+                    }
+                }
+                Some((index, false))
+            }
+            b'"' | b'`' => {
+                index += 1;
+                while index < bytes.len() && bytes[index] != byte {
+                    index += if bytes[index] == b'\\' { 2 } else { 1 };
+                }
+                Some((index + 1, true))
+            }
+            b'\'' => {
+                // A character literal; nothing else in Rawr opens with `'`.
+                index += 1;
+                if bytes.get(index) == Some(&b'\\') {
+                    index += 1;
+                }
+                while index < bytes.len() && bytes[index] != b'\'' && bytes[index] != b'\n' {
+                    index += 1;
+                }
+                Some((index + 1, true))
+            }
+            _ => None,
+        }
+    }
+
+    /// `text`'s bytes with each comment and literal blanked, at the same
+    /// offsets: only code is left to find a path in.
+    fn code(text: &str) -> Vec<u8> {
+        let mut bytes = text.as_bytes().to_vec();
+        let mut index = 0;
+        while index < bytes.len() {
+            match skipped(&bytes, index) {
+                Some((end, _)) => {
+                    let end = end.min(bytes.len());
+                    bytes[index..end].fill(b' ');
+                    index = end;
+                }
+                None => index += 1,
+            }
+        }
+        bytes
+    }
+
     fn tokens(text: &str) -> Vec<Token<'_>> {
         let bytes = text.as_bytes();
         let mut tokens = Vec::new();
         let mut index = 0;
         while index < bytes.len() {
+            if let Some((end, literal)) = skipped(bytes, index) {
+                index = end;
+                if literal {
+                    tokens.push(Token::Other);
+                }
+                continue;
+            }
             let byte = bytes[index];
             match byte {
-                b'/' if bytes.get(index + 1) == Some(&b'/') => {
-                    while index < bytes.len() && bytes[index] != b'\n' {
-                        index += 1;
-                    }
-                }
-                b'/' if bytes.get(index + 1) == Some(&b'*') => {
-                    let mut depth = 0_usize;
-                    while index < bytes.len() {
-                        if bytes[index..].starts_with(b"/*") {
-                            depth += 1;
-                            index += 2;
-                        } else if bytes[index..].starts_with(b"*/") {
-                            depth -= 1;
-                            index += 2;
-                            if depth == 0 {
-                                break;
-                            }
-                        } else {
-                            index += 1;
-                        }
-                    }
-                }
-                b'"' | b'`' => {
-                    index += 1;
-                    while index < bytes.len() && bytes[index] != byte {
-                        index += if bytes[index] == b'\\' { 2 } else { 1 };
-                    }
-                    index += 1;
-                    tokens.push(Token::Other);
-                }
-                b'\'' => {
-                    // A character literal; nothing else in Rawr opens with `'`.
-                    index += 1;
-                    if bytes.get(index) == Some(&b'\\') {
-                        index += 1;
-                    }
-                    while index < bytes.len() && bytes[index] != b'\'' && bytes[index] != b'\n' {
-                        index += 1;
-                    }
-                    index += 1;
-                    tokens.push(Token::Other);
-                }
                 b':' if bytes.get(index + 1) == Some(&b':') => {
                     tokens.push(Token::Path);
                     index += 2;
@@ -2472,10 +2508,12 @@ mod seed {
             .collect()
     }
 
-    /// Each `<T as Trait>::m` of `text`, as `T`'s path and `m`: the member
-    /// a qualified call names of the type.
+    /// Each `<T as Trait>::m` of `text`'s code, as `T`'s path and `m`: the
+    /// member a qualified call names of the type. One a comment or a
+    /// literal spells is no call.
     fn qualified_members(text: &str) -> Vec<(Vec<&str>, &str)> {
-        let bytes = text.as_bytes();
+        let code = code(text);
+        let bytes = &code[..];
         let word = |at: usize| {
             let end = bytes[at..]
                 .iter()
@@ -2484,14 +2522,19 @@ mod seed {
             (&text[at..end], end)
         };
         let mut found = Vec::new();
-        for (open, _) in text.match_indices('<') {
+        let opens = bytes
+            .iter()
+            .enumerate()
+            .filter(|(_, byte)| **byte == b'<')
+            .map(|(open, _)| open);
+        for open in opens {
             let mut at = open + 1;
             let mut ty = Vec::new();
             while at < bytes.len() && (bytes[at].is_ascii_alphabetic() || bytes[at] == b'_') {
                 let (segment, end) = word(at);
                 ty.push(segment);
                 at = end;
-                if text[at..].starts_with("::") {
+                if bytes[at..].starts_with(b"::") {
                     at += 2;
                 } else {
                     break;
@@ -2499,7 +2542,7 @@ mod seed {
             }
             // The type's own arguments, as `<Point<f32> as Default>::default`
             // writes them: its member is the generic type's.
-            if !ty.is_empty() && text[at..].starts_with('<') {
+            if !ty.is_empty() && bytes[at..].starts_with(b"<") {
                 let mut inner = 0_usize;
                 while at < bytes.len() {
                     match bytes[at] {
@@ -2513,7 +2556,7 @@ mod seed {
                     }
                 }
             }
-            if ty.is_empty() || !text[at..].starts_with(" as ") {
+            if ty.is_empty() || !bytes[at..].starts_with(b" as ") {
                 continue;
             }
             let mut depth = 1_usize;
@@ -2526,7 +2569,7 @@ mod seed {
                 at += 1;
             }
             if depth == 0
-                && text[at..].starts_with("::")
+                && bytes[at..].starts_with(b"::")
                 && bytes
                     .get(at + 2)
                     .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
@@ -2803,6 +2846,25 @@ mod seed {
             );
             assert!(
                 joined.iter().any(|path| path == "iced::core::Color::deref"),
+                "{joined:?}"
+            );
+        }
+
+        /// Only code names a qualified call's member: one a comment or a
+        /// string spells is no call, and gives the seed no path.
+        #[test]
+        fn seed_names_no_qualified_call_a_comment_or_a_string_spells() {
+            let text = "// <fake::Commented as Default>::default()\n\
+                /* <fake::Blocked as Default>::default() */\n\
+                fn shown() -> &'static str { \"<fake::Quoted as Default>::default()\" }\n\
+                fn real() -> shapes::Point { <shapes::Point as Default>::default() }\n";
+            let joined = joined(text);
+            assert!(
+                joined.iter().any(|path| path == "shapes::Point::default"),
+                "{joined:?}"
+            );
+            assert!(
+                !joined.iter().any(|path| path.starts_with("fake::")),
                 "{joined:?}"
             );
         }
