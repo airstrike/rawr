@@ -1734,23 +1734,25 @@ impl Evaluation {
         // A file not there yet, as a lock cargo has not written, is watched
         // for its appearance. Each digest is remembered for the file's
         // identity, so the next run's recall of this resolution reads none
-        // of these files again (#1780).
+        // of these files again (#1780). A file that can't be read for
+        // another reason may be there: what the resolution read can't be
+        // stated, so the tables give no answer and nothing is remembered.
         let mut file = |role: input::proof::Role, path: &Path| -> Option<()> {
             let text = path.to_str()?;
-            match crate::file_digest::read_sha256(path) {
-                Ok((bytes, digest)) => {
+            match memo::read(path).ok()? {
+                Some((bytes, digest)) => {
                     native.update(digest);
-                    files.push(memo::File::new(role, text, Some((bytes.len(), digest))));
+                    files.push(memo::File::new(role, text, Some((bytes, digest))));
                     entries.push(input::proof::Entry::File {
                         role,
                         package_id: None,
                         path: text.into(),
                         named: None,
-                        bytes: bytes.len(),
+                        bytes,
                         digest,
                     });
                 }
-                Err(_) => {
+                None => {
                     native.update(text.as_bytes());
                     files.push(memo::File::new(role, text, None));
                     entries.push(input::proof::Entry::Missing {

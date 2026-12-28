@@ -96,6 +96,22 @@ impl File {
     }
 }
 
+/// What a resolution reads of the file at `path`: its length and digest,
+/// or none when it is known not to be there. The digest is remembered for
+/// the file's identity (`file_digest`).
+///
+/// # Errors
+///
+/// Any failure to read it but its absence: the file may be there, so what
+/// the resolution read of it can't be stated.
+pub(super) fn read(path: &Path) -> std::io::Result<Option<(usize, [u8; 32])>> {
+    match crate::file_digest::read_sha256(path) {
+        Ok((bytes, digest)) => Ok(Some((bytes.len(), digest))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// One shared entry the resolution read, and the publication it consumed.
 #[derive(Deserialize, Serialize)]
 struct Used {
@@ -625,6 +641,38 @@ mod tests {
             assert!(!current);
         }
         assert!(absent.current());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    /// A resolution reads a file that is not there as absent, and one it
+    /// can't read for another reason, as one behind a directory that
+    /// denies the search, as nothing it can state: it may be there.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_read_as_absent_only_when_it_is_known_absent() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory =
+            std::env::temp_dir().join(format!("rawr-remembered-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("Cargo.lock");
+        assert_eq!(super::read(&path).unwrap(), None);
+        std::fs::write(&path, b"lock").unwrap();
+        let (length, _) = super::read(&path).unwrap().expect("the file is read");
+        assert_eq!(length, 4);
+        let mode =
+            |mode| std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(mode));
+        mode(0o000).unwrap();
+        let denied = std::fs::metadata(&path).err().map(|error| error.kind());
+        let read = super::read(&path);
+        mode(0o755).unwrap();
+        // A user the directory's mode doesn't bind, as root, reads through it.
+        if denied == Some(std::io::ErrorKind::PermissionDenied) {
+            assert_eq!(
+                read.err().map(|error| error.kind()),
+                Some(std::io::ErrorKind::PermissionDenied)
+            );
+        }
         let _ = std::fs::remove_dir_all(directory);
     }
 
