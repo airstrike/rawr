@@ -365,44 +365,23 @@ pub(crate) enum Sidecar {
     },
 }
 
+/// How much of a document's file is held at once while it is decoded.
 #[cfg(feature = "rustc-driver")]
-impl Sidecar {
-    /// Its bytes, read whole.
-    fn bytes(self) -> Result<Vec<u8>> {
-        match self {
-            Self::Bytes(bytes) => Ok(bytes),
-            Self::File(mut file)
-            | Self::Framed {
-                document: mut file, ..
-            } => {
-                let mut bytes = Vec::new();
-                std::io::Read::read_to_end(&mut file, &mut bytes).map_err(|error| {
-                    Error::Extraction {
-                        code: "shared-document",
-                        reason: error.to_string().into_boxed_str(),
-                    }
-                })?;
-                Ok(bytes)
-            }
-        }
-    }
-}
+const DOCUMENT_BLOCK: usize = 1024 * 1024;
 
 /// The sidecar `document` of a shared run, decoded as far as `payload`
-/// reads. Its bytes are dropped once decoded, before any graph is built of
-/// them, and a kept file's handshakes are read from it as it reads: a
-/// large workspace's document is over a gigabyte, and its decoded payload
-/// some gigabytes more, which a stored API's replay never reads.
+/// reads. A file is decoded as it is read, a block at a time, in one pass:
+/// a large workspace's document is over a gigabyte, and its decoded
+/// payload some gigabytes more, which a stored API's replay never reads.
+/// Bytes given whole are dropped once decoded, before any graph is built
+/// of them. No pass over the text counts what it decodes to first, and
+/// the document charges `allocation` nothing.
 #[cfg(feature = "rustc-driver")]
-fn decode_shared(
-    document: Sidecar,
-    payload: Payload,
-    limits: &cargo::Limits,
-    allocation: &mut Allocation,
-) -> Result<protocol::Document> {
+fn decode_shared(document: Sidecar, payload: Payload) -> Result<protocol::Document> {
     match (payload, document) {
-        (Payload::Read, document) => {
-            protocol::decode_accounted(&document.bytes()?, limits, allocation)
+        (Payload::Read, Sidecar::Bytes(bytes)) => protocol::decode_whole(&bytes),
+        (Payload::Read, Sidecar::File(file) | Sidecar::Framed { document: file, .. }) => {
+            protocol::decode_from(std::io::BufReader::with_capacity(DOCUMENT_BLOCK, file))
         }
         (Payload::Skipped, Sidecar::Bytes(bytes)) => protocol::decode_handshakes(&bytes),
         (
@@ -428,9 +407,9 @@ pub(crate) fn materialize_shared(
     limits: &cargo::Limits,
     reading: Option<&Reading>,
 ) -> Result<api::Graph> {
-    let mut allocation = Allocation::new(limits);
+    let allocation = Allocation::new(limits);
     let payload = Payload::of(&basis, reading);
-    let document = decode_shared(document, payload, limits, &mut allocation)?;
+    let document = decode_shared(document, payload)?;
     let invocations = Invocations::seal_document_with_allocation(&document, allocation)?
         .bind_external(external)?;
     materialize_document(

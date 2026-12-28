@@ -1079,19 +1079,44 @@ pub(crate) fn decode_accounted(
     allocation.items(usage.items)?;
     allocation.bytes(usage.bytes)?;
     allocation.captured_document(usage.items);
-    let document: Document =
-        super::sidecar::read_fragments(bytes).map_err(|error| Error::Extraction {
-            code: "sidecar-schema",
-            reason: error.to_string().into_boxed_str(),
-        })?;
+    let document = current(super::sidecar::read_fragments(bytes))?;
+    #[cfg(test)]
+    ACCOUNTED_DECODES.with(|count| count.set(count.get().saturating_add(1)));
+    Ok(document)
+}
+
+/// The document `bytes` hold, decoded in one pass: nothing reads the text
+/// first to count what it will decode to, and nothing is charged for it.
+#[cfg(feature = "rustc-driver")]
+pub(crate) fn decode_whole(bytes: &[u8]) -> Result<Document> {
+    current(super::sidecar::read_fragments(bytes))
+}
+
+/// [`decode_whole`] of a document read from `reader` as it reads, so no
+/// copy of its whole text is held beside what it decodes to: a large
+/// workspace's is over a gigabyte.
+#[cfg(feature = "rustc-driver")]
+pub(crate) fn decode_from(reader: impl std::io::Read) -> Result<Document> {
+    current(super::sidecar::read_fragments_from(reader))
+}
+
+/// The document `read` gave, when it is one of this protocol.
+fn current(read: serde_json::Result<Document>) -> Result<Document> {
+    let document = read.map_err(|error| Error::Extraction {
+        // A file that fails to read is no fault of its text.
+        code: if error.is_io() {
+            "shared-document"
+        } else {
+            "sidecar-schema"
+        },
+        reason: error.to_string().into_boxed_str(),
+    })?;
     if document.schema != SCHEMA {
         return Err(Error::Extraction {
             code: "unknown-sidecar-schema",
             reason: format!("expected {SCHEMA}, found {}", document.schema).into_boxed_str(),
         });
     }
-    #[cfg(test)]
-    ACCOUNTED_DECODES.with(|count| count.set(count.get().saturating_add(1)));
     Ok(document)
 }
 

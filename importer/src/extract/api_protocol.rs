@@ -2287,15 +2287,8 @@ fn a_shared_document_replayed_from_a_stored_api_decodes_its_handshakes_alone() {
         [],
     )]);
     let bytes = document(&[zeta]);
-    let limits = cargo::Limits::standard();
     let decoded = |payload| {
-        decode_shared(
-            Sidecar::Bytes(bytes.clone()),
-            payload,
-            &limits,
-            &mut Allocation::new(&limits),
-        )
-        .expect("the document decodes")
+        decode_shared(Sidecar::Bytes(bytes.clone()), payload).expect("the document decodes")
     };
     let read = decoded(Payload::Read);
     let skipped = decoded(Payload::Skipped);
@@ -2363,11 +2356,25 @@ fn a_kept_shared_document_is_decoded_from_its_file_as_from_its_bytes() {
     );
     std::fs::remove_file(&staged.handshakes).unwrap();
     let limits = cargo::Limits::standard();
-    let decoded = |document, payload| {
-        decode_shared(document, payload, &limits, &mut Allocation::new(&limits))
-            .expect("the document decodes")
-    };
+    let decoded =
+        |document, payload| decode_shared(document, payload).expect("the document decodes");
     let file = || Sidecar::File(std::fs::File::open(&path).unwrap());
+    // The file decoded as it is read, with no pass over its text first, is
+    // the document that pass and a decoding of its whole bytes give.
+    let scanned = protocol::decode_accounted(&bytes, &limits, &mut Allocation::new(&limits))
+        .expect("the bytes decode");
+    assert_eq!(decoded(file(), Payload::Read), scanned);
+    assert_eq!(
+        decoded(Sidecar::Bytes(bytes.clone()), Payload::Read),
+        scanned
+    );
+    assert_eq!(scanned.fragments[1].definitions.len(), 1);
+    // A file cut short is no document.
+    let cut = path.with_extension("cut");
+    std::fs::write(&cut, &bytes[..bytes.len() - 2]).unwrap();
+    let cut_file = Sidecar::File(std::fs::File::open(&cut).unwrap());
+    assert!(decode_shared(cut_file, Payload::Read).is_err());
+    std::fs::remove_file(cut).unwrap();
     for payload in [Payload::Read, Payload::Skipped] {
         let kept = decoded(file(), payload);
         let given = decoded(Sidecar::Bytes(bytes.clone()), payload);
@@ -2426,15 +2433,12 @@ fn a_shared_documents_handshakes_are_read_from_their_own_file() {
         *written.handshakes().digest(),
         <[u8; 32]>::from(Sha256::digest(&handshakes))
     );
-    let limits = cargo::Limits::standard();
     let framed = || Sidecar::Framed {
         document: std::fs::File::open(&staged.document).unwrap(),
         handshakes: std::fs::File::open(&staged.handshakes).unwrap(),
     };
-    let decoded = |document, payload| {
-        decode_shared(document, payload, &limits, &mut Allocation::new(&limits))
-            .expect("the document decodes")
-    };
+    let decoded =
+        |document, payload| decode_shared(document, payload).expect("the document decodes");
     // A stored API's replay reads the handshakes alone, as from the
     // document; a canonicalization reads the document, payload and all.
     let skipped = decoded(framed(), Payload::Skipped);

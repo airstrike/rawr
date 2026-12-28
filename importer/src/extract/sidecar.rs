@@ -128,6 +128,18 @@ pub(crate) fn read_fragments<T: DeserializeOwned>(bytes: &[u8]) -> serde_json::R
     read
 }
 
+/// [`read_fragments`] of a document read from `reader` as it reads, so no
+/// copy of its whole text is held.
+#[cfg(feature = "rustc-driver")]
+pub(crate) fn read_fragments_from<T: DeserializeOwned>(
+    reader: impl std::io::Read,
+) -> serde_json::Result<T> {
+    IDS.with(|ids| ids.borrow_mut().clear());
+    let read = read_seeded_from(reader, PhantomData::<T>);
+    IDS.with(|ids| ids.borrow_mut().clear());
+    read
+}
+
 /// Read one JSON value at any depth.
 #[cfg(feature = "rustc-driver")]
 pub(crate) fn read<T: DeserializeOwned>(bytes: &[u8]) -> serde_json::Result<T> {
