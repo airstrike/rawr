@@ -107,6 +107,29 @@ impl Canonical {
         }
     }
 
+    /// Give back what follows this encoding's body in its buffer, when
+    /// this encoding alone holds the buffer, and say how many bytes that
+    /// was: a stored graph's selected ledger follows its body, and is
+    /// decoded by the time a replay holds the buffer alone. A buffer
+    /// another holder shares stays as it is.
+    pub(super) fn release_rest(&mut self) -> usize {
+        let Self::Framed { body, .. } = self else {
+            return 0;
+        };
+        let end = body.range.end;
+        let Some(buffer) = Arc::get_mut(&mut body.buffer) else {
+            return 0;
+        };
+        let rest = buffer.len().saturating_sub(end);
+        if rest != 0 {
+            let mut bytes = std::mem::take(buffer).into_vec();
+            bytes.truncate(end);
+            bytes.shrink_to_fit();
+            *buffer = bytes.into_boxed_slice();
+        }
+        rest
+    }
+
     /// This encoding again, sharing its buffers.
     pub(super) fn share(&self) -> Self {
         match self {

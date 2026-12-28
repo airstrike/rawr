@@ -224,11 +224,16 @@ where
         Some(graph) => Ok(graph),
         None => {
             let resolved = product.resolve()?;
-            Ok(materialize.take().ok_or(node::Error::Codec(
-                "API capture was already consumed",
-            ))?(Basis::Stored(
-                resolved.as_ref().unwrap_or(product),
-            ))?)
+            let mut graph = materialize
+                .take()
+                .ok_or(node::Error::Codec("API capture was already consumed"))?(
+                Basis::Stored(resolved.as_ref().unwrap_or(product)),
+            )?;
+            // The parts read back are the graph's alone from here, and
+            // their selected ledger is decoded.
+            drop(resolved);
+            graph.release_stored_rest();
+            Ok(graph)
         }
     }
 }
@@ -667,6 +672,32 @@ mod tests {
         assert_eq!(actual.canonical_bytes(), expected.canonical_bytes());
         assert_eq!(actual.transaction(), expected.transaction());
         assert_eq!(actual.allocation(), expected.allocation());
+    }
+
+    /// A replayed graph that alone holds the buffer its parts were read
+    /// into gives back the selected ledger that follows its body there,
+    /// and is the graph it was.
+    #[test]
+    fn a_replayed_graph_gives_back_the_selected_ledger_once_it_alone_holds_the_buffer() {
+        let limits = Limits::standard();
+        let product = capture(rawr_import_model::test_fixture::captured_support_outcomes());
+        let bytes = product.encode().expect("the product encodes");
+        let selected = rawr_import_model::api::StoredGraph::decode(bytes.clone())
+            .expect("the stored form")
+            .selected()
+            .len();
+        let resolved = read(&bytes);
+        let mut graph = replay(&resolved, &limits).expect("the stored graph replays");
+        let canonical = graph.canonical_bytes().into_owned();
+        let fingerprint = graph.fingerprint();
+        // The product read back still holds the buffer.
+        assert_eq!(graph.release_stored_rest(), 0);
+        drop(resolved);
+        assert!(selected != 0);
+        assert_eq!(graph.release_stored_rest(), selected);
+        assert_eq!(graph.release_stored_rest(), 0);
+        assert_eq!(graph.canonical_bytes(), canonical);
+        assert_eq!(graph.fingerprint(), fingerprint);
     }
 
     /// A graph replayed from the store holds this build's head before the

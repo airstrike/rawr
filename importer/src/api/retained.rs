@@ -323,7 +323,11 @@ fn rebuild(
 ) -> Result<rawr_import_model::api::Graph, node::Error> {
     let began = std::time::Instant::now();
     let resolved = product.resolve()?;
-    let graph = materialize(Basis::Stored(resolved.as_ref().unwrap_or(product)))?;
+    let mut graph = materialize(Basis::Stored(resolved.as_ref().unwrap_or(product)))?;
+    // The parts read back are the graph's alone from here, and their
+    // selected ledger is decoded.
+    drop(resolved);
+    graph.release_stored_rest();
     crate::progress::rebuilt_graph(began.elapsed());
     Ok(graph)
 }

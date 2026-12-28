@@ -1114,6 +1114,17 @@ impl Graph {
         Ok(stored)
     }
 
+    /// Give back the bytes that follow this graph's canonical encoding in
+    /// the stored buffer it ends in, when the graph alone holds that
+    /// buffer, and say how many they were. A replayed graph's body is a
+    /// range of the stored form it was read from, whose selected ledger
+    /// follows the body and is decoded by then: some hundreds of megabytes
+    /// in a large workspace, held for as long as the graph. While the
+    /// stored product still holds the buffer nothing is given back.
+    pub fn release_stored_rest(&mut self) -> usize {
+        self.canonical.release_rest()
+    }
+
     /// The graph `stored` holds, replayed under `context` and
     /// `invocations`, charged to `account`.
     ///
