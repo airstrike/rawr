@@ -984,14 +984,21 @@ impl Copies {
     /// Keeps each of `rows`, by its unit's package id, in the cell of the
     /// crate it was built from (D1132.2), and says how many cells it wrote.
     ///
+    /// A crate that made its last stop (D1135.2) and still has no rows
+    /// gets an empty cell: its unit was invalidated at the first stop and
+    /// checked at the second, so it calls nothing the build records. Its
+    /// cell was never written, and every later process stopped twice more
+    /// for rows that never came.
+    ///
     /// # Errors
     ///
     /// A cell can't be written.
     pub fn keep_calls(&self, rows: &[(Box<str>, String)]) -> std::io::Result<usize> {
         let mut kept = 0;
+        let mut answered = vec![false; self.called.len()];
         for (package, text) in rows {
             let directory = rawr_import_model::record::package_directory(package);
-            let Some(Called { file, .. }) = self.called.iter().find(|called| {
+            let Some(at) = self.called.iter().position(|called| {
                 called.id.as_deref() == Some(&**package)
                     || directory.as_ref().is_some_and(|directory| {
                         std::fs::canonicalize(&called.directory)
@@ -1000,16 +1007,35 @@ impl Copies {
             }) else {
                 continue;
             };
-            if let Some(parent) = file.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let partial = file.with_extension("partial");
-            std::fs::write(&partial, text)?;
-            std::fs::rename(&partial, file)?;
+            write_cell(&self.called[at].file, text)?;
+            answered[at] = true;
             kept += 1;
+        }
+        let stops = CALLS_STOPS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (called, answered) in self.called.iter().zip(answered) {
+            let last = stops
+                .get(&called.directory)
+                .is_some_and(|stopped| *stopped >= CALLS_STOPS_PER_CRATE);
+            if !answered && last {
+                write_cell(&called.file, "")?;
+                kept += 1;
+            }
         }
         Ok(kept)
     }
+}
+
+/// Write `text` to the cell of calls `file`, through a partial file beside
+/// it, so a reader never sees half a cell.
+fn write_cell(file: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let partial = file.with_extension("partial");
+    std::fs::write(&partial, text)?;
+    std::fs::rename(&partial, file)
 }
 
 /// One copy as [`Copies`] last saw it hold its text: the text's digest and
@@ -2831,6 +2857,37 @@ preview = ["dep:rawr-macros"]
         let bin = super::bin_manifest(&cargo, Path::new("/app/target/rawr/crate"));
         assert!(bin.ends_with(expected), "{bin}");
         assert!(library.contains("build = false\n"), "{library}");
+    }
+
+    /// A called crate that made its last stop with no rows gets an empty
+    /// cell, so a later process names it found and never stops for it; one
+    /// with a stop left gets none (D1135.2).
+    #[test]
+    fn a_crate_without_rows_after_its_last_stop_gets_an_empty_cell() {
+        let root = std::env::temp_dir().join(format!("rawr-calls-cells-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let called = |name: &str| super::Called {
+            directory: root.join(name),
+            id: None,
+            file: root.join("cells").join(format!("{name}.calls")),
+        };
+        let copies = super::Copies {
+            called: vec![called("stopped"), called("waiting")],
+            ..super::Copies::default()
+        };
+        {
+            let mut stops = super::CALLS_STOPS.lock().unwrap();
+            stops.insert(root.join("stopped"), super::CALLS_STOPS_PER_CRATE);
+            stops.insert(root.join("waiting"), 1);
+        }
+        assert_eq!(copies.keep_calls(&[]).unwrap(), 1);
+        let cells = root.join("cells");
+        assert_eq!(
+            std::fs::read_to_string(cells.join("stopped.calls")).unwrap(),
+            ""
+        );
+        assert!(!cells.join("waiting.calls").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A build script's `mod` declarations resolve beside the script, as
