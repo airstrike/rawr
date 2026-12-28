@@ -341,7 +341,7 @@ impl node::Value for Product {
             Form::Manifest { manifest, .. } | Form::Resolved { manifest, .. } => {
                 Ok(crate::store::Payload::Manifest(manifest))
             }
-            Form::Captured { .. } => self.into_encoded().map(crate::store::Payload::Parts),
+            Form::Captured { .. } => self.payload(),
         }
     }
 
@@ -350,7 +350,13 @@ impl node::Value for Product {
             Form::Manifest { manifest, .. } | Form::Resolved { manifest, .. } => {
                 Ok(crate::store::Payload::Manifest(manifest.clone()))
             }
-            Form::Captured { .. } => self.encode().map(crate::store::Payload::Parts),
+            // The buffer the capture wrote is the one the store cuts into
+            // parts: the captured graph shares it, so handing it over
+            // would copy it.
+            Form::Captured { stored } => match stored.shared() {
+                Some(buffer) => Ok(crate::store::Payload::Shared(buffer)),
+                None => self.encode().map(crate::store::Payload::Parts),
+            },
         }
     }
 
@@ -476,11 +482,12 @@ mod tests {
     fn captured_storage_is_published_as_parts_and_read_back_as_their_manifest() {
         let product = product();
         let expected = product.encode().expect("the product encodes");
-        let crate::store::Payload::Parts(payload) = product.payload().expect("it has a payload")
+        let crate::store::Payload::Shared(payload) = product.payload().expect("it has a payload")
         else {
-            panic!("a captured API is kept as parts");
+            panic!("a captured API is kept as parts of the buffer it was written into");
         };
-        assert_eq!(payload, expected);
+        assert_eq!(**payload, *expected);
+        drop(payload);
         let encoded = product.into_encoded().expect("the product hands over");
         assert_eq!(encoded, expected);
         let manifest = crate::store::parts::write(&parts(), &encoded).expect("the parts are kept");

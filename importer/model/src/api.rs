@@ -229,11 +229,17 @@ impl RetainedEvidence {
 
 /// A captured graph's pre-policy evidence: its body under the raw and the
 /// semantic head of its build's context and invocations ([`Raw::encode`]).
+/// It holds the two heads and lends the body, which is written once, into
+/// the graph's stored form: a large workspace's is hundreds of megabytes.
 #[cfg(not(target_arch = "wasm32"))]
-pub struct Raw {
+pub struct Raw<'a> {
     invocations: Vec<Invocation>,
+    /// The raw encoding up to `fields`.
     canonical: Vec<u8>,
+    /// The semantic encoding up to `fields`.
     semantic: Vec<u8>,
+    /// The body after its opening brace, which ends both encodings.
+    fields: &'a [u8],
     universe: Option<[u8; 32]>,
     head: Option<frame::Head>,
     /// Where the selected ledgers sit in the body.
@@ -276,14 +282,16 @@ const MAGIC: &[u8; 8] = b"RAWRAPI3";
 const HEADER_BYTES: usize = 40;
 
 /// Lay out captured semantic storage as its node payload: the header, the
-/// semantic canonical bytes, then the selected ledger `write` appends.
+/// semantic canonical bytes, which `canonical` gives in order, then the
+/// selected ledger `write` appends.
 fn stored(
-    canonical: Vec<u8>,
+    canonical: [&[u8]; 2],
     selected: usize,
     usage: Usage,
     write: impl FnOnce(&mut Vec<u8>) -> Result<()>,
 ) -> Result<StoredGraph> {
-    let canonical_end = HEADER_BYTES + canonical.len();
+    let length = canonical[0].len() + canonical[1].len();
+    let canonical_end = HEADER_BYTES + length;
     let mut encoded = Vec::new();
     encoded
         .try_reserve_exact(canonical_end.saturating_add(selected))
@@ -291,9 +299,9 @@ fn stored(
             operation: "stored API graph",
             source,
         })?;
-    encoded.extend_from_slice(&header(usage, canonical.len(), selected));
-    encoded.extend_from_slice(&canonical);
-    drop(canonical);
+    encoded.extend_from_slice(&header(usage, length, selected));
+    encoded.extend_from_slice(canonical[0]);
+    encoded.extend_from_slice(canonical[1]);
     write(&mut encoded)?;
     let end = encoded.len();
     let [canonical, selected] = Shared::split(
@@ -393,6 +401,15 @@ impl StoredGraph {
         encoded.extend_from_slice(&self.canonical);
         encoded.extend_from_slice(&self.selected);
         Ok(std::borrow::Cow::Owned(encoded))
+    }
+
+    /// The buffer the stored form is laid out in, when it is laid out in
+    /// one, as a captured or decoded graph's is: shared, so the store keeps
+    /// its parts from the buffer the capture wrote, which the captured
+    /// graph's canonical encoding ends in, and copies none of it.
+    #[must_use]
+    pub fn shared(&self) -> Option<Arc<Box<[u8]>>> {
+        self.contiguous().then(|| Arc::clone(&self.selected.buffer))
     }
 
     /// The stored form ([`encode`](Self::encode)), owned: a graph laid out
@@ -542,11 +559,13 @@ impl AsRef<[u8]> for Shared {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-enum Semantic {
-    /// The semantic encoding, and where the selected ledgers sit in its
-    /// body.
+enum Semantic<'a> {
+    /// The semantic encoding, `semantic` then `fields`, and where the
+    /// selected ledgers sit in its body. `fields` end the canonical
+    /// encoding too, after the bytes the graph is made with.
     Captured {
         semantic: Vec<u8>,
+        fields: &'a [u8],
         places: Arc<selected::Places>,
     },
     Replayed(Fingerprint),
@@ -1239,7 +1258,11 @@ impl Graph {
                 exclusions: Arc::new(exclusions),
             },
             canonical,
-            Semantic::Captured { semantic, places },
+            Semantic::Captured {
+                semantic,
+                fields: &[],
+                places,
+            },
             context.resolution_universe(),
             head,
             &semantic::Home::none(),
@@ -1251,7 +1274,9 @@ impl Graph {
     /// shared, never copied: a kept settlement hands each save the same
     /// ones. Sealing derives the graph's head, both fingerprints, its
     /// universe and usage from `raw`, which [`Raw::encode`] made, checks the
-    /// ledgers' cardinality and writes the stored form. What it cannot
+    /// ledgers' cardinality and writes the stored form, the one place the
+    /// body is written: the graph's canonical encoding is its own head
+    /// before the stored body, as a replay's is. What it cannot
     /// check, that `ledgers` are extraction's selection of the body, is
     /// extraction's claim.
     ///
@@ -1260,7 +1285,7 @@ impl Graph {
     /// [`Error::Extraction`] when the ledgers don't hold together, or what
     /// `account` refuses.
     pub fn seal_with_raw(
-        raw: Raw,
+        raw: Raw<'_>,
         ledgers: Ledgers,
         home: &semantic::Home,
         account: &mut Account,
@@ -1269,6 +1294,7 @@ impl Graph {
             invocations,
             canonical,
             semantic,
+            fields,
             universe,
             head,
             places,
@@ -1277,7 +1303,11 @@ impl Graph {
             invocations,
             ledgers,
             canonical,
-            Semantic::Captured { semantic, places },
+            Semantic::Captured {
+                semantic,
+                fields,
+                places,
+            },
             universe,
             head,
             home,
@@ -1293,20 +1323,26 @@ impl Graph {
         invocations: Vec<Invocation>,
         ledgers: Ledgers,
         canonical: impl Into<canonical::Canonical>,
-        semantic: Semantic,
+        semantic: Semantic<'_>,
         universe: Option<[u8; 32]>,
         head: Option<frame::Head>,
         home: &semantic::Home,
         account: &mut Account,
     ) -> Result<Self> {
-        let semantic_fingerprint = match &semantic {
-            Semantic::Captured {
-                semantic: bytes, ..
-            } => home.fingerprint([bytes.as_slice()]),
-            Semantic::Replayed(fingerprint) => *fingerprint,
-        };
         let canonical = canonical.into();
-        let fingerprint = canonical.fingerprint();
+        // A capture's body follows the bytes it is made with, and joins
+        // them below, in the stored form.
+        let (fingerprint, semantic_fingerprint) = match &semantic {
+            Semantic::Captured {
+                semantic: bytes,
+                fields,
+                ..
+            } => (
+                canonical.fingerprint_before(fields),
+                home.fingerprint([bytes.as_slice(), fields]),
+            ),
+            Semantic::Replayed(fingerprint) => (canonical.fingerprint(), *fingerprint),
+        };
         let Ledgers {
             definitions,
             implementations,
@@ -1341,7 +1377,8 @@ impl Graph {
         };
         graph.validate_cardinality(account)?;
         if let Semantic::Captured {
-            semantic: canonical,
+            semantic,
+            fields,
             places,
         } = semantic
         {
@@ -1350,10 +1387,22 @@ impl Graph {
             let selected = places.encode(&graph)?;
             semantic::admit(selected.len(), account)?;
             let selected_usage = graph.selected_usage()?;
-            let stored = stored(canonical, selected.len(), selected_usage, |output| {
-                output.extend_from_slice(&selected);
-                Ok(())
-            })?;
+            let stored = stored(
+                [&semantic, fields],
+                selected.len(),
+                selected_usage,
+                |output| {
+                    output.extend_from_slice(&selected);
+                    Ok(())
+                },
+            )?;
+            // The body is held once: the canonical encoding ends with the
+            // stored buffer's copy of it.
+            if !fields.is_empty() {
+                graph.canonical = graph
+                    .canonical
+                    .before(stored.canonical.after(semantic.len()));
+            }
             graph.stored = Some(stored);
         }
         let (items, bytes) = account.usage();
@@ -2268,6 +2317,61 @@ mod tests {
         assert_ne!(first.canonical_bytes(), second.canonical_bytes());
         assert_ne!(second.fingerprint(), third.fingerprint());
         assert_ne!(second.canonical_bytes(), third.canonical_bytes());
+    }
+
+    /// A captured graph holds its body once, in its stored form: its
+    /// canonical encoding is its own head before the stored body, as a
+    /// replay's is, and both encodings are the bytes encoding each whole
+    /// document gives.
+    #[test]
+    fn a_captured_graph_holds_its_body_once_in_its_stored_form() {
+        use sha2::Digest as _;
+        #[derive(serde::Serialize)]
+        struct Whole<C, I> {
+            schema: u32,
+            context: C,
+            invocations: I,
+            definitions: [u8; 0],
+        }
+        let context = Context::fixture();
+        let invocations = vec![invocation("unit-a"), invocation("unit-b")];
+        let home = super::semantic::Home::none();
+        let mut account = Account::new();
+        let raw = super::Raw::encode(
+            &context,
+            invocations.clone(),
+            br#"{"definitions":[]}"#,
+            std::sync::Arc::default(),
+            &mut account,
+        )
+        .expect("the heads encode");
+        let mut graph = Graph::seal_with_raw(raw, super::Ledgers::default(), &home, &mut account)
+            .expect("the graph is captured");
+        let canonical = serde_json::to_vec(&Whole {
+            schema: 3,
+            context: &context,
+            invocations: &invocations,
+            definitions: [],
+        })
+        .unwrap();
+        let semantic = serde_json::to_vec(&Whole {
+            schema: 3,
+            context: super::semantic::Context(&context),
+            invocations: super::semantic::Invocations(&invocations),
+            definitions: [],
+        })
+        .unwrap();
+        assert_eq!(&*graph.canonical_bytes(), &canonical[..]);
+        assert!(graph.fingerprint == super::Fingerprint(sha2::Sha256::digest(&canonical).into()));
+        assert!(graph.semantic_fingerprint == home.fingerprint([&semantic[..]]));
+        let stored = graph.take_stored().expect("the stored form");
+        assert_eq!(stored.canonical(), &semantic[..]);
+        let buffer = stored.shared().expect("the stored form is one buffer");
+        assert_eq!(&buffer[..], &*stored.encode().expect("the stored form"));
+        assert!(matches!(
+            &graph.canonical,
+            super::canonical::Canonical::Framed { body, .. } if std::sync::Arc::ptr_eq(&body.buffer, &buffer)
+        ));
     }
 
     #[test]

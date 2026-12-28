@@ -61,7 +61,7 @@ impl Settled {
                 account,
             )
         })?;
-        allocation.raw_canonical_bytes(raw.canonical().len());
+        allocation.raw_canonical_bytes(raw.canonical_len());
         allocation.category(EvidenceCategory::Graph);
         allocation.final_graph(
             count,

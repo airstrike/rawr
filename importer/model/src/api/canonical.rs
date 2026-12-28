@@ -1,8 +1,8 @@
 //! A graph's canonical encoding: whole, or a head before the body its
 //! stored form holds.
 //!
-//! A graph replayed from the store differs from its stored bytes in its
-//! head alone (`frame`), so it holds its own head and the stored buffer's
+//! A graph differs from its stored bytes in its head alone (`frame`), so
+//! one captured or replayed holds its own head and the stored buffer's
 //! body, never a second encoding of the body: a large workspace's is
 //! hundreds of megabytes.
 
@@ -18,9 +18,10 @@ use super::{Error, Fingerprint, Result, Shared};
 
 /// A graph's canonical encoding.
 pub(super) enum Canonical {
-    /// The encoding in one buffer, as a capture writes it.
+    /// The encoding in one buffer, as a test's graph has it.
     Whole(Arc<[u8]>),
-    /// `head`, then `body`, a range of a stored graph's buffer.
+    /// `head`, then `body`, a range of a stored graph's buffer: the one a
+    /// capture wrote, or the one a replay read.
     Framed { head: Arc<[u8]>, body: Shared },
 }
 
@@ -73,11 +74,29 @@ impl Canonical {
 
     /// The SHA-256 of the encoding.
     pub(super) fn fingerprint(&self) -> Fingerprint {
+        self.fingerprint_before(&[])
+    }
+
+    /// The SHA-256 of the encoding followed by `rest`.
+    pub(super) fn fingerprint_before(&self, rest: &[u8]) -> Fingerprint {
         let mut digest = Sha256::new();
         for part in self.parts() {
             digest.update(part);
         }
+        digest.update(rest);
         Fingerprint(digest.finalize().into())
+    }
+
+    /// This encoding, a head held whole, before `body`, a range of a
+    /// stored graph's buffer. An encoding already framed is as it was.
+    pub(super) fn before(&self, body: Shared) -> Self {
+        match self {
+            Self::Whole(head) => Self::Framed {
+                head: Arc::clone(head),
+                body,
+            },
+            Self::Framed { .. } => self.share(),
+        }
     }
 
     /// The encoding's bytes: lent when it is whole, joined when it is not.

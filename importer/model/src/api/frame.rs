@@ -115,13 +115,14 @@ pub(super) fn replayed(
 const SCHEMA: u32 = 3;
 
 #[cfg(not(target_arch = "wasm32"))]
-impl Raw {
+impl<'a> Raw<'a> {
     /// The raw and semantic encodings of `body`, a graph's body extraction
     /// encoded, its opening brace first, under `context` and `invocations`:
-    /// each head spliced before the body, which gives the bytes encoding
-    /// each whole document gives in one pass over the graph instead of
-    /// four. `places` say where the ledgers extraction selects sit in the
-    /// body. Each encoding is charged to `account`.
+    /// each head before the body, which are the bytes encoding each whole
+    /// document gives. The body is lent, never copied: the graph's stored
+    /// form is the one place it is written. `places` say where the ledgers
+    /// extraction selects sit in the body. Each encoding is charged to
+    /// `account`.
     ///
     /// # Errors
     ///
@@ -130,7 +131,7 @@ impl Raw {
     pub fn encode(
         context: &Context,
         invocations: Vec<Invocation>,
-        body: &[u8],
+        body: &'a [u8],
         places: std::sync::Arc<selected::Places>,
         account: &mut Account,
     ) -> Result<Self> {
@@ -140,42 +141,46 @@ impl Raw {
                 reason: "a graph's body is a JSON object".into(),
             });
         };
-        let raw = encode(Some(SCHEMA), context, &invocations)?;
-        let head = Head::new(Some(SCHEMA), raw.len());
-        let canonical = splice(raw, fields)?;
+        let canonical = encode(Some(SCHEMA), context, &invocations)?;
+        let head = Head::new(Some(SCHEMA), canonical.len());
         account.items(1)?;
-        account.bytes(canonical.len())?;
-        let semantic = splice(
-            encode(
-                Some(SCHEMA),
-                semantic::Context(context),
-                semantic::Invocations(&invocations),
-            )?,
-            fields,
+        account.bytes(canonical.len() + fields.len())?;
+        let semantic = encode(
+            Some(SCHEMA),
+            semantic::Context(context),
+            semantic::Invocations(&invocations),
         )?;
-        semantic::admit(semantic.len(), account)?;
+        semantic::admit(semantic.len() + fields.len(), account)?;
         Ok(Self {
             universe: context.resolution_universe(),
             invocations,
             canonical,
             semantic,
+            fields,
             head: Some(head),
             places,
         })
     }
 
-    /// The raw encoding: the body under its build's own head.
+    /// How long the raw encoding is: the body under its build's own head.
     #[must_use]
-    pub fn canonical(&self) -> &[u8] {
-        &self.canonical
+    pub const fn canonical_len(&self) -> usize {
+        self.canonical.len() + self.fields.len()
+    }
+
+    /// The raw encoding: the body under its build's own head.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn canonical(&self) -> Vec<u8> {
+        [&self.canonical[..], self.fields].concat()
     }
 
     /// The semantic encoding: the body under the head of what its build
     /// means.
     #[cfg(any(test, feature = "test-fixtures"))]
     #[must_use]
-    pub fn semantic(&self) -> &[u8] {
-        &self.semantic
+    pub fn semantic(&self) -> Vec<u8> {
+        [&self.semantic[..], self.fields].concat()
     }
 
     /// Encodings made whole, with no head a later build frames: a test's
@@ -191,23 +196,12 @@ impl Raw {
             invocations,
             canonical,
             semantic,
+            fields: &[],
             universe,
             head: None,
             places: std::sync::Arc::default(),
         }
     }
-}
-
-/// `head` followed by `fields`, a body after its opening brace.
-#[cfg(not(target_arch = "wasm32"))]
-fn splice(mut head: Vec<u8>, fields: &[u8]) -> Result<Vec<u8>> {
-    head.try_reserve_exact(fields.len())
-        .map_err(|source| Error::Allocation {
-            operation: "raw canonical allocation",
-            source,
-        })?;
-    head.extend_from_slice(fields);
-    Ok(head)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
