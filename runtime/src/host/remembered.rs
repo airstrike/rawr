@@ -28,6 +28,12 @@ impl<K, V> Remembered<K, V> {
     pub(super) fn forget(&self) {
         *self.answers() = None;
     }
+
+    /// How many answers are held.
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.answers().as_ref().map_or(0, HashMap::len)
+    }
 }
 
 impl<K: Eq + Hash, V: Clone> Remembered<K, V> {

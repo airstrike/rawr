@@ -265,6 +265,10 @@ pub struct Registry {
     /// its identity ([`Self::bound_paths`]).
     #[cfg(feature = "rust-import")]
     bound: remembered::Remembered<type_def::import::Identity, std::sync::Arc<[path::Path]>>,
+    /// What each crate trait is asked by its identity, and which declare a
+    /// name ([`Traits`]).
+    #[cfg(feature = "rust-import")]
+    traits: Traits,
     /// The structural rows of each selector, by their places in
     /// `structural` ([`Self::structural_route`]).
     #[cfg(feature = "rust-import")]
@@ -447,6 +451,48 @@ impl std::ops::DerefMut for Current {
     }
 }
 
+/// What the crate traits' headers answer, remembered while the registry is
+/// unchanged: each answer reads every header of every facade, held ones
+/// too, and a program's bodies ask the same of the same trait and the same
+/// name again and again. A reader's query is noted before an answer is
+/// read from here (`reads`), so a remembered answer is a dependency as a
+/// found one is.
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Debug)]
+struct Traits {
+    /// The name of each trait, by its identity ([`Registry::trait_name`]).
+    names: remembered::Remembered<[u8; 32], Option<ImmutableString>>,
+    /// Every path of each trait, by its identity
+    /// ([`Registry::trait_paths`]).
+    paths: remembered::Remembered<[u8; 32], std::sync::Arc<[path::Path]>>,
+    /// The traits that declare each associated type, by its name
+    /// ([`Registry::traits_declaring`]).
+    declaring: remembered::Remembered<ImmutableString, std::sync::Arc<[[u8; 32]]>>,
+    /// The traits that declare each associated function, by its name
+    /// ([`Registry::traits_with_method`]).
+    with_method: remembered::Remembered<ImmutableString, std::sync::Arc<[[u8; 32]]>>,
+}
+
+#[cfg(feature = "rust-import")]
+impl Traits {
+    const fn new() -> Self {
+        Self {
+            names: remembered::Remembered::new(),
+            paths: remembered::Remembered::new(),
+            declaring: remembered::Remembered::new(),
+            with_method: remembered::Remembered::new(),
+        }
+    }
+
+    /// Drop every answer, as the registry they were read from changes.
+    fn forget(&self) {
+        self.names.forget();
+        self.paths.forget();
+        self.declaring.forget();
+        self.with_method.forget();
+    }
+}
+
 impl Registry {
     /// Create a registry containing Rawr's built-in header types.
     #[must_use]
@@ -501,6 +547,8 @@ impl Registry {
             #[cfg(feature = "rust-import")]
             bound: remembered::Remembered::new(),
             #[cfg(feature = "rust-import")]
+            traits: Traits::new(),
+            #[cfg(feature = "rust-import")]
             selected: std::sync::OnceLock::new(),
             #[cfg(feature = "rust-import")]
             routes: remembered::Remembered::new(),
@@ -547,6 +595,7 @@ impl Registry {
         self.canonicals.forget();
         self.bound.forget();
         self.routes.forget();
+        self.traits.forget();
     }
 
     /// Add what `declaration` writes to what it declares.
@@ -2785,14 +2834,37 @@ impl Registry {
             || *identity,
             |registry, identity| reads::digest(&registry.trait_name(identity)),
         );
+        self.traits.names.answer(identity, || {
+            self.each_trait_header()
+                .filter(|header| header.identity == *identity)
+                .map(|header| header.path.to_string())
+                .min()
+                .map(ImmutableString::from)
+        })
+    }
+
+    /// Each crate trait's header the facades write, held ones too.
+    #[cfg(feature = "rust-import")]
+    fn each_trait_header(&self) -> impl Iterator<Item = &facade::TraitHeader> {
         let held = self.held.iter().flat_map(|(held, _)| held.trait_headers());
-        self.trait_headers
-            .iter()
-            .chain(held)
-            .filter(|header| header.identity == *identity)
-            .map(|header| header.path.to_string())
-            .min()
-            .map(ImmutableString::from)
+        self.trait_headers.iter().chain(held)
+    }
+
+    /// The identity of each crate trait whose header `declares`, each
+    /// once, in order.
+    #[cfg(feature = "rust-import")]
+    fn traits_where(
+        &self,
+        declares: impl Fn(&facade::TraitHeader) -> bool,
+    ) -> std::sync::Arc<[[u8; 32]]> {
+        let mut found = self
+            .each_trait_header()
+            .filter(|header| declares(header))
+            .map(|header| header.identity)
+            .collect::<Vec<_>>();
+        found.sort_unstable();
+        found.dedup();
+        found.into()
     }
 
     /// Each crate trait that declares an associated type `name`, by its
@@ -2804,17 +2876,12 @@ impl Registry {
             || name.to_owned(),
             |registry, name| reads::digest(&registry.traits_declaring(name)),
         );
-        let held = self.held.iter().flat_map(|(held, _)| held.trait_headers());
-        let mut found = self
-            .trait_headers
-            .iter()
-            .chain(held)
-            .filter(|header| header.associated.iter().any(|own| own.as_str() == name))
-            .map(|header| header.identity)
-            .collect::<Vec<_>>();
-        found.sort_unstable();
-        found.dedup();
-        found
+        self.traits
+            .declaring
+            .answer(&ImmutableString::from(name), || {
+                self.traits_where(|header| header.associated.iter().any(|own| own.as_str() == name))
+            })
+            .to_vec()
     }
 
     /// Each crate trait that declares an associated function `name`, by
@@ -2827,21 +2894,16 @@ impl Registry {
             || name.to_owned(),
             |registry, name| reads::digest(&registry.traits_with_method(name)),
         );
-        let held = self.held.iter().flat_map(|(held, _)| held.trait_headers());
-        let mut found = self
-            .trait_headers
-            .iter()
-            .chain(held)
-            .filter(|header| {
-                header
-                    .methods()
-                    .is_some_and(|methods| methods.iter().any(|own| own.as_str() == name))
+        self.traits
+            .with_method
+            .answer(&ImmutableString::from(name), || {
+                self.traits_where(|header| {
+                    header
+                        .methods()
+                        .is_some_and(|methods| methods.iter().any(|own| own.as_str() == name))
+                })
             })
-            .map(|header| header.identity)
-            .collect::<Vec<_>>();
-        found.sort_unstable();
-        found.dedup();
-        found
+            .to_vec()
     }
 
     /// The path of the crate type `identity`, for a diagnostic: the first,
@@ -2885,17 +2947,19 @@ impl Registry {
             || *identity,
             |registry, identity| reads::digest(&registry.trait_paths(identity)),
         );
-        let held = self.held.iter().flat_map(|(held, _)| held.trait_headers());
-        let mut paths = self
-            .trait_headers
-            .iter()
-            .chain(held)
-            .filter(|header| header.identity == *identity)
-            .map(|header| header.path.clone())
-            .collect::<Vec<_>>();
-        paths.sort_by_key(ToString::to_string);
-        paths.dedup();
-        paths
+        self.traits
+            .paths
+            .answer(identity, || {
+                let mut paths = self
+                    .each_trait_header()
+                    .filter(|header| header.identity == *identity)
+                    .map(|header| header.path.clone())
+                    .collect::<Vec<_>>();
+                paths.sort_by_key(ToString::to_string);
+                paths.dedup();
+                paths.into()
+            })
+            .to_vec()
     }
 
     /// The crates' impls of the trait whose identity is `identity` (D604).
@@ -3688,6 +3752,89 @@ mod tests {
         let mut byte_short = super::TestImportAllocation::new(usize::MAX, oracle_bytes - 1);
         assert!(registry.clone_for_import(&mut byte_short).is_err());
         assert_eq!(byte_short.usage(), (0, 0));
+    }
+
+    /// What the crate traits' headers answer is remembered while the
+    /// registry is unchanged, each query still noted for a recording, and
+    /// read again once a facade joins.
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn what_the_trait_headers_answer_is_remembered_until_a_facade_joins() {
+        let facade = |root: &str, identity: [u8; 32]| {
+            // An imported facade keeps its trait headers.
+            let mut allocation = super::TestImportAllocation::default();
+            let abi = facade::Abi::new(1).unwrap();
+            let mut builder = facade::Builder::new_imported(root, abi, &mut allocation).unwrap();
+            builder
+                .trait_header(
+                    "Shape",
+                    identity,
+                    Box::default(),
+                    Box::default(),
+                    None,
+                    None,
+                    Box::from(["Output".into()]),
+                    Box::default(),
+                )
+                .unwrap()
+                .trait_methods(Some(&["area".into()]));
+            let (definition, _) = builder
+                .finish_imported(Box::default(), &mut allocation)
+                .unwrap();
+            definition
+        };
+        let (shape, other) = ([7; 32], [9; 32]);
+        let asked = |registry: &Registry| {
+            (
+                registry.trait_name(&shape).map(|name| name.to_string()),
+                registry
+                    .trait_paths(&shape)
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>(),
+                registry.traits_declaring("Output"),
+                registry.traits_with_method("area"),
+            )
+        };
+        let mut registry = Registry::new();
+        registry.install(facade("shapes", shape)).unwrap();
+        let first = (
+            Some("shapes::Shape".to_owned()),
+            vec!["shapes::Shape".to_owned()],
+            vec![shape],
+            vec![shape],
+        );
+        assert_eq!(asked(&registry), first);
+        let remembered = |registry: &Registry| {
+            let held = |answers: usize| assert_eq!(answers, 1);
+            held(registry.traits.names.len());
+            held(registry.traits.paths.len());
+            held(registry.traits.declaring.len());
+            held(registry.traits.with_method.len());
+        };
+        remembered(&registry);
+        // A remembered answer is a recording's query as a found one is.
+        let (again, reads) = Registry::recording(|| asked(&registry));
+        assert_eq!(again, first);
+        assert_eq!(format!("{reads:?}"), "Reads(4, 0 nested)");
+        remembered(&registry);
+
+        let mut earlier = Registry::new();
+        earlier.install(facade("shapes", shape)).unwrap();
+        registry.install(facade("alpha", shape)).unwrap();
+        registry.install(facade("other", other)).unwrap();
+        assert_eq!(registry.traits.names.len(), 0);
+        assert_eq!(
+            asked(&registry),
+            (
+                Some("alpha::Shape".to_owned()),
+                vec!["alpha::Shape".to_owned(), "shapes::Shape".to_owned()],
+                vec![shape, other],
+                vec![shape, other],
+            )
+        );
+        assert_eq!(asked(&earlier), first);
+        assert!(!earlier.answers_same(&registry, &reads));
     }
 
     /// A function the runner binds at its crate's hidden path is found
