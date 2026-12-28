@@ -334,7 +334,10 @@ pub(super) fn recall(
     current: &crate::input::bindings::Current,
     witnessed: &mut Witnessed,
 ) -> Option<Memo> {
-    let mut memo = serde_json::from_slice::<Memo>(&fs::read(rawr.join(FILE)).ok()?).ok()?;
+    // Read as it is decoded, so no copy of its whole text is held: a large
+    // workspace's is about a hundred megabytes.
+    let file = std::io::BufReader::new(fs::File::open(rawr.join(FILE)).ok()?);
+    let mut memo = serde_json::from_reader::<_, Memo>(file).ok()?;
     let hex = crate::extract::engine::hex;
     // A damaged memo or document is no answer: the resolution runs again
     // and remembers it anew, as Cargo rebuilds a damaged entry (#484).
@@ -683,6 +686,9 @@ mod tests {
         let remembered = std::fs::read_to_string(rawr.join(super::FILE)).unwrap();
         let damaged = remembered.replace(&crate::extract::engine::hex(&[3; 32]), "damaged");
         std::fs::write(rawr.join(super::FILE), damaged).unwrap();
+        assert!(recall(&rawr, &request, &attestation, &current, &mut witnessed).is_none());
+        // One cut short, as a write the process didn't finish leaves it.
+        std::fs::write(rawr.join(super::FILE), &remembered[..remembered.len() / 2]).unwrap();
         assert!(recall(&rawr, &request, &attestation, &current, &mut witnessed).is_none());
         std::fs::write(rawr.join(super::FILE), remembered).unwrap();
         // Declared input changes cannot return the historical API or its
